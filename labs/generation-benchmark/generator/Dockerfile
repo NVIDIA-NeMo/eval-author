@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Build through generator/build.py: it stages the context (the four skill trees, this
-# Dockerfile, and harbor_shim.py) and passes the glob digest of the four skill trees and
-# harbor_shim.py as GENERATOR_SOURCE_SHA256.
+# Dockerfile, harbor_shim.py, and generation/) and passes the glob digest of the four skill
+# trees and harbor_shim.py as GENERATOR_SOURCE_SHA256.
 ARG BASE_IMAGE=python:3.12-slim
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.12.9
 
@@ -62,6 +62,9 @@ ENV UV_OFFLINE=1 \
 
 COPY --chmod=0755 harbor_shim.py /usr/local/bin/harbor
 ENV PATH=/usr/local/bin:${PATH}
+
+# The entrypoint re-executes under /opt/harbor-real/bin/python, which has pydantic, PyYAML, and Harbor.
+COPY generation/ /opt/generation/
 
 # Everything above runs as root. The container runs as an unprivileged user.
 RUN useradd --create-home --uid 10001 --shell /bin/bash generator
