@@ -119,24 +119,25 @@ USER_SIM_DETAILS = {
 
 
 @pytest.mark.parametrize(
-    ("runner", "drop", "error"),
+    ("runner", "change", "error"),
     [
         (None, None, "Assess the conversational target runner"),
         ({**CONVERSATION_RUNNER, "capability": "single_turn"}, None, "requires a conversational target runner"),
         (CONVERSATION_RUNNER, "conversation_scenario", "conversation_scenario must describe"),
         (CONVERSATION_RUNNER, "state_requirements", "state_requirements must describe"),
         (CONVERSATION_RUNNER, None, None),
+        (CONVERSATION_RUNNER, "gym", "Harbor-only"),
     ],
 )
 def test_user_sim_scope_explains_the_interaction_and_runner_plan_before_agreement(
-    modules, tmp_path, runner, drop, error
+    modules, tmp_path, runner, change, error
 ):
     _, expansion, renderer = modules
-    saved = start(modules, tmp_path)
+    saved = start(modules, tmp_path, setup="gym" if change == "gym" else "harbor")
     value = copy.deepcopy(expansion.record(saved))
     value["plan"]["tasks"][0].update(USER_SIM_DETAILS)
-    if drop:
-        del value["plan"]["tasks"][0][drop]
+    if change in USER_SIM_DETAILS:
+        del value["plan"]["tasks"][0][change]
     if runner is not None:
         value["plan"]["runner"] = runner
     if error:

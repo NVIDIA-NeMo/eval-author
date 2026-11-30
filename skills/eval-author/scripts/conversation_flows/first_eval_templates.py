@@ -320,10 +320,10 @@ context and tools. Harbor's stock ACP roles share a filesystem, so prompt text
 alone cannot enforce this separation. Retain raw bridge conversation, separate
 simulator and target logs, target tool observations, independent state checks,
 native grading, and errors. Verify export files exist even when the native job
-succeeds. Simulator messages are not target actions. Write the target's ATIF
-trajectory to <trial>/agent/trajectory.json in every mode, using Eval Author's
-harbor_target_trajectory.py recorder, and keep simulator evidence under
-user-agent/. Report unsupported
+succeeds. Simulator messages are not target actions. For Harbor, write the
+target's ATIF trajectory to <trial>/agent/trajectory.json in every mode, using
+harbor_target_trajectory.py from Eval Author's installed scripts directory, and
+keep simulator evidence under user-agent/. Report unsupported
 capabilities without changing the chosen type or substituting another agent.
 
 Keep this as repository engineering work outside Eval Author. Do not modify its

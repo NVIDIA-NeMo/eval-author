@@ -48,6 +48,15 @@ def validate_runner_plan(value: object, tasks: list[Mapping[str, object]]) -> Ru
     return cast(RunnerPlan, value)
 
 
+IN_CHAT_PROVIDERS = frozenset({"harbor"})
+
+
+def require_supported_build(assessment: RunnerPlan | None, provider: object) -> None:
+    """In-chat runner guidance and target ATIF export exist only for Harbor; other providers hand off."""
+    if assessment and assessment["target_action"] in ("create", "extend") and provider not in IN_CHAT_PROVIDERS:
+        raise ValueError("In-chat runners are Harbor-only; save target_action handoff for this provider")
+
+
 class RunnerHandoff(TypedDict):
     reason: str
     source: str

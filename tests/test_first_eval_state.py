@@ -187,6 +187,18 @@ def test_build_time_runner_handoff_keeps_design_approval(modules, tmp_path, acti
     assert facts(modules, tmp_path)["scope_approved"]
 
 
+@pytest.mark.parametrize(("action", "error"), [("create", "Harbor-only"), ("extend", "Harbor-only"), ("handoff", None)])
+def test_gym_runner_gaps_use_the_external_handoff(modules, tmp_path, action, error):
+    value = start(modules, tmp_path)
+    value["provider"] = "gym"
+    value["plan"]["runner"] = {**CONVERSATION_RUNNER, "capability": "single_turn", "target_action": action}
+    if error:
+        with pytest.raises(ValueError, match=error):
+            modules[1].validate(value)
+    else:
+        modules[1].validate(value)
+
+
 def test_interaction_change_invalidates_design_approval(modules, tmp_path):
     value = start(modules, tmp_path)
     value["plan"]["tasks"][0].update(interaction_type="single_turn")

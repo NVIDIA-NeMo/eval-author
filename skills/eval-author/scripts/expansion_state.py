@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 
 from interaction_types import INTERACTION_DETAIL_FIELDS, InteractionType, validate_interaction_plan
-from runner_plan import RunnerPlan, runner_plan
+from runner_plan import RunnerPlan, require_supported_build, runner_plan
 
 if TYPE_CHECKING:
     from journey_state import ArtifactObservations
@@ -297,7 +297,7 @@ def _validate_plan(value: dict) -> None:
         if not all(_text(task[key]) for key in SCOPE_TEXT_FIELDS):
             raise ValueError("Scope task cells require bounded nonempty text")
         validate_interaction_plan(task)
-    runner_plan(plan)
+    require_supported_build(runner_plan(plan), value["setup"])
     if "creation" in value and len({task_key(task) for task in plan["tasks"]}) != len(plan["tasks"]):
         raise ValueError("Distinguish agreed task scenarios before recording creation progress")
     decision = value["decision"]

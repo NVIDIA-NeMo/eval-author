@@ -32,7 +32,9 @@ agent's entry points, required inputs and configuration, event or output
 formats, session and history handling, and state reset. Reuse an existing
 integration when it already invokes the actual agent with the needed capability.
 
-Create or extend a runner in this chat only when every check below holds for the
+In-chat runners are Harbor-only. For NeMo Gym, save `target_action: "handoff"`
+unless an existing integration can be reused. For Harbor, create or extend a
+runner in this chat only when every check below holds for the
 **required** capability. An easy single-turn interface doesn't make a
 conversational runner easy.
 
