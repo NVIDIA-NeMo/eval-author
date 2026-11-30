@@ -92,20 +92,22 @@ class TranslationResult:
         }
 
 
+def _identity(name: str | None, import_path: str | None) -> str | None:
+    """Resolve the agent Harbor will load: a registered name, or else an import path in either field."""
+    from harbor.agents.factory import is_acp_registry_shorthand
+    from harbor.models.agent.name import AgentName
+
+    if name and (name in AgentName.values() or is_acp_registry_shorthand(name)):
+        return name
+    return import_path or name
+
+
 def _role(value: object, label: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise HarborTranslationError(f"Select an explicit {label} configuration")
     if not any(isinstance(value.get(key), str) and value[key].strip() for key in ("name", "import_path")):
         raise HarborTranslationError(f"Select an explicit {label} name or import_path")
-    from harbor.agents.factory import is_acp_registry_shorthand
-    from harbor.models.agent.name import AgentName
-
-    name = value.get("name")
-    identity = (
-        name
-        if name and (name in AgentName.values() or is_acp_registry_shorthand(name))
-        else value.get("import_path") or name
-    )
+    identity = _identity(value.get("name"), value.get("import_path"))
     if CONTROL_AGENT_ALIASES.get(identity, identity) in {"oracle", "nop"}:
         raise HarborTranslationError(f"{label} must not be an Oracle or NOP control")
     return value
@@ -152,7 +154,7 @@ def _configure_user(data: dict[str, Any], output_dir: Path) -> None:
     user["user_persona_path"] = str(output_dir / PERSONA_FILENAME)
     user["user_prompt_template_path"] = str(output_dir / USER_PROMPT_FILENAME)
     bridge["prompt_path"] = str(output_dir / BRIDGE_PROMPT_FILENAME)
-    if user.get("import_path") == STRUCTURED_USER:
+    if _identity(user.get("name"), user.get("import_path")) == STRUCTURED_USER:
         options = user.setdefault("kwargs", {})
         if "config" in options:
             raise HarborTranslationError("Structured customer config is bound by translation to the selected scenario")
@@ -192,7 +194,7 @@ def _external_inputs(native: JobConfig) -> tuple[Path, ...]:
             )
         config = role.kwargs.get("config")
         if isinstance(config, (str, Path)):
-            if not (role is native.user_agent and role.import_path == STRUCTURED_USER):
+            if not (role is native.user_agent and _identity(role.name, role.import_path) == STRUCTURED_USER):
                 paths.append(Path(config))
     target_prompt = native.agents[0].kwargs.get("prompt_template_path")
     if target_prompt is not None:
@@ -282,7 +284,9 @@ def translate(scenario_path: Path, config_path: Path, output_dir: Path) -> Trans
         PERSONA_FILENAME: json.dumps(scenario.to_dict(), indent=2, ensure_ascii=False, allow_nan=False) + "\n",
         USER_PROMPT_FILENAME: template,
         BRIDGE_PROMPT_FILENAME: (
-            STRUCTURED_BRIDGE_PROMPT if native.user_agent.import_path == STRUCTURED_USER else BRIDGE_PROMPT
+            STRUCTURED_BRIDGE_PROMPT
+            if _identity(native.user_agent.name, native.user_agent.import_path) == STRUCTURED_USER
+            else BRIDGE_PROMPT
         ),
         RUN_CONFIG_FILENAME: yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
     }

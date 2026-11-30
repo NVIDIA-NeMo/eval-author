@@ -110,10 +110,11 @@ def test_native_translation_preserves_selection_and_scenario(inputs: tuple) -> N
         assert output.stat().st_mode & 0o777 == 0o700
 
 
-def test_structured_customer_binds_generated_scenario(inputs: tuple) -> None:
+@pytest.mark.parametrize("field", ["import_path", "name"])
+def test_structured_customer_binds_generated_scenario(inputs: tuple, field: str) -> None:
     scenario, config, output, data = inputs
     data["user_agent"] = {
-        "import_path": "harbor_structured_user:StructuredACPUser",
+        field: "harbor_structured_user:StructuredACPUser",
         "model_name": "selected-customer",
         "kwargs": {"max_messages": 12},
     }
