@@ -487,8 +487,8 @@ Neither establishes deterministic task generation or evaluation results.
 ## State authority
 
 Reuse the normal reconciled state from `journey_state.py show`, never
-`--state-only`. Shared prerequisites must be complete. Recorded-interaction scope
-uses the selected authoring flow's scoped Ethos exception: Ethos may remain at
+`--state-only`. Shared prerequisites must be complete. The recorded-interaction
+expansion checkpoint has a scoped Ethos exception: Ethos may remain at
 `explore` when no intent questions are outstanding. An active Ethos review,
 interview, draft, or write still requires recovery; other expansion paths require
 confirmed Ethos. Resolve applicable blockers before the action they prevent.

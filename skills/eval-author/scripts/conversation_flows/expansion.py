@@ -466,7 +466,6 @@ def render(payload: dict) -> str:
         and progress["execution"] is not None
         and not progress["execution"]["results_inspectable"]
         and value is not None
-        and not progress["execution"]["results_review_current"]
         and expansion_state.review_ready(state, inspect_results=True)
     ):
         return _results(state, progress, facts)
