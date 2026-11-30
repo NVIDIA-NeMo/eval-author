@@ -341,27 +341,44 @@ def test_withdrawing_review_display_invalidates_approval_and_run_permission(modu
 
 @pytest.mark.parametrize("path", ["starter_suite", "audit_tool_gap", "recorded_interaction"])
 @pytest.mark.parametrize("blocker_id", ["agent_connection", "model_credentials"])
-def test_stale_task_review_with_deferred_execution_dependency_remains_renderable(modules, tmp_path, path, blocker_id):
+@pytest.mark.parametrize("prior_results", [False, True])
+def test_stale_task_review_with_deferred_execution_dependency_remains_renderable(
+    modules, tmp_path, path, blocker_id, prior_results
+):
+    from test_expansion_completion import accepted
+
     state, expansion, renderer = modules
-    saved, value = ready(modules, tmp_path, path=path)
+    saved, value = (accepted if prior_results else ready)(modules, tmp_path, path=path)
     saved = state.update(
         tmp_path,
         {"blockers": [{"id": blocker_id, "phase": "expand", "message": "Needed for later execution"}]},
         expected_revision=saved["revision"],
     )
-    assert saved["pending_question"] == REVIEW_QUESTION
-    (tmp_path / ".eval-author/report.html").write_text("Regenerated task report")
+    if not prior_results:
+        assert saved["pending_question"] == REVIEW_QUESTION
+    artifact = (
+        next(iter(value["creation"]["tasks"].values()))["path"] + "/instruction.md"
+        if prior_results
+        else ".eval-author/report.html"
+    )
+    (tmp_path / artifact).write_text("Changed review evidence")
     saved = state.initialize(tmp_path, journey="expand")
     assert saved["pending_question"] is None
-    assert not state.active_blockers(saved)
+    if not prior_results:
+        assert not state.active_blockers(saved)
     assert expansion.record(saved)["review"]["pending"] == value["review"]["pending"]
+    if prior_results:
+        assert expansion.record(saved)["execution"]["results_review"] == value["execution"]["results_review"]
     data = expansion_payload(modules, saved)
     before = state.state_path(tmp_path).read_bytes()
     for stage in ("resume", "expansion_continue"):
         with pytest.raises(ValueError, match="Use expansion_review"):
             renderer.render({**data, "stage": stage})
     output = renderer.render({**data, "stage": "expansion_review"})
-    assert "The task review reports need to be refreshed." in output
+    assert "### Review the created tasks" in output
+    if not prior_results:
+        assert "The task review reports need to be refreshed." in output
+    assert "finish here" not in output
     assert REVIEW_QUESTION not in output
     assert state.state_path(tmp_path).read_bytes() == before
 

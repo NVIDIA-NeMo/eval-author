@@ -225,6 +225,7 @@ class ExecutionProgress(TypedDict):
     presented: bool
     authorized: bool
     results_inspectable: bool
+    results_review_current: bool
     results_reviewed: bool
     declined: bool
 
@@ -727,13 +728,15 @@ def _execution(state: dict, value: ScopeRecord, observed: dict, review: ReviewPr
     )
     authorized = bool(review["approved"] and results_inspectable)
     results_review = saved.get("results_review")
+    results_review_current = bool(results_inspectable and results_review and results_review["digest"] == digest)
     return {
         "selection_digest": digest,
         "selection_current": current,
         "presented": presented,
         "authorized": authorized,
         "results_inspectable": results_inspectable,
-        "results_reviewed": bool(authorized and results_review and results_review["digest"] == digest),
+        "results_review_current": results_review_current,
+        "results_reviewed": authorized and results_review_current,
         "declined": bool(review["approved"] and presented and declined),
     }
 
@@ -883,7 +886,8 @@ def checkpoint(state: dict, progress: ExpansionProgress | None) -> ExpansionChec
         else checkpoint_ready(state)
     )
     blockers = active_blockers(state)
-    if value and value.get("review") and not (value.get("execution") or {}).get("results_review"):
+    execution = progress["execution"] if progress else None
+    if value and value.get("review") and not (execution and execution["results_review_current"]):
         from journey_state import DEFERRED
 
         inspecting = bool(progress and progress["execution"] and progress["execution"]["results_inspectable"])
@@ -985,9 +989,10 @@ def presentation_state(state: dict, progress: ExpansionProgress | None, *, answe
             return {**state, "pending_question": progress["pending_question"]}
         return state
     routing_state = state
+    execution = progress["execution"]
     if answered_ethos_review and (
         checkpoint_ready(state)
-        or not (value.get("execution") or {}).get("results_review")
+        or not (execution and execution["results_review_current"])
         and question_ready(state, progress)
     ):
         routing_state = {**state, "pending_question": None}
