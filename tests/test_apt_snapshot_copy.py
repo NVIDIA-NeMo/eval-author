@@ -182,11 +182,11 @@ def test_live_jobs_restore_the_copy_and_pass_it_to_the_image_build(job):
     assert "secrets." not in str(steps[restore])
 
 
-def test_only_main_saves_the_copy_after_both_offline_checks():
+def test_only_main_saves_the_copy_and_only_after_both_offline_checks():
     workflow = load(".github/workflows/apt-snapshot-cache.yml")
     assert workflow["permissions"] == {"contents": "read"}
     job = workflow["jobs"]["refresh"]
-    assert job["if"] == "github.ref == 'refs/heads/main'"
+    assert workflow[True]["pull_request"]["paths"] == workflow[True]["push"]["paths"]
     steps = job["steps"]
     names = [step.get("name") or step.get("uses") for step in steps]
     save = next(i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/cache/save@"))
@@ -194,8 +194,9 @@ def test_only_main_saves_the_copy_after_both_offline_checks():
     native = names.index("Check the native APT bootstrap from the copy")
     image = names.index("Check the live shard image build from the copy")
     assert names.index(RESTORE) < fill < native < image < save
-    for step in steps[fill:]:
+    for step in steps[fill:save]:
         assert step["if"] == "steps.copy.outputs.cache-hit != 'true'"
+    assert steps[save]["if"] == "steps.copy.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'"
     for step in (steps[native], steps[image]):
         assert step["env"]["EA_APT_SNAPSHOT_COPY"] == "${{ runner.temp }}/apt-snapshot"
     assert steps[save]["with"] == {"path": "${{ runner.temp }}/apt-snapshot", "key": "${{ steps.copy.outputs.key }}"}

@@ -216,11 +216,14 @@ jobs:
         with: &binary-download
           name: ${{ steps.binary-transport.outputs.name }}
           path: ${{ runner.temp }}/downloaded-opencode
+      - name: Restore cached Ubuntu snapshot copy
+        uses: ./.github/actions/apt-snapshot-copy
+        timeout-minutes: 3
       - name: Create disposable shard boundary and pinned execution image
         id: boundary
         timeout-minutes: 7
         run: &create-boundary >-
-          sudo --preserve-env=EA_LIVE_JOB_DEADLINE,GITHUB_ACTIONS,RUNNER_ENVIRONMENT,SHARD_TIER,SHARD_CHECK,SHARD_SKILL
+          sudo --preserve-env=EA_LIVE_JOB_DEADLINE,GITHUB_ACTIONS,RUNNER_ENVIRONMENT,SHARD_TIER,SHARD_CHECK,SHARD_SKILL,EA_APT_SNAPSHOT_COPY
           python3 tools/live_shard.py create --root "$RUNNER_TEMP/live-shard"
       - name: Publish only allowlisted tooling build diagnostics
         continue-on-error: true
@@ -384,6 +387,10 @@ jobs:
         timeout-minutes: 2
         if: matrix.check == 'live' && matrix.id != 'none'
         with: *binary-download
+      - name: Restore cached Ubuntu snapshot copy
+        uses: ./.github/actions/apt-snapshot-copy
+        timeout-minutes: 3
+        if: matrix.id != 'none'
       - name: Create disposable shard boundary and pinned execution image
         timeout-minutes: 7
         if: matrix.id != 'none'
