@@ -746,8 +746,8 @@ When actual-agent execution is being prepared and inspection establishes that
 its supported adapter, entry point, or configured Gym–Harbor bridge is missing,
 follow the saved `plan.runner`. For `create` or `extend`, build and prove the
 runner in this chat using [runner creation](../runner-creation.md#build-after-approval).
-For `handoff`, use the renderer's external engineering handoff and don't build
-the integration here. Inspection during building that fails an eligibility check
+For `handoff`, or when no assessment is saved, use the renderer's external
+engineering handoff and don't build the integration here. Inspection during building that fails an eligibility check
 changes the saved assessment to `handoff` through a revision-checked update that
 names the unmet check. Preserve independent task authoring, grader validation, and
 review; a target-agent connection is not a judge dependency, and a working judge
