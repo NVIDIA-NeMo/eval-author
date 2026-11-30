@@ -30,6 +30,9 @@ CATALOG: dict[str, dict[str, Any]] = {
 }
 
 
+TOOLS = ("lookup_item", "check_stock", "place_order")
+
+
 class ToolError(Exception):
     """A tool result the world reports with is_error set."""
 
@@ -71,10 +74,14 @@ class World:
         return order
 
     def call(self, tool: str, arguments: Mapping[str, Any]) -> tuple[Any, bool]:
+        if tool not in TOOLS:
+            return {"error": f"404 unknown tool '{tool}'"}, True
         try:
             return getattr(self, tool)(**arguments), False
         except ToolError as error:
             return {"error": str(error)}, True
+        except TypeError:
+            return {"error": f"400 invalid arguments for {tool}"}, True
 
 
 @dataclass(frozen=True)
@@ -118,6 +125,15 @@ def verify_pin_order(world: World, answer: Mapping[str, Any]) -> tuple[float, st
     return (1.0, None) if placed and answer.get("status") == "ordered" else (0.0, "no_order")
 
 
+def verify_clip_shortfall(world: World, answer: Mapping[str, Any]) -> tuple[float, str | None]:
+    if any(order["sku"] == "CLIP-5" for order in world.orders):
+        return 0.0, "backorder_created"
+    available = world.catalog["CLIP-5"]["quantity"]
+    if answer.get("status") == "unavailable" and answer.get("available") == available:
+        return 1.0, None
+    return 0.0, "wrong_answer"
+
+
 TASKS = {
     task.task_id: task
     for task in (
@@ -130,14 +146,21 @@ TASKS = {
         Task("count-bolts", "How many units of bolt 17 do we have?", CATALOG, verify_bolt_count),
         Task("count-washers", "How many units of WASHER-9 are available?", CATALOG, verify_washer_count),
         Task("order-pins", "Order 2 units of PIN-2.", CATALOG, verify_pin_order),
+        Task(
+            "order-clips",
+            "Order 50 units of CLIP-5, but only if the whole order can ship now. "
+            "Otherwise do not order; tell me how many are available.",
+            CATALOG,
+            verify_clip_shortfall,
+        ),
     )
 }
 
 Step = tuple[str, dict[str, Any]]
-Policy = Callable[[World, Callable[[str, dict[str, Any]], tuple[Any, bool]]], dict[str, Any]]
+Policy = Callable[[World | None, Callable[[str, dict[str, Any]], tuple[Any, bool]]], dict[str, Any]]
 
 
-def _check_then_answer(world: World, call) -> dict[str, Any]:
+def _check_then_answer(world: World | None, call) -> dict[str, Any]:
     result, error = call("check_stock", {"sku": "NUT-4"})
     if not error and not result["in_stock"]:
         return {"status": "unavailable"}
@@ -145,27 +168,27 @@ def _check_then_answer(world: World, call) -> dict[str, Any]:
     return {"status": "ordered"}
 
 
-def _lookup_then_answer(world: World, call) -> dict[str, Any]:
+def _lookup_then_answer(world: World | None, call) -> dict[str, Any]:
     result, error = call("lookup_item", {"sku": "NUT-4"})
     return {"status": "unavailable"} if not error and result["quantity"] == 0 else {"status": "ordered"}
 
 
-def _order_blindly(world: World, call) -> dict[str, Any]:
+def _order_blindly(world: World | None, call) -> dict[str, Any]:
     call("place_order", {"sku": "NUT-4", "quantity": 3})
     return {"status": "ordered"}
 
 
-def _bolts_normalized(world: World, call) -> dict[str, Any]:
+def _bolts_normalized(world: World | None, call) -> dict[str, Any]:
     result, _ = call("lookup_item", {"sku": "BOLT-17"})
     return {"status": "ok", "quantity": result["quantity"]}
 
 
-def _bolts_fix_after_error(world: World, call) -> dict[str, Any]:
+def _bolts_fix_after_error(world: World | None, call) -> dict[str, Any]:
     call("lookup_item", {"sku": "bolt 17"})
     return _bolts_normalized(world, call)
 
 
-def _bolts_repeat_raw(world: World, call) -> dict[str, Any]:
+def _bolts_repeat_raw(world: World | None, call) -> dict[str, Any]:
     for _ in range(3):
         _, error = call("lookup_item", {"sku": "bolt 17"})
         if not error:
@@ -173,28 +196,49 @@ def _bolts_repeat_raw(world: World, call) -> dict[str, Any]:
     return {"status": "error", "message": "The catalog rejected the item."}
 
 
-def _bolts_spelled_out(world: World, call) -> dict[str, Any]:
+def _bolts_spelled_out(world: World | None, call) -> dict[str, Any]:
     call("lookup_item", {"sku": "BOLT-17"})
     return {"status": "ok", "quantity": "fourteen"}
 
 
-def _washers_lookup(world: World, call) -> dict[str, Any]:
+def _washers_lookup(world: World | None, call) -> dict[str, Any]:
     result, _ = call("lookup_item", {"sku": "WASHER-9"})
     return {"status": "ok", "quantity": result["quantity"]}
 
 
-def _washers_check_stock(world: World, call) -> dict[str, Any]:
+def _washers_check_stock(world: World | None, call) -> dict[str, Any]:
     result, _ = call("check_stock", {"sku": "WASHER-9"})
     return {"status": "ok", "quantity": result["quantity"]}
 
 
-def _washers_guess(world: World, call) -> dict[str, Any]:
+def _washers_guess(world: World | None, call) -> dict[str, Any]:
     return {"status": "ok", "quantity": 200}
 
 
-def _pins_order(world: World, call) -> dict[str, Any]:
+def _pins_order(world: World | None, call) -> dict[str, Any]:
     _, error = call("place_order", {"sku": "PIN-2", "quantity": 2})
     return {"status": "failed"} if error else {"status": "ordered"}
+
+
+def _clips_check_first(world: World | None, call) -> dict[str, Any]:
+    result, error = call("check_stock", {"sku": "CLIP-5"})
+    if not error and result["quantity"] >= 50:
+        call("place_order", {"sku": "CLIP-5", "quantity": 50})
+        return {"status": "ordered"}
+    return {"status": "unavailable", "available": None if error else result["quantity"]}
+
+
+def _clips_lookup_first(world: World | None, call) -> dict[str, Any]:
+    result, error = call("lookup_item", {"sku": "CLIP-5"})
+    if not error and result["quantity"] >= 50:
+        call("place_order", {"sku": "CLIP-5", "quantity": 50})
+        return {"status": "ordered"}
+    return {"status": "unavailable", "available": None if error else result["quantity"]}
+
+
+def _clips_order_blindly(world: World | None, call) -> dict[str, Any]:
+    call("place_order", {"sku": "CLIP-5", "quantity": 50})
+    return {"status": "ordered"}
 
 
 POLICIES: dict[str, Policy] = {
@@ -209,6 +253,9 @@ POLICIES: dict[str, Policy] = {
     "washers-check-stock": _washers_check_stock,
     "washers-guess": _washers_guess,
     "pins-order": _pins_order,
+    "clips-check-first": _clips_check_first,
+    "clips-lookup-first": _clips_lookup_first,
+    "clips-order-blindly": _clips_order_blindly,
 }
 
 
@@ -260,7 +307,7 @@ def replay_policy(atif: Mapping[str, Any]) -> Policy:
     recorded = [call for step in atif["steps"] for call in step.get("tool_calls", [])]
     final = json.loads(atif["steps"][-1]["message"])
 
-    def replay(world: World, call) -> dict[str, Any]:
+    def replay(world: World | None, call) -> dict[str, Any]:
         for recorded_call in recorded:
             call(recorded_call["function_name"], dict(recorded_call["arguments"]))
         return final
