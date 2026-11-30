@@ -45,7 +45,7 @@ OUTCOMES = ("success", "failure", "unknown")
 EVALUATIONS = ("valid", "invalid", "unknown")
 CAUSES = ("agent_error", "tool_service_failure", "invalid_evaluation", "unknown")
 STATUSES = ("reproduced", "not_reproduced", "missing_evidence")
-SIGNATURE_KINDS = ("unrecovered_error", "repeat_after_error", "omitted_tool", "unexpected_tool")
+SIGNATURE_KINDS = ("unrecovered_error", "repeat_after_error", "omitted_tool", "unexpected_tool", "fewer_calls")
 LIMITATIONS = (
     "Signals use recorded tool error flags, call order and comparable successes; result text is never an error flag.",
     "Environment state the trace does not record cannot separate families that differ only in that state.",
@@ -124,10 +124,11 @@ def _is_service(error: str) -> bool:
 
 @dataclass(frozen=True)
 class ToolBaseline:
-    """Tools used by every (``every``) and by any (``any``) comparable successful trace."""
+    """Tools used by every (``every``) and any (``any``) comparable success, and the fewest calls to each in ``every``."""
 
     every: list[str]
     any: list[str]
+    min_calls: dict[str, int]
 
 
 @dataclass
@@ -136,6 +137,7 @@ class TraceSignals:
     task: str
     tools: list[str]
     tool_calls: int
+    call_counts: dict[str, int]
     key: list[str]
     context: list[str]
     unrecorded_results: int
@@ -165,6 +167,7 @@ def trace_signals(trace: Trace, label: TraceLabel, baseline: ToolBaseline | None
     """Derive behavioral signals for one trace against the tools its comparable successes used."""
     calls = _ordered_tool_spans(trace)
     tools = sorted({span.tool_name for span in calls if span.tool_name})
+    counts = dict(Counter(span.tool_name for span in calls if span.tool_name))
     last_error: dict[str, str | None] = {}
     recovered: set[str] = set()
     unrecorded = 0
@@ -194,11 +197,15 @@ def trace_signals(trace: Trace, label: TraceLabel, baseline: ToolBaseline | None
     if baseline is not None:
         key.update(f"omitted_tool:{tool}" for tool in set(baseline.every) - set(tools))
         key.update(f"unexpected_tool:{tool}" for tool in set(tools) - set(baseline.any))
+        key.update(
+            f"fewer_calls:{tool}" for tool, fewest in baseline.min_calls.items() if 0 < counts.get(tool, 0) < fewest
+        )
     return TraceSignals(
         trace_id=trace.id,
         task=_task_key(trace, label),
         tools=tools,
         tool_calls=len(calls),
+        call_counts=counts,
         key=sorted(key),
         context=sorted(recovered),
         unrecorded_results=unrecorded,
@@ -253,6 +260,13 @@ def cluster(traces: Iterable[Trace], labels: Mapping[str, TraceLabel]) -> dict[s
         task: ToolBaseline(
             every=sorted(set.intersection(*(set(member.tools) for member in members))),
             any=sorted(set.union(*(set(member.tools) for member in members))),
+            # One success is too little evidence that fewer calls cannot also succeed.
+            min_calls={
+                tool: min(member.call_counts[tool] for member in members)
+                for tool in set.intersection(*(set(member.tools) for member in members))
+            }
+            if len(members) >= 2
+            else {},
         )
         for task, members in successes.items()
     }

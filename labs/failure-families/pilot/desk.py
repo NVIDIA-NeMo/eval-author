@@ -20,14 +20,13 @@ def main() -> int:
         arguments = None
     with open(STATE, encoding="utf-8") as stream:
         state = json.load(stream)
-    world = World(state["catalog"], frozenset(state["faults"]), state["orders"])
+    world = World.from_state(state)
     if isinstance(arguments, dict):
         result, error = world.call(tool, arguments)
     else:
         result, error = {"error": f"400 invalid arguments for {tool}"}, True
-    state["catalog"], state["orders"] = world.catalog, world.orders
     with open(STATE, "w", encoding="utf-8") as stream:
-        json.dump(state, stream)
+        json.dump(world.to_state(), stream)
     print(json.dumps({"result": result, "is_error": error}))
     return 0
 

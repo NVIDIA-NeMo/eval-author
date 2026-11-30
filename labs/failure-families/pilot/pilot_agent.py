@@ -22,7 +22,7 @@ from harbor.agents.base import BaseAgent
 
 LAB = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(LAB))
-from order_world import POLICIES, TASKS, TOOLS  # noqa: E402
+from order_world import POLICIES, TASKS, TOOLS, World  # noqa: E402
 
 DESK_FILES = {"order_world.py": LAB / "order_world.py", "desk.py": Path(__file__).with_name("desk.py")}
 MAX_TURNS = 10
@@ -67,6 +67,41 @@ TOOL_SPECS: list[Any] = [
                 "type": "object",
                 "properties": {"sku": {"type": "string"}, "quantity": {"type": "integer"}},
                 "required": ["sku", "quantity"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_orders",
+            "description": "List a customer's orders, a page at a time. Pass the returned cursor to get the next page.",
+            "parameters": {
+                "type": "object",
+                "properties": {"customer": {"type": "string"}, "cursor": {"type": ["string", "null"]}},
+                "required": ["customer"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "place_bulk_order",
+            "description": "Place one order with several lines. Returns the status of each line.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "lines": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"sku": {"type": "string"}, "quantity": {"type": "integer"}},
+                            "required": ["sku", "quantity"],
+                        },
+                    }
+                },
+                "required": ["lines"],
                 "additionalProperties": False,
             },
         },
@@ -119,7 +154,7 @@ class PilotAgent(BaseAgent):
         (self.logs_dir / "receipt.json").write_text(json.dumps(self.receipt))
 
     async def setup(self, environment) -> None:
-        state = {"catalog": self.task.catalog, "faults": sorted(self.task.faults), "orders": []}
+        state = World.fresh(self.task.catalog, self.task.faults, self.task.history).to_state()
         files = {f"/opt/desk/{name}": path.read_bytes() for name, path in DESK_FILES.items()}
         files["/var/desk/state.json"] = json.dumps(state).encode()
         program = (

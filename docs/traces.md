@@ -129,7 +129,7 @@ from verifier results or reviewed feedback, not from the agent's own report.
 The agent groups failures into families by cause and behavior. Causes are agent
 error, tool or service failure, invalid evaluation and unknown. Behavior comes
 from recorded tool errors, repeated failing calls, and tools that the failure
-used or skipped compared with successful traces on the same task. Each family
+used, skipped or called less often than successful traces on the same task. Each family
 lists its trace IDs, frequency, confidence and comparable successes.
 
 For each selected agent-error family, the agent builds a small resettable task

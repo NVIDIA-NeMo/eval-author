@@ -40,6 +40,7 @@ Every failure and invalid evaluation lands in exactly one family. Signals:
 | `repeat_after_error:<tool>` | `retry_audit` found an identical call repeated after an error that also failed |
 | `omitted_tool:<tool>` | Every comparable success on the task used the tool, and this trace did not |
 | `unexpected_tool:<tool>` | No comparable success on the task used the tool, but this trace did |
+| `fewer_calls:<tool>` | At least two comparable successes called the tool more often than this trace did, such as stopping pagination early |
 
 A recovered error is context, not signature. Each family gets one cause:
 

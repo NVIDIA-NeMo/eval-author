@@ -42,6 +42,9 @@ ANSWERS = {
     "count-washers": '{"status": "ok", "quantity": <integer>}',
     "order-pins": '{"status": "ordered"} or {"status": "failed"}',
     "order-clips": '{"status": "ordered"} or {"status": "unavailable", "available": <integer>}',
+    "count-screws": '{"status": "ok", "quantity": <integer>}',
+    "open-orders": '{"status": "ok", "open_orders": <integer>}',
+    "bulk-order": '{"placed": [<sku>, ...], "rejected": [<sku>, ...]}',
 }
 # Corrected and valid-alternative behaviors per task. The known failing control is the
 # replay of the family's representative trace, so it shows the recorded behavior itself.
@@ -51,6 +54,9 @@ CONTROLS = {
     "count-washers": {"corrected": "washers-lookup", "valid_alternative": "washers-check-stock"},
     "order-pins": {"corrected": "pins-order"},
     "order-clips": {"corrected": "clips-check-first", "valid_alternative": "clips-lookup-first"},
+    "count-screws": {"corrected": "screws-multiply"},
+    "open-orders": {"corrected": "orders-paginate"},
+    "bulk-order": {"corrected": "bulk-report-lines"},
 }
 # Scripted failures the smoke stage expects the verifier to reject, with the reason it must give.
 REJECTED = {
@@ -58,6 +64,9 @@ REJECTED = {
     "count-bolts": ("bolts-repeat-raw", "missing_quantity"),
     "count-washers": ("washers-guess", "wrong_quantity"),
     "order-clips": ("clips-order-blindly", "backorder_created"),
+    "count-screws": ("screws-boxes", "wrong_quantity"),
+    "open-orders": ("orders-first-page", "wrong_count"),
+    "bulk-order": ("bulk-assume-placed", "misreported_lines"),
 }
 LIVE_ENV = ("PILOT_MODEL", "PILOT_BASE_URL", "PILOT_API_KEY_ENV")
 
@@ -159,21 +168,27 @@ def cli(*args: str | Path) -> dict[str, Any]:
     return result
 
 
-def smoke(out: Path, concurrency: int) -> dict[str, Any]:
+def smoke(out: Path, concurrency: int, tasks: list[str]) -> dict[str, Any]:
     ensure_tasks(out)
     cells = [
         (out / "tasks" / task_id, policy, f"smoke-{task_id}-{name}", None)
         for task_id, controls in CONTROLS.items()
+        if task_id in tasks
         for name, policy in controls.items()
     ]
-    cells += [(out / "tasks" / t, policy, f"smoke-{t}-known_failing", None) for t, (policy, _) in REJECTED.items()]
+    cells += [
+        (out / "tasks" / t, policy, f"smoke-{t}-known_failing", None)
+        for t, (policy, _) in REJECTED.items()
+        if t in tasks
+    ]
     rows = run_many(out, cells, concurrency)
     by_id = {row["trace_id"]: row for row in rows}
-    replay_source = Path(by_id["smoke-order-nuts-known_failing"]["trajectory"])
-    rows += run_many(out, [(out / "tasks" / "order-nuts", "replay", "smoke-order-nuts-replay", replay_source)], 1)
+    replayed = next(t for t in tasks if t in REJECTED)
+    replay_source = Path(by_id[f"smoke-{replayed}-known_failing"]["trajectory"])
+    rows += run_many(out, [(out / "tasks" / replayed, "replay", f"smoke-{replayed}-replay", replay_source)], 1)
     expected = {cell[2]: (1.0, None) for cell in cells if not cell[2].endswith("known_failing")}
     expected |= {f"smoke-{t}-known_failing": (0.0, reason) for t, (_, reason) in REJECTED.items()}
-    expected["smoke-order-nuts-replay"] = (0.0, "backorder_created")
+    expected[f"smoke-{replayed}-replay"] = (0.0, REJECTED[replayed][1])
     checks = {row["trace_id"]: (row.get("reward"), row.get("reason")) == expected[row["trace_id"]] for row in rows}
     save(out / "smoke.json", {"rows": rows, "as_expected": checks})
     return {
@@ -183,12 +198,12 @@ def smoke(out: Path, concurrency: int) -> dict[str, Any]:
     }
 
 
-def cohort(out: Path, runs: int, concurrency: int) -> dict[str, Any]:
+def cohort(out: Path, runs: int, concurrency: int, tasks: list[str]) -> dict[str, Any]:
     ensure_tasks(out)
     directory = out / "cohort"
     directory.mkdir(exist_ok=True)
     cells = [
-        (out / "tasks" / task_id, "live", f"cohort-{task_id}-{n:02d}", None) for task_id in TASKS for n in range(runs)
+        (out / "tasks" / task_id, "live", f"cohort-{task_id}-{n:02d}", None) for task_id in tasks for n in range(runs)
     ]
     rows = run_many(out, cells, concurrency)
     save(directory / "runs.json", rows)
@@ -217,7 +232,8 @@ def cohort(out: Path, runs: int, concurrency: int) -> dict[str, Any]:
 
 
 def _replay_in_process(task_id: str, catalog: dict[str, Any], recorded: dict[str, Any]) -> tuple[float, str | None]:
-    world = World({sku: dict(item) for sku, item in catalog.items()})
+    task = TASKS[task_id]
+    world = World.fresh(catalog, task.faults, task.history)
     answer: Any = None
     for step in recorded["steps"]:
         for call in step.get("tool_calls", []):
@@ -240,7 +256,7 @@ def minimize(task_id: str, recorded: dict[str, Any], intended: str) -> dict[str,
             failing = _replay_in_process(task_id, trial_catalog, recorded)[1] == intended
             controls = []
             for policy in CONTROLS[task_id].values():
-                world = World({k: dict(v) for k, v in trial_catalog.items()})
+                world = World.fresh(trial_catalog, TASKS[task_id].faults, TASKS[task_id].history)
                 answer = POLICIES[policy](world, world.call)
                 controls.append(TASKS[task_id].verify(world, answer)[0] >= 1)
         except KeyError:
@@ -345,6 +361,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("stage", choices=("smoke", "cohort", "reproduce"))
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--tasks", default=",".join(TASKS), help="Comma-separated task ids (default: all)")
     parser.add_argument("--runs", type=int, default=6, help="Live cohort runs per task")
     parser.add_argument("--family", help="Family id to reproduce")
     parser.add_argument("--trials", type=int, default=20, help="Fresh live trials")
@@ -353,9 +370,9 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     os.chmod(args.out, 0o700)
     if args.stage == "smoke":
-        result = smoke(args.out, args.concurrency)
+        result = smoke(args.out, args.concurrency, args.tasks.split(","))
     elif args.stage == "cohort":
-        result = cohort(args.out, args.runs, args.concurrency)
+        result = cohort(args.out, args.runs, args.concurrency, args.tasks.split(","))
     else:
         if not args.family:
             parser.error("reproduce needs --family")

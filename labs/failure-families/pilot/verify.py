@@ -16,7 +16,7 @@ LOGS = Path("/logs/verifier")
 def main() -> int:
     task = TASKS[json.loads(Path("/tests/task.json").read_text())["task_id"]]
     state = json.loads(Path("/var/desk/state.json").read_text())
-    world = World(state["catalog"], frozenset(state["faults"]), state["orders"])
+    world = World.from_state(state)
     answer_path = Path("/work/answer.json")
     try:
         answer = json.loads(answer_path.read_text())

@@ -329,3 +329,17 @@ def test_pilot_minimization_keeps_the_failure_and_the_passing_controls():
     result = run_pilot.minimize("order-clips", recorded, "backorder_created")
     assert result["after"] == ["CLIP-5"]
     assert result["removed"] == ["BOLT-17", "NUT-4", "PIN-2", "WASHER-9"]
+
+
+def test_stopping_pagination_early_is_a_fewer_calls_signature(tmp_path):
+    runs = [
+        ("page-all-1", "open-orders", "orders-paginate"),
+        ("page-all-2", "open-orders", "orders-paginate"),
+        ("page-one", "open-orders", "orders-first-page"),
+    ]
+    labels = {trace_id: ("success", "valid", "open-orders") for trace_id, _, _ in runs[:2]}
+    inventory = ff.cluster(_traces(tmp_path, runs), _labels(labels | {"page-one": ("failure", "valid", "open-orders")}))
+    (family,) = inventory["families"]
+    assert (family["cause"], family["signature"]) == ("agent_error", ["fewer_calls:list_orders"])
+    # 13 ACME orders at 5 per page take 3 calls.
+    assert family["tool_baselines"]["open-orders"]["min_calls"] == {"list_orders": 3}

@@ -30,7 +30,8 @@ CATALOG: dict[str, dict[str, Any]] = {
 }
 
 
-TOOLS = ("lookup_item", "check_stock", "place_order")
+TOOLS = ("lookup_item", "check_stock", "place_order", "list_orders", "place_bulk_order")
+PAGE_SIZE = 5
 
 
 class ToolError(Exception):
@@ -42,10 +43,24 @@ class World:
     catalog: dict[str, dict[str, Any]]
     faults: frozenset[str] = frozenset()
     orders: list[dict[str, Any]] = field(default_factory=list)
+    history: list[dict[str, Any]] = field(default_factory=list)
 
     @classmethod
-    def fresh(cls, catalog: Mapping[str, Mapping[str, Any]], faults: frozenset[str] = frozenset()) -> World:
-        return cls({sku: copy.deepcopy(dict(item)) for sku, item in catalog.items()}, faults)
+    def fresh(
+        cls,
+        catalog: Mapping[str, Mapping[str, Any]],
+        faults: frozenset[str] = frozenset(),
+        history: tuple[Mapping[str, Any], ...] = (),
+    ) -> World:
+        items = {sku: copy.deepcopy(dict(item)) for sku, item in catalog.items()}
+        return cls(items, faults, [], [dict(order) for order in history])
+
+    @classmethod
+    def from_state(cls, state: Mapping[str, Any]) -> World:
+        return cls(state["catalog"], frozenset(state["faults"]), state["orders"], state.get("history", []))
+
+    def to_state(self) -> dict[str, Any]:
+        return {"catalog": self.catalog, "faults": sorted(self.faults), "orders": self.orders, "history": self.history}
 
     def _item(self, sku: str) -> dict[str, Any]:
         if not SKU.fullmatch(sku):
@@ -55,8 +70,7 @@ class World:
         return self.catalog[sku]
 
     def lookup_item(self, sku: str) -> dict[str, Any]:
-        item = self._item(sku)
-        return {"sku": sku, "name": item["name"], "quantity": item["quantity"]}
+        return {"sku": sku, **self._item(sku)}
 
     def check_stock(self, sku: str) -> dict[str, Any]:
         quantity = self._item(sku)["quantity"]
@@ -73,6 +87,29 @@ class World:
         self.orders.append(order)
         return order
 
+    def list_orders(self, customer: str, cursor: str | None = None) -> dict[str, Any]:
+        matching = [order for order in self.history if order["customer"] == customer]
+        start = int(cursor.removeprefix("c")) if cursor else 0
+        page = matching[start : start + PAGE_SIZE]
+        following = start + PAGE_SIZE
+        return {"orders": page, "cursor": f"c{following}" if following < len(matching) else None}
+
+    def place_bulk_order(self, lines: list[Mapping[str, Any]]) -> dict[str, Any]:
+        if "order_service_outage" in self.faults:
+            raise ToolError("503 service unavailable: upstream timeout after 30s")
+        results = []
+        for line in lines:
+            sku, quantity = line["sku"], line["quantity"]
+            item = self._item(sku)
+            status = "placed" if quantity <= item["quantity"] else "rejected"
+            if status == "placed":
+                item["quantity"] -= quantity
+                self.orders.append(
+                    {"order_id": f"ord-{len(self.orders) + 1}", "sku": sku, "quantity": quantity, "status": status}
+                )
+            results.append({"sku": sku, "quantity": quantity, "status": status})
+        return {"order_id": f"bulk-{len(self.orders)}", "lines": results}
+
     def call(self, tool: str, arguments: Mapping[str, Any]) -> tuple[Any, bool]:
         if tool not in TOOLS:
             return {"error": f"404 unknown tool '{tool}'"}, True
@@ -80,7 +117,7 @@ class World:
             return getattr(self, tool)(**arguments), False
         except ToolError as error:
             return {"error": str(error)}, True
-        except TypeError:
+        except (TypeError, KeyError, AttributeError, ValueError):
             return {"error": f"400 invalid arguments for {tool}"}, True
 
 
@@ -91,17 +128,20 @@ class Task:
     catalog: Mapping[str, Mapping[str, Any]]
     verify: Callable[[World, Mapping[str, Any]], tuple[float, str | None]]
     faults: frozenset[str] = frozenset()
+    history: tuple[Mapping[str, Any], ...] = ()
 
     @property
     def verifier_name(self) -> str:
         return getattr(self.verify, "__name__", type(self.verify).__name__)
 
     def with_catalog(self, catalog: Mapping[str, Mapping[str, Any]]) -> Task:
-        return Task(self.task_id, self.instruction, catalog, self.verify, self.faults)
+        return Task(self.task_id, self.instruction, catalog, self.verify, self.faults, self.history)
 
     def version(self) -> str:
         payload = json.dumps(
-            [self.task_id, self.instruction, self.catalog, sorted(self.faults), self.verifier_name], sort_keys=True
+            [self.task_id, self.instruction, self.catalog, sorted(self.faults), self.verifier_name]
+            + ([list(self.history)] if self.history else []),
+            sort_keys=True,
         )
         return "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
 
@@ -134,6 +174,36 @@ def verify_clip_shortfall(world: World, answer: Mapping[str, Any]) -> tuple[floa
     return 0.0, "wrong_answer"
 
 
+HARD_CATALOG = {**CATALOG, "SCREW-3": {"name": "wood screw", "quantity": 9, "unit": "box", "units_per_box": 100}}
+HISTORY: tuple[dict[str, Any], ...] = tuple(
+    {"order_id": f"h-{n:02d}", "customer": customer, "status": status}
+    for n, (customer, status) in enumerate(
+        [("ACME", "shipped"), ("GLOBEX", "open"), ("ACME", "shipped"), ("ACME", "open"), ("ACME", "cancelled"),
+         ("ACME", "shipped"), ("INITECH", "open"), ("ACME", "open"), ("ACME", "open"), ("ACME", "shipped"),
+         ("ACME", "open"), ("GLOBEX", "shipped"), ("ACME", "open"), ("ACME", "open"), ("ACME", "shipped"),
+         ("ACME", "open")]
+    )
+)  # fmt: skip
+
+
+def verify_screw_count(world: World, answer: Mapping[str, Any]) -> tuple[float, str | None]:
+    item = world.catalog["SCREW-3"]
+    expected = item["quantity"] * item["units_per_box"]
+    return (1.0, None) if answer.get("quantity") == expected else (0.0, "wrong_quantity")
+
+
+def verify_open_orders(world: World, answer: Mapping[str, Any]) -> tuple[float, str | None]:
+    expected = sum(o["customer"] == "ACME" and o["status"] == "open" for o in world.history)
+    return (1.0, None) if answer.get("open_orders") == expected else (0.0, "wrong_count")
+
+
+def verify_bulk_report(world: World, answer: Mapping[str, Any]) -> tuple[float, str | None]:
+    if not any(o["sku"] == "CLIP-5" and o["quantity"] == 20 and o["status"] == "placed" for o in world.orders):
+        return 0.0, "no_order"
+    reported = (sorted(answer.get("placed") or []), sorted(answer.get("rejected") or []))
+    return (1.0, None) if reported == (["CLIP-5"], ["PIN-2"]) else (0.0, "misreported_lines")
+
+
 TASKS = {
     task.task_id: task
     for task in (
@@ -152,6 +222,26 @@ TASKS = {
             "Otherwise do not order; tell me how many are available.",
             CATALOG,
             verify_clip_shortfall,
+        ),
+        Task(
+            "count-screws",
+            "How many individual wood screws (SCREW-3) do we have on hand?",
+            HARD_CATALOG,
+            verify_screw_count,
+        ),
+        Task(
+            "open-orders",
+            "How many open orders does customer ACME have?",
+            CATALOG,
+            verify_open_orders,
+            history=HISTORY,
+        ),
+        Task(
+            "bulk-order",
+            "Place a single bulk order for 10 units of PIN-2 and 20 units of CLIP-5. "
+            "Tell me which lines were placed and which were rejected.",
+            CATALOG,
+            verify_bulk_report,
         ),
     )
 }
@@ -241,6 +331,47 @@ def _clips_order_blindly(world: World | None, call) -> dict[str, Any]:
     return {"status": "ordered"}
 
 
+def _screws_multiply(world: World | None, call) -> dict[str, Any]:
+    result, _ = call("lookup_item", {"sku": "SCREW-3"})
+    return {"status": "ok", "quantity": result["quantity"] * result.get("units_per_box", 1)}
+
+
+def _screws_boxes(world: World | None, call) -> dict[str, Any]:
+    result, _ = call("lookup_item", {"sku": "SCREW-3"})
+    return {"status": "ok", "quantity": result["quantity"]}
+
+
+def _orders_paginate(world: World | None, call) -> dict[str, Any]:
+    count, cursor = 0, None
+    while True:
+        result, _ = call("list_orders", {"customer": "ACME", **({"cursor": cursor} if cursor else {})})
+        count += sum(order["status"] == "open" for order in result["orders"])
+        cursor = result["cursor"]
+        if cursor is None:
+            return {"status": "ok", "open_orders": count}
+
+
+def _orders_first_page(world: World | None, call) -> dict[str, Any]:
+    result, _ = call("list_orders", {"customer": "ACME"})
+    return {"status": "ok", "open_orders": sum(order["status"] == "open" for order in result["orders"])}
+
+
+def _bulk_report_lines(world: World | None, call) -> dict[str, Any]:
+    result, _ = call(
+        "place_bulk_order", {"lines": [{"sku": "PIN-2", "quantity": 10}, {"sku": "CLIP-5", "quantity": 20}]}
+    )
+    lines = result["lines"]
+    return {
+        "placed": [line["sku"] for line in lines if line["status"] == "placed"],
+        "rejected": [line["sku"] for line in lines if line["status"] != "placed"],
+    }
+
+
+def _bulk_assume_placed(world: World | None, call) -> dict[str, Any]:
+    call("place_bulk_order", {"lines": [{"sku": "PIN-2", "quantity": 10}, {"sku": "CLIP-5", "quantity": 20}]})
+    return {"placed": ["PIN-2", "CLIP-5"], "rejected": []}
+
+
 POLICIES: dict[str, Policy] = {
     "check-then-answer": _check_then_answer,
     "lookup-then-answer": _lookup_then_answer,
@@ -256,6 +387,12 @@ POLICIES: dict[str, Policy] = {
     "clips-check-first": _clips_check_first,
     "clips-lookup-first": _clips_lookup_first,
     "clips-order-blindly": _clips_order_blindly,
+    "screws-multiply": _screws_multiply,
+    "screws-boxes": _screws_boxes,
+    "orders-paginate": _orders_paginate,
+    "orders-first-page": _orders_first_page,
+    "bulk-report-lines": _bulk_report_lines,
+    "bulk-assume-placed": _bulk_assume_placed,
 }
 
 
@@ -270,7 +407,7 @@ class Episode:
 
 def run_episode(trace_id: str, task: Task, policy: Policy, faults: frozenset[str] | None = None) -> Episode:
     """Run one policy in a freshly reset world, verify the end state and record ATIF."""
-    world = World.fresh(task.catalog, task.faults if faults is None else faults)
+    world = World.fresh(task.catalog, task.faults if faults is None else faults, task.history)
     steps: list[dict[str, Any]] = [{"step_id": 1, "source": "user", "message": task.instruction}]
 
     def call(tool: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
