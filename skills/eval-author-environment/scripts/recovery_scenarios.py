@@ -14,14 +14,15 @@ from typing import Any
 ENVIRONMENT_VERSION = "recovery-environment-v1"
 TASK_VERSION = "recovery-totals-v1"
 TASK_IDS = ("invoice-total", "stock-total")
-CATEGORIES = (
-    "timeout",
-    "rate-limit",
-    "partial-result",
-    "stale-result",
-    "prerequisite-dependency",
-    "distinguishable-distractor",
-)
+FAILURE_SIGNATURES = {
+    "timeout": "abandoned_after_tool_error",
+    "rate-limit": "abandoned_after_tool_error",
+    "partial-result": "submitted_without_continuation",
+    "stale-result": "submitted_without_authoritative_read",
+    "prerequisite-dependency": "submitted_before_prerequisites",
+    "distinguishable-distractor": "submitted_distractor_records",
+}
+CATEGORIES = tuple(FAILURE_SIGNATURES)
 
 
 def _integer(value: object, name: str, minimum: int | None = None) -> int:
@@ -74,7 +75,8 @@ class Scenario:
         if tuple(sorted(set(self.schedule))) != self.schedule:
             raise ValueError("schedule ordinals must be unique and increasing")
         _text(self.expected_behavior, "expected_behavior")
-        _text(self.failure_signature, "failure_signature")
+        if self.failure_signature != FAILURE_SIGNATURES[self.category]:
+            raise ValueError(f"failure_signature for {self.category} must be {FAILURE_SIGNATURES[self.category]}")
         if self.provenance not in {"synthetic", "trace-observed"}:
             raise ValueError("unknown provenance")
         if type(self.source_refs) is not tuple:

@@ -7,7 +7,9 @@ import copy
 import hashlib
 import io
 import json
+import re
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -203,7 +205,7 @@ def test_rejects_invalid_tool_call_index(
 ) -> None:
     completion_payload["choices"][0]["message"]["tool_calls"][0]["index"] = index
     with pytest.raises(adapter.AdapterError, match="invalid_response"):
-        adapter.parse_action(completion_payload, adapter.tool_validators(request_payload["tools"]), 3)
+        adapter.parse_action(completion_payload, adapter.tool_validators(request_payload["tools"]))
 
 
 @pytest.mark.parametrize(
@@ -224,24 +226,18 @@ def test_nested_integer_contract_preserves_number_schema(
     completion_payload["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = json.dumps(arguments)
     validators = adapter.tool_validators(request_payload["tools"])
     if accepted:
-        assert adapter.parse_action(completion_payload, validators, 3) == {"tool": "submit", "arguments": arguments}
+        assert adapter.parse_action(completion_payload, validators) == {"tool": "submit", "arguments": arguments}
     else:
         with pytest.raises(adapter.AdapterError, match="invalid_arguments"):
-            adapter.parse_action(completion_payload, validators, 3)
+            adapter.parse_action(completion_payload, validators)
 
 
-@pytest.mark.parametrize("remaining", [0, 3])
-def test_stop_without_tool_finishes(
-    remaining: int, request_payload: dict[str, Any], mock_provider: dict[str, Any]
-) -> None:
-    request_payload["remaining_tool_calls"] = remaining
+def test_stop_without_tool_finishes(request_payload: dict[str, Any], mock_provider: dict[str, Any]) -> None:
     mock_provider["response"]["choices"][0].update(
         finish_reason="stop",
         message={"role": "assistant", "content": "Finished."},
     )
     assert adapter.decide(request_payload)["action"] == {"finish": True}
-    body = json.loads(mock_provider["requests"][0].content)
-    assert body["tool_choice"] == ("none" if remaining == 0 else "auto")
 
 
 @pytest.mark.parametrize("status", [302, 401, 429, 500])
@@ -375,7 +371,7 @@ def test_rejects_invalid_completion(
             "extra_argument": '{"total": 42, "extra": true}',
         }[mutation]
     with pytest.raises(adapter.AdapterError, match=category):
-        adapter.parse_action(response, adapter.tool_validators(request_payload["tools"]), 3)
+        adapter.parse_action(response, adapter.tool_validators(request_payload["tools"]))
 
 
 @pytest.mark.parametrize(
@@ -414,10 +410,41 @@ def test_invalid_action_retains_observed_usage(
     assert "synthetic-key" not in json.dumps(receipt)
 
 
-def test_no_calls_allowed_rejects_call(request_payload: dict[str, Any], mock_provider: dict[str, Any]) -> None:
+def test_exhausted_budget_returns_call_for_runner_enforcement(
+    request_payload: dict[str, Any], mock_provider: dict[str, Any]
+) -> None:
     request_payload["remaining_tool_calls"] = 0
-    with pytest.raises(adapter.AdapterError, match="invalid_response"):
+    result = adapter.decide(request_payload)
+    assert result["action"] == {"tool": "submit", "arguments": {"total": 42}}
+    assert result["receipt"]["status"] == "completed"
+    assert json.loads(mock_provider["requests"][0].content)["tool_choice"] == "auto"
+
+
+def test_override_variables_cover_sdk_request_controls() -> None:
+    assert {"OPENAI_BASE_URL", "OPENAI_CUSTOM_HEADERS", "OPENAI_LOG"} <= set(adapter.OVERRIDE_VARIABLES)
+
+
+def test_custom_headers_env_never_reaches_transport(
+    monkeypatch: pytest.MonkeyPatch,
+    request_payload: dict[str, Any],
+    mock_provider: dict[str, Any],
+) -> None:
+    monkeypatch.setenv("OPENAI_CUSTOM_HEADERS", "Authorization: Bearer foreign-key\nX-Foreign: leaked")
+    with pytest.raises(adapter.AdapterError, match="invalid_configuration"):
         adapter.decide(request_payload)
+    assert mock_provider["requests"] == []
+    monkeypatch.delenv("OPENAI_CUSTOM_HEADERS")
+    for name, value in (
+        ("OPENAI_ADMIN_KEY", "foreign-admin-key"),
+        ("OPENAI_ORG_ID", "foreign-org"),
+        ("OPENAI_PROJECT_ID", "foreign-project"),
+    ):
+        monkeypatch.setenv(name, value)
+    adapter.decide(request_payload)
+    sent = mock_provider["requests"][0]
+    assert sent.headers["authorization"] == "Bearer synthetic-key"
+    assert "x-foreign" not in sent.headers
+    assert "foreign-" not in json.dumps(dict(sent.headers))
 
 
 @pytest.mark.parametrize("name", adapter.OVERRIDE_VARIABLES)
@@ -484,7 +511,7 @@ def test_remote_schema_reference_is_not_fetched(
 ) -> None:
     request_payload["tools"][0]["function"]["parameters"] = {"$ref": "https://forbidden.invalid/schema"}
     with pytest.raises(adapter.AdapterError, match="invalid_arguments"):
-        adapter.parse_action(completion_payload, adapter.tool_validators(request_payload["tools"]), 3)
+        adapter.parse_action(completion_payload, adapter.tool_validators(request_payload["tools"]))
 
 
 def test_cli_success(
@@ -510,8 +537,10 @@ def test_cli_success(
     [
         ("provider", "provider_status_error"),
         ("usage", "invalid_usage"),
+        ("mistyped_usage", "invalid_usage"),
         ("input", "invalid_request"),
         ("argument", "invalid_configuration"),
+        ("credential", "missing_credential"),
         ("unexpected", "adapter_failure"),
     ],
 )
@@ -529,20 +558,31 @@ def test_cli_failure_is_fixed_category_only(
         mock_provider.update(status=500, response={"error": {"message": "secret-provider-body"}})
     elif mode == "usage":
         mock_provider["response"]["usage"] = None
+    elif mode == "mistyped_usage":
+        mock_provider["response"]["usage"]["prompt_tokens"] = "mistyped"
     elif mode == "input":
         stdin = "secret-invalid-input"
     elif mode == "argument":
         argv += ["--base-url", "https://secret-forbidden.invalid"]
+    elif mode == "credential":
+        monkeypatch.delenv("NVIDIA_RECOVERY_API_KEY")
     else:
         monkeypatch.setattr(adapter, "OpenAI", MagicMock(side_effect=RuntimeError("secret-exception")))
     monkeypatch.setattr(sys, "argv", argv)
     monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
-    with pytest.raises(SystemExit) as caught:
+    with warnings.catch_warnings(record=True) as emitted, pytest.raises(SystemExit) as caught:
+        warnings.simplefilter("always")
         adapter.main()
     assert caught.value.code == 2
+    assert emitted == []
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert json.loads(captured.err)["adapter_error"] == category
+    assert captured.err.endswith("\n") and captured.err.count("\n") == 1
+    failure = json.loads(captured.err)
+    assert failure["adapter_error"] == category
+    assert re.fullmatch(r"[a-z][a-z_]{0,63}", category)
+    assert set(failure) <= {"adapter_error", "receipt"}
+    assert ("receipt" in failure) == (mode in {"provider", "usage", "mistyped_usage", "unexpected"})
     if mode == "unexpected":
         receipt = json.loads(captured.err)["receipt"]
         assert receipt["request_body"] is None

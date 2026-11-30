@@ -7,12 +7,14 @@ import json
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from metric_benchmark import recovery
+from metric_benchmark.io import parse_json
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "labs/metric-benchmark/recovery_trials.py"
@@ -127,6 +129,7 @@ def test_catalog_preserves_trace_source_references(tmp_path: Path) -> None:
         {"source_refs": [""]},
         {"source_refs": ["   "]},
         {"source_refs": [17]},
+        {"failure_signature": "submitted_without_continuation"},
     ],
 )
 def test_catalog_rejects_invalid_identifiers_fields_and_sources(tmp_path: Path, changes: dict[str, Any]) -> None:
@@ -177,6 +180,8 @@ def retained_comparison(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "26",
         "--wall-seconds",
         "10",
+        "--max-response-bytes",
+        "131072",
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {
@@ -191,7 +196,7 @@ def retained_comparison(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def test_cli_exports_paired_trials_with_fixed_budgets(retained_comparison: Path) -> None:
     inputs = json.loads((retained_comparison / "inputs.json").read_text())
     report = json.loads((retained_comparison / "difficulty-matrix.json").read_text())
-    expected_budget = {"max_tool_calls": 24, "max_turns": 26, "wall_seconds": 10, "max_response_bytes": 65536}
+    expected_budget = {"max_tool_calls": 24, "max_turns": 26, "wall_seconds": 10, "max_response_bytes": 131072}
     assert inputs["budget"] == expected_budget
     assert inputs["repetitions"] == 2
     assert inputs["target"] == "naive"
@@ -294,6 +299,7 @@ def retained_recovery(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "2",
     )
     assert result.returncode == 0, result.stderr
+    assert json.loads((output / "inputs.json").read_text())["budget"]["max_response_bytes"] == 4_194_304
     return output
 
 
@@ -328,6 +334,60 @@ def test_verification_recomputes_coordinated_observation_edits(
     report_path.write_text(json.dumps(report), encoding="utf-8")
     with pytest.raises(ValueError, match="observation"):
         recovery.verify(output)
+
+
+@pytest.mark.parametrize(
+    "status,error,task_passed",
+    [("budget_exhausted", "max_tool_calls", False), ("execution_error", "ValueError", None)],
+)
+def test_verification_reexecutes_coordinated_status_relabels(
+    tmp_path: Path, retained_comparison: Path, status: str, error: str, task_passed: bool | None
+) -> None:
+    output = tmp_path / "comparison"
+    shutil.copytree(retained_comparison, output)
+    report_path = output / "difficulty-matrix.json"
+    report = json.loads(report_path.read_text())
+    row = report["difficulty_matrix"][0]
+    ref = row["pairs"][0]["baseline"]
+    path = output / ref["path"]
+    record = json.loads(path.read_text())
+    assert (record["status"], record["task_passed"], record["tool_calls"]) == ("completed", True, 2)
+    record.update(status=status, error=error, task_passed=task_passed)
+    ref.update(status=status, task_passed=task_passed)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    ref["sha256"] = recovery.digest_file(path)
+    measured = [pair for pair in row["pairs"] if pair["baseline"]["task_passed"] is not None]
+    baseline = sum(pair["baseline"]["task_passed"] for pair in measured)
+    row.update(
+        paired_trials=len(measured),
+        unmeasured_pairs=len(row["pairs"]) - len(measured),
+        baseline_passes=baseline,
+        pass_rate_difference=-baseline / len(measured),
+    )
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ValueError, match="re-execution|budget"):
+        recovery.verify(output)
+
+
+@pytest.mark.parametrize(
+    "status,error",
+    [
+        ("budget_exhausted", "max_tool_calls"),
+        ("budget_exhausted", "max_turns"),
+        ("budget_exhausted", "wall_seconds"),
+        ("budget_exhausted", "invented_limit"),
+        ("execution_error", None),
+        ("execution_error", ""),
+    ],
+)
+def test_replay_binds_status_to_budget_limits(
+    scenarios: dict[str, recovery.Scenario], status: str, error: str | None
+) -> None:
+    record = recovery.trial("invoice-total", scenarios["timeout"], "baseline", 17, recovery.Budget(), "reference", [])
+    recovery.verify_trial_replay(record, scenarios["timeout"])
+    record.update(status=status, error=error)
+    with pytest.raises(ValueError, match="status|error|counter"):
+        recovery.verify_trial_replay(record, scenarios["timeout"])
 
 
 @pytest.mark.parametrize(
@@ -556,12 +616,14 @@ def test_replay_accepts_wall_deadline_between_execution_and_history(
 
     def expire_after_execution(session: recovery.Session) -> float:
         if session.environment.events:
-            raise recovery.BudgetExceeded("wall_seconds")
+            time.sleep(max(0.0, session.budget.wall_seconds - (time.monotonic() - session.started)))
         return remaining(session)
 
     monkeypatch.setattr(recovery.Session, "remaining", expire_after_execution)
     scenario = scenarios["timeout"]
-    record = recovery.trial("invoice-total", scenario, "perturbed", 17, recovery.Budget(), "reference", [])
+    record = recovery.trial(
+        "invoice-total", scenario, "perturbed", 17, recovery.Budget(wall_seconds=1), "reference", []
+    )
     assert record["history"] == []
     assert record["tool_calls"] == 1
     assert record["status"] == "budget_exhausted"
@@ -692,3 +754,163 @@ def test_reference_cannot_exceed_tool_or_turn_budget(
     assert result["turns"] <= budget.max_turns
     assert result["final_state"]["submission"] is None
     recovery.verify_trial_replay(result, scenarios["timeout"])
+
+
+def test_external_tool_call_at_zero_remaining_exhausts_tool_budget(
+    tmp_path: Path, scenarios: dict[str, recovery.Scenario]
+) -> None:
+    seen = tmp_path / "remaining.jsonl"
+    body = (
+        "from pathlib import Path\n"
+        f"with Path({str(seen)!r}).open('a') as stream:\n"
+        "    stream.write(json.dumps(request['remaining_tool_calls']) + '\\n')\n"
+        "print(json.dumps({'tool': 'search_records', 'arguments': {'page': 1}}))\n"
+    )
+    result = recovery.trial(
+        "invoice-total",
+        replace(scenarios["rate-limit"], severity=3),
+        "perturbed",
+        17,
+        recovery.Budget(max_tool_calls=10, max_turns=11),
+        "external",
+        scripted_command(tmp_path, body),
+    )
+    assert [int(line) for line in seen.read_text().splitlines()] == [10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
+    assert (result["status"], result["error"], result["task_passed"]) == ("budget_exhausted", "max_tool_calls", False)
+    assert (result["tool_calls"], result["turns"]) == (10, 11)
+    assert all(event["response"]["error"]["code"] == "rate_limit" for event in result["final_state"]["events"])
+    assert result["observation"]["intended_failure_observed"] is None
+    recovery.verify_trial_replay(result, replace(scenarios["rate-limit"], severity=3))
+
+
+@pytest.mark.parametrize(
+    "stderr,error",
+    [
+        ({"adapter_error": "missing_credential"}, "adapter_error:missing_credential"),
+        ({"adapter_error": "Missing Credential"}, "adapter_exit_nonzero"),
+        (None, "adapter_exit_nonzero"),
+    ],
+)
+def test_external_nonzero_exit_retains_adapter_error_category(
+    tmp_path: Path, scenarios: dict[str, recovery.Scenario], stderr: dict[str, str] | None, error: str
+) -> None:
+    body = (f"sys.stderr.write(json.dumps({stderr!r}))\n" if stderr is not None else "") + "sys.exit(2)\n"
+    result = recovery.trial(
+        "invoice-total",
+        scenarios["timeout"],
+        "perturbed",
+        17,
+        recovery.Budget(),
+        "external",
+        scripted_command(tmp_path, body),
+    )
+    assert (result["status"], result["error"], result["task_passed"]) == ("execution_error", error, None)
+    recovery.verify_trial_replay(result, scenarios["timeout"])
+
+
+@pytest.mark.parametrize("text", ['{"total": NaN}', '{"total": Infinity}', '{"total": 1, "total": 2}'])
+def test_parse_json_rejects_nonfinite_numbers_and_duplicate_keys(text: str) -> None:
+    with pytest.raises(ValueError, match="non-finite|duplicate"):
+        parse_json(text.encode())
+
+
+@pytest.fixture(scope="module")
+def interrupted_run(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, subprocess.CompletedProcess[str]]:
+    directory = tmp_path_factory.mktemp("recovery-interrupted")
+    command = scripted_command(directory, 'print(\'{"tool": "submit", "arguments": {"total": NaN}}\')\n')
+    output = directory / "comparison"
+    result = cli(
+        "--output",
+        output,
+        "--target",
+        "external",
+        "--target-identity",
+        "nan-adapter",
+        "--command",
+        json.dumps(command),
+        "--task",
+        "invoice-total",
+        "--scenario",
+        "timeout",
+        "--repetitions",
+        "2",
+    )
+    return output, result
+
+
+def test_external_invalid_json_output_is_retained_as_execution_error(
+    interrupted_run: tuple[Path, subprocess.CompletedProcess[str]],
+) -> None:
+    output, result = interrupted_run
+    assert result.returncode == 2
+    assert "external execution failed" in result.stderr
+    interrupted = json.loads((output / "interrupted.json").read_text())
+    assert interrupted["trial_path"] == "trials/invoice-total/timeout/0/baseline.json"
+    record = json.loads((output / interrupted["trial_path"]).read_text())
+    assert (record["status"], record["error"], record["task_passed"]) == ("execution_error", "ValueError", None)
+    assert record["tool_calls"] == 0
+    assert not (output / "difficulty-matrix.json").exists()
+
+
+@pytest.mark.parametrize("tamper", [False, True])
+def test_verification_reports_interrupted_runs(
+    tmp_path: Path, interrupted_run: tuple[Path, subprocess.CompletedProcess[str]], tamper: bool
+) -> None:
+    output = tmp_path / "comparison"
+    shutil.copytree(interrupted_run[0], output)
+    path = output / "trials/invoice-total/timeout/0/baseline.json"
+    if tamper:
+        record = json.loads(path.read_text())
+        record["turns"] = 5
+        path.write_text(json.dumps(record), encoding="utf-8")
+        interrupted = json.loads((output / "interrupted.json").read_text())
+        interrupted["trial_sha256"] = recovery.digest_file(path)
+        (output / "interrupted.json").write_text(json.dumps(interrupted), encoding="utf-8")
+    result = cli("--verify", "--output", output)
+    assert result.returncode == 2
+    if tamper:
+        assert "trial counters differ from replay" in result.stderr
+    else:
+        assert (
+            "run interrupted at trials/invoice-total/timeout/0/baseline.json: "
+            "interrupted trial verified; no difficulty matrix was written"
+        ) in result.stderr
+
+
+def test_verification_rejects_execution_error_in_complete_external_comparison(tmp_path: Path) -> None:
+    adapter = tmp_path / "finish.py"
+    adapter.write_text('import json, sys\nsys.stdin.read()\nprint(json.dumps({"finish": True}))\n', encoding="utf-8")
+    output = tmp_path / "comparison"
+    result = cli(
+        "--output",
+        output,
+        "--target",
+        "external",
+        "--target-identity",
+        "finish-adapter",
+        "--command",
+        json.dumps([sys.executable, str(adapter)]),
+        "--task",
+        "invoice-total",
+        "--scenario",
+        "timeout",
+        "--repetitions",
+        "2",
+    )
+    assert result.returncode == 0, result.stderr
+    recovery.verify(output)
+    report_path = output / "difficulty-matrix.json"
+    report = json.loads(report_path.read_text())
+    row = report["difficulty_matrix"][0]
+    ref = row["pairs"][0]["baseline"]
+    path = output / ref["path"]
+    record = json.loads(path.read_text())
+    assert (record["status"], record["task_passed"]) == ("completed", False)
+    record.update(status="execution_error", error="ValueError", task_passed=None)
+    ref.update(status="execution_error", task_passed=None)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    ref["sha256"] = recovery.digest_file(path)
+    row.update(paired_trials=1, unmeasured_pairs=1, baseline_passes=0, perturbed_passes=0, pass_rate_difference=0.0)
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ValueError, match="complete external comparison contains an execution error"):
+        recovery.verify(output)

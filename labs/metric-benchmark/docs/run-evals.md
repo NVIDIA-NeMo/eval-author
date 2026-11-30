@@ -151,12 +151,20 @@ Process separation on the host is not a security sandbox.
 
 Set `--max-tool-calls`, `--max-turns`, and `--wall-seconds` for every study.
 Each tool action or explicit finish uses one decision turn, for scripted
-controls too. Adapter stdout and stderr share one byte limit. On timeout, the
-runner ends the adapter's process group. It cannot end a process that detached
-on purpose. The runner has no provider-token cap.
+controls too. A tool call beyond `--max-tool-calls` ends the trial as budget
+exhaustion, not as an agent decision to stop.
+
+`--max-response-bytes` limits each adapter response, stdout and stderr
+together, and defaults to 4 MiB. On timeout, the runner ends the adapter's
+process group. It cannot end a process that detached on purpose. The runner
+has no provider-token cap.
 
 An adapter or provider error is an execution error, not an agent failure. The
-runner keeps that trial and stops the remaining queue.
+runner keeps that trial, records the adapter's error category when it reports
+one, and stops the remaining queue. It then writes `interrupted.json`, which
+names the failed trial, and does not write `difficulty-matrix.json`. `--verify`
+on an interrupted run checks the failed trial and then exits nonzero with the
+trial path. Fix the cause and collect a new run in a new output directory.
 
 ### NVIDIA adapter
 
@@ -164,7 +172,9 @@ runner keeps that trial and stops the remaining queue.
 `https://inference-api.nvidia.com/v1`. Set `NVIDIA_RECOVERY_API_KEY` in the
 shell that runs the panel. The adapter offers the model only the scenario tools.
 The model has no shell or filesystem access. Each receipt keeps the request,
-model identity, token usage, and assistant response.
+model identity, token usage, and assistant response. The adapter refuses to run
+when `OPENAI_BASE_URL`, `OPENAI_CUSTOM_HEADERS`, or `OPENAI_LOG` is set, because
+the OpenAI SDK would apply them to NVIDIA requests.
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 \

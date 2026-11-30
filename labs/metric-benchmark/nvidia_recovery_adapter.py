@@ -23,7 +23,15 @@ from referencing import Registry
 
 BASE_URL = "https://inference-api.nvidia.com/v1"
 DEFAULT_MODEL = "azure/openai/gpt-6.1-sol"
-OVERRIDE_VARIABLES = ("OPENAI_BASE_URL", "NVIDIA_BASE_URL", "NVIDIA_RECOVERY_BASE_URL")
+# The OpenAI SDK reads these to change the destination, add headers that can replace
+# Authorization, or log request details to stderr.
+OVERRIDE_VARIABLES = (
+    "OPENAI_BASE_URL",
+    "OPENAI_CUSTOM_HEADERS",
+    "OPENAI_LOG",
+    "NVIDIA_BASE_URL",
+    "NVIDIA_RECOVERY_BASE_URL",
+)
 SYSTEM_INSTRUCTION = (
     "Select at most one next action using only the supplied task, tool schemas, and history. "
     "The host executes the selected function and returns its result on the next decision. "
@@ -137,7 +145,7 @@ def build_messages(request: Any) -> tuple[list[ChatCompletionMessageParam], dict
     return messages, validators
 
 
-def parse_action(response: dict[str, Any], validators: dict[str, Validator], remaining: int) -> dict[str, Any]:
+def parse_action(response: dict[str, Any], validators: dict[str, Validator]) -> dict[str, Any]:
     choices = response.get("choices")
     usage = response.get("usage")
     if not isinstance(usage, dict) or any(
@@ -160,7 +168,8 @@ def parse_action(response: dict[str, Any], validators: dict[str, Validator], rem
     calls = message.get("tool_calls")
     if choice.get("finish_reason") == "stop" and calls in (None, []):
         return {"finish": True}
-    if choice.get("finish_reason") != "tool_calls" or not isinstance(calls, list) or len(calls) != 1 or remaining <= 0:
+    # The runner enforces the tool-call budget so exhaustion is recorded as budget_exhausted.
+    if choice.get("finish_reason") != "tool_calls" or not isinstance(calls, list) or len(calls) != 1:
         raise AdapterError("invalid_response")
     call = calls[0]
     if (
@@ -238,19 +247,23 @@ def decide(request: Any, model: str = DEFAULT_MODEL, timeout: float = 60) -> dic
                 http_client=transport,
                 max_retries=configuration["max_retries"],
                 timeout=configuration["timeout"],
+                # Explicit values stop the SDK from reading OPENAI_* credentials and identifiers.
                 organization="",
                 project="",
+                admin_api_key="",
+                webhook_secret="",
             ) as client:
                 completion = client.chat.completions.create(
                     model=model,
                     messages=messages,
                     tools=cast(list[ChatCompletionToolParam], request["tools"]),
-                    tool_choice="auto" if request["remaining_tool_calls"] else "none",
+                    tool_choice="auto",
                     parallel_tool_calls=False,
                     n=1,
                     max_completion_tokens=configuration["max_completion_tokens"],
                 )
-        response = completion.model_dump(mode="json")
+        # Mistyped provider fields are rejected by parse_action; serializer warnings would add stderr output.
+        response = completion.model_dump(mode="json", warnings=False)
         choices = response.get("choices")
         receipt.update(
             {
@@ -266,7 +279,7 @@ def decide(request: Any, model: str = DEFAULT_MODEL, timeout: float = 60) -> dic
                 else None,
             }
         )
-        action = parse_action(response, validators, request["remaining_tool_calls"])
+        action = parse_action(response, validators)
     except AdapterError as error:
         receipt["status"] = error.category
         raise AdapterError(error.category, receipt) from None

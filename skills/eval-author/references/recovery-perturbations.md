@@ -45,8 +45,12 @@ To export these backends to Harbor or NeMo Gym, use the existing native task-evi
 
 ## Add another scenario
 
+A new category changes the backend and the runner. The runner is in `labs/metric-benchmark/metric_benchmark/recovery.py` in the development checkout.
+
 1. Define a service condition, a finite trigger schedule, and a route the agent can use to recover. The backend must not branch on the correct answer or on the instruction text.
-2. Add a catalog entry with a unique stable identifier, provenance, severity, seed, trigger, schedule, expected behavior, and failure signature. The loader rejects unknown fields and unsupported triggers.
+2. Add the category and its failure signature to the category map in [`recovery_scenarios.py`](../../eval-author-environment/scripts/recovery_scenarios.py). The loader rejects a catalog entry whose signature does not match its category.
 3. Implement the condition in the environment backend. Keep the authoritative records and the verifier independent of the perturbed responses.
-4. Test the trigger, the reference recovery, the intended-failure control, a call before the trigger, a reset, and deterministic replay through the public operations. Include the highest severity that fits the budget.
-5. Run isolated paired comparisons and read the retained trials. Study combinations only after you understand the single-scenario effects. The runner accepts one scenario per trial.
+4. Extend the runner. Teach the reference strategy `recover` to handle any new error code or operation. Add a branch to the detector `retained_failure_observation` that emits the new signature from the retained events.
+5. Add a catalog entry with a unique stable identifier, provenance, severity, seed, trigger, schedule, expected behavior, and failure signature. The loader rejects unknown fields and unsupported triggers.
+6. Test the trigger, the reference recovery, the intended-failure control, a call before the trigger, a reset, and deterministic replay through the public operations. Include the highest severity that fits the budget.
+7. Run isolated paired comparisons and read the retained trials. Study combinations only after you understand the single-scenario effects. The runner accepts one scenario per trial.

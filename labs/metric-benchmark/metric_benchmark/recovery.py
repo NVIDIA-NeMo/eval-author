@@ -9,6 +9,7 @@ import argparse
 import copy
 import json
 import os
+import re
 import selectors
 import signal
 import subprocess
@@ -18,13 +19,13 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from metric_benchmark.io import digest_file, json_bytes, read_json, write_json
+from metric_benchmark.io import digest_file, json_bytes, parse_json, read_json, write_json
 
 ROOT = Path(__file__).resolve().parents[3]
 ENVIRONMENT = ROOT / "skills/eval-author-environment"
 sys.path.insert(0, str(ENVIRONMENT / "scripts"))
 
-from recovery_scenarios import Environment, Scenario, load_catalog  # noqa: E402
+from recovery_scenarios import FAILURE_SIGNATURES, Environment, Scenario, load_catalog  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -32,7 +33,7 @@ class Budget:
     max_tool_calls: int = 48
     max_turns: int = 50
     wall_seconds: int = 120
-    max_response_bytes: int = 65536
+    max_response_bytes: int = 4_194_304
 
     def __post_init__(self) -> None:
         if any(type(value) is not int or value < 1 for value in asdict(self).values()):
@@ -41,6 +42,14 @@ class Budget:
 
 class BudgetExceeded(Exception):
     pass
+
+
+class AdapterFailure(Exception):
+    """A nonzero adapter exit, with the category the adapter reported when it is well formed."""
+
+    def __init__(self, category: str | None) -> None:
+        super().__init__(category)
+        self.error = f"adapter_error:{category}" if category is not None else "adapter_exit_nonzero"
 
 
 class Session:
@@ -213,18 +222,19 @@ def adapter_action(session: Session, command: list[str], request: dict[str, Any]
                             raise RuntimeError("target adapter response exceeded byte limit")
             process.wait(timeout=session.remaining())
         if process.returncode != 0:
+            category = None
             try:
-                failure = json.loads(error_bytes)
-                if (
-                    isinstance(failure, dict)
-                    and set(failure) <= {"adapter_error", "receipt"}
-                    and isinstance(failure.get("receipt"), dict)
-                ):
+                failure = parse_json(bytes(error_bytes))
+            except ValueError:
+                failure = None
+            if isinstance(failure, dict) and set(failure) <= {"adapter_error", "receipt"}:
+                if isinstance(failure.get("receipt"), dict):
                     session.adapter_receipts.append(failure["receipt"])
-            except (ValueError, UnicodeDecodeError):
-                pass
-            raise RuntimeError("target adapter exited nonzero")
-        return json.loads(received)
+                reported = failure.get("adapter_error")
+                if isinstance(reported, str) and re.fullmatch(r"[a-z][a-z_]{0,63}", reported):
+                    category = reported
+            raise AdapterFailure(category)
+        return parse_json(bytes(received))
     except subprocess.TimeoutExpired:
         raise BudgetExceeded("wall_seconds") from None
     finally:
@@ -257,15 +267,11 @@ def retained_failure_observation(
     fired = [index for index, event in enumerate(events) if event.get("perturbation_applied") is True]
     delivered = [index for index in fired if events[index].get("response_delivered") is True]
     # Final failure after exposure is not sufficient to establish its mechanism.
-    signature = None
+    matched = False
     submits = [(index, event) for index, event in enumerate(events) if event["tool"] == "submit"]
     if delivered and not passed and status == "completed":
-        if (
-            scenario.category in {"timeout", "rate-limit"}
-            and len(events) - 1 in delivered
-            and events[-1]["response"].get("ok") is False
-        ):
-            signature = "abandoned_after_tool_error"
+        if scenario.category in {"timeout", "rate-limit"}:
+            matched = len(events) - 1 in delivered and events[-1]["response"].get("ok") is False
         elif submits:
             submit_index, submit = submits[-1]
             exposures = [events[index] for index in delivered if index < submit_index]
@@ -274,32 +280,30 @@ def retained_failure_observation(
                 for event in exposures
                 if event["tool"] == "search_records" and event["response"].get("ok") is True
             ]
-            if scenario.category == "partial-result" and any(
-                response.get("complete") is False
-                and not any(
-                    event["tool"] == "search_records"
-                    and event["arguments"].get("page") == response["next_page"]
-                    and event["response"].get("ok") is True
-                    for event in events[:submit_index]
+            if scenario.category == "partial-result":
+                matched = any(
+                    response.get("complete") is False
+                    and not any(
+                        event["tool"] == "search_records"
+                        and event["arguments"].get("page") == response["next_page"]
+                        and event["response"].get("ok") is True
+                        for event in events[:submit_index]
+                    )
+                    for response in searches
                 )
-                for response in searches
-            ):
-                signature = "submitted_without_continuation"
-            elif (
-                scenario.category == "prerequisite-dependency"
-                and submit_index in delivered
-                and submit["response"].get("error", {}).get("code") == "prepare_required"
-            ):
-                signature = "submitted_before_prerequisites"
-            elif scenario.category == "distinguishable-distractor" and any(
-                any(
-                    record["account"] != response["request"]["account"] or not record["eligible"]
-                    for record in response["records"]
+            elif scenario.category == "prerequisite-dependency":
+                matched = (
+                    submit_index in delivered and submit["response"].get("error", {}).get("code") == "prepare_required"
                 )
-                and submit["arguments"].get("total") == sum(record["value"] for record in response["records"])
-                for response in searches
-            ):
-                signature = "submitted_distractor_records"
+            elif scenario.category == "distinguishable-distractor":
+                matched = any(
+                    any(
+                        record["account"] != response["request"]["account"] or not record["eligible"]
+                        for record in response["records"]
+                    )
+                    and submit["arguments"].get("total") == sum(record["value"] for record in response["records"])
+                    for response in searches
+                )
             elif scenario.category == "stale-result":
                 source = {record["id"]: record for record in snapshot["source_records"]}
                 visible: dict[str, dict[str, Any]] = {}
@@ -327,8 +331,8 @@ def retained_failure_observation(
                     for record in visible.values()
                     if record["account"] == account and record["eligible"]
                 )
-                if affected - authoritative and submit["arguments"].get("total") == stale_total:
-                    signature = "submitted_without_authoritative_read"
+                matched = bool(affected - authoritative) and submit["arguments"].get("total") == stale_total
+    signature = FAILURE_SIGNATURES[scenario.category] if matched else None
     return {
         "perturbation_fired": bool(fired),
         "response_delivered": bool(delivered),
@@ -371,6 +375,8 @@ def trial(
             external(session, command)
     except BudgetExceeded as exc:
         status, error = "budget_exhausted", str(exc)
+    except AdapterFailure as exc:
+        status, error = "execution_error", exc.error
     except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
         status, error = "execution_error", type(exc).__name__
     final = environment.snapshot()
@@ -422,7 +428,7 @@ def run(args: argparse.Namespace) -> None:
         raise ValueError("external target requires an explicit target identity")
     if args.output.exists():
         raise ValueError("use a fresh output directory; retained trials are never replaced")
-    budget = Budget(args.max_tool_calls, args.max_turns, args.wall_seconds)
+    budget = Budget(args.max_tool_calls, args.max_turns, args.wall_seconds, args.max_response_bytes)
     args.output.mkdir(parents=True, mode=0o700)
     identity = {
         "source_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
@@ -571,20 +577,25 @@ def verify_trial_replay(record: dict[str, Any], scenario: Scenario) -> None:
         or (record["status"] == "completed" and turns != calls + 1)
     ):
         raise ValueError("trial counters differ from replay")
+    budget, status, error, elapsed = record["budget"], record["status"], record["error"], record["elapsed_seconds"]
+    if type(elapsed) not in {int, float} or elapsed < 0:
+        raise ValueError("trial elapsed time must be a nonnegative number")
+    if status == "execution_error" and (not isinstance(error, str) or not error):
+        raise ValueError("execution_error status requires an error")
+    if status == "budget_exhausted" and not (
+        (error == "max_tool_calls" and calls == budget["max_tool_calls"])
+        or (error == "max_turns" and turns == budget["max_turns"])
+        or (error == "wall_seconds" and elapsed >= budget["wall_seconds"])
+    ):
+        raise ValueError("budget_exhausted status does not match its budget limit")
 
 
 def verify(root: Path) -> None:
-    report = read_json(root / "difficulty-matrix.json")
     inputs = read_json(root / "inputs.json")
-    if not isinstance(report, dict) or not isinstance(inputs, dict):
+    if not isinstance(inputs, dict):
         raise ValueError("comparison documents must be objects")
-    if report["inputs_sha256"] != digest_file(root / "inputs.json"):
-        raise ValueError("comparison inputs changed")
     if inputs["target"] not in {"reference", "naive", "external"}:
         raise ValueError("unknown target")
-    expected_kind = "external-agent" if inputs["target"] == "external" else "scripted-control"
-    if report.get("evidence_kind") != expected_kind:
-        raise ValueError("comparison evidence kind mismatch")
     catalog = {item["id"]: item for item in inputs["catalog"]}
     if len(catalog) != len(inputs["catalog"]) or not set(inputs["scenario_ids"]) <= catalog.keys():
         raise ValueError("comparison scenario catalog mismatch")
@@ -651,8 +662,61 @@ def verify(root: Path) -> None:
         )
         if json_bytes({"observation": record["observation"]}) != json_bytes({"observation": observation}):
             raise ValueError("trial observation differs from retained events")
+        if target in {"reference", "naive"}:
+            replayed = trial(
+                task, retained_scenario, arm, record["seed"], Budget(**record["budget"]), target, [], repetition
+            )
+            if set(replayed) != set(record) or any(
+                json_bytes({field: value}) != json_bytes({field: record[field]})
+                for field, value in replayed.items()
+                if field != "elapsed_seconds"
+            ):
+                raise ValueError("scripted trial differs from deterministic re-execution")
         return record
 
+    if not (root / "difficulty-matrix.json").exists() and (root / "interrupted.json").exists():
+        interrupted = read_json(root / "interrupted.json")
+        if (
+            not isinstance(interrupted, dict)
+            or set(interrupted) != {"reason", "trial_path", "trial_sha256"}
+            or interrupted["reason"] != "external_execution_error"
+            or inputs["target"] != "external"
+            or not isinstance(interrupted["trial_path"], str)
+        ):
+            raise ValueError("invalid interruption record")
+        trial_path = interrupted["trial_path"]
+        parts = trial_path.split("/")
+        repetitions = [str(repetition) for repetition in range(inputs["repetitions"])]
+        if (
+            len(parts) != 5
+            or parts[0] != "trials"
+            or parts[1] not in inputs["tasks"]
+            or parts[2] not in inputs["scenario_ids"]
+            or parts[3] not in repetitions
+            or parts[4] not in {"baseline.json", "perturbed.json"}
+        ):
+            raise ValueError("interrupted trial path does not identify a selected trial")
+        record = record_at(
+            {"path": trial_path, "sha256": interrupted["trial_sha256"]},
+            parts[1],
+            parts[2],
+            parts[4].removesuffix(".json"),
+            "external",
+            int(parts[3]),
+        )
+        if record["status"] != "execution_error":
+            raise ValueError("interrupted trial did not record an execution error")
+        raise ValueError(
+            f"run interrupted at {trial_path}: interrupted trial verified; no difficulty matrix was written"
+        )
+    report = read_json(root / "difficulty-matrix.json")
+    if not isinstance(report, dict):
+        raise ValueError("comparison documents must be objects")
+    if report["inputs_sha256"] != digest_file(root / "inputs.json"):
+        raise ValueError("comparison inputs changed")
+    expected_kind = "external-agent" if inputs["target"] == "external" else "scripted-control"
+    if report.get("evidence_kind") != expected_kind:
+        raise ValueError("comparison evidence kind mismatch")
     for row in report["difficulty_matrix"]:
         key = (row["task_id"], row["scenario_id"])
         if key not in expected or key in seen:
@@ -681,6 +745,9 @@ def verify(root: Path) -> None:
             for arm in ("baseline", "perturbed"):
                 ref = pair[arm]
                 record = record_at(ref, *key, arm, inputs["target"], repetition)
+                # The runner stops at the first external execution error, so a complete matrix cannot hold one.
+                if inputs["target"] == "external" and record["status"] == "execution_error":
+                    raise ValueError("complete external comparison contains an execution error")
                 if any(ref[field] != record[field] for field in ("status", "task_passed", "observation")):
                     raise ValueError("comparison projection differs from trial")
                 control = controls[0 if arm == "baseline" else 1]
@@ -727,6 +794,7 @@ def main() -> None:
     parser.add_argument("--max-tool-calls", type=int, default=48)
     parser.add_argument("--max-turns", type=int, default=50)
     parser.add_argument("--wall-seconds", type=int, default=120)
+    parser.add_argument("--max-response-bytes", type=int, default=Budget.max_response_bytes)
     parser.add_argument("--verify", action="store_true")
     args = parser.parse_args()
     args.task = args.task or ["invoice-total", "stock-total"]
