@@ -158,8 +158,11 @@ def compute_mutant_scores(raw: RawResults, subsets: Subsets, config: ScoringConf
     scores = {}
     for subset in sorted(subsets.eval_subsets, key=lambda s: s.eval_subset_id):
         per_mutant = {}
+        all_terms: list[float] = []
+        total_pairs = 0
         for mutant in sorted(config.mutant_bundle_ids):
-            differences = []
+            terms: list[float] = []
+            pair_count = 0
             missing = []
             for task in sorted(memberships[subset.eval_subset_id], key=lambda t: t.key()):
                 values = []
@@ -168,19 +171,25 @@ def compute_mutant_scores(raw: RawResults, subsets: Subsets, config: ScoringConf
                     if summary.mean.value is None:
                         missing.append(f"{agent}/{task.task_id}: {summary.mean.missing_score_reason}")
                     else:
-                        values.append(summary.mean.value)
+                        values.append([score.value for score in summary.rewards if score.value is not None])
                 if len(values) == 2:
                     sign = 1 if config.direction == "higher_is_better" else -1
-                    differences.append(sign * (values[0] - values[1]))
+                    # Divide once so rounded task means cannot split equal binary-reward totals.
+                    terms.extend(sign * value for value in values[0])
+                    terms.extend(-sign * value for value in values[1])
+                    pair_count += len(values[0])
             per_mutant[mutant] = (
                 Score(value=None, missing_score_reason="; ".join(missing))
                 if missing
-                else Score(value=math.fsum(differences) / len(differences))
+                else Score(value=math.fsum(terms) / pair_count)
             )
+            if not missing:
+                all_terms.extend(terms)
+                total_pairs += pair_count
         effects[subset.eval_subset_id] = per_mutant
         available = [s.value for s in per_mutant.values() if s.value is not None]
         scores[subset.eval_subset_id] = (
-            Score(value=math.fsum(available) / len(available))
+            Score(value=math.fsum(all_terms) / total_pairs)
             if len(available) == len(per_mutant)
             else Score(value=None, missing_score_reason="required mutant effects unavailable; see mutant_effects")
         )

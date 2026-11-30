@@ -58,8 +58,11 @@ the mutant mean from the baseline mean (reverse the sign for lower-is-better).
 For example, baseline `[1, 1, 0, 1, 1]` has mean `0.8`; mutant
 `[0, 1, 0, 0, 1]` has mean `0.4`, giving degradation `0.4`. Individual repetitions
 are not treated as matched random seeds. Fractional rewards use the same arithmetic.
-Tasks and mutants retain equal weighting. At `repetitions: 1`, numerical scoring
-is unchanged.
+Tasks and mutants retain equal weighting, including at `repetitions: 1`.
+The implementation sums the original signed rewards before dividing, rather
+than subtracting rounded intermediate means. This equivalent calculation keeps
+equal binary-reward totals tied and avoids false negative-score flags from
+rounding residue. It does not round away small nonzero effects.
 
 `task_scores[agent_id][task_id]` retains `requested`, `valid`, ordered `rewards`,
 `mean` (a Score), and `provisional_mean`. The main mean is unavailable unless all
