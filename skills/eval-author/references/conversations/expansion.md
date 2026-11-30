@@ -339,12 +339,64 @@ authorization before execution. Retain earlier results as history; new results
 need a new user review. Do not reuse a pre-run
 decision's source or save this review together with initial run authorization.
 
-For generic onboarding resume, supply current `facts.expansion_observations`
-from the state helper so routing uses observed authorization. Without these
-observations, resume directs to `expansion_review`, which uses fresh observations
-to select the results checkpoint or show the required repair. Once results are
-reviewed and the question is cleared, `expansion_review` shows the reviewed-run
-status without repeating permission or acceptance questions.
+## Completion choices
+
+After the user has explicitly accepted the current results for every task in the
+agreed plan, reload normal state and use `expansion_completion`. Its
+`expansion_observations.acceptance` comes from the existing task-lifecycle checks;
+missing, changed, or unaccepted tasks and a missing or stale `results_review`
+prevent this checkpoint. Keep the plan,
+run selection, and acceptance evidence unchanged while asking what to do next.
+
+Always offer an audit of the updated suite or finishing. Include other audit
+improvements only when the originating report has supported, unselected work:
+inspect its current validated recommendations, exclude all already-selected
+items and those with recorded follow-through, and check each remaining item's
+eligibility through the existing authoring workflow. A `new_task` label alone
+does not establish support: the audit-gap generator still requires an actionable
+measured tool gap. Do not offer arbitrary existing-task or verifier repairs,
+manual-design recommendations, or work whose eligibility is unknown. This is a
+filter of existing recommendations, not a second recommendation pass.
+
+Supply `facts.remaining_improvements` as an ordered mapping of the verified
+remaining recommendation IDs to their scenario labels, or `{}` when none are
+eligible (including direct entry without an audit). The caller owns report
+validation, source freshness, and support checks under the shared rendering
+contract. If the originating report is stale or unavailable, omit its
+recommendations and preserve that limitation with the retained audit context.
+Save the corresponding completion question from
+[the templates](../../scripts/conversation_flows/expansion_templates.py) in
+`execution.pending` and top-level `pending_question`, with its actual source,
+before rendering. Deliver the complete response unchanged and wait for the
+user's choice; start no audit, additional construction, or agent run automatically.
+
+On a reply, clear `execution.pending` through the revision-checked update. The
+helper clears a matching top-level `pending_question` atomically in the same save
+and preserves any different active question. Finishing records `journey_status.expand: complete`
+only while all agreed tasks remain accepted. On resume, route saved results-review
+checkpoints to `expansion_completion`, using freshly reconciled observations and
+remaining-improvement facts for an unanswered choice. A finished expansion uses
+the same renderer to acknowledge finishing without asking the answered question
+again. Follow the [shared onboarding observation contract](onboarding.md#expansion-observations)
+when presenting shared recovery or resuming through onboarding. Supply current
+`facts.expansion_observations` to `expansion_continue` as well.
+That shared contract also owns checkpoint precedence and blocker presentation.
+
+A saved completion question is displayed only while current acceptance holds.
+When acceptance or context changes, the helper retains the saved decision as
+history but removes it from the current presentation. Resolve the owning review
+or recovery checkpoint; do not clear retained choices merely to make rendering
+succeed. Unchanged choices return when their conditions are restored.
+
+Existing records with a leftover completion question are also projected
+without offering an unavailable choice. Task and run evidence remain retained.
+
+An audit choice uses the existing
+[return-to-audit route](../shared-prerequisites.md#return-to-an-audit), preserving
+the task and run evidence. Selecting another recommendation uses the existing
+reviewed audit next-action handoff and scope checkpoint; do not extend the
+current agreed task set silently. A follow-up audit must reassess findings and
+coverage from current evidence; passing task runs alone do not prove improvement.
 
 ## Shared checkpoint contract
 
@@ -435,8 +487,12 @@ Neither establishes deterministic task generation or evaluation results.
 ## State authority
 
 Reuse the normal reconciled state from `journey_state.py show`, never
-`--state-only`. Shared prerequisites and Ethos must be complete and active
-blockers resolved before this checkpoint. The expansion checkpoint is saved
+`--state-only`. Shared prerequisites must be complete. The recorded-interaction
+expansion checkpoint has a scoped Ethos exception: Ethos may remain at
+`explore` when no intent questions are outstanding. An active Ethos review,
+interview, draft, or write still requires recovery; other expansion paths require
+confirmed Ethos. Resolve applicable blockers before the action they prevent.
+The expansion checkpoint is saved
 under `scopes.expand.lifecycle`; existing audit handoff, legacy context, and
 other scope fields remain available alongside it. No additional state file is
 introduced.

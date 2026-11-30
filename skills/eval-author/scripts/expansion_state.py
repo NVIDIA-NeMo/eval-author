@@ -141,6 +141,42 @@ class ScopeRecord(TypedDict):
     execution: NotRequired[ExecutionRecord]
 
 
+ExpansionScreen = Literal[
+    "expansion_continue",
+    "expansion_scope",
+    "expansion_progress",
+    "expansion_review",
+    "expansion_results",
+    "expansion_completion",
+]
+
+
+class ExpansionCheckpoint(TypedDict):
+    stage: ExpansionScreen | Literal["resume"]
+    continuation: ExpansionScreen
+    pending_question: str | None
+
+
+def is_completion_question(question: object) -> bool:
+    from conversation_flows.expansion_templates import COMPLETION_QUESTION, COMPLETION_WITH_IMPROVEMENTS
+
+    return isinstance(question, str) and " ".join(question.split()) in {
+        COMPLETION_QUESTION,
+        COMPLETION_WITH_IMPROVEMENTS,
+    }
+
+
+def saved_questions(value: EntryRecord | ScopeRecord) -> set[str]:
+    return {
+        item["question"]
+        for item in (
+            value["pending"],
+            *((value.get(key) or {}).get("pending") for key in ("creation", "review", "execution")),
+        )
+        if item
+    }
+
+
 CreationStatus = Literal[
     "queued", "missing", "stale", "draft", "passed", "failed", "blocked", "creating", "validating", "repairing"
 ]
@@ -160,11 +196,17 @@ class CreationProgress(TypedDict):
     ready_for_review: bool
 
 
+class AcceptanceObservation(TypedDict):
+    status: Literal["accepted", "draft", "unknown"]
+    reason: str
+
+
 class ExpansionObservations(TypedDict):
     repository: str
     revision: int
     ethos_digest: str | None
     artifacts: NotRequired[ArtifactObservations]
+    acceptance: NotRequired[dict[str, AcceptanceObservation]]
 
 
 class ReviewProgress(TypedDict):
@@ -183,6 +225,7 @@ class ExecutionProgress(TypedDict):
     presented: bool
     authorized: bool
     results_inspectable: bool
+    results_review_current: bool
     results_reviewed: bool
     declined: bool
 
@@ -195,7 +238,7 @@ class ExpansionProgress(TypedDict):
     review: ReviewProgress | None
     execution: ExecutionProgress | None
     scope_approved: bool
-    complete: Literal[False]
+    complete: bool
 
 
 def task_key(task: ScopeTask) -> str:
@@ -225,7 +268,12 @@ def results_pending(progress: ExpansionProgress | None) -> bool:
     if progress is None:
         return False
     execution = progress.get("execution")
-    return bool(execution and execution["results_inspectable"] and progress["pending_question"] is not None)
+    return bool(
+        execution
+        and execution["results_inspectable"]
+        and not execution["results_reviewed"]
+        and progress["pending_question"] is not None
+    )
 
 
 def record(state: dict) -> EntryRecord | ScopeRecord | None:
@@ -509,7 +557,7 @@ def _selection_evidence(selection: ExecutionSelection) -> list[EvidenceReference
 
 
 def observe(repo: Path, state: dict) -> ExpansionObservations:
-    from journey_state import ethos_digest, observe_artifacts
+    from journey_state import ethos_digest, observe_artifacts, task_lifecycle
 
     digest = None
     if record(state) is not None:
@@ -525,6 +573,14 @@ def observe(repo: Path, state: dict) -> ExpansionObservations:
     value = record(state)
     if value and "creation" in value:
         observed["artifacts"] = observe_artifacts(repo, *_sources(value))
+    if value and value["checkpoint"] == "scope" and value.get("execution"):
+        tasks = value["creation"]["tasks"]
+        observed["acceptance"] = {
+            task_key(task): cast(AcceptanceObservation, task_lifecycle(repo, state, tasks[task_key(task)]["path"]))
+            if task_key(task) in tasks
+            else {"status": "unknown", "reason": "Task not created"}
+            for task in value["plan"]["tasks"]
+        }
     return observed
 
 
@@ -672,13 +728,15 @@ def _execution(state: dict, value: ScopeRecord, observed: dict, review: ReviewPr
     )
     authorized = bool(review["approved"] and results_inspectable)
     results_review = saved.get("results_review")
+    results_review_current = bool(results_inspectable and results_review and results_review["digest"] == digest)
     return {
         "selection_digest": digest,
         "selection_current": current,
         "presented": presented,
         "authorized": authorized,
         "results_inspectable": results_inspectable,
-        "results_reviewed": bool(authorized and results_review and results_review["digest"] == digest),
+        "results_review_current": results_review_current,
+        "results_reviewed": authorized and results_review_current,
         "declined": bool(review["approved"] and presented and declined),
     }
 
@@ -691,7 +749,9 @@ def derive(state: dict, observed: object) -> ExpansionProgress | None:
     if (
         not isinstance(observed, dict)
         or set(observed)
-        != {"repository", "revision", "ethos_digest"} | ({"artifacts"} if "creation" in value else set())
+        != {"repository", "revision", "ethos_digest"}
+        | ({"artifacts"} if "creation" in value else set())
+        | ({"acceptance"} if value.get("execution") else set())
         or observed["repository"] != state["repository"]
         or type(observed["revision"]) is not int
         or observed["revision"] != state["revision"]
@@ -724,6 +784,27 @@ def derive(state: dict, observed: object) -> ExpansionProgress | None:
         review = _review(state, value, observed["artifacts"], creation, creating)
         if value.get("execution"):
             execution = _execution(state, value, observed["artifacts"], review)
+    accepted = observed.get("acceptance", {})
+    if value["checkpoint"] == "scope" and value.get("execution"):
+        if not isinstance(accepted, dict) or set(accepted) != {task_key(task) for task in value["plan"]["tasks"]}:
+            raise ValueError("Observe acceptance for exactly the agreed task set")
+        if any(
+            not isinstance(item, dict)
+            or set(item) != {"status", "reason"}
+            or item["status"] not in {"accepted", "draft", "unknown"}
+            or not isinstance(item["reason"], str)
+            for item in accepted.values()
+        ):
+            raise ValueError("Use current task lifecycle observations for acceptance")
+    complete = bool(
+        creating
+        and checkpoint_ready(state)
+        and execution
+        and execution["authorized"]
+        and execution["results_reviewed"]
+        and accepted
+        and all(item["status"] == "accepted" for item in accepted.values())
+    )
     stage: ExpansionStage = (
         "execution"
         if review and execution and (review["approved"] or execution["results_inspectable"])
@@ -744,6 +825,8 @@ def derive(state: dict, observed: object) -> ExpansionProgress | None:
                 or saved_execution["execution_settings"]["open_questions"]
             ):
                 question = saved_execution["pending"]
+    if question and is_completion_question(question["question"]) and not complete:
+        question = None
     stages: dict[str, ExpansionStage] = {
         "approved": "scope_approved",
         "declined": "scope_declined",
@@ -761,8 +844,65 @@ def derive(state: dict, observed: object) -> ExpansionProgress | None:
         "review": review,
         "execution": execution,
         "scope_approved": creating,
-        "complete": False,
+        "complete": complete,
     }
+
+
+def checkpoint(state: dict, progress: ExpansionProgress | None) -> ExpansionCheckpoint:
+    from journey_state import active_blockers
+
+    value = record(state)
+    stage: ExpansionScreen = "expansion_continue"
+    if value and value["checkpoint"] == "scope":
+        if (value.get("execution") or {}).get("results_review") and progress is None:
+            raise ValueError("Supply current expansion_observations to route saved results review")
+        if progress and progress["complete"]:
+            stage = "expansion_completion"
+        elif (
+            not value["decision"]
+            or value["decision"]["kind"] != "approved"
+            or state["scopes"]["expand"].get("needs_review")
+            or value.get("creation") is None
+        ):
+            stage = "expansion_scope"
+        elif results_pending(progress):
+            stage = "expansion_results"
+        elif value.get("review") is not None:
+            stage = "expansion_review"
+        else:
+            stage = "expansion_progress"
+    question = state["pending_question"]
+    unrelated = bool(
+        question
+        and value
+        and " ".join(question.split()) not in {" ".join(item.split()) for item in saved_questions(value)}
+        and not is_completion_question(question)
+    )
+    ready = (
+        question_ready(state, progress)
+        if progress
+        else review_ready(state)
+        if value and value.get("review")
+        else checkpoint_ready(state)
+    )
+    blockers = active_blockers(state)
+    execution = progress["execution"] if progress else None
+    if value and value.get("review") and not (execution and execution["results_review_current"]):
+        from journey_state import DEFERRED
+
+        inspecting = bool(progress and progress["execution"] and progress["execution"]["results_inspectable"])
+        blockers = [
+            item for item in blockers if item["phase"] != "expand" or not inspecting and item["id"] not in DEFERRED
+        ]
+    shared = bool(not ready or blockers or unrelated)
+    if shared:
+        current_question = question if unrelated else None
+    elif progress:
+        current_question = progress["pending_question"]
+    else:
+        retained = pending(value) if value else None
+        current_question = retained["question"] if retained else None
+    return {"stage": "resume" if shared else stage, "continuation": stage, "pending_question": current_question}
 
 
 def entry_ready(state: dict) -> bool:
@@ -830,26 +970,34 @@ def question_ready(state: dict, progress: ExpansionProgress) -> bool:
 
 def presentation_state(state: dict, progress: ExpansionProgress | None, *, answered_ethos_review: bool = False) -> dict:
     value = record(state)
-    if (
-        value is None
-        or progress is None
-        or not progress["context_current"]
-        or value["checkpoint"] == "scope"
-        and state["scopes"]["expand"].get("needs_review")
-        or not question_ready(state, progress)
-    ):
+    if value is None or progress is None:
         return state
-    questions = {
-        item["question"]
-        for item in (
-            value["pending"],
-            *((value.get(key) or {}).get("pending") for key in ("creation", "review", "execution")),
-        )
-        if item
-    }
-    if answered_ethos_review or state["pending_question"] is None or state["pending_question"] in questions:
-        return {**state, "pending_question": progress["pending_question"]}
-    return state
+    if not value.get("execution"):
+        if (
+            not progress["context_current"]
+            or value["checkpoint"] == "scope"
+            and state["scopes"]["expand"].get("needs_review")
+            or not question_ready(state, progress)
+        ):
+            return state
+        if (
+            answered_ethos_review
+            and question_ready(state, progress)
+            or state["pending_question"] is None
+            or state["pending_question"] in saved_questions(value)
+        ):
+            return {**state, "pending_question": progress["pending_question"]}
+        return state
+    routing_state = state
+    execution = progress["execution"]
+    if answered_ethos_review and (
+        checkpoint_ready(state)
+        or not (execution and execution["results_review_current"])
+        and question_ready(state, progress)
+    ):
+        routing_state = {**state, "pending_question": None}
+    current = checkpoint(routing_state, progress)
+    return {**state, "pending_question": current["pending_question"]}
 
 
 def reconcile_question(repo, state: dict, *, answered_ethos_review: bool = False) -> None:
@@ -1035,8 +1183,17 @@ def transition(repo, previous: dict, updated: dict) -> None:
         raise ValueError("Retain structured expansion progress when updating its scope")
     if after is None:
         return
-    if updated["journey_status"].get("expand") == "complete":
+    if updated["journey_status"].get("expand") == "complete" and not after.get("execution"):
         raise ValueError("An unresolved expansion entry decision cannot establish completion")
+    prior_pending = (before.get("execution") or {}).get("pending") if before else None
+    current_pending = (after.get("execution") or {}).get("pending")
+    if (
+        prior_pending
+        and is_completion_question(prior_pending["question"])
+        and current_pending is None
+        and updated["pending_question"] == prior_pending["question"]
+    ):
+        updated["pending_question"] = None
     if before and any(key in before for key in ("creation", "review", "execution")) and after["checkpoint"] != "scope":
         raise ValueError("Retain creation progress when returning to scope decisions")
     if after["checkpoint"] == "scope":
@@ -1100,6 +1257,11 @@ def transition(repo, previous: dict, updated: dict) -> None:
         progress = derive(updated, observed)
         assert progress is not None
         _review_transition(previous, updated, old, progress)
+        if updated["journey_status"].get("expand") == "complete" and not progress["complete"]:
+            if previous["journey_status"].get("expand") != "complete":
+                raise ValueError("Expansion completion requires current user acceptance of every agreed task")
+            if checkpoint(updated, progress)["stage"] != "resume":
+                updated["journey_status"]["expand"] = "in_progress"
         question = progress["pending_question"]
         if (
             question is not None
