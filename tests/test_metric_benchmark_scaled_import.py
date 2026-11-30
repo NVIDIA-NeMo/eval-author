@@ -211,7 +211,41 @@ def test_standalone_repair_requires_distinct_group_and_submission_receipts(
     row.agent_run_id = agent.run_id
     row.identity_scheme = "scaled-evals-atom-repair-v1"
     row.identity_proof_path = "derived-proof.json"
+    source_reads: list[Path] = []
+
+    def record_digest(path: Path) -> str:
+        if path == source_root / source_name:
+            source_reads.append(path)
+        return digest_file(path)
+
+    monkeypatch.setattr("metric_benchmark.io.digest_file", record_digest)
+    cache = {}
+    for _ in range(2):
+        assert verify_repair_selection(row, proof, bindings, tmp_path, metadata, cache, **context) == "bmr_run"
+    assert len(source_reads) == 1
     assert verify_repair_selection(row, proof, bindings, tmp_path, metadata, {}, **context) == "bmr_run"
+    assert len(source_reads) == 2
+    assert bindings.repair_source is not None
+    expected_pin = bindings.repair_source.sha256
+    bindings.repair_source.sha256 = "sha256:" + "0" * 64
+    with pytest.raises(ValueError, match="input digest differs"):
+        verify_repair_selection(row, proof, bindings, tmp_path, metadata, cache, **context)
+    bindings.repair_source.sha256 = expected_pin
+    bindings.repair_source.kind = "directory"
+    with pytest.raises(ValueError, match="wrong input kind"):
+        verify_repair_selection(row, proof, bindings, tmp_path, metadata, cache, **context)
+    bindings.repair_source.kind = "file"
+    source_bytes = (source_root / source_name).read_bytes()
+    (source_root / source_name).write_bytes(source_bytes + b"\n")
+    with pytest.raises(ValueError, match="input digest differs"):
+        verify_repair_selection(row, proof, bindings, tmp_path, metadata, {}, **context)
+    (source_root / source_name).write_bytes(source_bytes)
+    if prior_round:
+        (tmp_path / "other").mkdir()
+        bindings.repair_source_root = "other"
+        with pytest.raises(ValueError, match="snapshot results.json"):
+            verify_repair_selection(row, proof, bindings, tmp_path, metadata, cache, **context)
+        bindings.repair_source_root = "previous"
     request = {
         "task_id": task.task_id,
         "task_revision": 1,
@@ -249,7 +283,6 @@ def test_standalone_repair_requires_distinct_group_and_submission_receipts(
     original["execution_results"][0]["metrics"]["reward"] = {"value": 0.0}
     (source_root / source_name).unlink()
     write_json(source_root / source_name, original)
-    assert bindings.repair_source is not None
     bindings.repair_source.sha256 = digest_file(source_root / source_name)
     with pytest.raises(ValueError, match="available original"):
         verify_repair_selection(row, proof, bindings, tmp_path, new, {}, **context)

@@ -45,10 +45,17 @@ def verify_repair_selection(
         source_root = resolve_evidence(root, bindings.repair_source_root)
         if source_root.resolve() == root.resolve() or not source_root.is_dir():
             raise ValueError("repair source root must be a separate descendant directory")
-        if bindings.repair_source.resolve(root) != source_root / "results.json":
+        if bindings.repair_source.resolve(root, verify_digest=False) != source_root / "results.json":
             raise ValueError("repair source pin must identify its snapshot results.json")
-    key = ("repair-source", str(root.resolve()), bindings.repair_source.path)
+    key = (
+        "repair-source",
+        str(root.resolve()),
+        bindings.repair_source.path,
+        bindings.repair_source.sha256,
+        bindings.repair_source.kind,
+    )
     if key not in cache:
+        # Verify source bytes once per complete pin in this validation's cache.
         raw = RawResults.model_validate(read_object(bindings.repair_source.resolve(root)))
         allowed = {"scaled-evals-atom-v1"}
         if bindings.repair_source_root is not None:
