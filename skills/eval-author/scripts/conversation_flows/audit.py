@@ -280,9 +280,12 @@ def render_findings(state: dict, lifecycle: dict, audit: dict, facts: dict) -> l
     for item in sorted(
         findings, key=lambda item: AUDIT_PRIORITY_RANK.get(item.get("priority"), len(AUDIT_PRIORITY_RANK))
     ):
-        lines.append(
-            f"| **{copy.FINDING_KINDS[item['kind']]}: {literal(item.get('label'), 'finding', table=True)}** | {literal(item.get('evidence'), 'finding evidence', table=True)} |"
-        )
+        kind = copy.FINDING_KINDS[item["kind"]]
+        title = literal(item.get("label"), "finding", table=True)
+        if priority := item.get("priority"):
+            title += f" ({priority.title()})"
+        evidence = literal(item.get("evidence"), "finding evidence", table=True)
+        lines.append(f"| **{kind}: {title}** | {evidence} |")
     parts = [
         literal(facts.get("conclusion"), "audit conclusion"),
         report_notice(state, lifecycle, facts),

@@ -242,13 +242,12 @@ designed to address; it does not establish that a recorded run satisfied the
 audit's coverage criteria.
 
 The report opens with a Summary (including an ADVISORY when verifier cheating is
-confirmed and the Evaluation coverage table), then Key findings. Findings appear
-highest severity first, using their highest linked recommendation priority
-(High, Medium, Low), with unprioritized findings last and ties retaining their
-order. Finding numbers and links stay the same when display order changes;
-coverage gaps remains Finding 1 when present. In chat, findings appear from
-highest to lowest based on the priorities supplied by the agent. Findings
-without a priority appear last.
+confirmed and the Evaluation coverage table), then Key findings. The report shows
+each finding's title and highest linked recommendation priority (High, Medium, Low).
+Findings appear highest severity first, with unprioritized findings last and
+ties retaining their order. Recommendation and task links use the finding's
+title and target its stable ID. Chat shows and sorts by the priorities supplied
+by the agent, with unprioritized findings last.
 
 Recommended next actions is a single table, highest priority first, with **Priority**,
 **Finding / Advisory**, **Affected coverage** (the tool, capability, or failure

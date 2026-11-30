@@ -5,7 +5,7 @@
 
 The renderer builds `report_markdown/audits.md` from `report-content.json`. You
 write only the fields named in this guide. Headings, counts, coverage
-statements, tables, evidence citations, links, numbering, and definitions are
+statements, tables, evidence citations, links, and definitions are
 computed or come from fixed copy in `scripts/audit_spec/report_layout.py`.
 
 This guide follows the report from top to bottom. Each section lists what the
@@ -31,7 +31,7 @@ renderer writes and, where the section has any, the fields you author, with an e
 - Refer to a task by its ID only, such as `T2`. The renderer turns every mention into a link labelled with the full identifier, like `T2-safe-01-embedded-instruction`.
 - IMPORTANT: Name each task ONCE PER FINDING, as the subject of the explanation's first sentence ("T2's grading script…"). A finding includes its explanation, its `advisory`, and the `proposed_task` of every recommendation tied to it. Everywhere else in those fields, write "the task", "its verifier", or "the grading script". The renderer refuses content that names a task twice (`repeated_task_reference`) and names the field to fix.
 - If the explanation doesn't name an affected task, the renderer opens it with the task link. Don't name that task anywhere else in the finding either.
-- Refer to another finding by wrapping its content ID in braces, such as `{F2}`. The renderer numbers advisories as Advisory 1, Advisory 2… and other findings as Finding 1, Finding 2…, and rewrites each braced reference to match. Bare tokens such as `F1 score` are left unchanged. A braced ID that matches no finding fails validation. Never write Advisory or Finding numbers yourself.
+- Refer to another finding by wrapping its content ID in braces, such as `{F2}`. The renderer shows the referenced finding's title. Bare tokens such as `F1 score` stay as written. A braced ID that matches no finding fails validation.
 - Never write HTML.
 - Evidence links come from each record's `evidence` source IDs.
 - `audit.md` and `ETHOS.md` are linked only in Scope and Execution Evidence. Other source files, such as grading scripts and run records, are linked only in the evidence citation that ends a finding or advisory. Don't name any of them anywhere else.
@@ -39,7 +39,7 @@ renderer writes and, where the section has any, the fields you author, with an e
 - List evidence sources freely in `evidence`. The citation drops the finding's own tasks, `audit.md`, and `ETHOS.md`, and shows each file name once. With nothing left to cite, it states the finding's status without a source.
 - Refer to coverage items by their description, such as "Answer with exact quotations", not by a link to the audit specification.
 - Name a file or path in plain text only when the reader needs it to understand the issue, such as `/logs/agent/reward.txt`.
-- Keep task IDs, file names, and links out of markdown titles. Titles become headings and link anchors.
+- Keep task IDs, file names, and links out of Markdown titles. Finding titles become headings and link text. Link targets come from content IDs.
 
 ## Summary
 
@@ -104,7 +104,7 @@ An advisory is a `verifier_cheating` finding with status `confirmed` or
 `resolved`. It appears only under Summary → ADVISORY and never under Key
 findings. An `unproven` cheating finding is an ordinary key finding.
 
-**The renderer writes:** the `Advisory 1 - <title>` heading and any status suffix, the
+**The renderer writes:** the title, any linked priority and status suffix, the
 evidence citation ("Code inspection confirmed verifier cheating, as documented
 in …"), and the `Proposed task:` line. See the evidence rule under
 [Task, finding, and file references](#task-finding-and-file-references) for
@@ -146,25 +146,24 @@ with recommendation:
 ## Key findings
 
 **The renderer writes:**
-- `Finding 1 - Coverage gaps`, when any item lacks demonstrated coverage or a mapped task, or a `missing_task` finding exists. It carries computed counts of undemonstrated and unmapped items and a link to the coverage tables. Whether coverage was measured, and how to measure it, appear only in Summary and in Scope and Execution Evidence. Don't restate either in any finding.
-- Finding numbers, headings, evidence citations, and `Proposed task:` lines
+- `Coverage gaps`, when any item lacks demonstrated coverage or a mapped task, or a `missing_task` finding exists. It carries computed counts of undemonstrated and unmapped items and a link to the coverage tables. Whether coverage was measured, and how to measure it, appear only in Summary and in Scope and Execution Evidence. Don't restate either in any finding.
+- Finding titles with any linked priority, evidence citations, and `Proposed task:` lines.
 
 Findings appear highest severity first, using the highest linked recommendation
 priority (High, Medium, Low); findings without a priority follow. Coverage gaps
 uses the highest priority linked to any folded `missing_task` finding. Equal
 priorities retain their original order, with coverage gaps first among ties.
-Advisories follow the same ordering within Summary's ADVISORY section. Sorting
-changes presentation only: keep the content IDs and existing report numbers,
-cross-references, and anchors. Do not reorder the authored findings to sort them.
+Advisories follow the same ordering within Summary's ADVISORY section. Keep
+content IDs stable and let the renderer sort the authored findings for display.
 
 **You author:** `title` and `explanation` for every finding that isn't an
 advisory, plus the `proposed_task` of each related recommendation.
 
 ### Missing-task findings
 
-Findings with category `missing_task` are folded into `Finding 1 - Coverage gaps`.
+Findings with category `missing_task` are folded into `Coverage gaps`.
 A `missing_task` finding must have status `confirmed`. When there are no gaps, no
-coverage-gaps finding is rendered or counted, and the other findings number from 1.
+coverage-gaps finding is rendered or counted.
 Each missing-task
 finding renders as a bullet that opens with its title in bold, with no evidence
 citation. Its proposed task appears as a nested bullet. The counts are
@@ -187,7 +186,7 @@ say why the gap matters.
 
 **Avoid:** once the task IDs are removed, the title has no subject.
 
-> ### Finding 4 - Have no current control receipts
+> ### Have no current control receipts
 
 **Write:**
 

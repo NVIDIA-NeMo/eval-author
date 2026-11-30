@@ -81,12 +81,12 @@ for bounded excerpts. No preparation payload or manifest inspection is performed
 
 Each finding is `{kind, label, evidence}`; kinds are `strength`,
 `missing_scenario`, `grading_weakness`, `agent_failure`, `insufficient_evidence`.
+Use the finding's unnumbered title as `label`.
 Supply optional `priority` (`high`, `medium`, `low`) from the report's
 [finding ordering](../../../eval-author-audit/references/report-sections.md#key-findings).
-The renderer sorts highest priority first, preserves ties and supplied labels,
-and places findings without a priority last. Keep report finding identifiers
-in labels when referring to numbered findings. Older payloads without priorities
-retain their order.
+The renderer displays the supplied priority beside the title, sorts highest
+priority first, preserves the order of ties, and places findings without a
+priority last.
 Lead `conclusion` with the established outcome. Each recommendation is
 `{kind, label, reason, support}`; kinds are `improve`, `create`, `collect_evidence`,
 `fix_agent`. Supply every report recommendation in the same order as the

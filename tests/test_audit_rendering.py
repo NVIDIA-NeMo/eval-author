@@ -386,22 +386,30 @@ def forbid_io(*_args, **_kwargs):
     raise AssertionError("Audit rendering must use only the supplied state and observed facts")
 
 
-def test_findings_sort_by_priority_preserving_labels_ties_and_input(modules):
+def test_findings_show_priority_and_sort_preserving_ties_and_input(modules):
     payload = checkpoint(modules, "findings")
     findings = [
-        {"label": "Finding 2", "priority": "low"},
-        {"label": "Finding 3", "priority": "high"},
-        {"label": "Finding 4"},
-        {"label": "Finding 5", "priority": "medium"},
-        {"label": "Finding 6", "priority": "high"},
+        {"label": "Retained controls are unavailable", "priority": "low"},
+        {"label": "Empty answers pass", "priority": "high"},
+        {"label": "The verifier omits diagnostics"},
+        {"label": "Quotation accuracy is unchecked", "priority": "medium"},
+        {"label": "Stale results pass", "priority": "high"},
     ]
     payload["facts"]["findings"] = [
         {"kind": "grading_weakness", "evidence": "Inspected verifier.", **row} for row in findings
     ]
     original = copy.deepcopy(payload)
     output = modules[2].render(payload)
-    labels = ["Finding 3", "Finding 6", "Finding 5", "Finding 2", "Finding 4"]
-    assert [output.index(label) for label in labels] == sorted(output.index(label) for label in labels)
+    labels = [
+        "Empty answers pass (High)",
+        "Stale results pass (High)",
+        "Quotation accuracy is unchecked (Medium)",
+        "Retained controls are unavailable (Low)",
+        "The verifier omits diagnostics",
+    ]
+    assert [line for line in output.splitlines() if line.startswith("| **Verifier weakness:")] == [
+        f"| **Verifier weakness: {label}** | Inspected verifier. |" for label in labels
+    ]
     assert payload == original
 
 
