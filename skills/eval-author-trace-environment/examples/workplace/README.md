@@ -4,7 +4,7 @@
 # Stateful Workplace prototype
 
 - Run three email tools against reproducible synthetic state.
-- Compare their responses and state transitions with reserved observations from pinned NeMo Gym source.
+- Compare their responses and state changes with reserved observations from pinned NeMo Gym source.
 - Grade a reply task in Harbor's separate, offline verifier.
 
 ## Run
@@ -18,18 +18,21 @@ python skills/eval-author-trace-environment/examples/workplace/check_harness.py 
 python skills/eval-author-trace-environment/examples/workplace/run_harbor.py --output /path/to/new-harbor-evidence --home /path/to/isolated-home
 ```
 
-The isolated home needs Docker CLI Compose and Buildx plugins available without copying personal Docker credentials.
-The Harbor runner retains failed attempts, checks actual rewards and agent exit status, and stops on an unexpected result.
-A rerun requires a new output directory.
+The isolated home needs the Docker CLI Compose and Buildx plugins, but not your personal Docker credentials.
+The Harbor runner keeps failed attempts, checks the actual rewards and agent exit status, and stops on an unexpected result.
+Each rerun needs a new output directory.
+
+### Model-backed host check
 
 For an authorized model-backed host check, add `--live-codex --auth /path/to/existing/auth.json` to `check_harness.py`.
-It uses the existing Codex account, a private temporary configuration, and read-only shell sandboxing.
-Only the three synthetic MCP tools receive explicit approval in that temporary configuration.
-Authentication copies are removed when execution ends.
-This check uses Harbor's registration writer and actual Codex MCP calls, but is not a model-backed Harbor container trial.
-Add `--paired-output /path/to/new-simulation-evidence` to run the same prompt first against exact replay and then against simulation.
-The replay calibration is captured from an independent simulation session and compiled through the production replay compiler.
-This paired check measures one unseen write/read outcome, not source conformance or general model performance.
+The check uses your existing Codex account, a private temporary configuration, and a read-only shell sandbox.
+That configuration approves only the three synthetic MCP tools.
+The harness deletes its copy of the auth file when the run ends.
+This check uses Harbor's registration writer and real Codex MCP calls, but it does not run a Harbor container trial.
+
+Add `--paired-output /path/to/new-simulation-evidence` to run the same prompt against exact replay first and then against the simulation.
+The harness captures the replay calibration from an independent simulation session and compiles it with the production replay compiler.
+This paired check measures one unseen write-then-read outcome. It does not measure source conformance or general model performance.
 
 See [conformance](conformance/README.md) for the frozen development and held-out comparison commands.
 Keep that directory out of agent images.
@@ -38,54 +41,62 @@ Keep that directory out of agent images.
 
 The tool interface exposes `email_search_emails`, `email_get_email_information_by_id`, and `email_reply_email`.
 Search supports case-insensitive word matching, inclusive ISO dates, pagination, and empty results.
-Replies append an outbox record visible to subsequent reads.
-Missing records and fields retain source-domain responses.
-Malformed calls and behavior outside the bounded implementation return explicit unsupported results.
-Transport failures remain protocol or execution errors.
+A reply adds an outbox record that later reads can see.
+Missing records and fields return the same responses as the source domain.
+Malformed calls and behavior outside the bounded implementation return an explicit unsupported result.
+Transport failures stay protocol or execution errors.
 
 The simulation follows [Gym's pinned email implementation](https://github.com/NVIDIA-NeMo/Gym/blob/0c5cfb71dd8615008fc69b63cdc98c2775278aa5/resources_servers/workplace_assistant/workplace_assistant_tools/email.py) for the documented subset.
-The source clock is fixed at `2023-11-30 23:59:00`.
+The source clock stays at `2023-11-30 23:59:00`.
 Equal-timestamp ordering, non-ISO date filters, nonpositive page sizes, and generated-ID collisions remain unsupported.
 No fallback returns an unrelated recorded response.
 
 ## State and grading
 
 `prepare_trace.py` binds the generated task's service and verifier seeds to the private construction snapshot.
-The synthetic trace supplies a matching message's identifier, subject, and body.
-Contacts, timestamps, and the other initial records are explicitly authored reconstruction, not recovered historical mailbox state.
-The service owns state in a separate container with no shared state volume or agent-accessible reset/export endpoint.
-A collect hook closes writes under a lock and exports the actual resulting state.
-Harbor transfers that artifact to its separate no-network verifier.
-The export distinguishes reconstructed initial state from observed simulation state.
-The verifier checks its own trusted seed rather than accepting the export's initial-state claim as authority.
+The synthetic trace supplies one message's identifier, subject, and body.
+We authored the contacts, timestamps, and other initial records as a reconstruction. They are not recovered mailbox history.
 
-The task requires exactly one confirmation reply while preserving every original record.
-Read order and redundant reads do not affect the grade.
-Wrong bodies, wrong message targets, duplicate replies, and unrelated extra replies fail.
-Missing or malformed exports are infrastructure failures, not task failures.
+The service owns the state in a separate container.
+There is no shared state volume, and the agent cannot reach a reset or export endpoint.
+After the agent finishes, a collect hook closes writes under a lock and exports the resulting state.
+Harbor transfers that file to its separate no-network verifier.
+The export labels the initial state as reconstructed and the final state as observed.
+The verifier compares against its own trusted seed, not the initial state that the export claims.
+
+The task requires exactly one confirmation reply, and every original record must stay unchanged.
+Read order and extra reads do not affect the grade.
+Wrong bodies, wrong targets, duplicate replies, and unrelated extra replies fail.
+A missing or malformed export is an infrastructure failure, not a task failure.
 Each trial starts a new service from the same seed.
-Reset tests also compare restored state directly rather than relying only on repeated successful scores.
+The reset tests compare the restored state directly instead of relying only on repeated passing scores.
 
 ## Access and evidence boundaries
 
 `real`, `exact_replay`, `stateful_simulation`, and `none` are distinct prototype access modes.
-Real service access is not provided.
-The existing product `mock` contract remains exact replay and is unchanged.
-The simulation is an explicitly selected example adapter, not an automatic replacement in the production fixture compiler.
+The prototype does not provide real service access.
+The existing product `mock` contract is still exact replay and is unchanged.
+You must select the simulation explicitly. It does not replace anything in the production fixture compiler.
 
-The conformance corpus contains actual executions of pinned Gym code on independently authored synthetic records.
-It is not the requested Oct 30 tool corpus and does not establish fidelity to live workplace services.
-Development and held-out source sessions were reserved before backend inspection.
-The independently implemented backend was written from the source contract without reading held-out observations.
-The before comparison uses development-only exact-response replay.
-State, output semantics, output shape, error behavior, and unsupported rates remain separate measurements.
+The conformance corpus holds real executions of pinned Gym code on independently authored synthetic records.
+It is not a corpus of historical tool traces, and it does not show fidelity to live workplace services.
+We reserved the development and held-out source sessions before we inspected the backend.
+We wrote the backend from the source contract without reading the held-out observations.
+
+The before comparison uses exact-response replay compiled from development observations only.
+The report keeps state, output values, output shape, error behavior, and unsupported rates as separate measurements.
 Injected faults are test controls, not source observations.
 
-The prototype does not establish broad task acceptance, production workflow integration, or a before/after model-performance improvement.
-The retained [native checks](native-checks.json) contain allowlisted control outcomes and source bindings.
-Native scripted controls test environment and verifier behavior.
+The prototype does not show broad task acceptance, production workflow integration, or a model-performance improvement.
+The retained [native checks](native-checks.json) hold allowlisted control outcomes and source bindings.
+The scripted Harbor controls test the environment and the verifier.
+The live host check tests real agent discovery and tool calls.
+Both are separate from source conformance and from historical-corpus coverage.
+
+### MCP-only variant
+
 `task/build.py --tool-surface mcp` builds a variant whose instruction names only the configured MCP tools.
-It has no scripted controls. A model-backed Harbor trial on that variant used the MCP tools to search and reply, ran no shell commands, and earned reward 1.0.
-The MCP server imports `client.py` to reach the service, so the file remains in the agent image. The trial evidence, not file absence, shows that the agent did not bypass MCP.
-The live host check tests actual agent discovery and calls.
-Both remain separate from source conformance and historical-corpus coverage.
+This variant has no scripted controls.
+In one model-backed Harbor trial on this variant, the agent used the MCP tools to search and reply, ran no shell commands, and earned reward 1.0.
+The MCP server imports `client.py` to reach the service, so the file stays in the agent image.
+The trial evidence, not the absence of the file, shows that the agent did not bypass MCP.
