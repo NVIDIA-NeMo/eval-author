@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shlex
 import shutil
 import sys
 from pathlib import Path, PurePosixPath
@@ -13,7 +14,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-import yaml
 from harbor.bridges.acp import build_acpx_config
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
@@ -45,18 +45,23 @@ class LocalEnvironment:
         stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout_sec)
         return SimpleNamespace(return_code=process.returncode, stdout=stdout.decode(), stderr=stderr.decode())
 
+    async def download_file(self, source: str, target: Path) -> None:
+        shutil.copyfile(source, target)
+
 
 def customer(tmp_path: Path, **kwargs: Any) -> StructuredACPUser:
-    scenario = tmp_path / "scenario.yaml"
+    # Translation binds the customer to its validated scenario, written as indented JSON.
+    scenario = tmp_path / "scenario.json"
     scenario.write_text(
-        yaml.safe_dump(
+        json.dumps(
             {
                 "schema_version": 1,
                 "task_id": "quote-check",
                 "goal": "Check exact delivery",
                 "start_prompt": '  Customer says: "don\'t" $HOME `echo nope` \\n\nsecond line ☕  ',
-                "user_facts": {"private": "never-copy-this"},
-            }
+                "user_facts": {"private": "never-copy-this", "notes": ["x" * 1000] * 300},
+            },
+            indent=2,
         )
     )
     logs = tmp_path / "user-agent"
@@ -195,8 +200,8 @@ def test_customer_model_uses_the_provider_key_unless_one_is_selected(tmp_path: P
 
 
 def test_missing_customer_model_fails_before_any_delivery(tmp_path: Path) -> None:
-    scenario = tmp_path / "scenario.yaml"
-    scenario.write_text("schema_version: 1\n")
+    scenario = tmp_path / "scenario.json"
+    scenario.write_text('{"schema_version": 1}\n')
     with pytest.raises(ValueError, match="explicit customer model"):
         StructuredACPUser(logs_dir=tmp_path, config=scenario)
 
@@ -206,3 +211,52 @@ def test_stop_ends_the_conversation_even_with_a_closing_remark() -> None:
     assert stop.action == "stop"
     with pytest.raises(ValueError, match="must contain text"):
         CustomerAction.model_validate_json('{"action": "message", "message": " "}')
+
+
+def test_raw_customer_responses_stay_out_of_mounted_logs_until_the_run_ends(tmp_path: Path, monkeypatch) -> None:
+    user = customer(tmp_path)
+    replies = iter([{"action": "message", "message": "Still there?"}, {"action": "stop", "message": ""}])
+    visible: list[list[str]] = []
+
+    async def deliver(text: str, environment: object, index: int) -> str:
+        visible.append(sorted(path.name for path in user.logs_dir.glob("model-response-*")))
+        return "Yes."
+
+    async def choose(messages: list[dict[str, str]]) -> ModelResponse:
+        reply = {"content": json.dumps(next(replies)), "reasoning_content": "The private fact is never-copy-this."}
+        return ModelResponse(choices=[{"message": reply}])
+
+    monkeypatch.setattr(user, "_deliver", deliver)
+    monkeypatch.setattr(user, "_choose", choose)
+    asyncio.run(user.run("", cast(BaseEnvironment, None), AgentContext()))
+    assert visible == [[], []]
+    assert sorted(path.name for path in user.logs_dir.glob("model-response-*")) == [
+        "model-response-1.json",
+        "model-response-2.json",
+    ]
+
+
+def test_delivery_parses_acp_stdout_apart_from_warnings_mixed_into_exec_output(tmp_path: Path) -> None:
+    user = customer(tmp_path)
+    events = [
+        {
+            "method": "session/update",
+            "params": {"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Hi"}}},
+        },
+        {"result": {"stopReason": "end_turn"}},
+    ]
+    acpx = "import sys; print(sys.argv[1]); print(sys.argv[2]);print('level=warning msg=compose', file=sys.stderr)"
+    stand_in = " ".join(
+        [shlex.quote(sys.executable), "-c", shlex.quote(acpx), *map(shlex.quote, map(json.dumps, events))]
+    )
+
+    class MixedEnvironment(LocalEnvironment):
+        async def exec(self, command: str, timeout_sec: float = 30) -> SimpleNamespace:
+            result = await super().exec(command, timeout_sec)
+            # Harbor 0.24 Docker can return Compose warnings inside stdout.
+            return SimpleNamespace(return_code=result.return_code, stdout="level=warning msg=compose\n", stderr="")
+
+    environment = MixedEnvironment(tmp_path, stand_in)
+    reply = asyncio.run(user._deliver("hello", cast(BaseEnvironment, environment), 1))
+    assert reply == "Hi"
+    assert (user.logs_dir / "target-turn-1.stderr").read_text() == "level=warning msg=compose\n"

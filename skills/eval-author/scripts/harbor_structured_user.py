@@ -10,7 +10,8 @@ import json
 import shlex
 import tempfile
 import time
-from pathlib import Path
+import uuid
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict, cast
 
 from harbor.agents.base import BaseAgent
@@ -19,7 +20,7 @@ from harbor.agents.options import AgentOptions
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from user_sim import load_scenario
+from user_sim import validate_scenario
 
 NEUTRAL_PERSONA = Path(__file__).resolve().parents[2] / "eval-author-user-sim/references/neutral-persona.md"
 
@@ -135,6 +136,10 @@ class StructuredACPUser(BaseAgent):
     async def _deliver(self, text: str, environment: BaseEnvironment, index: int) -> str:
         assert isinstance(self.options, StructuredUserOptions)
         remote = self.environment_logs_dir / f"message-{index}.json"
+        # Harbor 0.24 Docker exec can mix Compose warnings into stdout, so ACPX
+        # writes each stream to a private file that is read back separately.
+        streams = PurePosixPath("/tmp") / f"eval-author-customer-{uuid.uuid4().hex}"
+        stdout, stderr = streams / "stdout", streams / "stderr"
         # ACPX accepts an array of ACP content blocks. JSON also preserves leading
         # and trailing whitespace that its plain-text prompt parser would trim.
         with tempfile.TemporaryDirectory() as temporary:
@@ -144,8 +149,10 @@ class StructuredACPUser(BaseAgent):
         try:
             result = await asyncio.wait_for(
                 environment.exec(
-                    command=f"acpx --format json --json-strict --prompt-retries 0 "
-                    f"--timeout {self.options.turn_timeout_sec} prompt --file {shlex.quote(str(remote))}",
+                    command=f"mkdir -p {shlex.quote(str(streams))} && "
+                    f"acpx --format json --json-strict --prompt-retries 0 "
+                    f"--timeout {self.options.turn_timeout_sec} prompt --file {shlex.quote(str(remote))} "
+                    f">{shlex.quote(str(stdout))} 2>{shlex.quote(str(stderr))}",
                     timeout_sec=max(1, int(self.options.turn_timeout_sec)),
                 ),
                 timeout=self.options.turn_timeout_sec + 5,
@@ -158,15 +165,17 @@ class StructuredACPUser(BaseAgent):
             except Exception:
                 pass
             raise
-        (self.logs_dir / f"target-turn-{index}.jsonl").write_text(result.stdout or "")
-        (self.logs_dir / f"target-turn-{index}.stderr").write_text(result.stderr or "")
+        events = self.logs_dir / f"target-turn-{index}.jsonl"
+        await environment.download_file(str(stdout), events)
+        await environment.download_file(str(stderr), self.logs_dir / f"target-turn-{index}.stderr")
         if result.return_code != 0:
             raise RuntimeError("ACP delivery failed. Retained output may contain a partial target turn.")
-        return target_reply(result.stdout or "")
+        return target_reply(events.read_text(encoding="utf-8"))
 
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         assert isinstance(self.options, StructuredUserOptions)
-        scenario = load_scenario(self.options.config)
+        # Translation writes this file as validated JSON; the source YAML size limit applied there.
+        scenario = validate_scenario(json.loads(self.options.config.read_text(encoding="utf-8")))
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         system = (
             NEUTRAL_PERSONA.read_text()
@@ -192,6 +201,9 @@ class StructuredACPUser(BaseAgent):
         context.metadata = dict(status)
         context.n_input_tokens = context.n_output_tokens = 0
         events = self.logs_dir / "conversation.jsonl"
+        # The target may read a mounted user-agent/ directory, so raw customer
+        # responses, which can reason about private facts, are written after the run.
+        responses: dict[int, str] = {}
 
         def record(event: dict[str, str]) -> None:
             with events.open("a") as stream:
@@ -222,7 +234,7 @@ class StructuredACPUser(BaseAgent):
                 finally:
                     status["simulator_seconds"] += time.monotonic() - started
                 status["model_responses"] += 1
-                (self.logs_dir / f"model-response-{index}.json").write_text(response.model_dump_json())
+                responses[index] = response.model_dump_json()
                 usage = getattr(response, "usage", None)
                 if usage is not None:
                     if context.n_input_tokens is not None:
@@ -247,5 +259,7 @@ class StructuredACPUser(BaseAgent):
                 status["termination"] = "incomplete"
             raise
         finally:
+            for index, raw in responses.items():
+                (self.logs_dir / f"model-response-{index}.json").write_text(raw)
             context.metadata = dict(status)
             (self.logs_dir / "simulation.json").write_text(json.dumps(status, indent=2) + "\n")

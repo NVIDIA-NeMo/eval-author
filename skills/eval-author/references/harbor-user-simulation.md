@@ -148,7 +148,8 @@ Simulator activity and simulator token usage aren't target-agent activity or
 cost. Audit trace normalization remains a separate step.
 
 The structured customer saves `conversation.jsonl`, raw model responses, ACP turn
-events, and `simulation.json` under `user-agent/`. Its context tokens describe
+events, and `simulation.json` under `user-agent/`. It writes raw model responses
+only when the run ends, because the target may read a mounted `user-agent/`. Its context tokens describe
 only customer inference. Timings separate customer inference from combined
 delivery and target execution. Target inference and tool timing need the target's
 own instrumentation. Timeouts, invalid responses, and exhausted message limits
