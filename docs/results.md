@@ -19,7 +19,7 @@ The [rubric base simulation](determinism-checks.md#rubric-base-simulation) write
 
 The experimental [recovery comparison runner](../labs/metric-benchmark/docs/run-evals.md#recovery-comparisons) compares the same agent on a baseline task and a task with one controlled obstacle. Its `difficulty-matrix.json` lists paired outcomes, scenario severity, and whether the intended failure occurred. Open the linked trial files to inspect tool responses and recovery behavior.
 
-Scripted controls establish that a scenario is reachable and recoverable. Model-backed trials measure the selected agent. Difficulty results remain separate from rubric quality scores. All bundled scenarios are synthetic.
+Scripted controls show that the obstacle can cause its intended failure and that a correct strategy still passes. Model trials measure the selected agent. Read failed baseline trials first: a failure in both arms usually has a cause unrelated to the obstacle. Difficulty results do not change rubric scores. All bundled scenarios are synthetic.
 
 ## Case and run catalog
 

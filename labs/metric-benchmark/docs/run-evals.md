@@ -105,7 +105,11 @@ changing its evidence makes reuse fail.
 
 ## Recovery comparisons
 
-Run the synthetic recovery control panel from the repository root:
+Compare an agent on a baseline task and on the same task with one controlled
+obstacle. Scenario definitions and qualification steps are in the
+[shared scenario procedure](../../../skills/eval-author/references/recovery-perturbations.md).
+
+Run the scripted control panel from the repository root:
 
 ```bash
 uv run --locked python labs/metric-benchmark/recovery_trials.py \
@@ -114,42 +118,53 @@ uv run --locked python labs/metric-benchmark/recovery_trials.py \
   --verify --output .eval-author/recovery-controls
 ```
 
-The panel qualifies each baseline and perturbed environment with the reference
-strategy before executing the deliberately incomplete `naive` control. Select
-`--target reference` to repeat the recovery strategy. These are scripted
-controls, not model runs or Harbor-native evidence. Each comparison changes one
-scenario and preserves the objective and final-state verifier. The output keeps
-per-trial evidence and a `difficulty-matrix.json` with paired outcomes, exposure,
-and intended-failure observations. It does not change rubric scores.
+The runner first runs the reference strategy on both arms of each comparison.
+It stops if the reference fails. It then runs the deliberately incomplete
+`naive` strategy. Use `--target reference` to repeat the reference strategy
+instead. Both targets are scripted controls. They are not model runs or
+Harbor-native evidence.
 
-Use `--scenario ID` and `--task invoice-total` or `--task stock-total` to select
-the panel. `--catalog FILE` accepts a reviewed scenario catalog. Call schedules,
-severity, seed, expected behavior, and failure signatures are defined in the
-[shared scenario procedure](../../../skills/eval-author/references/recovery-perturbations.md).
+The output directory keeps every trial record and `difficulty-matrix.json`.
+The matrix lists paired outcomes, whether each perturbation reached the target,
+and whether the intended failure occurred. The runner does not change rubric
+scores. `--verify` replays each retained trial and rejects edited records or
+totals.
 
-An authorized external decision adapter can be selected with `--target external`,
+Select the panel with `--scenario ID` and `--task invoice-total` or
+`--task stock-total`. Repeat either option to select several values.
+`--catalog FILE` loads a reviewed scenario catalog, for example one with higher
+severities. Use a new output directory for every run. The runner does not
+support scenario combinations.
+
+### External agents
+
+Select an approved decision adapter with `--target external`,
 `--target-identity NAME`, and `--command '["python", "/path/to/adapter.py"]'`.
-Each fresh adapter process receives one JSON object on stdin with the task
-instruction, tool schemas, full tool history, and remaining tool allowance.
-Return either `{"tool":"search_records","arguments":{"page":1}}` or
-`{"finish":true}`. The parent owns the environment and grading. The adapter must
-use only supplied information and must retain its own model identity and usage
-receipts. Host process separation is not a security sandbox.
+The runner starts a new adapter process for each decision. It sends one JSON
+object on stdin with the task instruction, tool schemas, full tool history, and
+remaining tool allowance. The adapter returns
+`{"tool":"search_records","arguments":{"page":1}}` or `{"finish":true}`.
 
-The runner enforces tool-call, decision-turn, response-byte, and wall-clock limits.
-One tool action or explicit finish consumes a decision turn for every strategy,
-including reference controls. Adapter output and stderr share the byte limit.
-Timeout cleanup terminates the process group, not intentionally detached processes.
-It does not enforce a provider-token cap. Set `--max-tool-calls`, `--max-turns`,
-and `--wall-seconds` explicitly for a study and use an approved adapter that
-enforces any additional inference budget. External provider errors remain
-execution errors, not intended task failures. Use a fresh output directory for
-every collection. Combinations are not supported.
+The runner owns the environment and grading. The adapter must use only the
+supplied information and keep its own model identity and usage receipts.
+Process separation on the host is not a security sandbox.
 
-The NVIDIA adapter uses only `https://inference-api.nvidia.com/v1` with an
-explicit `NVIDIA_RECOVERY_API_KEY`. It retains model identity, usage receipts,
-and assistant responses beside the environment history. It supplies only the
-scenario tools. Models receive no shell or filesystem access.
+Set `--max-tool-calls`, `--max-turns`, and `--wall-seconds` for every study.
+Each tool action or explicit finish uses one decision turn, for scripted
+controls too. Adapter stdout and stderr share one byte limit. On timeout, the
+runner ends the adapter's process group. It cannot end a process that detached
+on purpose. The runner has no provider-token cap.
+
+An adapter or provider error is an execution error, not an agent failure. The
+runner keeps that trial and stops the remaining queue.
+
+### NVIDIA adapter
+
+`labs/metric-benchmark/nvidia_recovery_adapter.py` calls only
+`https://inference-api.nvidia.com/v1`. Set `NVIDIA_RECOVERY_API_KEY` in the
+shell that runs the panel. The adapter offers the model only the scenario tools.
+The model has no shell or filesystem access. Each receipt keeps the request,
+model identity, token usage, and assistant response.
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 \
@@ -160,10 +175,11 @@ uv run --locked python labs/metric-benchmark/recovery_trials.py \
   --max-turns 25 --wall-seconds 300 --output .eval-author/recovery-nvidia
 ```
 
-The adapter reports actual token usage and caps each completion at 2,048 tokens.
-It does not claim a total token cap. Its per-request deadline is 60 seconds within
-the parent trial deadline. Provider requests have no automatic retries and reject
-redirects. Authentication and provider failures remain execution errors.
+The adapter caps each completion at 2,048 tokens. It reports actual usage but
+has no total token cap. Each request has a 60-second deadline inside the trial
+deadline. The adapter makes no automatic retries and does not follow redirects.
+Tool arguments must match their schema types exactly. For example, `1.0` is
+rejected where the schema requires an integer.
 
 ## Python library
 
