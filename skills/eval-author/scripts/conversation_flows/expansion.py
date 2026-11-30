@@ -73,11 +73,8 @@ def _scope(state: dict, progress: expansion_state.ExpansionProgress) -> str:
     parts.append(copy.SCOPE_FIELDS["summary"].format(value=literal(plan["summary"], "scope summary")))
     rows = [copy.SCOPE_TABLE]
     for task in plan["tasks"]:
-        cells = [
-            literal(task[key], f"scope {key}", table=True) for key in ("task", "scenario", "outcome", "verification")
-        ]
-        if "interaction_type" in task:
-            cells[0] = INTERACTION_TYPE.format(label=interaction_type_label(task["interaction_type"])) + cells[0]
+        cells = [literal(task[key], f"scope {key}", table=True) for key in expansion_state.SCOPE_TEXT_FIELDS]
+        cells[0] = INTERACTION_TYPE.format(label=interaction_type_label(task["interaction_type"])) + cells[0]
         rows.append("| " + " | ".join(cells) + " |")
     parts.append("\n".join(rows) if plan["tasks"] else copy.SCOPE_EMPTY)
     parts.extend(runner_connection(cast(dict, plan)))

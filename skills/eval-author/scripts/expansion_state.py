@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 
-from interaction_types import INTERACTION_TYPE_LABELS, SINGLE_TURN, InteractionType
+from interaction_types import INTERACTION_TYPE_LABELS, InteractionType
 from runner_plan import RunnerPlan, runner_plan
 
 if TYPE_CHECKING:
@@ -54,7 +54,7 @@ class ScopeTask(TypedDict):
     scenario: str
     outcome: str
     verification: str
-    interaction_type: NotRequired[InteractionType]
+    interaction_type: InteractionType
 
 
 class ScopePlan(TypedDict):
@@ -66,7 +66,7 @@ class ScopePlan(TypedDict):
     runner: NotRequired[RunnerPlan]
 
 
-SCOPE_TASK_FIELDS = {"task", "scenario", "outcome", "verification"}
+SCOPE_TEXT_FIELDS = ("task", "scenario", "outcome", "verification")
 SCOPE_PLAN_FIELDS = {"summary", "tasks", "breadth", "limits", "deferred"}
 
 
@@ -288,11 +288,11 @@ def _validate_plan(value: dict) -> None:
     if not all(_text(item) for item in plan["deferred"]):
         raise ValueError("Retain deferred work as bounded nonempty text")
     for task in plan["tasks"]:
-        if not isinstance(task, dict) or set(task) - {"interaction_type"} != SCOPE_TASK_FIELDS:
-            raise ValueError("Scope task rows require the task, scenario, outcome and verification")
-        if not all(_text(task[key]) for key in SCOPE_TASK_FIELDS):
+        if not isinstance(task, dict) or set(task) != {*SCOPE_TEXT_FIELDS, "interaction_type"}:
+            raise ValueError("Scope task rows require the task, scenario, outcome, verification and interaction_type")
+        if not all(_text(task[key]) for key in SCOPE_TEXT_FIELDS):
             raise ValueError("Scope task cells require bounded nonempty text")
-        if task.get("interaction_type", SINGLE_TURN) not in INTERACTION_TYPE_LABELS:
+        if task["interaction_type"] not in INTERACTION_TYPE_LABELS:
             raise ValueError("Unknown task interaction_type")
     runner_plan(plan)
     if "creation" in value and len({task_key(task) for task in plan["tasks"]}) != len(plan["tasks"]):

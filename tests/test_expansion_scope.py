@@ -21,6 +21,7 @@ PLAN = {
             "scenario": "A customer requests part of an eligible order's price",
             "outcome": "Refund the requested amount and retain the remaining balance",
             "verification": "Check the saved refund amount and order balance",
+            "interaction_type": "single_turn",
         }
     ],
     "breadth": "One task using the existing task-creation workflow",
