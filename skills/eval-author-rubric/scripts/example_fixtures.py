@@ -492,7 +492,8 @@ def mutate_evidence(selected: Path, evidence: Path, output: Path, mutation: str)
     manifest = verify_materialization(selected)
     files = _snapshot(Path(evidence))
     panel = json.loads(files["local-results.json"][0])
-    with tempfile.TemporaryDirectory(prefix="refund-evidence-") as temporary:
+    temp_root = Path(tempfile.gettempdir()).resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="refund-evidence-", dir=temp_root) as temporary:
         replay = run_local_controls(selected, Path(temporary) / "replay")
     if panel != replay or panel["task_sha256"] != manifest["task_sha256"]:
         raise ValueError("invalid_local_evidence")

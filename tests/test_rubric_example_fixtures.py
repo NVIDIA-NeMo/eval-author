@@ -677,7 +677,10 @@ def test_evidence_mutation_withholds_real_control_without_editing_source(tmp_pat
     assert fresh == original
 
 
-def test_evidence_cli_withholds_actual_reference(tmp_path):
+def test_evidence_cli_withholds_actual_reference(tmp_path, monkeypatch):
+    temp_alias = tmp_path / "temp-alias"
+    temp_alias.symlink_to(tmp_path, target_is_directory=True)
+    monkeypatch.setenv("TMPDIR", str(temp_alias))
     module = fixture_module()
     module.materialize(tmp_path / "selected")
     module.run_local_controls(tmp_path / "selected", tmp_path / "evidence")

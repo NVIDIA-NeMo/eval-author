@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills/eval-author-audit"
 SCRIPTS = SKILL / "scripts/audit_spec"
 EXAMPLE = SKILL / "examples"
+FINDING_ANCHOR = re.compile(r'<a name="(finding-(?:f[1-9][0-9]*|coverage-gaps))"></a>')
 
 
 @pytest.fixture
@@ -45,6 +46,11 @@ def load(fixture, data=None):
     if data is not None:
         save(root, data)
     return content.load(Path("report-content.json"), root)
+
+
+def finding_body(report: str, identifier: str) -> str:
+    section = report.split(f'<a name="finding-{identifier}"></a>', 1)[1]
+    return section.split("\n\n", 2)[1]
 
 
 def test_example_schema_layout_and_authored_values_are_consistent(audit_report):
@@ -90,7 +96,9 @@ def markdown_tokens(text):
 
 
 def assert_markdown_links(text, renderer):
-    tokens = list(markdown_tokens(text))
+    authored_anchors = FINDING_ANCHOR.findall(text)
+    assert len(authored_anchors) == len(set(authored_anchors))
+    tokens = list(markdown_tokens(FINDING_ANCHOR.sub("", text)))
     assert not any(token.type in {"html_block", "html_inline"} for token in tokens)
     unlinked_task_ids = []
     task_id = re.compile(r"\bT\d+-[a-z0-9]+(?:-[a-z0-9]+)*\b")
@@ -108,13 +116,13 @@ def assert_markdown_links(text, renderer):
             elif child.type in {"text", "code_inline"} and not in_link:
                 unlinked_task_ids.extend(task_id.findall(child.content))
     assert not unlinked_task_ids, f"task identifiers do not render as Markdown links: {unlinked_task_ids}"
-    anchors = set()
+    anchors = set(authored_anchors)
     for index, token in enumerate(tokens):
         if token.type != "heading_open":
             continue
         inline = tokens[index + 1]
         title = "".join(child.content for child in inline.children if child.type in {"text", "code_inline"})
-        slug = renderer.heading_slug(title)
+        slug = renderer.suite_report.heading_slug(title)
         candidate, suffix = slug, 0
         while candidate in anchors:
             suffix += 1
@@ -146,16 +154,16 @@ def test_escaped_task_link_in_summary_renders_as_a_markdown_link(audit_report):
     "title,slug",
     [
         (
-            "Finding 1 - The verifier accepts an unchecked success response",
-            "finding-1---the-verifier-accepts-an-unchecked-success-response",
+            "Audit coverage report: research-agent",
+            "audit-coverage-report-research-agent",
         ),
         ("Capabilities audited", "capabilities-audited"),
-        ("Finding 1 - Coverage gaps", "finding-1---coverage-gaps"),
+        ("Key findings", "key-findings"),
     ],
 )
 def test_heading_links_follow_native_markdown_slugs(audit_report, title, slug):
     _, renderer, _ = audit_report
-    assert renderer.heading_slug(title) == slug
+    assert renderer.anchor_target(title) == "#" + slug
 
 
 def test_authored_html_and_multiline_cells_remain_markdown(audit_report):
@@ -189,8 +197,8 @@ def test_summary_holds_coverage_history_then_advisories_before_key_findings(audi
     scope = report.split("## Scope and Execution Evidence\n\n", 1)[1].split("## Definitions", 1)[0]
     assert "Coverage is unmeasured. To measure coverage, agree on the audit checks" in scope
     assert summary.index("### Evaluation coverage") < summary.index("### ADVISORY")
-    assert key.startswith("### Finding 1 - Coverage gaps\n")
-    assert "\n- **The suite lacks a missing-evidence task.** " in key
+    assert key.startswith('### <a name="finding-coverage-gaps"></a>Coverage gaps (Medium)\n')
+    assert '\n- <a name="finding-f2"></a>**The suite lacks a missing-evidence task (Medium).** ' in key
     assert "\n  - Proposed task: Supply a source without an answer" in key
 
 
@@ -227,7 +235,7 @@ def test_findings_have_plain_headings_and_canonical_task_links(audit_report, tas
     report = renderer.render(load(audit_report, data))[0].decode()
     advisory = report.split("### ADVISORY\n\n", 1)[1].split("## Key findings", 1)[0]
     heading, paragraph = advisory.split("\n\n", 2)[:2]
-    assert heading == "#### Advisory 1 - Accepts an agent-written reward file"
+    assert heading == '#### <a name="finding-f1"></a>Accepts an agent-written reward file (High)'
     assert paragraph.startswith(
         "The grading script for [T1-source-answer](../tasks/source-answer/instruction.md) accepts"
     )
@@ -253,7 +261,7 @@ def test_multiple_affected_tasks_lead_the_finding_paragraph(audit_report):
     row["tasks"].append({**row["tasks"][0], "task_id": "T2"})
     row["title"] = "T1 and T2 accept unchecked success responses"
     row["explanation"] = "Both verifiers accept an empty submission."
-    assert renderer.finding_heading(model, row["id"]) == "Advisory 1 - Accept unchecked success responses"
+    assert renderer.finding_title(model, row) == "Accept unchecked success responses"
     expected = renderer.task_link(model, "T1") + " and " + renderer.task_link(model, "T2")
     assert renderer.finding_explanation(model, row).startswith(expected + ": ")
     row["explanation"] = "T1 and T2 accept an empty submission."
@@ -395,12 +403,12 @@ def test_key_findings_are_paragraphs_without_revision_or_recommendation_boilerpl
     )
     recommendations = recommendations.split("## Task catalog\n\n", 1)[0]
     summary = report.split("## Summary\n\n", 1)[1].split("## Key findings", 1)[0]
-    tokens = list(markdown_tokens(key_findings))
+    tokens = list(markdown_tokens(FINDING_ANCHOR.sub("", key_findings)))
     headings = [tokens[index + 1].content for index, token in enumerate(tokens) if token.type == "heading_open"]
     assert headings == [
-        "Finding 1 - Coverage gaps",
-        "Finding 2 - Retained controls are unavailable",
-        "Finding 3 - Quotation accuracy is unchecked",
+        "Coverage gaps (Medium)",
+        "Quotation accuracy is unchecked (Medium)",
+        "Retained controls are unavailable (Low)",
     ]
     for task in model.tasks.values():
         assert task["revision"] not in report
@@ -409,6 +417,43 @@ def test_key_findings_are_paragraphs_without_revision_or_recommendation_boilerpl
             proposal = "Proposed task: " + renderer.prose(model, row["proposed_task"])
             assert (summary + key_findings).count(proposal) == 1
             assert recommendations.count(renderer.prose(model, row["proposed_task"])) == 1
+
+
+@pytest.mark.parametrize(
+    ("priorities", "expected"),
+    [
+        (("low", "medium", "high"), ["finding-f4", "finding-f3", "finding-coverage-gaps"]),
+        (("high", "high", "high"), ["finding-coverage-gaps", "finding-f3", "finding-f4"]),
+        ((None, "low", "medium"), ["finding-f4", "finding-f3", "finding-coverage-gaps"]),
+        ((None, None, None), ["finding-coverage-gaps", "finding-f3", "finding-f4"]),
+    ],
+)
+def test_findings_order_preserves_identifiers_links_and_content(audit_report, priorities, expected):
+    _, renderer, root = audit_report
+    data = example_data(root)
+    for row, priority in zip(data["recommendations"][1:], priorities):
+        row["priority"] = priority
+    data["recommendations"] = [row for row in data["recommendations"] if row["priority"] is not None]
+    model = load(audit_report, data)
+    original = copy.deepcopy(model.data)
+    report = renderer.render(model)[0].decode()
+    key = report.split("## Key findings\n\n", 1)[1].split("## Recommended next actions", 1)[0]
+    headings = [line for line in key.splitlines() if line.startswith("### ")]
+    assert FINDING_ANCHOR.findall("\n".join(headings)) == expected
+    assert "[Retained controls are unavailable](#finding-f3)" in report
+    assert "[Quotation accuracy is unchecked](#finding-f4)" in report
+    assert model.data == original
+    assert_markdown_links(report, renderer)
+
+
+def test_finding_severity_uses_highest_linked_priority(audit_report):
+    _, renderer, root = audit_report
+    data = example_data(root)
+    data["recommendations"].append({**data["recommendations"][2], "id": "R5", "priority": "high", "order": 5})
+    model = load(audit_report, data)
+    report = renderer.render(model)[0].decode()
+    key = report.split("## Key findings\n\n", 1)[1].split("## Recommended next actions", 1)[0]
+    assert key.startswith('### <a name="finding-f3"></a>Retained controls are unavailable (High)\n')
 
 
 def test_key_findings_remain_visible_without_recommendations(audit_report):
@@ -438,7 +483,7 @@ def test_a_proposal_without_item_mappings_is_still_listed_and_says_so(audit_repo
     recommendations = report.split("## Recommended next actions\n\n", 1)[1].split("## Task catalog\n\n", 1)[0]
     proposal = renderer.prose(model, data["recommendations"][0]["proposed_task"])
     assert recommendations.count(proposal) == 1
-    item = next(line for line in recommendations.splitlines() if "Advisory 1" in line)
+    item = next(line for line in recommendations.splitlines() if "(#finding-f1)" in line)
     assert item.split(" | ")[2] == "no mapped capability or tool"
     advisory = report.split("### ADVISORY\n\n", 1)[1].split("## Key findings", 1)[0]
     assert "Proposed task: " + proposal in advisory
@@ -479,6 +524,7 @@ def test_finding_status_and_discovery_use_complete_sentences(audit_report, statu
         ("missing_item", "content.task_mappings", "item_coverage"),
         ("duplicate_item", "content.task_mappings", "item_coverage"),
         ("duplicate_id", "content.findings[1]", "reference"),
+        ("finding_id_line_break", "content.findings[0].id", "schema"),
         ("revision", "content.findings[0]", "reference"),
         ("explanation", "content.findings[0].explanation", "schema"),
         ("evidence", "content.findings[0].evidence", "schema"),
@@ -502,6 +548,9 @@ def test_each_invalid_content_rule_prevents_output(audit_report, change, field, 
         data["task_mappings"].append(copy.deepcopy(data["task_mappings"][0]))
     elif change == "duplicate_id":
         data["findings"][1]["id"] = data["findings"][0]["id"]
+    elif change == "finding_id_line_break":
+        data["findings"][0]["id"] += "\n"
+        data["recommendations"][0]["finding_id"] = data["findings"][0]["id"]
     elif change == "revision":
         data["findings"][0]["tasks"][0]["revision"] = "f" * 64
     elif change == "explanation":
@@ -648,7 +697,9 @@ def test_every_issue_is_listed_in_task_findings_with_a_compact_screening_overvie
     _, renderer, _ = audit_report
     text = renderer.render(load(audit_report))[0].decode()
     row = next(line for line in text.splitlines() if line.startswith("| [T1-source-answer]"))
-    assert all(identifier in row for identifier in ["Advisory 1", "Finding 2", "Finding 3"])
+    assert "[The verifier accepts an unchecked success response](#finding-f1)" in row
+    assert "[Retained controls are unavailable](#finding-f3)" in row
+    assert "[Quotation accuracy is unchecked](#finding-f4)" in row
     assert "Task-specific issues appear in the findings." in text
 
 
@@ -800,7 +851,7 @@ def test_unnamed_task_is_prefixed_once_and_not_repeated_in_its_citation(audit_re
     data = example_data(root)
     data["findings"][2]["explanation"] = "No supported control receipts exist in the selected material."
     report = renderer.render(load(audit_report, data))[0].decode()
-    finding = report.split("### Finding 2 - Retained controls are unavailable\n\n", 1)[1].split("\n\n", 1)[0]
+    finding = finding_body(report, "f3")
     assert finding.count("T1-source-answer") == 1
     assert finding.startswith("[T1-source-answer](")
     assert finding.endswith("The available code inspection evidence in the task files leaves this finding unproven.")
@@ -860,12 +911,12 @@ def test_finding_citations_dedupe_and_skip_scope_sources(audit_report):
     # F3: only the audit spec and the Ethos.
     data["findings"][2]["evidence"] = ["S1", "S2"]
     report = renderer.render(load(audit_report, data))[0].decode()
-    accuracy = report.split("### Finding 3 - Quotation accuracy is unchecked\n\n", 1)[1].split("\n\n", 1)[0]
+    accuracy = finding_body(report, "f4")
     assert accuracy.endswith(
         "Code inspection confirmed a weak verifier, as documented in "
         "[verify.py](../../report-sources/tasks/source-answer/verify.py)."
     )
-    controls = report.split("### Finding 2 - Retained controls are unavailable\n\n", 1)[1].split("\n\n", 1)[0]
+    controls = finding_body(report, "f3")
     assert controls.endswith("This finding is unproven.")
 
 
@@ -934,7 +985,7 @@ def test_no_coverage_gaps_means_no_coverage_gaps_finding(audit_report):
     model.__dict__["_has_gaps"] = False
     text = renderer.render(model)[0].decode()
     assert "Coverage gaps" not in text
-    assert "Finding 1 - " in text and "Finding 1 - Coverage" not in text
+    assert '### <a name="finding-f4"></a>Quotation accuracy is unchecked (Medium)' in text
     assert "1 advisory, 2 findings" in text
     model.data["findings"] = [row for row in model.data["findings"] if row["category"] == "verifier_cheating"]
     model.data["recommendations"] = []
@@ -986,13 +1037,22 @@ def test_a_prose_reference_to_a_missing_finding_is_rejected(audit_report):
     assert "{F9}" in rows[0]["fix"]
 
 
-def test_braces_that_are_not_finding_references_pass_through(audit_report):
+def test_finding_references_use_titles_and_other_braces_pass_through(audit_report):
     _, renderer, root = audit_report
     data = example_data(root)
-    data["findings"][2]["explanation"] += " The F1 score and {kind, label} stay as written."
+    data["findings"][2]["explanation"] += " See {F4}. The F1 score and {kind, label} stay as written."
     save(root, data)
     text = renderer.render(load(audit_report))[0].decode()
+    assert "See Quotation accuracy is unchecked." in finding_body(text, "f3")
     assert "The F1 score and \\{kind, label\\} stay as written." in text
+
+
+def test_unknown_braced_identifier_in_audit_spec_stays_literal(audit_report):
+    _, renderer, _ = audit_report
+    model = load(audit_report)
+    model.spec["items"][0]["description"] += " {F99}"
+    report = renderer.render(model)[0].decode()
+    assert r"\{F99\}" in report
 
 
 def test_only_a_manifest_source_can_vouch_for_a_historical_task_revision(audit_report):
@@ -1058,7 +1118,8 @@ def test_next_actions_are_one_table_ordered_by_priority(audit_report):
     assert [row[0] for row in rows] == ["High", "Medium", "Low", "Low"]
     assert not re.search(r"^(\d+\. |- )", block, re.M)
     # The author's order only breaks ties within a priority.
-    assert "Advisory 1" in rows[2][1] and "Finding 2" in rows[3][1]
+    assert rows[2][1] == "[The verifier accepts an unchecked success response](#finding-f1)"
+    assert rows[3][1] == "[Retained controls are unavailable](#finding-f3)"
 
 
 def test_a_next_action_lists_every_item_it_involves(audit_report):
@@ -1067,7 +1128,7 @@ def test_a_next_action_lists_every_item_it_involves(audit_report):
     data["recommendations"][0]["items"] = ["cited_answers", "read_file"]
     save(root, data)
     block = next_actions(renderer.render(load(audit_report))[0].decode())
-    row = next(row for row in next_action_rows(block) if "Advisory 1" in row[1])
+    row = next(row for row in next_action_rows(block) if "(#finding-f1)" in row[1])
     assert row[2] == "cited\\_answers (capability), read\\_file (tool)"
 
 
@@ -1381,7 +1442,7 @@ def test_no_change_report_demo(audit_report) -> None:
     renderer.refresh(model)
     report = (root / renderer.OUTPUT).read_text()
     assert "No changes justified within the reviewed scope" in report
-    assert "Finding 1 - Coverage gaps" not in report
+    assert "finding-coverage-gaps" not in report
     assert "0 recommended tasks" in report
     assert "runs not measured" in report
     assert "remain unproven" in report

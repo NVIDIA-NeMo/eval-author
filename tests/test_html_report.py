@@ -2141,6 +2141,37 @@ def test_audit_tab_links_tasks_runs_and_sections_to_report_views(tmp_path):
     assert report.refresh(tmp_path)["audit"]["edited"]
 
 
+def test_audit_finding_anchors_keep_duplicate_titles_and_folded_findings_linkable(tmp_path):
+    body = (
+        '### <a name="finding-f2"></a>Shared title (High)\n\n'
+        '### <a name="finding-f1"></a>Shared title (High)\n\n'
+        '### <a name="finding-coverage-gaps"></a>Coverage gaps (Medium)\n\n'
+        '- <a name="finding-f3"></a>**Missing task (Medium).** No match in the suite.\n\n'
+        "[Second finding](#finding-f2), [first finding](#finding-f1), "
+        "[coverage gaps](#finding-coverage-gaps), and [missing task](#finding-f3).\n\n"
+        '<a name="finding-f4" onclick="bad()"></a>Unexpected attribute.\n\n'
+        'Unexpected position <a name="finding-f5"></a>.\n\n'
+        '<img src=x onerror="bad()">\n'
+    )
+    html = report.render_audit_html(body, report.AUDIT_MARKDOWN, [], [], tmp_path)
+
+    for fragment in ("f2", "f1"):
+        assert f'<h3><a id="audit-finding-{fragment}"></a>Shared title (High)</h3>' in html
+    assert '<h3><a id="audit-finding-coverage-gaps"></a>Coverage gaps (Medium)</h3>' in html
+    assert '<li><a id="audit-finding-f3"></a><strong>Missing task (Medium).</strong>' in html
+    for fragment, title in (
+        ("f2", "Second finding"),
+        ("f1", "first finding"),
+        ("coverage-gaps", "coverage gaps"),
+        ("f3", "missing task"),
+    ):
+        assert f'<a href="#audit-finding-{fragment}">{title}</a>' in html
+
+    assert "&lt;a name=&quot;finding-f4&quot; onclick=&quot;bad()&quot;&gt;" in html
+    assert "&lt;a name=&quot;finding-f5&quot;&gt;" in html
+    assert "&lt;img" in html and "<img" not in html
+
+
 def test_browser_audit_tab_imports_only_allowlisted_markup():
     source = (SCRIPTS / "report-template.html").read_text()
     assert "audit-body').replaceChildren(...safeNodes(" in source

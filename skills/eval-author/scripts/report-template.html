@@ -273,11 +273,11 @@ function safeNodes(nodes){
     if(node.nodeType!==1)continue;
     if(!auditTags.has(node.tagName)){result.push(...safeNodes(node.childNodes));continue;}
     const copy=document.createElement(node.tagName.toLowerCase());
-    if(/^H[1-6]$/.test(node.tagName)&&/^audit-[\p{L}\p{N}_-]*$/u.test(node.id))copy.id=node.id;
+    if((/^H[1-6]$/.test(node.tagName)||node.tagName==='A')&&/^audit-[\p{L}\p{N}_-]*$/u.test(node.id))copy.id=node.id;
     if(node.tagName==='OL'&&/^\d+$/.test(node.getAttribute('start')||''))copy.setAttribute('start',node.getAttribute('start'));
     if((node.tagName==='TH'||node.tagName==='TD')&&/^text-align:(left|right|center)$/.test(node.getAttribute('style')||''))copy.setAttribute('style',node.getAttribute('style'));
-    if(node.tagName==='A'){
-      const href=node.getAttribute('href')||'';
+    if(node.tagName==='A'&&node.hasAttribute('href')){
+      const href=node.getAttribute('href');
       if(/^(#|https?:|mailto:)/i.test(href)||!/^[a-z][a-z0-9+.-]*:/i.test(href))copy.setAttribute('href',href);
       if(/^https?:/i.test(href)){copy.target='_blank';copy.rel='noopener noreferrer';}
     }
