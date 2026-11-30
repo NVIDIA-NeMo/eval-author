@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -75,11 +75,9 @@ def digest_file(path: Path) -> str:
         return "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def file_manifest(root: Path) -> dict[str, str]:
-    """Hash ordinary files only; reject symlinks and special entries."""
+def _regular_files(root: Path) -> Iterator[Path]:
     if root.is_symlink() or not root.is_dir():
         raise ValueError("evidence root must be an ordinary directory")
-    result: dict[str, str] = {}
     pending = [root]
     while pending:
         with os.scandir(pending.pop()) as entries:
@@ -88,11 +86,21 @@ def file_manifest(root: Path) -> dict[str, str]:
                 if entry.is_symlink():
                     raise ValueError("evidence must contain only ordinary files and directories")
                 if entry.is_file(follow_symlinks=False):
-                    result[path.relative_to(root).as_posix()] = digest_file(path)
+                    yield path
                 elif entry.is_dir(follow_symlinks=False):
                     pending.append(path)
                 else:
                     raise ValueError("evidence must contain only ordinary files and directories")
+
+
+def check_file_tree(root: Path) -> None:
+    for _ in _regular_files(root):
+        pass
+
+
+def file_manifest(root: Path) -> dict[str, str]:
+    """Hash ordinary files only; reject symlinks and special entries."""
+    result = {path.relative_to(root).as_posix(): digest_file(path) for path in _regular_files(root)}
     return dict(sorted(result.items(), key=lambda item: Path(item[0])))
 
 

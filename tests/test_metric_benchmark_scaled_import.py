@@ -173,7 +173,7 @@ def test_standalone_repair_requires_distinct_group_and_submission_receipts(
         validations.append(raw)
 
     if prior_round:
-        monkeypatch.setattr("metric_benchmark.validation.validate_results", validate_parent)
+        monkeypatch.setattr("metric_benchmark.validation.validate_source_results", validate_parent)
     context = {"case": object(), "input_root": record_root} if prior_round else {}
     row, task, agent, metadata, _ = observation()
     if prior_round:
@@ -293,7 +293,7 @@ def test_standalone_repair_requires_distinct_group_and_submission_receipts(
         def reject_parent(*args, **kwargs):
             raise ValueError("invalid previous-round evidence")
 
-        monkeypatch.setattr("metric_benchmark.validation.validate_results", reject_parent)
+        monkeypatch.setattr("metric_benchmark.validation.validate_source_results", reject_parent)
         with pytest.raises(ValueError, match="invalid previous-round evidence"):
             verify_repair_selection(row, proof, bindings, tmp_path, new, {}, **context)
         with pytest.raises(ValueError, match="requires the pinned case"):
@@ -564,13 +564,18 @@ def test_additional_round_assembly_keeps_prior_receipts_and_requires_opt_in(tmp_
         validated.append(path)
         return {"validated": True}
 
+    def validate_source_cohort(loaded: LoadedCases, path: Path) -> None:
+        validate_cohort(loaded, path)
+
     monkeypatch.setattr("metric_benchmark.validation.validate_experiment_results", validate_cohort)
+    monkeypatch.setattr("metric_benchmark.validation.validate_experiment_source", validate_source_cohort)
     output = tmp_path / "output"
     with pytest.raises(ValueError, match="--allow-repaired-source"):
         assemble(loaded_cases, source, repairs, output)
     assert not validated and not output.exists()
     assemble(loaded_cases, source, repairs, output, allow_repaired_source=True)
     assert len(validated) == 2 and file_manifest(source) == before
+    assert read_object(output / "validation.json") == {"validated": True}
     derived_root = output / "cases/case-0000/execution-results"
     derived_bindings = Bindings.model_validate(read_object(derived_root / "scaled/bindings.json"))
     assert derived_bindings.repair_source_root is not None

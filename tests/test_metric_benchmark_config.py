@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 from metric_benchmark.config import input_digest, load_analysis, load_benchmark, load_execution
-from metric_benchmark.io import file_manifest, read_json, write_json
+from metric_benchmark.io import check_file_tree, file_manifest, read_json, write_json
 from metric_benchmark.models import Score, Subsets, Tasks
 
 LAB = Path(__file__).resolve().parents[1] / "labs/metric-benchmark"
@@ -39,7 +39,8 @@ def test_file_manifest_hashes_nested_hidden_files_in_stable_order(tmp_path: Path
 
 
 @pytest.mark.parametrize("kind", ["file-link", "directory-link", "dangling-link", "fifo", "root-link", "file-root"])
-def test_file_manifest_rejects_nonordinary_entries(tmp_path: Path, kind: str) -> None:
+@pytest.mark.parametrize("report", [False, True])
+def test_file_manifest_rejects_nonordinary_entries(tmp_path: Path, kind: str, report: bool) -> None:
     root = tmp_path / "evidence"
     root.mkdir()
     target = tmp_path / "target"
@@ -61,7 +62,7 @@ def test_file_manifest_rejects_nonordinary_entries(tmp_path: Path, kind: str) ->
             entry = root
         entry.symlink_to(target, target_is_directory=kind in {"directory-link", "root-link"})
     with pytest.raises(ValueError, match="ordinary"):
-        file_manifest(root)
+        (file_manifest if report else check_file_tree)(root)
 
 
 def inventory(n=3):
