@@ -175,3 +175,20 @@ def test_delivery_timeout_cancels_without_replaying(tmp_path: Path) -> None:
     status = json.loads((user.logs_dir / "simulation.json").read_text())
     assert status["termination"] == "incomplete"
     assert status["customer_messages"] == status["model_responses"] == 0
+
+
+@pytest.mark.parametrize(("options", "expected"), [({}, None), ({"api_key_env": "CUSTOMER_KEY"}, "customer-key")])
+def test_customer_model_uses_the_provider_key_unless_one_is_selected(tmp_path: Path, monkeypatch, options, expected):
+    import litellm
+
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-host-key")
+    monkeypatch.setenv("CUSTOMER_KEY", "customer-key")
+    calls: list[dict[str, Any]] = []
+
+    async def acompletion(**kwargs: Any) -> ModelResponse:
+        calls.append(kwargs)
+        return ModelResponse()
+
+    monkeypatch.setattr(litellm, "acompletion", acompletion)
+    asyncio.run(customer(tmp_path, **options)._choose([{"role": "user", "content": "Next?"}]))
+    assert calls[0].get("api_key") == expected

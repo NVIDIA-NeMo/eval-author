@@ -57,7 +57,7 @@ class CustomerAction(BaseModel):
 class StructuredUserOptions(AgentOptions):
     config: Path
     api_base: str | None = None
-    api_key_env: str = "OPENAI_API_KEY"
+    api_key_env: str | None = None
     max_messages: int = Field(default=30, ge=1)
     turn_timeout_sec: float = Field(default=300, gt=0)
     model_timeout_sec: float = Field(default=120, gt=0)
@@ -109,11 +109,13 @@ class StructuredACPUser(BaseAgent):
         assert isinstance(self.options, StructuredUserOptions)
         if not self.model_name:
             raise ValueError("Select an explicit customer model")
+        # An explicit api_key overrides LiteLLM's provider-specific variable, so pass one only when selected.
+        credentials = {"api_key": self._get_env(self.options.api_key_env)} if self.options.api_key_env else {}
         response = await acompletion(
             model=self.model_name,
             messages=messages,
             api_base=self.options.api_base,
-            api_key=self._get_env(self.options.api_key_env),
+            **credentials,
             timeout=self.options.model_timeout_sec,
             num_retries=0,
             response_format={
