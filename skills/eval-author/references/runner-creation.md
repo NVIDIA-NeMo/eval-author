@@ -154,7 +154,10 @@ runners don't authorize agent runs; execution still needs its own checkpoint.
 
 ## Hand off when it isn't simple
 
-When an eligibility check fails, save `target_action: "handoff"` with the unmet
-check in `reason`. Execution then uses the
+When an eligibility check fails during planning, save `target_action: "handoff"`
+with the unmet check in `reason`. When one fails while building after approval,
+save `runner_handoff` as the
+[missing-integration procedure](conversations/first-eval.md#missing-actual-agent-integration-handoff)
+describes, which keeps the approved design. Execution then uses the
 [external engineering handoff](conversations/first-eval.md#missing-actual-agent-integration-handoff),
 whose prompt carries these same ATIF and conversation requirements.

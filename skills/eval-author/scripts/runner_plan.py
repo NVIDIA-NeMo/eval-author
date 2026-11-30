@@ -48,6 +48,22 @@ def validate_runner_plan(value: object, tasks: list[Mapping[str, object]]) -> Ru
     return cast(RunnerPlan, value)
 
 
+class RunnerHandoff(TypedDict):
+    reason: str
+    source: str
+
+
+def validate_runner_handoff(value: object, assessment: RunnerPlan | None) -> RunnerHandoff:
+    """Validate a build-time switch to handoff, saved beside the approved plan so approvals stay bound."""
+    if assessment is None or assessment["target_action"] not in ("create", "extend"):
+        raise ValueError("Only a planned in-chat runner build can switch to handoff")
+    if not isinstance(value, dict) or set(value) != {"reason", "source"}:
+        raise ValueError("A runner handoff requires the unmet check and its inspected source")
+    if any(not isinstance(item, str) or not item.strip() for item in value.values()):
+        raise ValueError("A runner handoff requires the unmet check and its inspected source")
+    return cast(RunnerHandoff, value)
+
+
 def runner_plan(plan: Mapping[str, object]) -> RunnerPlan | None:
     tasks = cast(list[Mapping[str, object]], plan["tasks"])
     value = plan.get("runner")

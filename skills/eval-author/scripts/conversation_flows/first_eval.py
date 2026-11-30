@@ -139,7 +139,9 @@ def adapter_task(record: dict, task: dict) -> dict:
 
 def external_handoff(record: dict | None) -> bool:
     assessment = runner_plan(record["plan"]) if record else None
-    return assessment is None or assessment["target_action"] == "handoff"
+    return (
+        assessment is None or assessment["target_action"] == "handoff" or bool(record and record.get("runner_handoff"))
+    )
 
 
 def adapter_handoff(state: dict, reason: str) -> str:

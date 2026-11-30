@@ -747,9 +747,11 @@ its supported adapter, entry point, or configured Gym–Harbor bridge is missing
 follow the saved `plan.runner`. For `create` or `extend`, build and prove the
 runner in this chat using [runner creation](../runner-creation.md#build-after-approval).
 For `handoff`, or when no assessment is saved, use the renderer's external
-engineering handoff and don't build the integration here. Inspection during building that fails an eligibility check
-changes the saved assessment to `handoff` through a revision-checked update that
-names the unmet check. Preserve independent task authoring, grader validation, and
+engineering handoff and don't build the integration here. When inspection during
+building fails an eligibility check, leave `plan.runner` unchanged and save
+`runner_handoff: {reason, source}` beside `plan` through a revision-checked
+update, naming the unmet check and the inspected source. The renderer then uses
+the external handoff, and existing approvals stay current. Preserve independent task authoring, grader validation, and
 review; a target-agent connection is not a judge dependency, and a working judge
 does not prove the target-agent connection.
 

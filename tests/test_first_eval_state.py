@@ -165,6 +165,28 @@ def test_runner_assessment_is_optional_for_single_turn_designs_and_binds_approva
     assert not facts(modules, tmp_path)["scope_approved"]
 
 
+@pytest.mark.parametrize(
+    ("action", "handoff", "error"),
+    [
+        ("create", {"reason": "No turn completion signal", "source": "src/chat.py:40"}, None),
+        ("handoff", {"reason": "No turn completion signal", "source": "src/chat.py:40"}, "in-chat runner build"),
+        ("create", {"reason": " ", "source": "src/chat.py:40"}, "unmet check"),
+    ],
+)
+def test_build_time_runner_handoff_keeps_design_approval(modules, tmp_path, action, handoff, error):
+    value = start(modules, tmp_path)
+    value["plan"]["runner"] = {**CONVERSATION_RUNNER, "capability": "single_turn", "target_action": action}
+    save(modules, tmp_path, value)
+    approve(modules, tmp_path, value)
+    value["runner_handoff"] = handoff
+    if error:
+        with pytest.raises(ValueError, match=error):
+            save(modules, tmp_path, value)
+        return
+    save(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["scope_approved"]
+
+
 def test_interaction_change_invalidates_design_approval(modules, tmp_path):
     value = start(modules, tmp_path)
     value["plan"]["tasks"][0].update(interaction_type="single_turn")

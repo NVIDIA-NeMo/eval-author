@@ -1947,11 +1947,14 @@ def adapter_context(output):
     pytest.fail("Adapter handoff must include its saved context as parseable JSON")
 
 
-@pytest.mark.parametrize("action", [None, "create", "handoff"])
+@pytest.mark.parametrize("action", [None, "create", "handoff", "build_time_handoff"])
 @pytest.mark.parametrize("stage", ["blockers", "execution_settings", "ready_to_run", "run_progress", "results"])
 def test_missing_agent_integration_follows_the_saved_runner_assessment(creation, stage, action, monkeypatch):
     state, record, _, renderer, copy = creation
-    if action:
+    if action == "build_time_handoff":
+        runner(record, "create")
+        record["runner_handoff"] = {"reason": "No turn completion signal", "source": "src/chat.py:40"}
+    elif action:
         runner(record, action)
     facts = {}
     if stage == "results":
