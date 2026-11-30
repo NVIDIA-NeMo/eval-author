@@ -192,3 +192,10 @@ def test_customer_model_uses_the_provider_key_unless_one_is_selected(tmp_path: P
     monkeypatch.setattr(litellm, "acompletion", acompletion)
     asyncio.run(customer(tmp_path, **options)._choose([{"role": "user", "content": "Next?"}]))
     assert calls[0].get("api_key") == expected
+
+
+def test_missing_customer_model_fails_before_any_delivery(tmp_path: Path) -> None:
+    scenario = tmp_path / "scenario.yaml"
+    scenario.write_text("schema_version: 1\n")
+    with pytest.raises(ValueError, match="explicit customer model"):
+        StructuredACPUser(logs_dir=tmp_path, config=scenario)

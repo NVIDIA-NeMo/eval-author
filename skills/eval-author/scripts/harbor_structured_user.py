@@ -11,7 +11,7 @@ import shlex
 import tempfile
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict, cast
 
 from harbor.agents.base import BaseAgent
 from harbor.agents.capabilities import AgentCapabilities
@@ -100,6 +100,11 @@ class StructuredACPUser(BaseAgent):
     def version(self) -> str:
         return "1"
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if not self.model_name:
+            raise ValueError("Select an explicit customer model")
+
     async def setup(self, environment: BaseEnvironment) -> None:
         pass
 
@@ -107,12 +112,10 @@ class StructuredACPUser(BaseAgent):
         from litellm import ModelResponse, acompletion
 
         assert isinstance(self.options, StructuredUserOptions)
-        if not self.model_name:
-            raise ValueError("Select an explicit customer model")
         # An explicit api_key overrides LiteLLM's provider-specific variable, so pass one only when selected.
         credentials = {"api_key": self._get_env(self.options.api_key_env)} if self.options.api_key_env else {}
         response = await acompletion(
-            model=self.model_name,
+            model=cast(str, self.model_name),
             messages=messages,
             api_base=self.options.api_base,
             **credentials,
