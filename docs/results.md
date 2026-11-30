@@ -84,11 +84,8 @@ Translation rejects tasks with `trajectory.json` and target
 their behavior with user simulation.
 
 An interactive runner and checked information boundaries are still required
-before execution. You can select `harbor_structured_user:StructuredACPUser` as
-the customer runner to avoid model-written terminal commands. It sends the exact
-opening and retains customer inference, ACP events, and timing under `user-agent/`.
-The target adapter must export its own audit trajectory at `agent/trajectory.json`.
-The conversation evidence must confirm message delivery. Valid files
+before execution. In each trial, your agent's trajectory is in `agent/` and the
+simulated user's messages are in `user-agent/`. Valid files
 and passing synthetic controls do not establish an actual-agent run or measured
 coverage. Native NeMo Gym User-sim authoring is not supported yet.
 
