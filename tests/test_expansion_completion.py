@@ -155,8 +155,12 @@ def test_incomplete_or_changed_work_cannot_offer_completion_or_mark_complete(mod
     for stage in ("resume", "expansion_continue", "expansion_completion"):
         data = expansion_payload(modules, saved)
         data["stage"] = stage
-        with pytest.raises(ValueError, match=f"Use {checkpoint}"):
-            modules[2].render(data)
+        if change == "scope" and stage == "resume":
+            output = modules[2].render(data)
+            assert "finish here" not in output and "Expansion complete" not in output
+        else:
+            with pytest.raises(ValueError, match=f"Use {checkpoint}"):
+                modules[2].render(data)
     recovery = expansion_payload(modules, saved)
     recovery["stage"] = checkpoint
     assert modules[2].render(recovery)
@@ -309,7 +313,7 @@ def test_shared_recovery_forwards_observations_after_results_acceptance(modules,
     ):
         payload = expansion_payload(modules, saved)
         payload["stage"] = expansion_stage
-        owner = "shared onboarding" if recovery == "setup" else "context changed; reconcile it through"
+        owner = "shared onboarding"
         with pytest.raises(ValueError, match=owner):
             renderer.render(payload)
     assert state.state_path(tmp_path).read_bytes() == before

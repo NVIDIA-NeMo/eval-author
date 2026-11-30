@@ -145,7 +145,7 @@ def prerequisite_table(journey: str, facts: dict, *, state: dict | None = None, 
             raise ValueError("Row links must be a list")
         for item in links:
             item = mapping(item, "row link", {"label", "target"})
-            finding += "<br>" + link(item.get("target"), text(item.get("label"), "link label"))
+            finding += " " + link(item.get("target"), text(item.get("label"), "link label"))
         lines.append(f"| {label} | {status} | {finding} |")
     return "\n".join(lines)
 
@@ -165,7 +165,9 @@ def recommendations(facts: dict) -> str | None:
 
 
 def blocker_section(state: dict, facts: dict, *, confirmed: bool, state_only: bool = False) -> str | None:
-    active = journey_state.active_blockers(state, state_only=state_only)
+    active = journey_state.active_blockers(
+        state, state_only=state_only, ethos_optional=not state_only and expansion_state.trace_ethos_optional(state)
+    )
     explanations = facts.get("blockers", [])
     if not isinstance(explanations, list):
         raise ValueError("Blockers must be a list")
@@ -264,6 +266,30 @@ def next_steps(state: dict, facts: dict, stage: str, *, audit: dict | None = Non
     if stage == "confirmed" and question not in confirmation_questions:
         raise ValueError("Clear the answered review question before presenting the confirmation pause")
     paragraphs = [shared.NEXT_STEPS, checklist(journey, state, audit=audit)]
+    expansion = expansion_state.record(state) if journey == "expand" else None
+    if expansion is not None and expansion["checkpoint"] == "scope" and expansion_state.checkpoint_ready(state):
+        scope_progress = expansion_state.derive(state, facts.get("expansion_observations"))
+        assert scope_progress is not None
+        saved_question = expansion_state.pending(expansion)
+        scope_question = saved_question["question"] if saved_question else None
+        if (not scope_progress["context_current"] or state["scopes"]["expand"].get("needs_review")) and (
+            not state["pending_question"] or state["pending_question"] == scope_question
+        ):
+            raise ValueError("Expansion context changed; save a context-review question before resuming")
+        if scope_progress["stage"] == "creation":
+            from . import expansion
+
+            return expansion.render(
+                {
+                    "stage": "expansion_progress",
+                    "state": state,
+                    "revision": state["revision"],
+                    "facts": {"expansion_observations": facts.get("expansion_observations")},
+                }
+            ).rstrip("\n")
+        if question:
+            paragraphs.append(literal(question, "pending question"))
+        return "\n\n".join(paragraphs)
     if confirmed:
         if state["ethos"]["remaining_questions"]:
             raise ValueError("Resolve the saved intent questions before presenting confirmed ETHOS.md")
@@ -420,10 +446,10 @@ def render(payload: dict) -> str:
     fact_keys = {"rows", "recommendations", "blockers"}
     if not state_only:
         fact_keys |= {"ethos", "question", "draft"}
+        if state["journey"] == "expand":
+            fact_keys.add("expansion_observations")
     if state["journey"] == "audit" and stage in {"resume", "results", "confirmed"}:
         fact_keys.add("audit_observations")
-    if state["journey"] == "expand" and not state_only:
-        fact_keys.add("expansion_observations")
     facts = mapping(payload.get("facts", {}), "facts", fact_keys)
     if (
         stage == "resume"
@@ -439,18 +465,23 @@ def render(payload: dict) -> str:
         progress = expansion_state.derive(state, observed) if observed is not None else None
         current = expansion_state.checkpoint(state, progress)
         checkpoint = current["continuation"]
-        if current["stage"] != "resume":
+        if current["stage"] not in {"resume", "expansion_scope", "expansion_progress"}:
             raise ValueError(f"Use {checkpoint} for saved expansion checkpoints after shared onboarding is complete")
-        if facts.get("question") is not None and (
-            any(
-                literal(facts["question"], "question") == literal(question, "expansion question")
-                for question in expansion_state.saved_questions(expansion)
+        if (
+            current["stage"] == "resume"
+            and facts.get("question") is not None
+            and (
+                any(
+                    literal(facts["question"], "question") == literal(question, "expansion question")
+                    for question in expansion_state.saved_questions(expansion)
+                )
+                or expansion_state.is_completion_question(facts["question"])
             )
-            or expansion_state.is_completion_question(facts["question"])
         ):
             raise ValueError(f"Use {checkpoint} for the saved expansion question after shared recovery")
-        state = state.copy()
-        state["pending_question"] = current["pending_question"]
+        if current["stage"] == "resume":
+            state = state.copy()
+            state["pending_question"] = current["pending_question"]
     audit = None
     if "audit_observations" in facts:
         observed = facts["audit_observations"]

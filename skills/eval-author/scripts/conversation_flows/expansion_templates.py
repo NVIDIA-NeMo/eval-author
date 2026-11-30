@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Fixed copy for expansion entry, planning, and creation checkpoints."""
+"""Fixed copy for the supported expansion entry checkpoint."""
 
 OPTIONS_INTRO = "Let’s work on improving your existing evaluations. I can help you:"
 OPTIONS = (
@@ -11,7 +11,7 @@ OPTIONS = (
 )
 OPTIONS_QUESTION = "What would you like to work on?"
 UNSUPPORTED_GRADER_REPAIR = (
-    "This grader change isn’t supported inside Eval Author yet. "
+    "This verifier change isn’t supported inside Eval Author yet. "
     "You can make the repair in a coding-agent chat using the audit recommendation."
 )
 AUDIT_SELECTION_ACKNOWLEDGMENTS = {
@@ -24,7 +24,8 @@ AUDIT_NEXT_STEPS = (
     "I’ll check which changes Eval Author supports and explain any limits. "
     "For supported additions, I’ll show you the task plan and resolve any missing scope "
     "before creating and validating the tasks for your review. "
-    "I’ll reuse existing decisions and confirm any missing settings and permission before running your agent."
+    "For supported work, I’ll reuse existing decisions and confirm any missing settings and permission "
+    "before running your agent."
 )
 AUDIT_LIMITS = "**Known support limits:** {value}"
 
@@ -50,6 +51,7 @@ CREATION_PLAN = (
     "After you approve the tasks, we’ll confirm which agent and model to evaluate, "
     "the run settings, and your permission to run the evaluation."
 )
+
 
 CREATION_HEADING = "### Creation and validation"
 CREATION_TABLE = "| Task | Status |\n|---|---|"
@@ -112,7 +114,9 @@ EXECUTION_PURPOSE = (
 EXECUTION_IDENTITY = "Agent to test: **{agent}**, using **{model}**."
 EXECUTION_CONFIG = "**Run configuration:** {config}"
 EXECUTION_UNSELECTED = "Not selected"
-EXECUTION_TABLE = "| Task | Examples | Attempts per {unit} | Dataset rows |\n|---|---|---|---|"
+EXECUTION_TABLE = (
+    "| Task | Scenario | Expected result | Examples | Attempts per {unit} | Dataset rows |\n|---|---|---|---|---|---|"
+)
 EXECUTION_ATTEMPT_UNIT = {"gym": "example", "harbor": "task"}
 EXECUTION_SETTINGS = "**Checks:** {validation}\n\n**Run limits:** {limits}"
 EXECUTION_QUESTIONS = "**Open questions:** {questions}"
@@ -150,6 +154,7 @@ def options_prompt() -> str:
 
 RESULTS_HEADING = "### Agent run results"
 RESULTS_TABLE = "| Attempt | Result | Output and actions | Full trace | Verification |\n|---|---|---|---|---|"
+RESULT_TASK_PATH = "{task} ({path})"
 RESULT_ATTEMPT = "{task} — attempt {number}"
 RESULT_STATUS = {"completed": "Completed", "error": "Execution error", "incomplete": "Incomplete"}
 RESULT_SCORE = "; score {value}"
@@ -162,6 +167,10 @@ RESULT_LINK_LABELS = {"output": "Output and actions", "trace": "Full trace", "ve
 RESULTS_REVIEW = (
     "Review the outputs and verifier explanations. Passing checks does not accept a task; "
     "final acceptance requires your approval of these results. You can give feedback or request changes."
+)
+RESULTS_BLOCKED = (
+    "You can inspect these retained attempts and give feedback. Resolve the blockers before accepting tasks "
+    "or running the agent again."
 )
 RESULTS_REVIEWED = (
     "You’ve reviewed the results for this run. Individual task acceptance still requires "

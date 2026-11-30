@@ -10,9 +10,20 @@ import json
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 
-from first_eval_state import fingerprint, validate_execution_settings, validate_selection
+if TYPE_CHECKING:
+    from journey_state import ArtifactObservations
+
+from first_eval_state import (
+    BoundSource,
+    EvidenceReference,
+    ExecutionSelection,
+    ExecutionSettings,
+    fingerprint,
+    validate_execution_settings,
+    validate_selection,
+)
 
 
 class EntryChoice(TypedDict):
@@ -39,8 +50,8 @@ class PendingDecision(TypedDict):
 
 
 class EntryRecord(TypedDict):
-    schema_version: Literal[1]
-    setup: NotRequired[Literal["gym", "harbor"]]
+    checkpoint: Literal["entry"]
+    setup: Literal["gym", "harbor"]
     ethos_digest: str
     handoff_digest: str | None
     pending: PendingDecision
@@ -64,11 +75,6 @@ class ScopePlan(TypedDict):
 class ScopeDecision(TypedDict):
     kind: Literal["approved", "declined", "revise"]
     source: str
-
-
-class EvidenceReference(TypedDict):
-    path: str
-    digest: str
 
 
 class ValidationResult(TypedDict):
@@ -96,11 +102,6 @@ class CreationRecord(TypedDict):
     pending: PendingDecision | None
 
 
-class BoundSource(TypedDict):
-    digest: str
-    source: str
-
-
 class ReviewArtifacts(BoundSource):
     evidence: list[EvidenceReference]
 
@@ -117,8 +118,9 @@ class ReviewRecord(TypedDict):
 
 
 class ExecutionRecord(TypedDict):
-    execution_settings: dict
-    selection: dict | None
+    execution_settings: ExecutionSettings
+    selection: ExecutionSelection | None
+    provider: NotRequired[Literal["gym", "harbor"]]
     execution_settings_presented: BoundSource | None
     declined: BoundSource | None
     pending: PendingDecision | None
@@ -126,7 +128,7 @@ class ExecutionRecord(TypedDict):
 
 
 class ScopeRecord(TypedDict):
-    schema_version: Literal[2]
+    checkpoint: Literal["scope"]
     setup: Literal["gym", "harbor"]
     ethos_digest: str | None
     handoff_digest: str | None
@@ -139,7 +141,7 @@ class ScopeRecord(TypedDict):
     execution: NotRequired[ExecutionRecord]
 
 
-ExpansionStage = Literal[
+ExpansionScreen = Literal[
     "expansion_continue",
     "expansion_scope",
     "expansion_progress",
@@ -150,8 +152,8 @@ ExpansionStage = Literal[
 
 
 class ExpansionCheckpoint(TypedDict):
-    stage: ExpansionStage | Literal["resume"]
-    continuation: ExpansionStage
+    stage: ExpansionScreen | Literal["resume"]
+    continuation: ExpansionScreen
     pending_question: str | None
 
 
@@ -175,6 +177,69 @@ def saved_questions(value: EntryRecord | ScopeRecord) -> set[str]:
     }
 
 
+CreationStatus = Literal[
+    "queued", "missing", "stale", "draft", "passed", "failed", "blocked", "creating", "validating", "repairing"
+]
+ExpansionStage = Literal[
+    "creation", "entry", "scope_approved", "scope_declined", "scope_revision", "scope", "task_review", "execution"
+]
+
+
+class CreationProgressRow(TypedDict):
+    task: str
+    status: CreationStatus
+
+
+class CreationProgress(TypedDict):
+    rows: list[CreationProgressRow]
+    detail: str | None
+    ready_for_review: bool
+
+
+class AcceptanceObservation(TypedDict):
+    status: Literal["accepted", "draft", "unknown"]
+    reason: str
+
+
+class ExpansionObservations(TypedDict):
+    repository: str
+    revision: int
+    ethos_digest: str | None
+    artifacts: NotRequired[ArtifactObservations]
+    acceptance: NotRequired[dict[str, AcceptanceObservation]]
+
+
+class ReviewProgress(TypedDict):
+    digest: str
+    artifacts_current: bool
+    presented: bool
+    decision: Literal["approved", "changes_requested", "declined"] | None
+    approved: bool
+    approval_current: bool
+    ready: bool
+
+
+class ExecutionProgress(TypedDict):
+    selection_digest: str
+    selection_current: bool
+    presented: bool
+    authorized: bool
+    results_inspectable: bool
+    results_reviewed: bool
+    declined: bool
+
+
+class ExpansionProgress(TypedDict):
+    stage: ExpansionStage
+    context_current: bool
+    pending_question: str | None
+    creation: CreationProgress | None
+    review: ReviewProgress | None
+    execution: ExecutionProgress | None
+    scope_approved: bool
+    complete: bool
+
+
 def task_key(task: ScopeTask) -> str:
     return hashlib.sha256(json.dumps(task, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -182,24 +247,29 @@ def task_key(task: ScopeTask) -> str:
 def pending(value: EntryRecord | ScopeRecord) -> PendingDecision | None:
     if value["pending"] is not None:
         return value["pending"]
-    if value["schema_version"] == 2 and value["decision"] and value["decision"]["kind"] == "approved":
+    if value["checkpoint"] == "scope" and value["decision"] and value["decision"]["kind"] == "approved":
         if question := (value.get("creation") or {}).get("pending"):
             return question
         review = value.get("review")
         if review:
-            if review["decision"] and review["decision"]["decision"] == "approved" and value.get("execution"):
+            if (
+                review["decision"]
+                and review["decision"]["decision"] == "approved"
+                and review["decision"]["digest"] == _review_digest(value)
+                and value.get("execution")
+            ):
                 return value["execution"]["pending"]
             return review["pending"]
     return None
 
 
-def results_pending(progress: dict | None) -> bool:
+def results_pending(progress: ExpansionProgress | None) -> bool:
     if progress is None:
         return False
     execution = progress.get("execution")
     return bool(
         execution
-        and execution["authorized"]
+        and execution["results_inspectable"]
         and not execution["results_reviewed"]
         and progress["pending_question"] is not None
     )
@@ -221,20 +291,21 @@ def handoff_digest(state: dict) -> str | None:
 def validate(value: object) -> None:
     if not isinstance(value, dict):
         raise ValueError("Expansion requires a saved checkpoint")
-    scope = value.get("schema_version") == 2
+    scope = value.get("checkpoint") == "scope"
     fields = {
-        "schema_version",
+        "checkpoint",
+        "setup",
         "ethos_digest",
         "handoff_digest",
         "pending",
     }
     if scope:
-        fields |= {"setup", "path", "plan", "decision"}
-    if (set(value) - {"creation", "review", "execution"} if scope else set(value) - {"setup"}) != fields:
-        raise ValueError("Expansion entry requires versioned context bindings and a pending decision")
-    if type(value["schema_version"]) is not int or value["schema_version"] not in (1, 2):
-        raise ValueError("Unsupported expansion lifecycle version")
-    if "setup" in value and value["setup"] not in ("gym", "harbor"):
+        fields |= {"path", "plan", "decision"}
+    if (set(value) - {"creation", "review", "execution"} if scope else set(value)) != fields:
+        raise ValueError("Expansion checkpoint requires current context bindings and its decision fields")
+    if value["checkpoint"] not in ("entry", "scope"):
+        raise ValueError("Unsupported expansion checkpoint")
+    if value["setup"] not in ("gym", "harbor"):
         raise ValueError("Expansion entry requires a supported provider")
     for field in ("ethos_digest", "handoff_digest"):
         digest = value[field]
@@ -292,13 +363,8 @@ def _validate_review(value: dict) -> None:
             if key not in value:
                 continue
             checkpoint = value[key]
-            optional = {"results_review"} if key == "execution" else set()
-            if (
-                "creation" not in value
-                or not isinstance(checkpoint, dict)
-                or not fields <= set(checkpoint)
-                or set(checkpoint) - fields - optional
-            ):
+            allowed = fields | ({"provider", "results_review"} if key == "execution" else set())
+            if "creation" not in value or not isinstance(checkpoint, dict) or not fields <= set(checkpoint) <= allowed:
                 raise ValueError("Review and execution checkpoints extend saved creation progress")
             question = checkpoint["pending"]
             if question is not None and (
@@ -329,7 +395,10 @@ def _validate_review(value: dict) -> None:
             if not review:
                 raise ValueError("Retain task review before execution settings")
             validate_execution_settings(execution["execution_settings"])
-            validate_selection(value["setup"], execution["selection"])
+            provider = execution.get("provider", value["setup"])
+            if provider not in {"gym", "harbor"}:
+                raise ValueError("Retain the execution selection's original provider")
+            validate_selection(provider, execution["selection"])
             for key in ("execution_settings_presented", "declined"):
                 _bound(execution[key])
             _bound(execution.get("results_review"))
@@ -338,7 +407,7 @@ def _validate_review(value: dict) -> None:
 
 
 def _validate_creation(value: dict) -> None:
-    from journey_state import MAX_TASK_EVIDENCE, _relative_task_path
+    from journey_state import _relative_task_path
 
     creation = value["creation"]
     if not isinstance(creation, dict) or set(creation) != {"tasks", "active", "pending"}:
@@ -360,22 +429,16 @@ def _validate_creation(value: dict) -> None:
                 or set(check) != {"sha256", "status", "source", "evidence"}
                 or check["status"] not in ("passed", "failed", "blocked")
                 or not _text(check["source"])
-                or not isinstance(check["evidence"], list)
-                or not 0 < len(check["evidence"]) <= MAX_TASK_EVIDENCE
             ):
                 raise ValueError("Record the owning workflow's validation result and retained evidence")
             digests.append(check["sha256"])
-            for ref in check["evidence"]:
-                if not isinstance(ref, dict) or set(ref) != {"path", "digest"}:
-                    raise ValueError("Validation evidence requires a path and digest")
-                _relative_task_path(ref["path"])
-                digests.append(ref["digest"])
+            _evidence(check["evidence"])
         if any(not isinstance(item, str) or not re.fullmatch(r"[a-f0-9]{64}", item) for item in digests):
             raise ValueError("Bind draft and evidence revisions using SHA-256 digests")
     planned = {task_key(task) for task in value["plan"]["tasks"]}
     paths = [task["path"] for key, task in tasks.items() if key in planned]
     if len(set(paths)) != len(paths):
-        raise ValueError("Each agreed task needs its own draft")
+        raise ValueError("Each agreed task needs its own draft path")
     active = creation["active"]
     if active is not None and (
         not isinstance(active, dict)
@@ -434,7 +497,7 @@ def _validate_plan(value: dict) -> None:
 
 def new_record(state: dict, *, question: str, source: str) -> EntryRecord:
     value: EntryRecord = {
-        "schema_version": 1,
+        "checkpoint": "entry",
         "setup": state["setup"],
         "ethos_digest": state["ethos"]["confirmed_digest"],
         "handoff_digest": handoff_digest(state),
@@ -448,7 +511,7 @@ def new_scope(state: dict, *, path: str, plan: dict, question: str | None, sourc
     import copy
 
     value: dict = {
-        "schema_version": 2,
+        "checkpoint": "scope",
         "setup": state["setup"],
         "ethos_digest": state["ethos"]["confirmed_digest"],
         "handoff_digest": handoff_digest(state),
@@ -458,12 +521,18 @@ def new_scope(state: dict, *, path: str, plan: dict, question: str | None, sourc
         "pending": {"question": question, "source": source} if question is not None else None,
     }
     previous = record(state)
-    if previous and previous["schema_version"] == 2 and previous.get("creation") is not None:
-        value["creation"] = {"tasks": copy.deepcopy(previous["creation"]["tasks"]), "active": None, "pending": None}
+    if previous and previous["checkpoint"] == "scope" and previous.get("creation") is not None:
+        value["creation"] = {
+            "tasks": copy.deepcopy(previous["creation"]["tasks"]),
+            "active": None,
+            "pending": copy.deepcopy(previous["creation"]["pending"]),
+        }
         for key in ("review", "execution"):
             if key in previous:
                 value[key] = copy.deepcopy(previous.get(key))
                 value[key]["pending"] = None
+                if key == "execution" and previous["setup"] != value["setup"]:
+                    value[key].setdefault("provider", previous["setup"])
     validate(value)
     return cast(ScopeRecord, value)
 
@@ -482,11 +551,11 @@ def _sources(value: EntryRecord | ScopeRecord) -> tuple[dict[str, str], set[str]
     return {key: task["path"] for key, task in tasks.items()}, files
 
 
-def _selection_evidence(selection: dict) -> list[dict]:
+def _selection_evidence(selection: ExecutionSelection) -> list[EvidenceReference]:
     return [selection["config"], *selection.get("inputs", []), *(selection.get("bridge") or {}).get("evidence", [])]
 
 
-def observe(repo: Path, state: dict) -> dict:
+def observe(repo: Path, state: dict) -> ExpansionObservations:
     from journey_state import ethos_digest, observe_artifacts, task_lifecycle
 
     digest = None
@@ -495,14 +564,18 @@ def observe(repo: Path, state: dict) -> dict:
             digest = ethos_digest(repo, state["ethos"]["path"])
         except (OSError, ValueError):
             pass
-    observed = {"repository": state["repository"], "revision": state["revision"], "ethos_digest": digest}
+    observed: ExpansionObservations = {
+        "repository": state["repository"],
+        "revision": state["revision"],
+        "ethos_digest": digest,
+    }
     value = record(state)
     if value and "creation" in value:
         observed["artifacts"] = observe_artifacts(repo, *_sources(value))
-    if value and value["schema_version"] == 2 and value.get("execution"):
+    if value and value["checkpoint"] == "scope" and value.get("execution"):
         tasks = value["creation"]["tasks"]
         observed["acceptance"] = {
-            task_key(task): task_lifecycle(repo, state, tasks[task_key(task)]["path"])
+            task_key(task): cast(AcceptanceObservation, task_lifecycle(repo, state, tasks[task_key(task)]["path"]))
             if task_key(task) in tasks
             else {"status": "unknown", "reason": "Task not created"}
             for task in value["plan"]["tasks"]
@@ -510,7 +583,7 @@ def observe(repo: Path, state: dict) -> dict:
     return observed
 
 
-def _creation(value: ScopeRecord, observed: object) -> dict:
+def _creation(value: ScopeRecord, observed: object) -> CreationProgress:
     tasks, files = _sources(value)
     if not isinstance(observed, dict) or set(observed) != {"tasks", "files"}:
         raise ValueError("Supply current creation task and evidence observations")
@@ -522,24 +595,25 @@ def _creation(value: ScopeRecord, observed: object) -> dict:
             for item in observed[field].values()
         ):
             raise ValueError("Creation observations require SHA-256 digests or missing evidence")
+    artifacts = cast("ArtifactObservations", observed)
     creation = value["creation"]
     active = creation["active"]
-    rows = []
+    rows: list[CreationProgressRow] = []
     failures = []
     for planned in value["plan"]["tasks"]:
         key = task_key(planned)
         task = creation["tasks"].get(key)
-        status = "queued"
+        status: CreationStatus = "queued"
         if task:
             check = task["validation"]
-            if observed["tasks"][key] is None:
+            if artifacts["tasks"][key] is None:
                 status = "missing"
-            elif observed["tasks"][key] != task["sha256"]:
+            elif artifacts["tasks"][key] != task["sha256"]:
                 status = "stale"
             elif check is None:
                 status = "draft"
             elif check["sha256"] != task["sha256"] or any(
-                observed["files"][ref["path"]] != ref["digest"] for ref in check["evidence"]
+                artifacts["files"][ref["path"]] != ref["digest"] for ref in check["evidence"]
             ):
                 status = "stale"
             else:
@@ -557,18 +631,25 @@ def _creation(value: ScopeRecord, observed: object) -> dict:
 
 
 def _review_digest(value: ScopeRecord) -> str:
+    planned = {task_key(task) for task in value["plan"]["tasks"]}
+    tasks = value["creation"]["tasks"]
     return fingerprint(
         {
             "scope": {key: value.get(key) for key in ("plan", "setup", "path", "ethos_digest", "handoff_digest")},
-            "tasks": {
-                key: value["creation"]["tasks"].get(key)
-                for key in sorted(task_key(task) for task in value["plan"]["tasks"])
-            },
+            "tasks": {key: tasks.get(key) for key in sorted(planned)},
         }
     )
 
 
-def _review(state: dict, value: ScopeRecord, observed: dict, creation: dict, approved_scope: bool) -> dict:
+def execution_blockers(state: dict) -> list[dict]:
+    from journey_state import DEFERRED
+
+    return [item for item in state["blockers"] if item["phase"] == "expand" and item["id"] not in DEFERRED]
+
+
+def _review(
+    state: dict, value: ScopeRecord, observed: dict, creation: CreationProgress, approved_scope: bool
+) -> ReviewProgress:
     planned = {task_key(task) for task in value["plan"]["tasks"]}
     tasks = value["creation"]["tasks"]
     digest = _review_digest(value)
@@ -579,27 +660,27 @@ def _review(state: dict, value: ScopeRecord, observed: dict, creation: dict, app
         and artifacts["digest"] == digest
         and all(observed["files"].get(ref["path"]) == ref["digest"] for ref in artifacts["evidence"])
     )
-    from journey_state import DEFERRED
-
     validated = bool(
         approved_scope
-        and review_ready(state)
+        and review_ready(state, inspect_results=True)
         and creation["rows"]
         and all(row["status"] == "passed" for row in creation["rows"])
         and not value["creation"]["pending"]
         and all(key in tasks and observed["files"].get(tasks[key]["path"] + "/README.md") for key in planned)
-        and not any(item["phase"] == "expand" and item["id"] not in DEFERRED for item in state["blockers"])
     )
     decision = saved["decision"]
     kind = decision["decision"] if approved_scope and decision and decision["digest"] == digest else None
     presented = bool(approved_scope and saved["presented"] and saved["presented"]["digest"] == digest)
+    approval_current = kind == "approved" and presented and validated
+    unblocked = not execution_blockers(state)
     return {
         "digest": digest,
         "artifacts_current": artifacts_current,
         "presented": presented,
         "decision": kind,
-        "approved": kind == "approved" and presented and validated,
-        "ready": validated and artifacts_current,
+        "approval_current": approval_current,
+        "approved": approval_current and unblocked,
+        "ready": validated and artifacts_current and unblocked,
     }
 
 
@@ -618,39 +699,46 @@ def _execution_digest(state: dict, value: ScopeRecord, review_digest: str) -> st
     )
 
 
-def _execution(state: dict, value: ScopeRecord, observed: dict, review: dict) -> dict:
+def _execution(state: dict, value: ScopeRecord, observed: dict, review: ReviewProgress) -> ExecutionProgress:
     saved = value["execution"]
     selection = saved["selection"]
     settings = saved["execution_settings"]
     digest = _execution_digest(state, value, review["digest"])
     selected = {case["task_id"] for case in selection["cases"]} if selection else set()
-    current = bool(
-        review["approved"]
+    selection_bound = bool(
+        review["approval_current"]
+        and saved.get("provider", value["setup"]) == value["setup"]
         and selection
         and not settings["open_questions"]
         and selected == {task_key(task) for task in value["plan"]["tasks"]}
         and all(observed["files"].get(ref["path"]) == ref["digest"] for ref in _selection_evidence(selection))
     )
-    presented = bool(
-        review["approved"]
+    display_bound = bool(
+        saved.get("provider", value["setup"]) == value["setup"]
         and saved["execution_settings_presented"]
         and saved["execution_settings_presented"]["digest"] == digest
     )
+    current = bool(review["approved"] and selection_bound)
+    presented = bool(review["approved"] and display_bound)
     authorization = (selection or {}).get("authorization")
     declined = bool(saved["declined"] and saved["declined"]["digest"] == digest)
-    authorized = bool(current and presented and not declined and authorization and authorization["digest"] == digest)
+    results_inspectable = bool(
+        selection_bound and display_bound and not declined and authorization and authorization["digest"] == digest
+    )
+    authorized = bool(review["approved"] and results_inspectable)
     results_review = saved.get("results_review")
     return {
         "selection_digest": digest,
         "selection_current": current,
         "presented": presented,
         "authorized": authorized,
+        "results_inspectable": results_inspectable,
         "results_reviewed": bool(authorized and results_review and results_review["digest"] == digest),
         "declined": bool(review["approved"] and presented and declined),
     }
 
 
-def derive(state: dict, observed: object) -> dict | None:
+def derive(state: dict, observed: object) -> ExpansionProgress | None:
     value = record(state)
     if value is None:
         return None
@@ -667,11 +755,10 @@ def derive(state: dict, observed: object) -> dict | None:
     ):
         raise ValueError("Supply expansion observations from the current repository and revision")
     scoped_trace = (
-        value["schema_version"] == 2 and value["path"] == "recorded_interaction" and value["ethos_digest"] is None
+        value["checkpoint"] == "scope" and value["path"] == "recorded_interaction" and value["ethos_digest"] is None
     )
     current = (
-        "setup" in value
-        and value["setup"] == state["setup"]
+        value["setup"] == state["setup"]
         and value["ethos_digest"] == state["ethos"]["confirmed_digest"]
         and value["handoff_digest"] == handoff_digest(state)
         and (
@@ -679,19 +766,23 @@ def derive(state: dict, observed: object) -> dict | None:
         )
     )
     scope = state["scopes"]["expand"]
-    decision = value["decision"] if value["schema_version"] == 2 and current and not scope.get("needs_review") else None
-    creation = _creation(value, observed["artifacts"]) if value["schema_version"] == 2 and "creation" in value else None
+    decision = (
+        value["decision"] if value["checkpoint"] == "scope" and current and not scope.get("needs_review") else None
+    )
+    creation = (
+        _creation(value, observed["artifacts"]) if value["checkpoint"] == "scope" and "creation" in value else None
+    )
     creating = bool(creation and decision and decision["kind"] == "approved")
     if creation is not None:
         creation["ready_for_review"] = creation["ready_for_review"] and creating and checkpoint_ready(state)
     review = execution = None
-    if value["schema_version"] == 2 and value.get("review"):
+    if value["checkpoint"] == "scope" and value.get("review"):
         assert creation is not None
         review = _review(state, value, observed["artifacts"], creation, creating)
         if value.get("execution"):
             execution = _execution(state, value, observed["artifacts"], review)
     accepted = observed.get("acceptance", {})
-    if value["schema_version"] == 2 and value.get("execution"):
+    if value["checkpoint"] == "scope" and value.get("execution"):
         if not isinstance(accepted, dict) or set(accepted) != {task_key(task) for task in value["plan"]["tasks"]}:
             raise ValueError("Observe acceptance for exactly the agreed task set")
         if any(
@@ -711,29 +802,39 @@ def derive(state: dict, observed: object) -> dict | None:
         and accepted
         and all(item["status"] == "accepted" for item in accepted.values())
     )
-    stage = "execution" if review and review["approved"] and execution else "task_review" if review else "creation"
+    stage: ExpansionStage = (
+        "execution"
+        if review and execution and (review["approved"] or execution["results_inspectable"])
+        else "task_review"
+        if review
+        else "creation"
+    )
     question = (value.get("creation") or {}).get("pending") if creating else value["pending"]
-    if creating and question is None and value["schema_version"] == 2:
+    if creating and question is None and value["checkpoint"] == "scope":
         if stage == "task_review" and review:
             question = value["review"]["pending"] if review["ready"] else None
         elif stage == "execution" and execution:
             saved_execution = value["execution"]
             if (
                 execution["selection_current"]
+                or execution["results_inspectable"]
                 or saved_execution["selection"] is None
                 or saved_execution["execution_settings"]["open_questions"]
             ):
                 question = saved_execution["pending"]
     if question and is_completion_question(question["question"]) and not complete:
         question = None
+    stages: dict[str, ExpansionStage] = {
+        "approved": "scope_approved",
+        "declined": "scope_declined",
+        "revise": "scope_revision",
+    }
     return {
         "stage": stage
         if creating
         else "entry"
-        if value["schema_version"] == 1
-        else {"approved": "scope_approved", "declined": "scope_declined", "revise": "scope_revision"}.get(
-            decision["kind"] if decision else None, "scope"
-        ),
+        if value["checkpoint"] == "entry"
+        else stages.get(decision["kind"] if decision else None, "scope"),
         "context_current": current,
         "pending_question": question["question"] if current and question else None,
         "creation": creation,
@@ -744,12 +845,12 @@ def derive(state: dict, observed: object) -> dict | None:
     }
 
 
-def checkpoint(state: dict, progress: dict | None) -> ExpansionCheckpoint:
+def checkpoint(state: dict, progress: ExpansionProgress | None) -> ExpansionCheckpoint:
     from journey_state import active_blockers
 
     value = record(state)
-    stage: ExpansionStage = "expansion_continue"
-    if value and value["schema_version"] == 2:
+    stage: ExpansionScreen = "expansion_continue"
+    if value and value["checkpoint"] == "scope":
         if (value.get("execution") or {}).get("results_review") and progress is None:
             raise ValueError("Supply current expansion_observations to route saved results review")
         if progress and progress["complete"]:
@@ -774,8 +875,22 @@ def checkpoint(state: dict, progress: dict | None) -> ExpansionCheckpoint:
         and " ".join(question.split()) not in {" ".join(item.split()) for item in saved_questions(value)}
         and not is_completion_question(question)
     )
-    ready = review_ready(state) if value and value.get("review") else checkpoint_ready(state)
-    shared = bool(not ready or active_blockers(state) or unrelated)
+    ready = (
+        question_ready(state, progress)
+        if progress
+        else review_ready(state)
+        if value and value.get("review")
+        else checkpoint_ready(state)
+    )
+    blockers = active_blockers(state)
+    if value and value.get("review") and not (value.get("execution") or {}).get("results_review"):
+        from journey_state import DEFERRED
+
+        inspecting = bool(progress and progress["execution"] and progress["execution"]["results_inspectable"])
+        blockers = [
+            item for item in blockers if item["phase"] != "expand" or not inspecting and item["id"] not in DEFERRED
+        ]
+    shared = bool(not ready or blockers or unrelated)
     if shared:
         current_question = question if unrelated else None
     elif progress:
@@ -786,71 +901,132 @@ def checkpoint(state: dict, progress: dict | None) -> ExpansionCheckpoint:
     return {"stage": "resume" if shared else stage, "continuation": stage, "pending_question": current_question}
 
 
-def _shared_ready(state: dict, *, scoped: bool) -> bool:
-    from journey_state import checklist
+def entry_ready(state: dict) -> bool:
+    from journey_state import active_blockers, checklist
 
-    if state["journey"] != "expand" or state["ethos"]["remaining_questions"]:
-        return False
-    if not scoped:
-        return all(row["complete"] for row in checklist(state)[:2])
     return (
-        all(
-            state["prerequisites"].get(key, {}).get("status") in ("verified", "confirmed")
-            for key in ("python", "runtime")
-        )
-        and not any(row["phase"] in ("setup", "ethos") for row in state["blockers"])
-        and state["ethos"]["stage"] not in ("review", "interview", "draft", "write")
+        state["journey"] == "expand"
+        and not state["ethos"]["remaining_questions"]
+        and not active_blockers(state)
+        and all(row["complete"] for row in checklist(state)[:2])
     )
 
 
-def entry_ready(state: dict) -> bool:
-    from journey_state import active_blockers
+def trace_scope(state: dict) -> bool:
+    value = record(state)
+    return (
+        state["journey"] == "expand"
+        and value is not None
+        and value["checkpoint"] == "scope"
+        and value["path"] == "recorded_interaction"
+    )
 
-    return _shared_ready(state, scoped=False) and not active_blockers(state)
+
+def trace_ethos_optional(state: dict) -> bool:
+    return (
+        trace_scope(state)
+        and state["ethos"]["stage"] not in ("review", "interview", "draft", "write")
+        and not state["ethos"]["remaining_questions"]
+    )
 
 
 def checkpoint_ready(state: dict) -> bool:
-    value = record(state)
-    if value is None or value["schema_version"] == 1 or value["path"] != "recorded_interaction":
+    from journey_state import active_blockers, checklist
+
+    if not trace_scope(state):
         return entry_ready(state)
-    return review_ready(state) and not any(row["phase"] == "expand" for row in state["blockers"])
+    return (
+        trace_ethos_optional(state)
+        and checklist(state)[0]["complete"]
+        and not active_blockers(state, ethos_optional=True)
+    )
 
 
-def review_ready(state: dict) -> bool:
-    value = record(state)
-    scoped = bool(value and value["schema_version"] == 2 and value["path"] == "recorded_interaction")
-    return _shared_ready(state, scoped=scoped)
+def review_ready(state: dict, *, inspect_results: bool = False) -> bool:
+    from journey_state import DEFERRED
+
+    return checkpoint_ready(
+        {
+            **state,
+            "blockers": [
+                item
+                for item in state["blockers"]
+                if item["phase"] != "expand" or not inspect_results and item["id"] not in DEFERRED
+            ],
+        }
+    )
 
 
-def presentation_state(state: dict, progress: dict | None, *, answered_ethos_review: bool = False) -> dict:
+def question_ready(state: dict, progress: ExpansionProgress) -> bool:
+    if progress["stage"] in {"task_review", "execution"}:
+        execution = progress["execution"]
+        return review_ready(state, inspect_results=bool(execution and execution["results_inspectable"]))
+    return checkpoint_ready(state)
+
+
+def presentation_state(state: dict, progress: ExpansionProgress | None, *, answered_ethos_review: bool = False) -> dict:
     value = record(state)
     if value is None or progress is None:
         return state
     if not value.get("execution"):
-        ready = review_ready(state) if value.get("review") else checkpoint_ready(state)
-        if not progress["context_current"] or not ready:
+        if (
+            not progress["context_current"]
+            or value["checkpoint"] == "scope"
+            and state["scopes"]["expand"].get("needs_review")
+            or not question_ready(state, progress)
+        ):
             return state
         if (
             answered_ethos_review
-            and checkpoint_ready(state)
+            and question_ready(state, progress)
             or state["pending_question"] is None
             or state["pending_question"] in saved_questions(value)
         ):
             return {**state, "pending_question": progress["pending_question"]}
         return state
     routing_state = state
-    if answered_ethos_review and checkpoint_ready(state):
+    if answered_ethos_review and (
+        checkpoint_ready(state)
+        or not (value.get("execution") or {}).get("results_review")
+        and question_ready(state, progress)
+    ):
         routing_state = {**state, "pending_question": None}
     current = checkpoint(routing_state, progress)
     return {**state, "pending_question": current["pending_question"]}
 
 
 def reconcile_question(repo, state: dict, *, answered_ethos_review: bool = False) -> None:
-    if record(state) is None:
+    value = record(state)
+    if state["journey"] != "expand" or value is None:
         return
-    state["pending_question"] = presentation_state(
-        state, derive(state, observe(repo, state)), answered_ethos_review=answered_ethos_review
-    )["pending_question"]
+    progress = derive(state, observe(repo, state))
+    if (
+        value["checkpoint"] == "scope"
+        and progress is not None
+        and progress["stage"] not in {"task_review", "execution"}
+    ):
+        from conversation_templates import ETHOS_CHANGED_QUESTION, ETHOS_DRAFT_CHANGED_QUESTION, ETHOS_SELECTED_QUESTION
+        from journey_state import active_blockers, checklist
+
+        question = pending(value)
+        scope_question = question["question"] if question else None
+        ethos_question = state["pending_question"] in {
+            ETHOS_CHANGED_QUESTION,
+            ETHOS_DRAFT_CHANGED_QUESTION,
+            ETHOS_SELECTED_QUESTION,
+        } or (
+            state["next_handoff"] == "ethos-orchestrate"
+            and checklist(state)[0]["complete"]
+            and not active_blockers(state)
+        )
+        if answered_ethos_review and (
+            ethos_question or state["pending_question"] == scope_question and checkpoint_ready(state)
+        ):
+            state["pending_question"] = None
+        answered_ethos_review = False
+    state["pending_question"] = presentation_state(state, progress, answered_ethos_review=answered_ethos_review)[
+        "pending_question"
+    ]
 
 
 def _only_clears(previous: Mapping[str, object], updated: Mapping[str, object] | None, fields: tuple[str, ...]) -> bool:
@@ -860,10 +1036,17 @@ def _only_clears(previous: Mapping[str, object], updated: Mapping[str, object] |
     )
 
 
-def _review_transition(previous: dict, updated: dict, old: dict | None, now: dict) -> None:
+def _review_transition(previous: dict, updated: dict, old: ExpansionProgress | None, now: ExpansionProgress) -> None:
     before = dict(record(previous) or {})
     after = record(updated)
     assert after is not None
+    prior_execution = before.get("execution")
+    if (
+        prior_execution
+        and "provider" not in prior_execution
+        and (after.get("execution") or {}).get("provider") == before.get("setup")
+    ):
+        before["execution"] = {**prior_execution, "provider": before["setup"]}
     for key in ("review", "execution"):
         if key in before and key not in after:
             raise ValueError("Retain saved task review and execution decisions when revising scope")
@@ -874,6 +1057,7 @@ def _review_transition(previous: dict, updated: dict, old: dict | None, now: dic
             raise ValueError("Agree the current scope before updating task review or execution settings")
     review = after.get("review")
     if review:
+        assert now["review"] is not None
         prior = before.get("review") or {}
         presentation = review["presented"]
         if presentation and presentation != prior.get("presented"):
@@ -904,14 +1088,26 @@ def _review_transition(previous: dict, updated: dict, old: dict | None, now: dic
     execution = after.get("execution")
     if not execution:
         return
-    assert review is not None
+    assert review is not None and now["review"] is not None and now["execution"] is not None
     prior = before.get("execution") or {}
-    if not _only_clears(prior, execution, ("pending", "results_review")) and not now["review"]["approved"]:
+    results_question_only = bool(
+        old
+        and old["execution"]
+        and old["execution"]["results_inspectable"]
+        and now["execution"]["results_inspectable"]
+        and execution == {**prior, "pending": execution["pending"]}
+    )
+    if (
+        not _only_clears(prior, execution, ("pending", "results_review"))
+        and not results_question_only
+        and not now["review"]["approved"]
+    ):
         raise ValueError("Approve the current generated tasks before updating execution settings")
     presentation = execution["execution_settings_presented"]
     if presentation and presentation != prior.get("execution_settings_presented"):
         if not (
             old
+            and old["review"]
             and old["review"]["approved"]
             and old["execution"]
             and old["execution"]["selection_digest"] == now["execution"]["selection_digest"]
@@ -982,6 +1178,8 @@ def transition(repo, previous: dict, updated: dict) -> None:
         raise ValueError("Retain structured expansion progress when updating its scope")
     if after is None:
         return
+    if updated["journey_status"].get("expand") == "complete" and not after.get("execution"):
+        raise ValueError("An unresolved expansion entry decision cannot establish completion")
     prior_pending = (before.get("execution") or {}).get("pending") if before else None
     current_pending = (after.get("execution") or {}).get("pending")
     if (
@@ -991,16 +1189,16 @@ def transition(repo, previous: dict, updated: dict) -> None:
         and updated["pending_question"] == prior_pending["question"]
     ):
         updated["pending_question"] = None
-    if before and any(key in before for key in ("creation", "review", "execution")) and after["schema_version"] != 2:
+    if before and any(key in before for key in ("creation", "review", "execution")) and after["checkpoint"] != "scope":
         raise ValueError("Retain creation progress when returning to scope decisions")
-    if after["schema_version"] == 2:
+    if after["checkpoint"] == "scope":
         prior_creation = before.get("creation") if before else None
         creation = after.get("creation")
         observed = observe(repo, updated)
         old = derive(previous, observe(repo, previous))
         if prior_creation and (not creation or set(prior_creation["tasks"]) - set(creation["tasks"])):
             raise ValueError("Retain partial creation artifacts when revising scope")
-        if before is not None and before["schema_version"] == 2:
+        if before is not None and before["checkpoint"] == "scope":
             fields = ("plan", "path", "setup", "ethos_digest", "handoff_digest")
             if any(before[key] != after[key] for key in fields) and after["decision"] is not None:
                 if after["decision"] == before["decision"]:
@@ -1011,6 +1209,18 @@ def transition(repo, previous: dict, updated: dict) -> None:
             scope = updated["scopes"]["expand"]
             progress = derive(updated, observed)
             assert progress is not None
+            if not checkpoint_ready(updated):
+                raise ValueError("Expansion scope requires its journey and shared prerequisites")
+            if not progress["context_current"]:
+                raise ValueError("Bind the expansion scope to the current provider, intent, and handoff")
+            if (
+                before is not None
+                and before["pending"] is not None
+                and after["pending"] is None
+                and updated["pending_question"] == before["pending"]["question"]
+            ):
+                raise ValueError("Clear or replace the answered scope question")
+            scope = updated["scopes"]["expand"]
             current = progress["context_current"]
             scope["confirmed"] = bool(current and after["decision"] and after["decision"]["kind"] == "approved")
             scope["needs_review"] = not current
@@ -1021,7 +1231,7 @@ def transition(repo, previous: dict, updated: dict) -> None:
                 prior_creation is not None
                 and creation["tasks"] == prior_creation["tasks"]
                 and creation["active"] is None
-                and creation["pending"] is None
+                and creation["pending"] in (None, prior_creation["pending"])
             ):
                 raise ValueError("Agree the current task scope before recording creation progress")
             previous_tasks = prior_creation["tasks"] if prior_creation else {}
@@ -1048,13 +1258,17 @@ def transition(repo, previous: dict, updated: dict) -> None:
             if checkpoint(updated, progress)["stage"] != "resume":
                 updated["journey_status"]["expand"] = "in_progress"
         question = progress["pending_question"]
-        ready = review_ready(updated) if after.get("review") else checkpoint_ready(updated)
-        if question is not None and ready:
+        if (
+            question is not None
+            and not updated["scopes"]["expand"].get("needs_review")
+            and question_ready(updated, progress)
+        ):
             if updated["pending_question"] != question:
                 if not checkpoint_ready(previous) and updated["pending_question"] is None:
                     reconcile_question(repo, updated)
                 else:
-                    raise ValueError("Save the actual unresolved scope question")
+                    phase = "creation" if progress["stage"] == "creation" else "scope"
+                    raise ValueError(f"Save the actual unresolved {phase} question")
         return
     progress = derive(updated, observe(repo, updated))
     assert progress is not None
@@ -1074,5 +1288,3 @@ def transition(repo, previous: dict, updated: dict) -> None:
             reconcile_question(repo, updated)
         else:
             raise ValueError("Retain the unresolved expansion question until its lifecycle decision changes")
-    if updated["journey_status"].get("expand") == "complete":
-        raise ValueError("An unresolved expansion entry decision cannot establish completion")
