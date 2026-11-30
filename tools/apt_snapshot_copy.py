@@ -11,6 +11,7 @@ snapshot.ubuntu.com being up.
 
 import argparse
 import hashlib
+import http.client
 import json
 import re
 import subprocess
@@ -80,7 +81,7 @@ def fetch(url: str, destination: Path, digest: str | None = None, size: int | No
             partial.write_bytes(payload)
             partial.rename(destination)
             return
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, http.client.HTTPException) as error:
             if attempt == FETCH_ATTEMPTS:
                 raise
             print(f"fetch attempt {attempt} failed for {url}: {error}; retrying", flush=True)

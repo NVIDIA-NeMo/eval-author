@@ -188,10 +188,13 @@ jobs:
         run: uv run --locked ty check --python-version ${{ matrix.python-version }}
       - run: uv run --locked ruff format --check .
       - name: Restore cached Ubuntu snapshot copy
+        id: copy
         uses: ./.github/actions/apt-snapshot-copy
         timeout-minutes: 3
       - name: Acquire isolated patched APT for native retry tests
         timeout-minutes: 6
+        env:
+          EA_APT_SNAPSHOT_COPY: ${{ steps.copy.outputs.path }}
         run: bash tools/bootstrap_native_apt.sh "$RUNNER_TEMP/native-apt"
 
       - name: Run tests across runner CPUs

@@ -1,8 +1,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import http.client
+import re
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock, Mock
 
 import pytest
 import yaml
@@ -51,6 +54,18 @@ def test_unrecognized_recipe_is_rejected(change):
     assert change[0] in recipe
     with pytest.raises(ValueError, match="unrecognized live shard recipe"):
         copier.RecipeInputs(recipe.replace(*change))
+
+
+def test_fetch_retries_an_incomplete_response(tmp_path, monkeypatch):
+    response = MagicMock()
+    response.__enter__.return_value.read.side_effect = [http.client.IncompleteRead(b"pa", 5), b"payload"]
+    open_url = Mock(return_value=response)
+    monkeypatch.setattr(copier.urllib.request, "urlopen", open_url)
+    monkeypatch.setattr(copier.time, "sleep", lambda seconds: None)
+    destination = tmp_path / "index"
+    copier.fetch("https://example.invalid/index", destination, size=7)
+    assert open_url.call_count == 2
+    assert destination.read_bytes() == b"payload"
 
 
 def test_release_hashes_reads_only_the_sha256_section():
@@ -170,6 +185,9 @@ def test_ci_restores_the_copy_before_the_native_bootstrap():
     restore = next(i for i, step in enumerate(steps) if step.get("uses") == RESTORE)
     bootstrap = next(i for i, step in enumerate(steps) if "bootstrap_native_apt.sh" in step.get("run", ""))
     assert restore < bootstrap
+    copy_path = "${{ steps." + steps[restore]["id"] + ".outputs.path }}"
+    assert steps[bootstrap]["env"]["EA_APT_SNAPSHOT_COPY"] == copy_path
+    assert all("EA_APT_SNAPSHOT_COPY" not in step.get("env", {}) for step in steps if step != steps[bootstrap])
 
 
 @pytest.mark.parametrize("job", ["preparation-timing", "evaluate"])
@@ -178,6 +196,7 @@ def test_live_jobs_restore_the_copy_and_pass_it_to_the_image_build(job):
     restore = next(i for i, step in enumerate(steps) if step.get("uses") == RESTORE)
     create = next(i for i, step in enumerate(steps) if "live_shard.py create" in step.get("run", ""))
     assert restore < create
+    assert steps[create]["env"]["EA_APT_SNAPSHOT_COPY"] == "${{ steps." + steps[restore]["id"] + ".outputs.path }}"
     assert "EA_APT_SNAPSHOT_COPY" in steps[create]["run"].split("--preserve-env=")[1].split()[0].split(",")
     assert "secrets." not in str(steps[restore])
 
@@ -185,6 +204,10 @@ def test_live_jobs_restore_the_copy_and_pass_it_to_the_image_build(job):
 def test_only_main_saves_the_copy_and_only_after_both_offline_checks():
     workflow = load(".github/workflows/apt-snapshot-cache.yml")
     assert workflow["permissions"] == {"contents": "read"}
+    assert (
+        workflow["concurrency"]["group"]
+        == "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+    )
     job = workflow["jobs"]["refresh"]
     assert workflow[True]["pull_request"]["paths"] == workflow[True]["push"]["paths"]
     steps = job["steps"]
@@ -207,11 +230,8 @@ def test_restore_key_covers_every_input_to_the_copy():
     restore = action["runs"]["steps"][0]
     assert restore["uses"].startswith("actions/cache/restore@")
     assert restore["with"]["path"] == "${{ runner.temp }}/apt-snapshot"
-    for path in (
-        "tools/apt_snapshot_copy.py",
-        "tools/live_shard.Dockerfile",
-        "tools/build_live_shard_image.py",
-        "tools/bootstrap_native_apt.sh",
-    ):
-        assert f"'{path}'" in restore["with"]["key"]
+    assert "GITHUB_ENV" not in str(action["runs"])
+    paths = load(".github/workflows/apt-snapshot-cache.yml")[True]["push"]["paths"]
+    assert set(re.findall(r"'([^']+)'", restore["with"]["key"])) == set(paths)
+    for path in paths:
         assert (ROOT / path).is_file()
