@@ -20,7 +20,7 @@ from harbor.models.agent.context import AgentContext
 from litellm import ModelResponse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/eval-author/scripts"))
-from harbor_structured_user import StructuredACPUser, target_reply  # noqa: E402
+from harbor_structured_user import CustomerAction, StructuredACPUser, target_reply  # noqa: E402
 
 
 class LocalEnvironment:
@@ -199,3 +199,10 @@ def test_missing_customer_model_fails_before_any_delivery(tmp_path: Path) -> Non
     scenario.write_text("schema_version: 1\n")
     with pytest.raises(ValueError, match="explicit customer model"):
         StructuredACPUser(logs_dir=tmp_path, config=scenario)
+
+
+def test_stop_ends_the_conversation_even_with_a_closing_remark() -> None:
+    stop = CustomerAction.model_validate_json('{"action": "stop", "message": "Thanks, that\'s all!"}')
+    assert stop.action == "stop"
+    with pytest.raises(ValueError, match="must contain text"):
+        CustomerAction.model_validate_json('{"action": "message", "message": " "}')

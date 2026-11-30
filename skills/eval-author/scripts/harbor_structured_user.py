@@ -49,8 +49,6 @@ class CustomerAction(BaseModel):
     def check_message(self) -> CustomerAction:
         if self.action == "message" and not self.message.strip():
             raise ValueError("A customer message must contain text")
-        if self.action == "stop" and self.message:
-            raise ValueError("A stop action must have an empty message")
         return self
 
 
