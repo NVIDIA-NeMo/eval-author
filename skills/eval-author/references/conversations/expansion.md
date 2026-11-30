@@ -82,7 +82,10 @@ contains `summary`, `tasks` (`task`, `scenario`, `outcome`, `verification`,
 `limits`, `deferred`, and the
 [runner assessment](../runner-creation.md#assess-during-planning) as `runner`
 when the plan needs a new or changed runner; the
-[validator](../../scripts/expansion_state.py) owns its shape. Retain corpus/example selection and counts in `breadth` as saved
+[validator](../../scripts/expansion_state.py) owns its shape. If building an
+approved `create` or `extend` runner fails an eligibility check, save
+`runner_handoff: {reason, source}` in the lifecycle beside `plan`, keep `plan` and
+`decision` unchanged, and record the missing connection as an `expand` blocker. Retain corpus/example selection and counts in `breadth` as saved
 planning context. Present material counts and source/scenario choices in
 `summary` or the task rows, and exclusions, attempt settings, and cost constraints
 in `limits`; do not add a separate breadth section. Preserve unaffected scope fields.

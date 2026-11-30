@@ -229,6 +229,38 @@ def test_user_sim_scope_explains_the_interaction_and_runner_plan_before_agreemen
     assert text.index("**User simulation:**") < text.index("**Limits:**")
 
 
+HANDOFF = {"reason": "No turn completion signal", "source": "src/chat.py:40"}
+
+
+@pytest.mark.parametrize(
+    ("action", "handoff", "error"),
+    [
+        ("create", HANDOFF, None),
+        ("handoff", HANDOFF, "Only a planned in-chat runner build"),
+        ("create", {**HANDOFF, "reason": " "}, "requires the unmet check"),
+    ],
+)
+def test_approved_scope_records_a_build_time_runner_handoff_without_reapproval(
+    modules, tmp_path, action, handoff, error
+):
+    _, expansion, _ = modules
+    saved = start(modules, tmp_path, setup="harbor")
+    value = copy.deepcopy(expansion.record(saved))
+    value["plan"]["tasks"][0].update(USER_SIM_DETAILS)
+    value["plan"]["runner"] = {**CONVERSATION_RUNNER, "target_action": action}
+    saved = decide(modules, tmp_path, save_scope(modules, tmp_path, saved, value), "approved")
+    approved = copy.deepcopy(expansion.record(saved))
+    value = {**copy.deepcopy(approved), "runner_handoff": handoff}
+    if error:
+        with pytest.raises(ValueError, match=error):
+            save_scope(modules, tmp_path, saved, value)
+        return
+    recorded = expansion.record(save_scope(modules, tmp_path, saved, value))
+    assert recorded["runner_handoff"] == HANDOFF
+    assert (recorded["plan"], recorded["decision"]) == (approved["plan"], approved["decision"])
+    assert recorded["decision"]["kind"] == "approved"
+
+
 @pytest.mark.parametrize(("count", "all_unsupported"), [(1, True), (2, False), (2, True), (3, False)])
 def test_audit_selection_opening_precedes_planning_without_changing_saved_decisions(
     modules, tmp_path, count, all_unsupported

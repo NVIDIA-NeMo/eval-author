@@ -11,11 +11,11 @@ preserve the agent.
 
 When an eligibility check fails during planning, save `target_action: "handoff"`
 with the unmet check in `reason`. When one fails while building after approval,
-save `runner_handoff` as the
-[missing-integration procedure](conversations/first-eval.md#missing-actual-agent-integration-handoff)
-describes, which keeps the approved design. Execution then uses that external
-engineering handoff, whose prompt carries the same ATIF and conversation
-requirements.
+save `runner_handoff: {reason, source}` beside the approved plan and leave
+`plan.runner` unchanged, so the approval stays current. First evals follow the
+[missing-integration procedure](conversations/first-eval.md#missing-actual-agent-integration-handoff),
+whose external prompt carries the same ATIF and conversation requirements.
+Expansion saves it in the [scope lifecycle](conversations/expansion.md).
 
 | Task type | Runners |
 |---|---|

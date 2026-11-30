@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 
 from interaction_types import INTERACTION_DETAIL_FIELDS, InteractionType, validate_interaction_plan
-from runner_plan import RunnerPlan, require_supported_build, runner_plan
+from runner_plan import RunnerHandoff, RunnerPlan, require_supported_build, runner_plan, validate_runner_handoff
 
 if TYPE_CHECKING:
     from journey_state import ArtifactObservations
@@ -151,6 +151,7 @@ class ScopeRecord(TypedDict):
     creation: NotRequired[CreationRecord]
     review: NotRequired[ReviewRecord]
     execution: NotRequired[ExecutionRecord]
+    runner_handoff: NotRequired[RunnerHandoff]
 
 
 ExpansionScreen = Literal[
@@ -314,7 +315,7 @@ def validate(value: object) -> None:
     }
     if scope:
         fields |= {"path", "plan", "decision"}
-    if (set(value) - {"creation", "review", "execution"} if scope else set(value)) != fields:
+    if (set(value) - {"creation", "review", "execution", "runner_handoff"} if scope else set(value)) != fields:
         raise ValueError("Expansion checkpoint requires current context bindings and its decision fields")
     if value["checkpoint"] not in ("entry", "scope"):
         raise ValueError("Unsupported expansion checkpoint")
@@ -491,7 +492,10 @@ def _validate_plan(value: dict) -> None:
         if not all(_text(task[key]) for key in SCOPE_TEXT_FIELDS):
             raise ValueError("Scope task cells require bounded nonempty text")
         validate_interaction_plan(task)
-    require_supported_build(runner_plan(plan), value["setup"])
+    assessment = runner_plan(plan)
+    require_supported_build(assessment, value["setup"])
+    if "runner_handoff" in value:
+        validate_runner_handoff(value["runner_handoff"], assessment)
     if "creation" in value and len({task_key(task) for task in plan["tasks"]}) != len(plan["tasks"]):
         raise ValueError("Distinguish agreed task scenarios before recording creation progress")
     decision = value["decision"]
