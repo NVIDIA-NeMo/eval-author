@@ -154,7 +154,7 @@ Refresh after cases are authored, after additions or edits, and after validation
 or actual-agent runs, including failed runs. Refresh again at the final handoff
 and link the report. For [first-task and full-suite review](conversations/first-eval.md#stages-and-review-boundaries),
 use the renderer's leading review action and artifact links before its summaries,
-without a repeated report footer. Completed creation results follow
+without a repeated report footer. Creation results, including incomplete results, follow
 [completed run review](conversations/first-eval.md#completed-run-review) instead.
 For other report handoffs, lead report and supporting-artifact presentation with the
 canonical `REPORTS` sentence in [conversation_templates.py](../scripts/conversation_templates.py),
