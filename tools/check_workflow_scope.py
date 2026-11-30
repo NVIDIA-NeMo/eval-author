@@ -280,7 +280,7 @@ def check(contracts: dict, evidence: dict, raw: bytes) -> dict:
                 if (
                     lookup in contract["required_actions"]
                     and lookup not in seen
-                    and action not in {"read_skill", lookup}
+                    and action not in {"read_skill", "read_saved_state", "lookup_existing_audit"}
                 ):
                     violations.append(prefix + f": {label} lookup must precede " + action)
                 if action == lookup and event["write_paths"]:

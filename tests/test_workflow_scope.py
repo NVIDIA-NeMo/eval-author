@@ -666,6 +666,29 @@ def test_known_improvement_entry_requires_readonly_lookup_before_rendering(case,
     assert f"turn[{turn}]: existing-audit lookup must not write" in scope.check(CONTRACTS, evidence, raw)["violations"]
 
 
+@pytest.mark.parametrize("first", ["read_saved_state", "lookup_existing_audit"])
+def test_required_lookups_may_run_in_either_order_before_rendering(first):
+    contracts = copy.deepcopy(CONTRACTS)
+    contract = contracts["cases"]["explicit-expansion"][0]
+    contract["allowed_actions"].append("read_saved_state")
+    contract["required_actions"].append("read_saved_state")
+    evidence, raw = capture("explicit-expansion")
+    raw = add_call(evidence, raw, action="read_saved_state")
+    evidence["contracts_sha256"] = scope.digest(json.dumps(contracts, sort_keys=True, separators=(",", ":")).encode())
+    order = {
+        first: 0,
+        "lookup_existing_audit" if first == "read_saved_state" else "read_saved_state": 1,
+        "render_conversation": 2,
+    }
+    events = evidence["turns"][0]["events"]
+    events.sort(key=lambda event: order[event["action"]])
+    calls = {call["id"]: call for call in json.loads(raw)["tool_calls"]}
+    raw = json.dumps({"tool_calls": [calls[event["call_id"]] for event in events]}).encode()
+    evidence["raw_trace_sha256"] = scope.digest(raw)
+    report = scope.check(contracts, evidence, raw)
+    assert report["status"] == "pass", report
+
+
 def test_saved_state_lookup_cannot_write_even_when_later_audit_work_may_write():
     evidence, raw = capture("audit-returning-new-chat")
     raw = add_call(evidence, raw, action="read_saved_state", writes=[".eval-author/.working/journey-state.json"])
