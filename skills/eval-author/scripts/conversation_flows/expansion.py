@@ -371,7 +371,12 @@ def _results(state: dict, progress: expansion_state.ExpansionProgress, facts: di
                     journey_state._relative_task_path(path[len(state["repository"].rstrip("/")) + 1 :])
                     links[index] = link(path, copy.RESULT_LINK_LABELS[field])
         rows.append("| " + " | ".join((label, result, *links)) + " |")
-    parts = [copy.RESULTS_HEADING, "\n".join(rows)]
+    parts = [copy.RESULTS_HEADING]
+    if facts["expansion_observations"]["artifacts"]["files"].get(".eval-author/report.html") is not None:
+        parts.append(
+            copy.RESULTS_REPORT.format(report=_artifact(state, ".eval-author/report.html", copy.RESULTS_REPORT_LABEL))
+        )
+    parts.append("\n".join(rows))
     blockers = expansion_state.execution_blockers(state)
     if blockers:
         parts.extend(

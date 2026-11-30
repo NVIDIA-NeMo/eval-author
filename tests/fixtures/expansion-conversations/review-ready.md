@@ -5,7 +5,7 @@
 
 The agreed tasks have been created and passed their task and verifier checks.
 
-Review the complete task set in the [Markdown task report](</repo/.eval-author/report_markdown/tasks.md>). You can also use the [HTML report’s Tasks view](</repo/.eval-author/report.html>).
+Review the complete task set in the [HTML report’s Tasks view](</repo/.eval-author/report.html>). You can also use the [Markdown task report](</repo/.eval-author/report_markdown/tasks.md>).
 
 Each task README describes its input, behavior, expected result, verifier, and limitations.
 

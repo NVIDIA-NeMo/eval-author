@@ -286,6 +286,7 @@ inspected results, not another saved lifecycle or report. Each row contains:
 | `error` | Actual execution error, or `null` when none is recorded |
 | `output`, `trace`, `verification` | Verified absolute paths to this attempt's retained output/actions, full trace, and verifier explanation; `null` when unavailable |
 
+Present the refreshed HTML report before the attempt evidence table.
 Resolve links to real files under this repository's `.eval-author/`; do not guess
 provider filenames. For Harbor, these can be `artifacts/output/interaction.json`,
 `agent/trajectory.json`, and `verifier/checks.json` when actually retained. For Gym,

@@ -551,6 +551,7 @@ def test_selection_checkpoint_can_announce_a_report_without_advancing(modules, s
     target = payload["facts"]["links"]["report"]["target"]
     output = modules[2].render(payload)
     assert f"{notice} [Audit coverage report](<{target}>)." in output
+    assert output.index("[HTML report’s Audit tab]") < output.index("[Audit coverage report]")
     assert output.rstrip().endswith(domain(payload, modules)["pending"]["question"])
     assert payload == original
     payload["stage"] = "audit_resume"

@@ -3,7 +3,7 @@
 
 # Read your results
 
-- Start with the report for your requested workflow.
+- Start with the HTML report for your requested workflow.
 - Read its evidence and limitations before deciding what to change.
 - Use the [rubric table](#rubric-table) section to read the experimental rubric's output.
 
@@ -187,7 +187,15 @@ outcomes. See [Build your first evaluations](first-evals.md).
 
 ## Open readable cases and traces
 
-Start with the HTML report or `.eval-author/README.md` for artifact paths and commands. Harbor
+Eval Author presents the HTML report before Markdown reports and supporting
+artifacts. After execution, use the links to the actual run's retained results
+and attempt evidence. Failed or partial runs keep their identities and available
+evidence; missing evidence is marked unavailable. For Harbor viewer navigation,
+use the verified launch command and address, then select the exact native job.
+Native Gym run guidance and rollout links live in `.eval-author/README.md`;
+the HTML **Runs** table currently supports Harbor only.
+
+Start with the HTML report for artifact paths and commands. Harbor
 tasks and recorded jobs use its native local viewer. Report links target the
 Harbor 0.24.0 viewer; refresh the report after upgrading to regenerate trial links.
 For NeMo Gym JSONL and ATIF, MLflow, or NeMo Gym traces, Eval Author includes an

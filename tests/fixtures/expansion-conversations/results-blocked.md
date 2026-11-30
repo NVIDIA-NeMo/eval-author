@@ -3,6 +3,8 @@
 
 ### Agent run results
 
+Review the [HTML report](</repo/.eval-author/report.html>) first. The attempt links below open the actual run’s retained evidence.
+
 | Attempt | Result | Output and actions | Full trace | Verification |
 |---|---|---|---|---|
 | Partial refund / refund-0 — attempt 1 | Completed; score 1; no execution error | [Output and actions](</repo/.eval-author/jobs/refund-0/repeat-1/interaction.json>) | [Full trace](</repo/.eval-author/jobs/refund-0/repeat-1/trajectory.json>) | [Verifier explanation](</repo/.eval-author/jobs/refund-0/repeat-1/checks.json>) |

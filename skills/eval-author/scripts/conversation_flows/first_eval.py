@@ -70,10 +70,6 @@ def named_link(facts: dict, key: str, *, fragment: bool = False, label: str | No
     return target_link(links.get(key), label or copy.LINK_LABELS[key], fragment=fragment)
 
 
-def reports(facts: dict) -> str:
-    return shared.REPORTS.format(report=named_link(facts, "report"), readme=named_link(facts, "readme"))
-
-
 def bound_links(state: dict, facts: dict) -> None:
     links = mapping(facts.get("links", {}), "links", LINK_FIELDS)
     paths = {
@@ -710,8 +706,25 @@ def attempt_counts(progress: dict, run: dict) -> dict:
     }
 
 
+def results_navigation(record: dict, facts: dict) -> str:
+    if record["provider"] == "gym":
+        return copy.GYM_RESULTS_REVIEW.format(
+            report=named_link(facts, "report", label=copy.RESULTS_REPORT_LABEL),
+            readme=named_link(facts, "readme", label=copy.FIRST_REVIEW_README_LABEL),
+        )
+    return copy.RESULTS_REVIEW.format(
+        report=named_link(facts, "report", label=copy.RESULTS_REPORT_LABEL),
+        markdown=named_link(facts, "runs_markdown", label=copy.RESULTS_MARKDOWN_LABEL),
+    )
+
+
 def unavailable_results(record: dict, progress: dict, facts: dict) -> str:
-    parts = [*incomplete_inventory(progress), suite_summary(progress), copy.REVIEW_UNAVAILABLE]
+    parts = [
+        results_navigation(record, facts),
+        *incomplete_inventory(progress),
+        suite_summary(progress),
+        copy.REVIEW_UNAVAILABLE,
+    ]
     if record["run_review"]:
         parts.append(
             copy.HISTORICAL_REVIEW.format(
@@ -724,6 +737,13 @@ def unavailable_results(record: dict, progress: dict, facts: dict) -> str:
             parts.append(
                 copy.RUN_INVENTORY.format(role=literal(run["role"], "run role"), **attempt_counts(progress, run))
             )
+            repository = PurePosixPath(facts["links"]["report"]["target"]).parent.parent
+            current = [
+                link(str(repository / ref["path"]), run["id"] + ": " + PurePosixPath(ref["path"]).name)
+                for ref in run["evidence"]
+                if facts["observations"]["files"].get(ref["path"]) == ref["digest"]
+            ]
+            parts.append(copy.RUN_EVIDENCE.format(links=" · ".join(current) or copy.RUN_LINK_UNAVAILABLE))
     if facts.get("links", {}).get("rerun"):
         parts.append(copy.RERUN.format(instructions=named_link(facts, "rerun", fragment=True)))
     parts.append(literal(facts.get("reconciliation"), "agreed versus delivered reconciliation"))
@@ -743,7 +763,9 @@ def results(record: dict, progress: dict, facts: dict, journey: str) -> str:
     run = next(item for item in record["runs"] if item["id"] == review["run_id"])
     attempt = next(item for item in run["attempts"] if item["id"] == review["attempt_id"])
     selected = record["selection"]
-    parts = [] if progress["complete"] else incomplete_inventory(progress)
+    parts = [results_navigation(record, facts)]
+    if not progress["complete"]:
+        parts.extend(incomplete_inventory(progress))
     parts.append(suite_summary(progress))
     parts.append(
         copy.RUN_COUNTS.format(
@@ -801,17 +823,6 @@ def results(record: dict, progress: dict, facts: dict, journey: str) -> str:
         if progress["audit_decision"] is None:
             raise ValueError("Save the pending audit invitation before presenting the completed evaluation handoff")
         parts.append("\n".join(f"- [x] {label}" for label in (*shared.CHECKLIST_LABELS, shared.JOURNEYS[journey])))
-        parts.append(
-            copy.GYM_RESULTS_REVIEW.format(
-                report=named_link(facts, "report", label=copy.RESULTS_REPORT_LABEL),
-                readme=named_link(facts, "readme", label=copy.FIRST_REVIEW_README_LABEL),
-            )
-            if record["provider"] == "gym"
-            else copy.RESULTS_REVIEW.format(
-                report=named_link(facts, "report", label=copy.RESULTS_REPORT_LABEL),
-                markdown=named_link(facts, "runs_markdown", label=copy.RESULTS_MARKDOWN_LABEL),
-            )
-        )
         if progress["audit_decision"] == "pending":
             parts.append(copy.AUDIT_QUESTION)
     elif not facts.get("blockers"):
@@ -997,8 +1008,6 @@ def render(payload: dict) -> str:
         result += "\n\n" + blocked
     if stage == "validation_setup":
         result += "\n\n" + copy.VALIDATION_SETUP_QUESTION
-    if stage == "results" and not completed_results:
-        result += "\n\n" + reports(facts)
     if previous_progress is not None:
         introductions = (
             (copy.FIRST_PROGRESS, copy.GYM_PROGRESS)

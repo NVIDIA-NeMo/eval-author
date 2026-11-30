@@ -489,6 +489,7 @@ def test_results_show_every_authorized_attempt_with_evidence_and_leave_tasks_dra
     assert "Execution error; score not available; Provider timeout &#124; retry required" in output
     assert "Missing result | Not available | Not available | Not available" in output
     assert "interaction.json" in output and "trajectory.json" in output and "checks.json" in output
+    assert output.index("[HTML report]") < output.index("/repeat-1/interaction.json>)")
     assert output.endswith(value["execution"]["pending"]["question"] + "\n")
     assert all(
         state.task_lifecycle(tmp_path, saved, task["path"])["status"] == "draft"

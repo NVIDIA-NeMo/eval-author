@@ -1400,7 +1400,7 @@ def test_legacy_run_results_remain_readable_without_new_suite_approval(creation)
     record.pop("suite_approval")
     record.pop("suite_review_presented")
     output = renderer.render(payload(creation, "results", **result_facts(creation)))
-    assert output.startswith(copy.SUITE_APPROVAL_PENDING)
+    assert copy.SUITE_APPROVAL_PENDING in output
     assert "Reviewed run: **baseline-job**. Attempt: **refund-1**" in output
     assert "2 completed attempts with current grades" in output
     assert copy.SUITE_REVIEW_BLOCKER in output
@@ -2218,19 +2218,18 @@ def test_results_preserve_exact_attempt_rerun_and_final_audit_invitation(creatio
         ("[suite README]", "README.md") if provider == "gym" else ("[Markdown runs report]", "report_markdown/runs.md")
     )
     assert output.count("[HTML report]") == output.count(second) == 1
+    assert output.index("[HTML report]") < output.index(second) < output.index("/refund-1/result.json>)")
     assert "Review your evaluations in" not in output
     assert f"[HTML report](<{state['repository']}/.eval-author/report.html>)" in output
     assert f"{second}(<{state['repository']}/.eval-author/{target}>)" in output
-    review = "Review your native Gym runs" if provider == "gym" else "Review your runs"
+    review = "Review your suite" if provider == "gym" else "Review your runs"
     assert ("its **Runs** view currently supports Harbor runs only" in output) == (provider == "gym")
     if provider == "harbor":
         assert "(**Runs**)" in output and "recorded responses or actions and grade" in output
+    assert output.startswith(review)
     if decision == "pending":
         assert output.index(review) < output.index(copy.AUDIT_QUESTION)
         assert output.endswith(copy.AUDIT_QUESTION + "\n")
-        assert output.split("\n\n")[-2].startswith(review)
-    else:
-        assert output.split("\n\n")[-1].startswith(review)
 
 
 def test_missing_evidence_is_incomplete_and_later_runs_do_not_replace_review(creation):
@@ -2244,7 +2243,7 @@ def test_missing_evidence_is_incomplete_and_later_runs_do_not_replace_review(cre
     request = payload(creation, "results", **result_facts(creation))
     request["facts"]["observations"]["files"][record["runs"][0]["attempts"][1]["evidence"][0]["path"]] = None
     output = renderer.render(request)
-    assert output.startswith("Your first evaluations remain incomplete.")
+    assert "Your first evaluations remain incomplete." in output
     assert "1 retained attempts with stale or unavailable evidence" in output
     assert "later-attempt" not in output and copy.AUDIT_QUESTION not in output and "[x]" not in output
     request["facts"]["observations"]["files"][record["runs"][0]["attempts"][0]["evidence"][0]["path"]] = None
@@ -2268,13 +2267,14 @@ def test_missing_agent_review_renders_incomplete_inventory_without_success(creat
     if outcome == "missing_summary":
         request["facts"]["observations"]["files"][record["run_review"]["summary"]["path"]] = None
     output = renderer.render(request)
-    assert output.startswith("Your first evaluations remain incomplete.")
+    assert "Your first evaluations remain incomplete." in output
     assert "### Blockers" in output and "Agent performance has not been established" in output
     assert "[x]" not in output and copy.AUDIT_QUESTION not in output and "Reviewed run:" not in output
 
 
 @pytest.mark.parametrize("provider", ["harbor", "gym"])
-def test_results_preserve_job_failures_without_attempts_or_a_saved_review(creation, provider):
+@pytest.mark.parametrize("evidence_status", ["current", "missing", "stale"])
+def test_results_preserve_job_failures_without_attempts_or_a_saved_review(creation, provider, evidence_status):
     state, record, _, renderer, copy = creation
     state["setup"] = record["provider"] = provider
     finished(creation)
@@ -2283,11 +2283,17 @@ def test_results_preserve_job_failures_without_attempts_or_a_saved_review(creati
     facts = result_facts(creation)
     facts["reconciliation"] = "Delivered two tasks; the selected job failed before retaining any attempts."
     request = payload(creation, "results", **facts)
+    ref = record["runs"][0]["evidence"][0]
+    if evidence_status != "current":
+        request["facts"]["observations"]["files"][ref["path"]] = None if evidence_status == "missing" else "b" * 64
     before = json.dumps(state, sort_keys=True)
     output = renderer.render(request)
     assert output == renderer.render(request)
     assert json.dumps(state, sort_keys=True) == before
-    assert output.startswith("Your first evaluations remain incomplete.")
+    assert output.index("[HTML report]") < output.index("Your first evaluations remain incomplete.")
+    assert ("/jobs/baseline/result.json>)" in output) == (evidence_status == "current")
+    assert (copy.RUN_LINK_UNAVAILABLE in output) == (evidence_status != "current")
+    assert "Your first evaluations remain incomplete." in output
     assert "Selected suite: 0/2 completed attempts" in output and "(0 observed attempts)" in output
     assert copy.JOB_ERRORS.format(runs="baseline-job", recovery=copy.RECOVERY_PENDING) in output
     assert "- **baseline-job** (agent): 0 completed attempts with current grades; 0 execution failures" in output
@@ -2426,9 +2432,9 @@ def test_completed_evidence_cannot_override_saved_blockers_or_shared_readiness(c
         }
     ]
     output = renderer.render(payload(creation, "results", **facts))
-    assert output.startswith("Your first evaluations remain incomplete.")
+    assert "Your first evaluations remain incomplete." in output
     assert "### Blockers" in output and "[x]" not in output and copy.AUDIT_QUESTION not in output
-    assert output.split("\n\n")[-1].startswith("Review your evaluations in ")
+    assert output.startswith("Review your runs in ")
     state["agent"] = None
     with pytest.raises(ValueError, match="shared prerequisites"):
         renderer.render(payload(creation, "results", **facts))

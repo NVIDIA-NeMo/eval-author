@@ -116,8 +116,12 @@ def report_notice(state: dict, lifecycle: dict, facts: dict) -> str:
     if facts.get("suite_report_error"):
         notice += " " + copy.HTML_REPORT_FAILED
     elif lifecycle["findings"]["report"]["path"] == copy.CANONICAL_REPORT:
-        notice += " " + copy.HTML_REPORT.format(
-            html=link(local_target(state, copy.HTML_REPORT_PATH), copy.HTML_REPORT_LABEL, fragment="audit")
+        notice = (
+            copy.HTML_REPORT.format(
+                html=link(local_target(state, copy.HTML_REPORT_PATH), copy.HTML_REPORT_LABEL, fragment="audit")
+            )
+            + " "
+            + notice
         )
     return notice
 
