@@ -34,15 +34,15 @@ from harbor.models.task.task import Task as HarborTask
 from harbor.models.trial.config import AgentConfig
 
 GEN_LAB_ROOT = Path(__file__).resolve().parents[1] / "labs" / "generation-benchmark"
-SMOKE_CASES = GEN_LAB_ROOT / "examples" / "smoke"
-SMOKE_TASK = SMOKE_CASES / "tasks" / "smoke" / "alpha"
+SMOKE_EXPERIMENT_DIR = GEN_LAB_ROOT / "examples" / "smoke_experiment"
+SMOKE_TASK = SMOKE_EXPERIMENT_DIR / "tasks" / "smoke_case" / "alpha"
 HARBOR_CLI = Path(sys.executable).with_name("harbor")
 SECRET = "sk-sidecar-test-secret-value"
 
 
 def smoke_agent() -> tuple[GenerationAgent, AgentConfig]:
-    agent = GenerationAgent.model_validate(read_yaml(SMOKE_CASES / "agents" / "smoke" / "agent.yml"))
-    return agent, resolve_harbor_agent_config(agent, SMOKE_CASES)
+    agent = GenerationAgent.model_validate(read_yaml(SMOKE_EXPERIMENT_DIR / "agents" / "smoke_case" / "agent.yml"))
+    return agent, resolve_harbor_agent_config(agent, SMOKE_EXPERIMENT_DIR)
 
 
 def make_task(root: Path, name: str = "alpha") -> Path:
@@ -238,7 +238,9 @@ def test_resubmission_is_idempotent_and_a_conflicting_one_is_rejected(make_sidec
     assert len(runner.runs) == 1
 
 
-@pytest.mark.parametrize("agent", ["claude-code", "terminus-2", "examples.smoke.agents.smoke.smoke_agent:SmokeAgent"])
+@pytest.mark.parametrize(
+    "agent", ["claude-code", "terminus-2", "examples.smoke_experiment.agents.smoke_case.smoke_agent:SmokeAgent"]
+)
 def test_an_agent_outside_the_allowlist_is_rejected_before_harbor(make_sidecar, tmp_path: Path, agent: str) -> None:
     runner = FakeHarbor()
     sidecar = make_sidecar(runner)
@@ -253,7 +255,7 @@ def test_model_or_config_that_differs_from_agent_yml_is_rejected(make_sidecar, t
     sidecar = make_sidecar(runner)
     task = make_task(tmp_path)
     own = "smoke-agent"
-    import_path = "examples.smoke.agents.smoke.smoke_agent:SmokeAgent"
+    import_path = "examples.smoke_experiment.agents.smoke_case.smoke_agent:SmokeAgent"
     rejected = [
         {"model": "openai/gpt-other"},
         {"config": {"agent": {"import_path": "other.module:Agent"}}},
@@ -413,7 +415,7 @@ def test_returned_result_keeps_identity_fields_and_no_agent_environment(
     result = json.loads((out / "result.json").read_text(encoding="utf-8"))
     assert set(result) == {"id", "task_checksum", "exception_info", "verifier_result", "config"}
     assert result["config"] == {
-        "agent": {"name": None, "import_path": "examples.smoke.agents.smoke.smoke_agent:SmokeAgent"}
+        "agent": {"name": None, "import_path": "examples.smoke_experiment.agents.smoke_case.smoke_agent:SmokeAgent"}
     }
     assert result["verifier_result"] == {"rewards": {"reward": 1.0}}
     assert result["exception_info"] is None and result["id"] == "uuid-agent-1"
