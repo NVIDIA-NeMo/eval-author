@@ -41,6 +41,7 @@ from generation_benchmark.reference_generator import (  # noqa: E402
     fill_prompt,
     load_operator_answers,
 )
+from generation_benchmark.reference_metric import covered_tools  # noqa: E402
 from generation_benchmark.staging import copy_tree_filtered  # noqa: E402
 from generation_benchmark.validation import validate_generation_output  # noqa: E402
 from generation_controls import DEFAULT_SCRIPT_RELPATH, SCRIPT_CONTROL_IMPORT_PATH  # noqa: E402
@@ -125,18 +126,6 @@ def audit_script(name: str, *args: str | Path) -> list[str | Path]:
 
 def task_pipeline(*args: str | Path) -> list[str | Path]:
     return ["uv", "run", TASK_PIPELINE, *args]
-
-
-def covered_tools(report: object) -> list[str]:
-    """The covered set of the agent under test, from `coverage_by_evidence_class.agent_under_test`."""
-    if not isinstance(report, dict):
-        raise ValueError("coverage report must be a JSON object")
-    by_class = report.get("coverage_by_evidence_class")
-    bucket = by_class.get("agent_under_test") if isinstance(by_class, dict) else None
-    covered = bucket.get("covered") if isinstance(bucket, dict) else None
-    if not isinstance(covered, list):
-        raise ValueError("coverage report has no agent_under_test covered list")
-    return sorted(str(name) for name in covered)
 
 
 class Generation:

@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,18 @@ def _load_audit_spec(audit_path: Path) -> dict[str, Any]:
         sys.path.insert(0, audit_dir)
     schema_mod = importlib.import_module("_schema")
     return schema_mod.load_audit_spec(audit_path)
+
+
+def covered_tools(report: object) -> list[str]:
+    """The covered set of the agent under test, from `coverage_by_evidence_class.agent_under_test`."""
+    if not isinstance(report, dict):
+        raise ValueError("coverage report must be a JSON object")
+    by_class = report.get("coverage_by_evidence_class")
+    bucket = by_class.get("agent_under_test") if isinstance(by_class, dict) else None
+    covered = bucket.get("covered") if isinstance(bucket, dict) else None
+    if not isinstance(covered, list):
+        raise ValueError("coverage report has no agent_under_test covered list")
+    return sorted(str(name) for name in covered)
 
 
 class ToolCallsSetupOutput(DirectoryModel):
@@ -248,11 +261,18 @@ def run_score(*, request_path: Path, workspace_dir: Path | None, output_dir: Pat
     measurements_dir.mkdir(parents=True, exist_ok=True)
 
     measured_count = 0
-    for trial in request.trials:
+    task_id_counts = Counter(trial.task_id for trial in request.trials)
+    for index, trial in enumerate(request.trials):
         trial_dir = _resolve_trial_dir(trial.trial_path, request_dir=request_dir, workspace_dir=resolved_workspace)
         trace_path = trial_dir / "agent" / "trajectory.json"
         if not trace_path.is_file():
             continue
+        # measure.py writes one coverage file per (task id, run id); a repeated task id needs distinct run ids.
+        run_id = (
+            f"{request.case_id}:{request.scope}:{index}:{trial.task_id}"
+            if task_id_counts[trial.task_id] > 1
+            else f"{request.case_id}:{request.scope}:{trial.task_id}"
+        )
         _run_audit_script(
             "measure.py",
             [
@@ -263,7 +283,7 @@ def run_score(*, request_path: Path, workspace_dir: Path | None, output_dir: Pat
                 "--task-id",
                 trial.task_id,
                 "--run-id",
-                f"{request.case_id}:{request.scope}:{trial.task_id}",
+                run_id,
                 "--evidence-class",
                 "agent_under_test",
                 "--measure",

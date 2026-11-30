@@ -70,19 +70,19 @@
     "metric": {
       "path": "generation-experiment.yml",
       "selector": "metric",
-      "sha256": "sha256:5a9fe3e2d1d89260ed7597736c4621f4a265983fcac7aa4a3007675cc3745e3d",
+      "sha256": "sha256:45e622de8f0f147edb3e69bca8b68d7784dacc02be737e2e6e1fba407f66bd53",
       "type": "block"
     },
     "metric.score.output.type": {
       "path": "../../generation_benchmark/reference_metric.py",
       "selector": "ToolCallsScoreOutput",
-      "sha256": "sha256:7c58ca6027ba269ab478f2ecd762b956a62cbedddd96269de9f9bb5f7eab3685",
+      "sha256": "sha256:695ec888d98f064dd19891f018334ce420905d4cfee5bc6c697f8065db117658",
       "type": "module"
     },
     "metric.setup.output.type": {
       "path": "../../generation_benchmark/reference_metric.py",
       "selector": "ToolCallsSetupOutput",
-      "sha256": "sha256:7c58ca6027ba269ab478f2ecd762b956a62cbedddd96269de9f9bb5f7eab3685",
+      "sha256": "sha256:695ec888d98f064dd19891f018334ce420905d4cfee5bc6c697f8065db117658",
       "type": "module"
     }
   },
