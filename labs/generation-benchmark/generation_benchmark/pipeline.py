@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Stages 0-3 orchestrator for generation benchmarks."""
+"""Stages 0-5 orchestrator for generation benchmarks."""
 
 from __future__ import annotations
 
@@ -11,13 +11,14 @@ import sys
 from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from harbor.models.job.config import JobConfig
-from harbor.models.trial.config import EnvironmentConfig
 from metric_benchmark.io import digest_bytes, digest_file, json_bytes, read_json
 
+from generation_benchmark.analysis import ANALYSIS_FILE, analyze
 from generation_benchmark.digests import directory_manifest, implementation_digest, implementation_info
+from generation_benchmark.measure import measure
 from generation_benchmark.models import (
     GenerationInputs,
     ImplementationRecord,
@@ -25,36 +26,31 @@ from generation_benchmark.models import (
     LoadedExperiment,
     LockEntry,
     MetricCommandReceipt,
-    Score,
-    ScoreRequest,
-    ScoreTrialEntry,
     SetupRequest,
     Stage0SetupReceipt,
     Stage1ExecutionReceipt,
-    Stage1ExecutionRow,
     Stage1Results,
     SubsetsStageReceipt,
     Task,
 )
+from generation_benchmark.scoring import case_settings_digests, run_or_reuse_metric_score, stage1_metric_trials
 from generation_benchmark.signing import ComputedLock, check_experiment, verify_lock_entries
 from generation_benchmark.staging import (
     atomic_write_bytes,
-    copy_tree_filtered,
     generate,
     generation_lock_keys,
     subset_dir_names,
 )
 from generation_benchmark.validation import (
     collect_stage1_job,
-    invoke_workspace_command,
+    harbor_job_config,
     resolve_harbor_agent_config,
     run_command_subprocess,
-    validate_directory_output,
     validate_stage0_setup,
     validate_stage1_execution,
 )
 
-INVALIDATE_STAGE_CHOICES = ("setup", "baseline", "subsets", "generate")
+INVALIDATE_STAGE_CHOICES = ("setup", "baseline", "subsets", "generate", "measure", "analysis")
 
 
 def run_harbor(config: JobConfig) -> None:
@@ -73,40 +69,44 @@ def _dir_manifest_excluding(directory: Path, excluded_names: set[str]) -> dict[s
     return {rel: sha for rel, sha in full.items() if rel not in excluded_names}
 
 
-def _case_settings_digests(
-    case_id: str,
-    lc: LoadedCase,
-    verified: dict[str, LockEntry],
-) -> dict[str, str]:
-    return {dotted: verified[f"cases[{case_id}].settings.{dotted}"].sha256 for dotted in sorted(lc.case_settings_refs)}
-
-
-def _invalidate_case_stages(case_dir: Path, case_id: str, stage: str) -> None:
-    if stage == "setup":
-        targets = [case_dir / "metric-setup"]
-        warning_tail = "setup, baseline, subsets, and generate will rerun"
-    elif stage == "baseline":
-        targets = [case_dir / "execution", case_dir / "metric-full"]
-        warning_tail = "baseline, subsets, and generate will rerun"
-    elif stage == "subsets":
-        targets = [case_dir / "metric-subsets"]
-        warning_tail = "subsets and generate will rerun"
-    elif stage == "generate":
-        targets = [case_dir / "generation"]
-        warning_tail = "generate and every later stage will rerun"
-    else:
-        raise ValueError(f"unsupported stage for --invalidate-stage: {stage!r}")
-
+def _remove_paths(targets: list[Path]) -> str:
     for target in targets:
-        if target.is_symlink():
+        if target.is_symlink() or target.is_file():
             target.unlink()
         elif target.exists():
             shutil.rmtree(target)
-    joined = ", ".join(str(t) for t in targets)
+    return ", ".join(str(t) for t in targets)
+
+
+def _invalidate_case_stages(case_dir: Path, case_id: str, stage: str, analysis_path: Path) -> None:
+    if stage == "setup":
+        targets = [case_dir / "metric-setup"]
+        warning_tail = "setup, baseline, subsets, generate, measure, and analysis will rerun"
+    elif stage == "baseline":
+        targets = [case_dir / "execution", case_dir / "metric-full"]
+        warning_tail = "baseline, subsets, generate, measure, and analysis will rerun"
+    elif stage == "subsets":
+        targets = [case_dir / "metric-subsets"]
+        warning_tail = "subsets, generate, measure, and analysis will rerun"
+    elif stage == "generate":
+        targets = [case_dir / "generation"]
+        warning_tail = "generate and every later stage will rerun"
+    elif stage == "measure":
+        targets = [case_dir / "execution-gen", case_dir / "metric-plus"]
+        warning_tail = "measure and analysis will rerun"
+    else:
+        raise ValueError(f"unsupported stage for --invalidate-stage: {stage!r}")
+
+    joined = _remove_paths([*targets, analysis_path])
     print(
         f"warning: case {case_id}: invalidated stage {stage} (removed {joined}); {warning_tail}",
         file=sys.stderr,
     )
+
+
+def _invalidate_analysis(analysis_path: Path) -> None:
+    joined = _remove_paths([analysis_path])
+    print(f"warning: invalidated stage analysis (removed {joined}); analysis will rerun", file=sys.stderr)
 
 
 def _update_generation_inputs(
@@ -254,23 +254,11 @@ def _stage1_job_config(
     execution_dir: Path,
     sorted_tasks: list[Task],
 ) -> JobConfig:
-    exp = loaded.experiment
-    if set(exp.execution.environment) - EnvironmentConfig.model_fields.keys():
-        raise ValueError("unknown Harbor environment setting")
-    agent_cfg = resolve_harbor_agent_config(lc.agent, lc.cases_root)
-    task_paths = [lc.task_paths[t.task_id] for t in sorted_tasks]
-    return JobConfig.model_validate(
-        {
-            "job_name": "run-0001",
-            "jobs_dir": str(execution_dir / "agents" / "agent"),
-            "n_attempts": 1,
-            "retry": {"max_retries": 0, "exclude_exceptions": []},
-            "n_concurrent_trials": exp.execution.n_concurrent_trials,
-            "environment": exp.execution.environment,
-            "agents": [agent_cfg.model_dump(mode="json")],
-            "tasks": [{"path": str(p)} for p in task_paths],
-            "quiet": True,
-        }
+    return harbor_job_config(
+        loaded.experiment,
+        jobs_dir=execution_dir / "agents" / "agent",
+        agent=resolve_harbor_agent_config(lc.agent, lc.cases_root),
+        task_paths=[lc.task_paths[t.task_id] for t in sorted_tasks],
     )
 
 
@@ -398,181 +386,6 @@ def _run_stage1_execution(
     return execution_dir, digest_file(exec_receipt_path), validated_results
 
 
-def _run_or_reuse_metric_score(
-    *,
-    loaded: LoadedExperiment,
-    computed: ComputedLock,
-    verified: dict[str, LockEntry],
-    lc: LoadedCase,
-    scope: Literal["full", "subset", "plus"],
-    subset_id: str | None,
-    inv_dir: Path,
-    tasks: list[Task],
-    rows: list[Stage1ExecutionRow],
-    execution_dir: Path,
-    execution_receipt_sha256: str,
-    metric_setup_dir: Path | None,
-    metric_setup_sha256: str | None,
-    kill_grace_seconds: float,
-) -> tuple[MetricCommandReceipt, str]:
-    exp = loaded.experiment
-    case_id = lc.definition.case_id
-    score_cfg = exp.metric.score
-    extra_pp = [loaded.experiment_dir]
-    settings_sha = _case_settings_digests(case_id, lc, verified)
-
-    sorted_rows = sorted(rows, key=lambda r: r.task.key())
-    trial_entries = [
-        ScoreTrialEntry(
-            task_id=row.task.task_id,
-            revision=row.task.revision,
-            status=row.status,
-            trial_path=f"workspace/trials/{row.task.task_id}",
-        )
-        for row in sorted_rows
-    ]
-    score_req = ScoreRequest(
-        case_id=case_id,
-        scope=scope,
-        subset_id=subset_id,
-        metric_setup_dir=str(metric_setup_dir) if metric_setup_dir is not None else None,
-        tasks=sorted(tasks, key=lambda t: t.key()),
-        trials=trial_entries,
-        settings=lc.resolved_settings,
-    )
-    req_bytes = json_bytes(score_req.to_payload())
-    request_sha256 = digest_bytes(req_bytes)
-    trial_set = [row.task.task_id for row in sorted_rows]
-
-    receipt_path = inv_dir / "receipt.json"
-    output_dir = inv_dir / "output"
-
-    if receipt_path.is_file():
-        existing = MetricCommandReceipt.model_validate(read_json(receipt_path))
-        if output_dir.exists():
-            current_output_files = directory_manifest(output_dir)
-            if current_output_files != existing.output_files:
-                raise ValueError(
-                    f"case {case_id}, path {inv_dir}: published metric output changed; "
-                    + ("use --invalidate-stage baseline" if scope == "full" else "use --invalidate-stage subsets")
-                )
-        elif existing.output_files:
-            raise ValueError(
-                f"case {case_id}, path {inv_dir}: published metric output directory missing; "
-                + ("use --invalidate-stage baseline" if scope == "full" else "use --invalidate-stage subsets")
-            )
-
-        pins_match = (
-            existing.case_id == case_id
-            and existing.scope == scope
-            and existing.subset_id == subset_id
-            and existing.command == score_cfg.command
-            and existing.metric_digest == computed.score_digest_sha256
-            and existing.metric_block_sha256 == verified["metric"].sha256
-            and existing.metric_setup_sha256 == metric_setup_sha256
-            and existing.settings_sha256 == settings_sha
-            and existing.execution_receipt_sha256 == execution_receipt_sha256
-            and existing.request_sha256 == request_sha256
-            and existing.trial_set == trial_set
-        )
-        if pins_match:
-            if existing.status == "complete":
-                validate_directory_output(
-                    score_cfg.output,
-                    output_dir,
-                    timeout_seconds=score_cfg.timeout_seconds,
-                    require_score_output=True,
-                    case_id=case_id,
-                    subset_id=subset_id,
-                    extra_pythonpath=extra_pp,
-                    kill_grace_seconds=kill_grace_seconds,
-                )
-            return existing, digest_file(receipt_path)
-        shutil.rmtree(inv_dir)
-
-    inv_dir.mkdir(parents=True, exist_ok=True)
-    workspace_dir = inv_dir / "workspace"
-    trials_dest = workspace_dir / "trials"
-    trials_dest.mkdir(parents=True, exist_ok=True)
-    for row in sorted_rows:
-        copy_tree_filtered(execution_dir / row.native_results_path, trials_dest / row.task.task_id)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    atomic_write_bytes(inv_dir / "request.json", req_bytes)
-
-    result = invoke_workspace_command(
-        score_cfg.command,
-        invocation_dir=inv_dir,
-        timeout_seconds=score_cfg.timeout_seconds,
-        workspace_dir=workspace_dir,
-        output_arg="output",
-        extra_pythonpath=extra_pp,
-        kill_grace_seconds=kill_grace_seconds,
-    )
-
-    unavailable_reason: str | None = None
-    parsed_score: Score | None = None
-    if result.workspace_modified:
-        unavailable_reason = "workspace_modified"
-        if output_dir.exists():
-            shutil.rmtree(output_dir)
-    elif result.timed_out:
-        unavailable_reason = result.error or f"metric.score.command timed out after {score_cfg.timeout_seconds}s"
-    elif not result.succeeded:
-        unavailable_reason = result.error or f"metric.score.command failed ({result.returncode})"
-    else:
-        try:
-            validated = validate_directory_output(
-                score_cfg.output,
-                output_dir,
-                timeout_seconds=score_cfg.timeout_seconds,
-                require_score_output=True,
-                case_id=case_id,
-                subset_id=subset_id,
-                extra_pythonpath=extra_pp,
-                kill_grace_seconds=kill_grace_seconds,
-            )
-            score_obj = validated.get("score")
-            if not isinstance(score_obj, Score):
-                raise ValueError(f"case {case_id}, path {output_dir}: missing validated score")
-            parsed_score = score_obj
-            if scope == "subset" and parsed_score.value is None:
-                unavailable_reason = parsed_score.missing_score_reason or "null_score"
-            elif scope == "full" and parsed_score.value is None:
-                raise ValueError(
-                    f"case {case_id}, path {output_dir / 'score.json'}: "
-                    f"stage 1 requires numeric M(B), got null ({parsed_score.missing_score_reason})"
-                )
-        except ValueError as exc:
-            if scope == "full":
-                raise
-            unavailable_reason = str(exc)
-
-    if unavailable_reason is not None and scope == "full":
-        raise ValueError(f"case {case_id}, path {inv_dir}: {unavailable_reason}")
-
-    status: Literal["complete", "unavailable"] = "unavailable" if unavailable_reason is not None else "complete"
-    output_manifest = directory_manifest(output_dir) if output_dir.is_dir() else {}
-    receipt = MetricCommandReceipt(
-        case_id=case_id,
-        scope=scope,
-        subset_id=subset_id,
-        command=score_cfg.command,
-        metric_digest=computed.score_digest_sha256,
-        metric_block_sha256=verified["metric"].sha256,
-        metric_setup_sha256=metric_setup_sha256,
-        settings_sha256=settings_sha,
-        execution_receipt_sha256=execution_receipt_sha256,
-        request_sha256=request_sha256,
-        trial_set=trial_set,
-        status=status,  # type: ignore[arg-type]
-        score=parsed_score,
-        unavailable_reason=unavailable_reason,
-        output_files=output_manifest,
-    )
-    atomic_write_bytes(receipt_path, json_bytes(receipt.to_payload()))
-    return receipt, digest_file(receipt_path)
-
-
 def _run_stage2_subsets(
     *,
     loaded: LoadedExperiment,
@@ -591,7 +404,7 @@ def _run_stage2_subsets(
     subsets_dir = case_dir / "metric-subsets"
     stage_receipt_path = subsets_dir / "receipt.json"
     subsets_lock_sha256 = verified[f"cases[{case_id}].subsets"].sha256
-    settings_sha = _case_settings_digests(case_id, lc, verified)
+    settings_sha = case_settings_digests(case_id, lc, verified)
 
     sorted_subsets = sorted(lc.subsets.eval_subsets, key=lambda s: s.eval_subset_id)
     subset_dirs = {sid: subsets_dir / name for sid, name in subset_dir_names(lc).items()}
@@ -622,7 +435,7 @@ def _run_stage2_subsets(
             row_by_id = {r.task.task_id: r for r in results.execution_results}
             for subset in sorted_subsets:
                 sub_rows = [row_by_id[tid] for tid in subset.task_ids]
-                receipt, _ = _run_or_reuse_metric_score(
+                receipt, _ = run_or_reuse_metric_score(
                     loaded=loaded,
                     computed=computed,
                     verified=verified,
@@ -631,8 +444,7 @@ def _run_stage2_subsets(
                     subset_id=subset.eval_subset_id,
                     inv_dir=subset_dirs[subset.eval_subset_id],
                     tasks=[r.task for r in sub_rows],
-                    rows=sub_rows,
-                    execution_dir=execution_dir,
+                    trials=stage1_metric_trials(sub_rows, execution_dir),
                     execution_receipt_sha256=execution_receipt_sha256,
                     metric_setup_dir=metric_setup_dir,
                     metric_setup_sha256=metric_setup_sha256,
@@ -648,7 +460,7 @@ def _run_stage2_subsets(
     subset_receipt_digests: dict[str, str] = {}
     for subset in sorted_subsets:
         sub_rows = [row_by_id[tid] for tid in subset.task_ids]
-        receipt, rec_sha = _run_or_reuse_metric_score(
+        receipt, rec_sha = run_or_reuse_metric_score(
             loaded=loaded,
             computed=computed,
             verified=verified,
@@ -657,8 +469,7 @@ def _run_stage2_subsets(
             subset_id=subset.eval_subset_id,
             inv_dir=subset_dirs[subset.eval_subset_id],
             tasks=[r.task for r in sub_rows],
-            rows=sub_rows,
-            execution_dir=execution_dir,
+            trials=stage1_metric_trials(sub_rows, execution_dir),
             execution_receipt_sha256=execution_receipt_sha256,
             metric_setup_dir=metric_setup_dir,
             metric_setup_sha256=metric_setup_sha256,
@@ -692,7 +503,7 @@ def run_experiment(
     kill_grace_seconds: float = 60.0,
     max_gaps: int | None = None,
 ) -> dict[str, Any]:
-    """Run stages 0-3 on a signed generation experiment."""
+    """Run stages 0-5 on a signed generation experiment; with *case_filter*, run stages 0-4 for that case only."""
     if not run_id.strip():
         raise ValueError("run_id must be nonempty")
     if max_gaps is not None and max_gaps < 1:
@@ -705,6 +516,8 @@ def run_experiment(
             f"unknown --invalidate-stage value(s): {', '.join(unknown_stages)}; "
             f"allowed: {', '.join(INVALIDATE_STAGE_CHOICES)}"
         )
+    if case_filter is not None and "analysis" in stages_to_invalidate:
+        raise ValueError("--invalidate-stage analysis cannot be combined with --case; analysis covers every case")
 
     computed, actual_lock = check_experiment(benchmark)
     loaded = computed.loaded
@@ -760,10 +573,14 @@ def run_experiment(
     )
     implementation_sha256 = implementation_digest()
 
+    analysis_path = work_root / ANALYSIS_FILE
     for stage in stages_to_invalidate:
+        if stage == "analysis":
+            _invalidate_analysis(analysis_path)
+            continue
         for lc in target_cases:
             case_dir = work_root / "cases" / f"case-{lc.index:04d}"
-            _invalidate_case_stages(case_dir, lc.definition.case_id, stage)
+            _invalidate_case_stages(case_dir, lc.definition.case_id, stage, analysis_path)
 
     summary_cases: dict[str, Any] = {}
     for lc in target_cases:
@@ -787,7 +604,7 @@ def run_experiment(
             runner=runner,
         )
 
-        full_receipt, _ = _run_or_reuse_metric_score(
+        full_receipt, _ = run_or_reuse_metric_score(
             loaded=loaded,
             computed=computed,
             verified=verified,
@@ -796,8 +613,7 @@ def run_experiment(
             subset_id=None,
             inv_dir=case_dir / "metric-full",
             tasks=results.task_inventory,
-            rows=results.execution_results,
-            execution_dir=execution_dir,
+            trials=stage1_metric_trials(results.execution_results, execution_dir),
             execution_receipt_sha256=exec_receipt_sha256,
             metric_setup_dir=metric_setup_dir,
             metric_setup_sha256=metric_setup_sha256,
@@ -830,6 +646,21 @@ def run_experiment(
             implementation_sha256=implementation_sha256,
         )
 
+        measure_receipts = measure(
+            loaded=loaded,
+            computed=computed,
+            verified=verified,
+            lc=lc,
+            case_dir=case_dir,
+            stage1=results,
+            execution_receipt_sha256=exec_receipt_sha256,
+            generation_receipts=generation_receipts,
+            metric_setup_dir=metric_setup_dir,
+            metric_setup_sha256=metric_setup_sha256,
+            runner=runner,
+            kill_grace_seconds=kill_grace_seconds,
+        )
+
         summary_cases[cid] = {
             "case_dir": str(case_dir),
             "metric_setup_sha256": metric_setup_sha256,
@@ -850,10 +681,20 @@ def run_experiment(
                 }
                 for sid, rec in generation_receipts.items()
             },
+            "measure": {
+                sid: {
+                    "m_after_source": rec.m_after_source,
+                    "generated_tasks": rec.generated_tasks,
+                    "task_outcomes": rec.task_outcomes,
+                }
+                for sid, rec in measure_receipts.items()
+            },
         }
 
+    analysis = analyze(loaded, run_id, work_root) if case_filter is None else None
     return {
         "run_id": run_id,
         "work_root": str(work_root),
         "cases": summary_cases,
+        "analysis": analysis.to_payload() if analysis is not None else None,
     }

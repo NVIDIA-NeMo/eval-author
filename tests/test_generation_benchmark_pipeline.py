@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,88 +38,110 @@ RUN_CLI = GEN_LAB_ROOT / "run_generation_experiment.py"
 REF_METRIC_CLI = GEN_LAB_ROOT / "reference_metric.py"
 
 
+_TOOL_RE = re.compile(r"TOOL:\s*(\S+)")
+# Per-trial behavior keyed by (job agent, task id): reward (float or None), exception, unfinished, trajectory.
+FakeTrialOverrides = dict[tuple[str, str], dict[str, object]]
+
+
+def _fake_agent_name(job_config: JobConfig) -> str:
+    """`agent` for the eval agent's job, else the Harbor agent name (`oracle`, `nop`)."""
+    return job_config.agents[0].name or "agent"
+
+
 def _make_fake_runner(
     *,
     counter: dict[str, int],
     loaded_exp_path: Path,
+    overrides: FakeTrialOverrides | None = None,
+    jobs: list[JobConfig] | None = None,
 ) -> Callable[[JobConfig], None]:
-    """Create a Harbor-free fake Stage 1 runner that writes valid TrialResult + ATIF trajectories."""
+    """Create a Harbor-free fake runner that writes TrialResult files and, for the eval agent, ATIF trajectories.
+
+    Stage 1 jobs on a case inventory count in `counter["calls"]`; stage 4 jobs on generated tasks count in
+    `counter["stage4_calls"]`. The eval agent calls the tool named on the task's `TOOL:` instruction line, oracle
+    scores 1.0, and nop scores 0.0 unless *overrides* says otherwise.
+    """
 
     def fake_runner(job_config: JobConfig) -> None:
-        counter["calls"] += 1
         loaded = load_experiment(loaded_exp_path)
+        path_to_id = {str(p.resolve()): tid for lc in loaded.cases.values() for tid, p in lc.task_paths.items()}
+        task_paths = [t.path.resolve() for t in job_config.tasks if t.path is not None]
+        stage1 = all(str(p) in path_to_id for p in task_paths)
+        counter["calls" if stage1 else "stage4_calls"] = counter.get("calls" if stage1 else "stage4_calls", 0) + 1
+        if jobs is not None:
+            jobs.append(job_config)
         job_dir = job_config.jobs_dir / job_config.job_name
         job_dir.mkdir(parents=True, exist_ok=True)
         agent_cfg = job_config.agents[0]
+        agent_name = _fake_agent_name(job_config)
 
-        # Match tasks by resolved path
-        matching_case = next(
-            lc
-            for lc in loaded.cases.values()
-            if {str(p.resolve()) for p in lc.task_paths.values()}
-            == {str(t.path.resolve()) for t in job_config.tasks if t.path is not None}
-        )
-        path_to_id = {str(p.resolve()): tid for tid, p in matching_case.task_paths.items()}
-
-        for task_spec in job_config.tasks:
-            assert task_spec.path is not None
-            task_path = task_spec.path.resolve()
-            task_id = path_to_id[str(task_path)]
+        for task_path in task_paths:
+            task_id = path_to_id[str(task_path)] if stage1 else task_path.name
+            behavior = (overrides or {}).get((agent_name, task_id), {})
             htask = HarborTask(task_path)
             trial_name = f"{task_id}__fake01"
             trial_dir = job_dir / trial_name
-            agent_dir = trial_dir / "agent"
-            verifier_dir = trial_dir / "verifier"
-            agent_dir.mkdir(parents=True, exist_ok=True)
-            verifier_dir.mkdir(parents=True, exist_ok=True)
-
-            (verifier_dir / "reward.txt").write_text("1\n", encoding="utf-8")
-            (agent_dir / "trajectory.json").write_text(
-                json.dumps(
-                    {
-                        "schema_version": "ATIF-v1.8",
-                        "session_id": f"fake-session-{matching_case.definition.case_id}-{task_id}",
-                        "agent": {"name": "smoke", "version": "1.0"},
-                        "steps": [
-                            {"step_id": 1, "source": "user", "message": f"TOOL: {task_id}"},
-                            {
-                                "step_id": 2,
-                                "source": "agent",
-                                "message": f"Called {task_id}",
-                                "tool_calls": [
-                                    {
-                                        "tool_call_id": "call-1",
-                                        "function_name": task_id,
-                                        "arguments": {},
-                                    }
-                                ],
-                            },
-                        ],
-                    },
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
-            trial_result = TrialResult.model_validate(
-                {
-                    "task_name": htask.name,
+            (trial_dir / "agent").mkdir(parents=True, exist_ok=True)
+            (trial_dir / "verifier").mkdir(parents=True, exist_ok=True)
+            reward = behavior.get("reward", 0.0 if agent_name == "nop" else 1.0)
+            if reward is not None:
+                (trial_dir / "verifier" / "reward.txt").write_text(f"{reward}\n", encoding="utf-8")
+            instruction = (task_path / "instruction.md").read_text(encoding="utf-8")
+            match = _TOOL_RE.search(instruction)
+            tool = match.group(1) if match else task_id
+            if agent_name == "agent" and behavior.get("trajectory", True):
+                (trial_dir / "agent" / "trajectory.json").write_text(
+                    json.dumps(
+                        {
+                            "schema_version": "ATIF-v1.8",
+                            "session_id": f"fake-session-{task_id}",
+                            "agent": {"name": "smoke", "version": "1.0"},
+                            "steps": [
+                                {"step_id": 1, "source": "user", "message": f"TOOL: {tool}"},
+                                {
+                                    "step_id": 2,
+                                    "source": "agent",
+                                    "message": f"Called {tool}",
+                                    "tool_calls": [
+                                        {
+                                            "tool_call_id": "call-1",
+                                            "function_name": tool,
+                                            "arguments": {},
+                                        }
+                                    ],
+                                },
+                            ],
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+            payload: dict[str, object] = {
+                "task_name": htask.name,
+                "trial_name": trial_name,
+                "trial_uri": trial_dir.resolve().as_uri(),
+                "task_id": {"path": str(task_path)},
+                "task_checksum": task_checksum(htask),
+                "config": {
+                    "task": {"path": str(task_path)},
                     "trial_name": trial_name,
-                    "trial_uri": trial_dir.resolve().as_uri(),
-                    "task_id": {"path": str(task_path)},
-                    "task_checksum": task_checksum(htask),
-                    "config": {
-                        "task": {"path": str(task_path)},
-                        "trial_name": trial_name,
-                        "trials_dir": str(job_dir),
-                        "agent": agent_cfg.model_dump(mode="json"),
-                        "environment": {"type": "docker"},
-                    },
-                    "agent_info": {"name": "smoke", "version": "1.0"},
-                    "verifier_result": {"rewards": {"reward": 1.0}},
-                    "started_at": "2026-11-23T00:00:00Z",
-                    "finished_at": "2026-11-23T00:00:01Z",
+                    "trials_dir": str(job_dir),
+                    "agent": agent_cfg.model_dump(mode="json"),
+                    "environment": {"type": "docker"},
+                },
+                "agent_info": {"name": agent_name, "version": "1.0"},
+                "verifier_result": {"rewards": {"reward": reward}} if reward is not None else None,
+                "started_at": "2026-11-23T00:00:00Z",
+                "finished_at": None if behavior.get("unfinished") else "2026-11-23T00:00:01Z",
+            }
+            if behavior.get("exception"):
+                payload["exception_info"] = {
+                    "exception_type": "RuntimeError",
+                    "exception_message": "fake trial failure",
+                    "exception_traceback": "",
+                    "occurred_at": "2026-11-23T00:00:01Z",
                 }
-            )
+            trial_result = TrialResult.model_validate(payload)
             (trial_dir / "result.json").write_text(trial_result.model_dump_json(indent=2), encoding="utf-8")
 
         (job_dir / "result.json").write_text(
@@ -361,20 +384,20 @@ def test_invalidation_and_case_selection_and_tamper_checks(
     c2_sub_mtime = (work / "cases" / "case-0001" / "metric-subsets" / "receipt.json").stat().st_mtime_ns
     run_experiment(exp, "run-1", work, invalidate_stages=["subsets"], case_filter="c1", runner=runner)
     captured = capsys.readouterr().err
-    assert "subsets and generate will rerun" in captured
+    assert "subsets, generate, measure, and analysis will rerun" in captured
     assert counter["calls"] == 2
     assert (work / "cases" / "case-0001" / "metric-subsets" / "receipt.json").stat().st_mtime_ns == c2_sub_mtime
 
     # --invalidate-stage baseline with --case c1 removes execution & metric-full and warns
     run_experiment(exp, "run-1", work, invalidate_stages=["baseline"], case_filter="c1", runner=runner)
     captured = capsys.readouterr().err
-    assert "baseline, subsets, and generate will rerun" in captured
+    assert "baseline, subsets, generate, measure, and analysis will rerun" in captured
     assert counter["calls"] == 3
 
     # --invalidate-stage setup with --case c1 removes metric-setup and warns
     run_experiment(exp, "run-1", work, invalidate_stages=["setup"], case_filter="c1", runner=runner)
     captured = capsys.readouterr().err
-    assert "setup, baseline, subsets, and generate will rerun" in captured
+    assert "setup, baseline, subsets, generate, measure, and analysis will rerun" in captured
     assert (
         counter["calls"] == 3
     )  # execution still valid if baseline wasn't invalidated, while metric-full/subsets rerun!

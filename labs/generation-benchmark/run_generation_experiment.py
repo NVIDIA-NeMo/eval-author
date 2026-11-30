@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Run generation benchmark stages 0-3."""
+"""Run generation benchmark stages 0-5."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _positive_int(value: str) -> int:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="run_generation_experiment.py",
-        description="Run generation benchmark stages 0-3 on a signed generation-experiment.yml.",
+        description="Run generation benchmark stages 0-5 on a signed generation-experiment.yml.",
     )
     parser.add_argument("--benchmark", type=Path, required=True, help="Path to generation-experiment.yml")
     parser.add_argument("--run-id", required=True, help="Run identifier; must remain identical when reusing work root")
@@ -67,7 +67,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--case",
         dest="case_filter",
-        help="Run stages 0-3 only for CASE_ID and leave other cases untouched.",
+        help=(
+            "Run stages 0-4 only for CASE_ID and leave other cases untouched; "
+            "stage 5 (analysis) needs every case and does not run."
+        ),
     )
     parser.add_argument(
         "--max-gaps",
