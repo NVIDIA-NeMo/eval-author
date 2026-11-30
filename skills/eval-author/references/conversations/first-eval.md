@@ -751,9 +751,8 @@ engineering handoff and don't build the integration here. When inspection during
 building fails an eligibility check, leave `plan.runner` unchanged and save
 `runner_handoff: {reason, source}` beside `plan` through a revision-checked
 update, naming the unmet check and the inspected source. The renderer then uses
-the external handoff, and existing approvals stay current. Preserve independent task authoring, grader validation, and
-review; a target-agent connection is not a judge dependency, and a working judge
-does not prove the target-agent connection.
+the external handoff, and existing approvals stay current. Keep task authoring,
+grader validation, and review moving; they neither need nor prove the agent connection.
 
 Save the missing integration through the existing state helper as a blocker
 with `id: "agent-integration"`, `phase: "create"`, and a concrete `message`

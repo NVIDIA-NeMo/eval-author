@@ -109,8 +109,8 @@ When the connection needs broader application work, Eval Author instead gives yo
 a copyable implementation prompt for a separate chat in your chosen coding
 harness, and you return with the changes and check results. Either way, your
 tasks, verifiers, and evidence stay saved, and a finished runner does not
-authorize agent runs. Other blocked
-work is explained with the action needed to continue.
+authorize agent runs. If anything else blocks progress, Eval Author tells you
+what it is and what you need to do to continue.
 
 The result summary separates measured agent failures from execution failures
 and missing attempts. It links an exact saved attempt and the suite README's
