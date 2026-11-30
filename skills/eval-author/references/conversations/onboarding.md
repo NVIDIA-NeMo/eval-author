@@ -53,12 +53,16 @@ in `options_prompt()` in
 Use this entry for first-time users and new general improvement requests after
 a prior journey. The core's [expansion handoff](../../SKILL.md#expansion-handoff)
 preserves explicit paths, selected audit improvements, and active pending
-decisions instead of restarting this choice. Rendering requires no saved-state
-lookup and makes no claim about prior work.
+decisions instead of restarting this choice. Before rendering, the core's bounded
+improvement-entry lookup may supply `facts: {"existing_audit": true}` to include
+the existing-audit option. False or omitted hides it. Only a boolean is accepted;
+no state or revision is accepted, and the renderer performs no lookup itself.
+Use stdin to supply this fact; all other opening facts remain prohibited.
 
 `orientation` and `goal_selected` use the no-input preview mode under the
 [core entry rules](../../SKILL.md#choose-the-entry-route). They accept no repository,
-state, revision, facts, or input-file context. Source dependencies may be loaded;
+state, revision, or input-file context. The expansion availability fact above is
+the sole opening-facts exception. Source dependencies may be loaded;
 use Python's `-B` flag to prevent bytecode writes.
 
 ```bash

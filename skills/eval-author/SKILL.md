@@ -114,6 +114,8 @@ the [onboarding reference](references/conversations/onboarding.md) as needed.
 An explicit full audit may also load the linked audit-entry procedure and perform
 its metadata-only lookup without narration. Only reusable saved context allows
 its no-input `audit_opening` before continuation. Fresh audits omit that opening.
+Improvement entry also permits the bounded prior-findings lookup under
+[expansion handoff](#expansion-handoff), and its result as renderer facts through stdin.
 The same bounded entry procedure permits stateless `audit_mode` when a new
 audit can reuse shared context but still needs an approach choice.
 Apart from those exceptions, the only permitted command is this renderer's
@@ -127,8 +129,8 @@ Replace the journey with `audit` or `expand`, or omit it for an undecided reques
 Use `--stage goal_selected --journey <selected-journey>` after goal selection.
 The renderer may load its own source dependencies, but must not inspect repository
 files or saved state, validate Ethos, check prerequisites, write files, or delegate
-work. Apart from audit opening, approach choice, and entry lookup, no other helper
-commands are allowed before readiness, a selected improvement path, or an explicit
+work. Apart from audit opening, approach choice, and the audit and improvement
+entry lookups, no other helper commands are allowed before readiness, a selected improvement path, or an explicit
 audit-approach answer. This also applies
 to direct first-eval and full-audit invocations.
 
@@ -193,18 +195,51 @@ render `orientation` with journey `expand`, or `goal_selected` with that journey
 after goal selection, and end the turn. Both use the same neutral acknowledgment,
 supported-path bullets, and final action question from
 [expansion_templates.py](scripts/conversation_flows/expansion_templates.py).
-Use this choice for first-time users and users returning after a prior journey;
-do not inspect saved state before it or assume shared work already exists.
+Use this choice for first-time users and users returning after a prior journey.
+For a known repository, first run this bounded read-only lookup:
+
+```bash
+python3 -B <skill_dir>/scripts/journey_state.py --repo /absolute/repository improvement-entry
+```
+
+It reads saved metadata and only the retained audit's report and recommendation
+content, checking their saved digests. It does not initialize state, reconcile
+upstream evidence, read Ethos or traces, or probe prerequisites. Pass its returned
+object as `facts` to `orientation` or `goal_selected` with journey `expand`, using
+renderer stdin. Only `facts.existing_audit: true` enables the existing-audit option.
+For an unknown repository, omit facts. A false result means no usable saved
+findings were detected, not that no audit ever existed; history summaries alone
+do not qualify. A state lookup error is not absence: preserve the state, omit the
+conditional option, explain the error and recovery needed in commentary without
+claiming no audit exists, and keep independent improvement paths available.
+
+When the user selects the existing-audit option, save `entry_choice` with
+`kind: existing_audit` through the revision-checked state-only update below.
+Resume that choice after blockers or in a new chat without showing the menu again.
+Switch to journey `audit` retaining its scope and selected approach, without
+starting a new audit or asking another approach question. Reuse the saved audit's
+report/content references. Link the report and present its existing findings and
+recommendations through the audit's existing findings/next-action rendering, then
+let the user choose which to address. Retain a supplied finding selection instead
+of asking again. Follow the audit's normal freshness and reconciliation rules
+before recording its next action; detection establishes availability, not current
+coverage or implementation eligibility. If the report disappeared or changed,
+explain the missing context and resolve only that recovery; never substitute a
+different audit or silently start a new one. Use the existing
+[selected improvement handoff](../eval-author-audit/references/coverage-report.md#selected-improvement-handoff-and-follow-through)
+to save the selection and continue expansion. Reuse confirmed prerequisites and
+Ethos; selection does not approve construction or execution.
 
 Selecting starter expansion supplies readiness for the shared checks below.
 Trace-derived authoring keeps its scoped trace-source route below. Once state
 operations are permitted, save `scopes.expand.entry_choice` as
-`{"kind": "starter", "source": "<user choice reference>"}` (or `kind: trace`)
+`{"kind": "starter", "source": "<user choice reference>"}` (or `kind: trace`
+or `kind: existing_audit`)
 through `--state-only update` with the latest `--expected-revision`, before
 prerequisite checks can block. Reuse that choice on fresh-chat resume; it records
 routing only, without scope agreement, construction approval, or execution
 authorization. Selecting
-an audit instead follows the [audit entry procedure](references/shared-prerequisites.md#return-to-an-audit)
+a new audit instead follows the [audit entry procedure](references/shared-prerequisites.md#return-to-an-audit)
 and its approach choice before audit checks. Do not add a separate readiness
 question. A requested path, selected audit improvements, or an active pending
 decision takes precedence over the generic choice; retain that context and

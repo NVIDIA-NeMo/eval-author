@@ -1255,6 +1255,28 @@ def import_legacy(repo: Path) -> dict:
         return state
 
 
+def existing_audit_available(repo: Path, state: dict) -> bool:
+    """Inspect only retained report references, without reconciling upstream audit evidence."""
+    lifecycle = audit_state.record(state)
+    findings = lifecycle.get("findings") if lifecycle else None
+    if not findings or "content" not in findings:
+        return False
+    try:
+        for key in ("report", "content"):
+            ref = findings[key]
+            path = _task_local_path(repo, ref["path"])
+            if _file_digest(path, MAX_BYTES)[0] != ref["digest"]:
+                return False
+        content = read_json(_task_local_path(repo, findings["content"]["path"]))
+        recommendations = content.get("recommendations") if isinstance(content, dict) else None
+        if not isinstance(recommendations, list) or not recommendations:
+            return False
+        audit_state.recommendation_ids([row["id"] for row in recommendations])
+        return True
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
@@ -1269,6 +1291,9 @@ def main() -> int:
     init.add_argument("--journey", choices=JOURNEYS)
     init.add_argument("--setup", choices=("gym", "harbor"))
     commands.add_parser("show", help="Read state and derive checklist without writing")
+    commands.add_parser(
+        "improvement-entry", help="Detect usable saved audit findings without writes or other evidence reads"
+    )
     relocation = commands.add_parser(
         "rebind", help="Recover relocated state and reopen approvals; preserve prior context"
     )
@@ -1294,6 +1319,15 @@ def main() -> int:
         if args.state_only and args.command not in {"init", "show", "update"}:
             raise ValueError("--state-only supports prerequisite init, show, and update only")
         repo = repository_root(args.repo)
+        if args.command == "improvement-entry":
+            try:
+                state_path(repo).stat()
+            except FileNotFoundError:
+                available = False
+            else:
+                available = existing_audit_available(repo, load_state(repo, state_only=True))
+            print(json.dumps({"existing_audit": available}))
+            return 0
         if args.command == "init":
             state = initialize(
                 repo, agent=args.agent, journey=args.journey, setup=args.setup, state_only=args.state_only

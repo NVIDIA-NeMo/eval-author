@@ -696,11 +696,12 @@ def test_cli_continuation_uses_the_same_stateful_contract(modules, tmp_path, han
     assert state.state_path(tmp_path).read_bytes() == before
 
 
-def test_prerequisite_entry_choice_preserves_bound_lifecycle_and_audit_handoff(modules, tmp_path, monkeypatch):
+@pytest.mark.parametrize("kind", ["starter", "existing_audit"])
+def test_prerequisite_entry_choice_preserves_bound_lifecycle_and_audit_handoff(modules, tmp_path, monkeypatch, kind):
     state, expansion, _ = modules
     saved = start(modules, tmp_path, handoff=True)
     scope = copy.deepcopy(saved["scopes"]["expand"])
-    choice = {"kind": "starter", "source": "User chose starter expansion"}
+    choice = {"kind": kind, "source": "User selected this improvement path"}
 
     def forbidden(*args, **kwargs):
         raise AssertionError("Path selection must not inspect artifacts")

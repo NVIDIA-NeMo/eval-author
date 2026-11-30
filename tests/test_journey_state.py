@@ -2879,7 +2879,131 @@ def test_state_only_framework_observation_never_replaces_nonmapping_history(stat
     assert state.load_state(tmp_path, state_only=True) == original
 
 
-@pytest.mark.parametrize("kind", ["starter", "trace"])
+@pytest.fixture
+def retained_audit_findings(state, tmp_path):
+    saved = state.initialize(tmp_path, agent="assistant", journey="expand", state_only=True)
+    lifecycle = state.audit_state.new_record()
+    findings = {"source": "Recorded audit findings", "inputs": []}
+    for key, name, raw in (
+        ("report", ".eval-author/report_markdown/audits.md", b"# Existing audit findings\n"),
+        (
+            "content",
+            ".eval-author/.working/audit/report-content.json",
+            b'{"recommendations": [{"id": "R1", "action": "new_task"}]}',
+        ),
+    ):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+        findings[key] = {"path": name, "digest": state.digest(raw)}
+    lifecycle["findings"] = findings
+    saved["scopes"]["audit"] = {"lifecycle": lifecycle}
+    state.save(tmp_path, saved)
+    return saved, state.audit_state.record(saved)["findings"]
+
+
+def test_improvement_entry_detects_bound_findings_without_other_reads_or_writes(
+    state, tmp_path, retained_audit_findings, monkeypatch, capsys
+):
+    _, findings = retained_audit_findings
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    real_digest = state._file_digest
+    inspected = []
+
+    def bounded_digest(path, remaining):
+        inspected.append(path.relative_to(tmp_path).as_posix())
+        assert remaining == state.MAX_BYTES
+        return real_digest(path, remaining)
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("Improvement entry must not reconcile evidence, probe, initialize, or write")
+
+    monkeypatch.setattr(state, "_file_digest", bounded_digest)
+    for name in ("ethos_digest", "now", "save", "initialize"):
+        monkeypatch.setattr(state, name, forbidden)
+    monkeypatch.setattr(state.audit_state, "observe", forbidden)
+    monkeypatch.setattr(sys, "argv", ["journey_state.py", "--repo", str(tmp_path), "improvement-entry"])
+    assert state.main() == 0
+    facts = json.loads(capsys.readouterr().out)
+    assert facts == {"existing_audit": True}
+    assert inspected == [findings[key]["path"] for key in ("report", "content")]
+    renderer = importlib.import_module("conversation_renderer")
+    assert "Address findings from an existing audit" in renderer.render(
+        {"stage": "orientation", "journey": "expand", "facts": facts}
+    )
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "missing_report",
+        "missing_content",
+        "changed_report",
+        "changed_content",
+        "empty",
+        "malformed",
+        "duplicate_ids",
+        "symlink",
+        "oversized",
+        "no_content_ref",
+    ],
+)
+def test_improvement_entry_hides_unusable_saved_findings(state, tmp_path, retained_audit_findings, damage):
+    saved, findings = retained_audit_findings
+    key = "report" if damage.endswith("report") else "content"
+    path = tmp_path / findings[key]["path"]
+    if damage.startswith("missing"):
+        path.unlink()
+    elif damage.startswith("changed"):
+        path.write_text("Changed since the findings were recorded")
+    elif damage == "symlink":
+        target = tmp_path / "unrelated.json"
+        path.rename(target)
+        path.symlink_to(target)
+    elif damage == "oversized":
+        path.write_bytes(b" " * (state.MAX_BYTES + 1))
+    elif damage == "no_content_ref":
+        del findings["content"]
+        del findings["inputs"]
+    else:
+        raw = {
+            "empty": b'{"recommendations": []}',
+            "malformed": b'{"recommendations": [null]}',
+            "duplicate_ids": b'{"recommendations": [{"id":"R1"}, {"id":"R1"}]}',
+        }[damage]
+        path.write_bytes(raw)
+        findings[key]["digest"] = state.digest(raw)
+    assert not state.existing_audit_available(tmp_path, saved)
+
+
+@pytest.mark.parametrize("context", ["absent", "history_only", "no_findings", "corrupt", "foreign"])
+def test_improvement_entry_cli_handles_missing_and_invalid_state_without_mutation(
+    state, tmp_path, monkeypatch, capsys, context
+):
+    if context == "history_only":
+        folder = tmp_path / ".eval-author/.working/audit-history"
+        folder.mkdir(parents=True)
+        (folder / "summary.json").write_text('{"audit_id": "prior-audit"}')
+    elif context != "absent":
+        saved = state.initialize(tmp_path, journey="expand", state_only=True)
+        if context == "foreign":
+            saved["repository"] = str(tmp_path / "other-repo")
+            state.state_path(tmp_path).write_text(json.dumps(saved))
+        elif context == "corrupt":
+            state.state_path(tmp_path).write_text("{")
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    monkeypatch.setattr(sys, "argv", ["journey_state.py", "--repo", str(tmp_path), "improvement-entry"])
+    assert state.main() == (2 if context in {"corrupt", "foreign"} else 0)
+    output = capsys.readouterr()
+    if context in {"corrupt", "foreign"}:
+        assert "error" in json.loads(output.err) and not output.out
+    else:
+        assert json.loads(output.out) == {"existing_audit": False}
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+
+
+@pytest.mark.parametrize("kind", ["starter", "trace", "existing_audit"])
 @pytest.mark.parametrize("history", [None, "Earlier expansion scope", {"priorities": ["refunds"], "confirmed": False}])
 def test_state_only_expansion_choice_survives_blocked_prerequisites_and_cli_resume(
     state, tmp_path, monkeypatch, capsys, kind, history
