@@ -14,6 +14,8 @@ import hashlib
 import json
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
 TRAJECTORY_FILENAME = "trajectory.json"
 EVENTS_FILENAME = "target-events.jsonl"
 TORN_EVENTS_FILENAME = "target-events.torn"
+LOCK_FILENAME = "target-events.lock"
 SUBJECT = "agent_under_test"
 EXPORTER = "eval-author/harbor_target_trajectory"
 Outcome = Literal["completed", "failed", "interrupted"]
@@ -93,8 +96,9 @@ class TargetRecorder:
         self.restarts = 0
         self.steps: list[dict[str, Any]] = []
         directory.mkdir(parents=True, exist_ok=True)
-        if self.events_path.exists():
-            self._reopen(restart)
+        with self._locked():
+            if self.events_path.exists():
+                self._reopen(restart)
 
     @classmethod
     def resume(cls, directory: Path, *, run_id: str, task_id: str) -> TargetRecorder:
@@ -123,7 +127,7 @@ class TargetRecorder:
         if extra.get("status") != "running":
             raise FileExistsError("A finished target recording cannot be reopened")
         self._quarantine_torn_event()
-        self.steps = [json.loads(line) for line in self.events_path.read_text(encoding="utf-8").splitlines() if line]
+        self.steps = self._read_events()
         self.restarts = int(extra.get("adapter_restarts", 0)) + restart
         self._save()
 
@@ -191,38 +195,53 @@ class TargetRecorder:
         self._append(step)
 
     def _append(self, step: dict[str, Any]) -> None:
-        if self.status != "running":
-            raise ValueError("A finished target recording cannot accept more steps")
         if not isinstance(step["message"], str):
             raise TypeError("Target messages must be text")
-        self._sync_from_disk()
-        record = {"step_id": len(self.steps) + 1, "timestamp": _now(), **step}
-        line = json.dumps(record, ensure_ascii=False, allow_nan=False)
-        with self.events_path.open("a", encoding="utf-8") as stream:
-            stream.write(line + "\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        self.steps.append(json.loads(line))
-        self._save()
+        with self._locked():
+            self._sync_from_disk()
+            if self.status != "running":
+                raise ValueError("A finished target recording cannot accept more steps")
+            record = {"step_id": len(self.steps) + 1, "timestamp": _now(), **step}
+            line = json.dumps(record, ensure_ascii=False, allow_nan=False)
+            with self.events_path.open("a", encoding="utf-8") as stream:
+                stream.write(line + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            self.steps.append(json.loads(line))
+            self._save()
 
-    # Honor a finish or step saved by another process, such as a teardown or a restarted server.
+    def finish(self, status: Outcome, *, error: str | None = None) -> None:
+        with self._locked():
+            self._sync_from_disk()
+            if self.status != "running":
+                raise ValueError("Target recording already finished")
+            self.status = status
+            self.error = error
+            if self.steps:
+                self._save()
+
+    # Recorders in other processes, such as a restarted server or the teardown
+    # finish, share one recording; serialize their read-modify-write checkpoints.
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        with (self.directory / LOCK_FILENAME).open("a") as handle:
+            if sys.platform != "win32":
+                import fcntl
+
+                fcntl.flock(handle, fcntl.LOCK_EX)
+            yield
+
     def _sync_from_disk(self) -> None:
         if self.path.exists():
             saved = (json.loads(self.path.read_text(encoding="utf-8")).get("extra") or {}).get("status")
             if saved != "running":
                 self.status = cast(Status, saved)
-                raise ValueError("A finished target recording cannot accept more steps")
         if self.events_path.exists():
-            lines = self.events_path.read_text(encoding="utf-8").splitlines()
-            self.steps = [json.loads(line) for line in lines if line]
+            self.steps = self._read_events()
 
-    def finish(self, status: Outcome, *, error: str | None = None) -> None:
-        if self.status != "running":
-            raise ValueError("Target recording already finished")
-        self.status = status
-        self.error = error
-        if self.steps:
-            self._save()
+    # JSONL records end only at "\n"; str.splitlines() would also split on U+2028 inside a message.
+    def _read_events(self) -> list[dict[str, Any]]:
+        return [json.loads(line) for line in self.events_path.read_text(encoding="utf-8").split("\n") if line]
 
     def _save(self) -> None:
         if not self.steps:
@@ -278,7 +297,7 @@ def check_target_export(agent_dir: Path, *, agent_name: str, run_id: str, task_i
     raw = events_path.read_bytes()
     if extra.get("source_sha256") != hashlib.sha256(raw).hexdigest():
         raise ValueError("Target source events changed after export")
-    if [Step.model_validate_json(line) for line in raw.splitlines() if line] != trajectory.steps:
+    if [Step.model_validate_json(line) for line in raw.split(b"\n") if line] != trajectory.steps:
         raise ValueError("Target trajectory differs from its retained source events")
     return trajectory
 

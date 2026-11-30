@@ -150,6 +150,24 @@ def test_a_live_recorder_honors_steps_and_finish_saved_by_other_processes(tmp_pa
     assert (len(saved["steps"]), saved["extra"]["status"]) == (3, "completed")
 
 
+def test_an_older_recorder_finishes_with_steps_appended_by_a_newer_one(tmp_path: Path) -> None:
+    older = recorder(tmp_path)
+    older.user("Refund order 42")
+    recorder(tmp_path).agent("Your refund is approved.")
+    older.finish("completed")
+    saved = check_target_export(tmp_path, **IDENTITY).to_json_dict()
+    assert [step["message"] for step in saved["steps"]] == ["Refund order 42", "Your refund is approved."]
+
+
+def test_messages_with_unicode_line_separators_survive_reopening(tmp_path: Path) -> None:
+    recorder(tmp_path).user("first\u2028line\u2029break")
+    resumed = recorder(tmp_path)
+    resumed.agent("reply\u2028after restart")
+    resumed.finish("completed")
+    saved = check_target_export(tmp_path, **IDENTITY).to_json_dict()
+    assert [step["message"] for step in saved["steps"]] == ["first\u2028line\u2029break", "reply\u2028after restart"]
+
+
 def test_no_llm_steps_reject_model_usage_and_reasoning(tmp_path: Path) -> None:
     target = recorder(tmp_path)
     with pytest.raises(ValueError, match="llm_call_count 0"):
