@@ -3,17 +3,47 @@
 
 """Render the existing expansion entry and task-planning checkpoints."""
 
+from collections import Counter
+from typing import Literal, NamedTuple, TypedDict, cast
+
+import audit_state
 import conversation_templates as shared
 import expansion_state
 import journey_state
-from conversation_formatting import link, literal, mapping
+from conversation_formatting import link, literal, mapping, text
 
 from . import expansion_templates as copy
 from . import onboarding
 
 JOURNEYS = ("expand",)
-STAGES = {"expansion_audit_opening", "expansion_continue", "expansion_scope", "expansion_progress", "expansion_review"}
+STAGES = {
+    "expansion_audit_opening",
+    "expansion_continue",
+    "expansion_scope",
+    "expansion_progress",
+    "expansion_review",
+    "expansion_results",
+    "expansion_completion",
+}
 PREVIEWS: set[str] = set()
+
+
+class AttemptKey(NamedTuple):
+    task_id: str
+    example_id: str | None
+    attempt: int
+
+
+class AttemptResult(TypedDict):
+    task_id: str
+    example_id: str | None
+    attempt: int
+    status: Literal["completed", "error", "incomplete"]
+    score: str | None
+    error: str | None
+    output: str | None
+    trace: str | None
+    verification: str | None
 
 
 def _audit_opening(state: dict, facts: dict) -> str:
@@ -50,7 +80,7 @@ def _checkpoint(
     value = expansion_state.record(state)
     if value is None or value["checkpoint"] != "scope":
         raise ValueError("Save the existing authoring workflow's planning checkpoint first")
-    ready = expansion_state.review_ready(state) if reviewing else expansion_state.checkpoint_ready(state)
+    ready = expansion_state.question_ready(state, progress) if reviewing else expansion_state.checkpoint_ready(state)
     if not ready:
         raise ValueError("Continue the saved prerequisite or intent question through shared onboarding")
     if not progress["context_current"] or state["scopes"]["expand"].get("needs_review"):
@@ -121,6 +151,8 @@ def _artifact(state: dict, path: str, label: str) -> str:
 
 def _review(state: dict, progress: expansion_state.ExpansionProgress, observed: dict) -> str:
     value = _checkpoint(state, progress, reviewing=True)
+    if expansion_state.results_pending(progress):
+        raise ValueError("Use expansion_results for the saved post-run results review")
     review = progress.get("review")
     if review is None or progress["stage"] not in {"task_review", "execution"}:
         raise ValueError("Save the generated-task review checkpoint first")
@@ -246,7 +278,9 @@ def _execution(
             )
         )
     parts.append(
-        copy.EXECUTION_AUTHORIZED
+        copy.RESULTS_REVIEWED
+        if execution["results_reviewed"]
+        else copy.EXECUTION_AUTHORIZED
         if execution["authorized"]
         else copy.EXECUTION_DECLINED
         if execution["declined"]
@@ -256,6 +290,143 @@ def _execution(
     )
     if progress["pending_question"] is not None:
         parts.append(literal(progress["pending_question"], "execution question"))
+    return "\n\n".join(parts) + "\n"
+
+
+def _results(state: dict, progress: expansion_state.ExpansionProgress, facts: dict) -> str:
+    if not progress["execution"] or not progress["execution"]["results_inspectable"]:
+        raise ValueError("Reconcile the current tasks, settings, and run authorization before presenting results")
+    value = _checkpoint(state, progress, reviewing=True)
+    if progress["execution"]["results_reviewed"]:
+        raise ValueError("Use expansion_review for already-reviewed results and remaining task acceptance")
+    if progress["pending_question"] is None:
+        raise ValueError("Save the post-run results review question before presenting results")
+    selection = value["execution"]["selection"]
+    assert selection is not None
+    titles = {expansion_state.task_key(task): task["task"] for task in value["plan"]["tasks"]}
+    expected = [
+        AttemptKey(case["task_id"], example, attempt)
+        for case in selection["cases"]
+        for example in (case["example_ids"] if state["setup"] == "gym" else [None])
+        for attempt in range(1, case["attempts"] + 1)
+    ]
+    supplied = facts.get("attempts")
+    if not isinstance(supplied, list) or len(supplied) > len(expected):
+        raise ValueError("Supply only inspected attempts from the authorized selection")
+    expected_keys = set(expected)
+    attempts: dict[AttemptKey, AttemptResult] = {}
+    fields = set(AttemptResult.__annotations__)
+    for item in supplied:
+        item = mapping(item, "attempt result", fields)
+        if set(item) != fields:
+            raise ValueError("Record each attempt's result and available evidence explicitly")
+        if (
+            not isinstance(item["task_id"], str)
+            or item["example_id"] is not None
+            and not isinstance(item["example_id"], str)
+        ):
+            raise ValueError("Attempt results require the selected task and example identities")
+        key = AttemptKey(item["task_id"], item["example_id"], item["attempt"])
+        if type(item["attempt"]) is not int or key not in expected_keys or key in attempts:
+            raise ValueError("Attempt results must uniquely identify an authorized task, example, and attempt")
+        if (
+            not isinstance(item["status"], str)
+            or item["status"] not in copy.RESULT_STATUS
+            or item["status"] == "error"
+            and not item["error"]
+        ):
+            raise ValueError("Record the native attempt status and any execution error")
+        for field in ("score", "error"):
+            if item[field] is not None:
+                text(item[field], field)
+        if item["status"] == "completed" and item["error"] is not None:
+            raise ValueError("An execution error cannot be reported as completed")
+        attempts[key] = cast(AttemptResult, item)
+    title_counts = Counter(titles.values())
+    rows = [copy.RESULTS_TABLE]
+    for key in expected:
+        label = titles[key.task_id]
+        if title_counts[label] > 1:
+            label = copy.RESULT_TASK_PATH.format(task=label, path=value["creation"]["tasks"][key.task_id]["path"])
+        if key.example_id is not None:
+            label += f" / {key.example_id}"
+        label = literal(copy.RESULT_ATTEMPT.format(task=label, number=key.attempt), "attempt", table=True)
+        item = attempts.get(key)
+        result = copy.RESULT_MISSING
+        links = [copy.RESULT_UNAVAILABLE] * 3
+        if item:
+            result = copy.RESULT_STATUS[item["status"]]
+            if item["score"] is not None:
+                result += copy.RESULT_SCORE.format(value=literal(item["score"], "score", table=True))
+            else:
+                result += copy.RESULT_SCORE_UNAVAILABLE
+            if item["error"] is not None:
+                result += copy.RESULT_ERROR.format(value=literal(item["error"], "execution error", table=True))
+            elif item["status"] == "completed":
+                result += copy.RESULT_NO_ERROR
+            for index, (field, target) in enumerate(
+                (("output", item["output"]), ("trace", item["trace"]), ("verification", item["verification"]))
+            ):
+                if target is not None:
+                    path = text(target, field)
+                    prefix = state["repository"].rstrip("/") + "/.eval-author/"
+                    if not path.startswith(prefix):
+                        raise ValueError("Attempt evidence must link to its retained repository artifact")
+                    journey_state._relative_task_path(path[len(state["repository"].rstrip("/")) + 1 :])
+                    links[index] = link(path, copy.RESULT_LINK_LABELS[field])
+        rows.append("| " + " | ".join((label, result, *links)) + " |")
+    parts = [copy.RESULTS_HEADING, "\n".join(rows)]
+    blockers = expansion_state.execution_blockers(state)
+    if blockers:
+        parts.extend(
+            [
+                shared.BLOCKERS,
+                "\n".join("- " + literal(item["message"], "execution blocker") for item in blockers),
+                copy.RESULTS_BLOCKED,
+            ]
+        )
+    else:
+        parts.append(copy.RESULTS_REVIEW)
+    if progress["pending_question"] is not None:
+        parts.append(literal(progress["pending_question"], "results review question"))
+    return "\n\n".join(parts) + "\n"
+
+
+def _completion(state: dict, progress: expansion_state.ExpansionProgress, facts: dict) -> str:
+    _checkpoint(state, progress, reviewing=True)
+    if not progress["complete"]:
+        checkpoint = expansion_state.checkpoint(state, progress)["stage"]
+        raise ValueError(f"Use {checkpoint} to resolve stale or unaccepted expansion results")
+    if state["journey_status"].get("expand") == "complete":
+        return (
+            "\n\n".join([copy.COMPLETION_FINISHED_HEADING, copy.COMPLETION_ACCEPTED, copy.COMPLETION_FINISHED]) + "\n"
+        )
+    remaining = facts.get("remaining_improvements")
+    if not isinstance(remaining, dict):
+        raise ValueError("Supply the inspected remaining supported improvements, or an empty object")
+    handoff = state["scopes"]["expand"].get("audit_handoff")
+    selected = handoff["recommendation_ids"] if handoff else []
+    if remaining and not handoff:
+        raise ValueError("Remaining audit improvements require an originating audit handoff")
+    if remaining:
+        audit_state.recommendation_ids(list(remaining))
+    if any(key in selected for key in remaining):
+        raise ValueError("Offer only supported, unselected recommendations from the originating audit")
+    question = copy.COMPLETION_WITH_IMPROVEMENTS if remaining else copy.COMPLETION_QUESTION
+    if progress["pending_question"] != question:
+        raise ValueError("Save the actual completion question before offering its choices")
+    parts = [copy.COMPLETION_HEADING, copy.COMPLETION_ACCEPTED]
+    if remaining:
+        parts.append(
+            "\n".join(
+                [copy.COMPLETION_REMAINING]
+                + [
+                    f"| {key} | {literal(label, 'remaining improvement', table=True)} |"
+                    for key, label in remaining.items()
+                ]
+            )
+        )
+    parts.extend([copy.COMPLETION_AUDIT, question])
     return "\n\n".join(parts) + "\n"
 
 
@@ -278,21 +449,49 @@ def render(payload: dict) -> str:
         )
         return _audit_opening(state, facts)
     value = expansion_state.record(state)
-    facts = mapping(payload.get("facts", {}), "expansion facts", {"expansion_observations"})
-    progress = expansion_state.derive(state, facts.get("expansion_observations"))
+    allowed = {"expansion_observations"}
+    if payload["stage"] == "expansion_results":
+        allowed.add("attempts")
+    elif payload["stage"] == "expansion_completion":
+        allowed.add("remaining_improvements")
+    facts = mapping(payload.get("facts", {}), "expansion facts", allowed)
+    progress = (
+        expansion_state.derive(state, facts["expansion_observations"]) if "expansion_observations" in facts else None
+    )
+    if progress is None and payload["stage"] != "expansion_continue":
+        progress = expansion_state.derive(state, None)
+    if (
+        payload["stage"] == "expansion_results"
+        and progress is not None
+        and progress["execution"] is not None
+        and not progress["execution"]["results_inspectable"]
+        and value is not None
+        and expansion_state.review_ready(state, inspect_results=True)
+    ):
+        return _results(state, progress, facts)
+    current = expansion_state.checkpoint(state, progress)
+    if value and value["checkpoint"] == "scope" and current["stage"] == "resume":
+        state = expansion_state.presentation_state(state, progress)
+        if progress is not None and (not progress["context_current"] or state["scopes"]["expand"].get("needs_review")):
+            _checkpoint(state, progress, reviewing=value.get("review") is not None)
+        raise ValueError("Use resume through shared onboarding to resolve saved blockers and recovery")
+    if payload["stage"] == "expansion_continue" and value is not None and value["checkpoint"] == "scope":
+        raise ValueError(f"Use {current['stage']} for the saved expansion checkpoint")
+    if progress is None:
+        progress = expansion_state.derive(state, facts.get("expansion_observations"))
     if progress is None:
         raise ValueError("Save a structured expansion lifecycle before continuation")
-    if payload["stage"] == "expansion_continue" and value is not None and value["checkpoint"] == "scope":
-        checkpoint = (
-            "expansion_review"
-            if progress["stage"] in {"task_review", "execution"}
-            else "expansion_progress"
-            if progress["stage"] == "creation"
-            else "expansion_scope"
-        )
-        raise ValueError(f"Use {checkpoint} for the saved expansion checkpoint")
+    state = expansion_state.presentation_state(state, progress)
+    if payload["stage"] in {"expansion_review", "expansion_results"} and progress["complete"]:
+        raise ValueError("Use expansion_completion for accepted expansion results")
+    if payload["stage"] == "expansion_completion":
+        return _completion(state, progress, facts)
+    if payload["stage"] == "expansion_results":
+        return _results(state, progress, facts)
     if payload["stage"] == "expansion_review":
         return _review(state, progress, facts["expansion_observations"])
+    if value is not None and expansion_state.results_pending(progress):
+        raise ValueError("Use expansion_results for the saved post-run results review")
     if progress["stage"] in {"task_review", "execution"}:
         raise ValueError("Use expansion_review for saved task review and execution settings")
     if payload["stage"] == "expansion_progress":

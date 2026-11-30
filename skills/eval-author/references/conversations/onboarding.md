@@ -303,6 +303,23 @@ not a second copy of that text. The same fresh, pre-start condition applies when
 `results` or `resume` reaches the completed-Ethos handoff; it does not replace a
 saved-design decision or restart a journey that has already begun.
 
+### Expansion observations
+
+For journey `expand` with `scopes.expand.lifecycle`, render `results`, `ethos`,
+`confirmed`, and `resume` from `journey_state.py show` without `--state-only`.
+Forward that snapshot's `expansion_observations` as
+`facts.expansion_observations`, alongside its `state` and matching `revision`.
+This also applies during shared prerequisite, Ethos, or blocker recovery after
+results acceptance, even when the retained results review is stale. The renderer
+uses the state helper's checkpoint and pending-question projection for both
+onboarding and expansion. Shared prerequisites, Ethos, active blockers, and a
+separate current question take precedence over downstream choices. Supply an
+explanation for every active blocker; recovery renders even without a saved
+recovery question. Suspended downstream choices never replace a recovery
+question. Observations do not bypass recovery or grant approval.
+Do not supply derived completion flags. Omit these facts from the state-only
+`prerequisite_results` stage, which does not route expansion checkpoints.
+
 ## Prerequisite row facts
 
 Row IDs for creation and
@@ -357,12 +374,13 @@ The renderer selects active blockers from state:
 - `setup` and `ethos` blockers always apply. At `prerequisite_results`, these
   are the only active phases because artifact checks are still deferred.
 - At later stages, current-journey blockers apply only after both shared steps
-  are complete.
+  are complete, or the recorded-interaction expansion checkpoint's
+  [scoped Ethos exception](expansion.md#state-authority) establishes shared readiness.
   Before downstream work starts, `environment`, `services`, `data`,
   `agent_connection`, and `model_credentials` remain deferred; another
   current-journey blocker, such as a missing authoring route, can block the handoff.
-  Once downstream status is `in_progress` or `complete`, every current-journey
-  blocker applies.
+  Once downstream status is `in_progress` or `complete`, or expansion has a saved
+  execution checkpoint, every current-journey blocker applies.
 - Blockers belonging to another journey remain inactive for this response.
 
 Record each blocker's phase according to the work it actually prevents. Early

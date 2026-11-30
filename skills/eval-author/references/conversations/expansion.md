@@ -7,7 +7,8 @@ Use the [shared rendering entry point](../../scripts/conversation_renderer.py)
 with `stage: expansion_continue` for an unresolved entry decision or
 `stage: expansion_scope` for the selected authoring flow's existing scope review,
 then `stage: expansion_progress` during agreed creation and validation and
-`stage: expansion_review` for task review and execution approval.
+`stage: expansion_review` for task review and execution approval, followed by
+`stage: expansion_results` for post-run review.
 Rendering does not construct tasks, validate verifiers, or authorize execution.
 For an unselected improvement path, use the core's
 [expansion entry](../../SKILL.md#expansion-handoff) before shared checks;
@@ -262,6 +263,141 @@ hand-written recap or append configuration-check results after rendering. Follow
 the [shared delivery contract](../conversation-rendering.md) for every review and
 execution-settings response, including resume.
 
+## Results review and task acceptance
+
+After execution, inspect the current provider-native results, outputs, traces, and
+verifier explanations. Recheck their binding to the authorized task revisions,
+agent/model, settings, and exact native attempt identities using the owning
+workflow's evidence checks. Do not substitute controls, earlier runs, or another
+task's evidence. Preserve partial, failed, and superseded attempts in the suite
+guide; missing or stale evidence is unavailable, never a passing result.
+
+Use `expansion_results` with normal state, revision, and current
+`facts.expansion_observations`. Supply `facts.attempts` as a transient list of
+inspected results, not another saved lifecycle or report. Each row contains:
+
+| Field | Meaning |
+|---|---|
+| `task_id` | The selected `expansion_state.task_key(agreed_row)` |
+| `example_id` | Selected Gym example ID; `null` for Harbor's task-level attempts |
+| `attempt` | One-based attempt number within the authorized selection |
+| `status` | `completed`, `error` for execution failure, or `incomplete` |
+| `score` | Actual score as text, or `null` when unavailable; never infer a missing score |
+| `error` | Actual execution error, or `null` when none is recorded |
+| `output`, `trace`, `verification` | Verified absolute paths to this attempt's retained output/actions, full trace, and verifier explanation; `null` when unavailable |
+
+Resolve links to real files under this repository's `.eval-author/`; do not guess
+provider filenames. For Harbor, these can be `artifacts/output/interaction.json`,
+`agent/trajectory.json`, and `verifier/checks.json` when actually retained. For Gym,
+link the native rollout and explanation that contain the selected example and
+attempt, retaining its exact identity in the suite guide. The caller owns evidence
+inspection and freshness under the shared rendering contract. The renderer
+lists every authorized attempt, including missing results, and never accepts a
+task or treats a score as task validation. Retain unresolved execution blockers
+and show them with bound results; the derived `execution.results_inspectable`
+flag permits this read-only display while `execution.authorized` remains false. Do not accept tasks,
+record final results review, or execute another run until those blockers are
+resolved. Stale task, validation, configuration, input, or settings bindings still
+prevent results display. Duplicate task titles include their draft paths,
+including missing attempts.
+
+Save the actual post-run decision question in `execution.pending` and top-level
+`pending_question`. Use `RESULTS_QUESTION` from
+[the templates](../../scripts/conversation_flows/expansion_templates.py) for the
+standard question, then deliver the complete rendering unchanged and wait for
+the user's answer. Do not reuse task-design approval or run permission as final
+acceptance. Feedback that changes a draft follows the existing repair/revalidation
+procedure and reopens affected approvals; a pause preserves Draft and evidence.
+
+Only after explicit user approval of the current results for named tasks, and
+all of their owning workflow's technical acceptance checks, record those tasks
+as **Accepted** through [Task status](../shared-prerequisites.md#task-status).
+Use the user's actual post-run reply as `source`. Bind the inspected native
+results, required validation evidence, and the authorized selection's configuration
+and input files (`selection.config` and `selection.inputs`) with `--evidence`.
+Verify that the native result's agent/model and execution settings match that
+selection; a prior Accepted decision for other settings cannot approve this run. Passing checks or a technical
+verification JSON with `accepted: true` alone leaves new tasks **Draft**. Recheck
+changed or missing task/evidence before acceptance; new results require renewed
+user review. Accept only the approved subset, keeping other tasks and their
+unanswered review visible. Refresh the existing reports and suite guide after
+the decision without changing finalized task content.
+
+After the user accepts the results for the complete agreed set, save
+`execution.results_review` as `{digest, source}`: use the current derived
+`execution.selection_digest` and the actual post-run reply, clearing the answered
+`execution.pending` and top-level `pending_question` in the same save. This optional field
+binds the final review to the authorized tasks, agent, and settings; it does not
+replace individual task acceptance or the owning workflow's technical checks.
+Clear it when changing tasks, scope, settings, selection, or authorization; the
+same save may clear the obsolete review and its pending question during repair.
+Before asking permission for any rerun, clear both `results_review` and
+`selection.authorization`, then save the new permission question in
+`execution.pending`. Reuse the current settings display when unchanged; render
+`expansion_review`, wait for the actual permission reply, and bind the new
+authorization before execution. Retain earlier results as history; new results
+need a new user review. Do not reuse a pre-run
+decision's source or save this review together with initial run authorization.
+
+## Completion choices
+
+After the user has explicitly accepted the current results for every task in the
+agreed plan, reload normal state and use `expansion_completion`. Its
+`expansion_observations.acceptance` comes from the existing task-lifecycle checks;
+missing, changed, or unaccepted tasks and a missing or stale `results_review`
+prevent this checkpoint. Keep the plan,
+run selection, and acceptance evidence unchanged while asking what to do next.
+
+Always offer an audit of the updated suite or finishing. Include other audit
+improvements only when the originating report has supported, unselected work:
+inspect its current validated recommendations, exclude all already-selected
+items and those with recorded follow-through, and check each remaining item's
+eligibility through the existing authoring workflow. A `new_task` label alone
+does not establish support: the audit-gap generator still requires an actionable
+measured tool gap. Do not offer arbitrary existing-task or verifier repairs,
+manual-design recommendations, or work whose eligibility is unknown. This is a
+filter of existing recommendations, not a second recommendation pass.
+
+Supply `facts.remaining_improvements` as an ordered mapping of the verified
+remaining recommendation IDs to their scenario labels, or `{}` when none are
+eligible (including direct entry without an audit). The caller owns report
+validation, source freshness, and support checks under the shared rendering
+contract. If the originating report is stale or unavailable, omit its
+recommendations and preserve that limitation with the retained audit context.
+Save the corresponding completion question from
+[the templates](../../scripts/conversation_flows/expansion_templates.py) in
+`execution.pending` and top-level `pending_question`, with its actual source,
+before rendering. Deliver the complete response unchanged and wait for the
+user's choice; start no audit, additional construction, or agent run automatically.
+
+On a reply, clear `execution.pending` through the revision-checked update. The
+helper clears a matching top-level `pending_question` atomically in the same save
+and preserves any different active question. Finishing records `journey_status.expand: complete`
+only while all agreed tasks remain accepted. On resume, route saved results-review
+checkpoints to `expansion_completion`, using freshly reconciled observations and
+remaining-improvement facts for an unanswered choice. A finished expansion uses
+the same renderer to acknowledge finishing without asking the answered question
+again. Follow the [shared onboarding observation contract](onboarding.md#expansion-observations)
+when presenting shared recovery or resuming through onboarding. Supply current
+`facts.expansion_observations` to `expansion_continue` as well.
+That shared contract also owns checkpoint precedence and blocker presentation.
+
+A saved completion question is displayed only while current acceptance holds.
+When acceptance or context changes, the helper retains the saved decision as
+history but removes it from the current presentation. Resolve the owning review
+or recovery checkpoint; do not clear retained choices merely to make rendering
+succeed. Unchanged choices return when their conditions are restored.
+
+Existing records with a leftover completion question are also projected
+without offering an unavailable choice. Task and run evidence remain retained.
+
+An audit choice uses the existing
+[return-to-audit route](../shared-prerequisites.md#return-to-an-audit), preserving
+the task and run evidence. Selecting another recommendation uses the existing
+reviewed audit next-action handoff and scope checkpoint; do not extend the
+current agreed task set silently. A follow-up audit must reassess findings and
+coverage from current evidence; passing task runs alone do not prove improvement.
+
 ## Shared checkpoint contract
 
 Extend this flow at real decision boundaries using the following ownership and
@@ -351,8 +487,12 @@ Neither establishes deterministic task generation or evaluation results.
 ## State authority
 
 Reuse the normal reconciled state from `journey_state.py show`, never
-`--state-only`. Shared prerequisites and Ethos must be complete and active
-blockers resolved before this checkpoint. The expansion checkpoint is saved
+`--state-only`. Shared prerequisites must be complete. The recorded-interaction
+expansion checkpoint has a scoped Ethos exception: Ethos may remain at
+`explore` when no intent questions are outstanding. An active Ethos review,
+interview, draft, or write still requires recovery; other expansion paths require
+confirmed Ethos. Resolve applicable blockers before the action they prevent.
+The expansion checkpoint is saved
 under `scopes.expand.lifecycle`; existing audit handoff, legacy context, and
 other scope fields remain available alongside it. No additional state file is
 introduced.
