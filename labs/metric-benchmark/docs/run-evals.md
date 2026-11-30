@@ -192,3 +192,17 @@ of one original evaluation, using the same repetition budget. Valid original
 outcomes are retained; replacement slots are selected by repetition ordinal,
 not by reward. The original results and repair receipts remain pinned in the
 derived cohort. This command assembles collected evidence; it submits no jobs.
+
+For an additional bounded round, pass the previously derived cohort as
+`--original` and add `--allow-repaired-source`. Without that explicit flag,
+a repaired input is rejected. The new plan may select only still-unavailable
+observations and still permits one replacement evaluation per source member
+for this round. Retain the same task profiles and execution settings; select
+slots before examining replacement rewards. Never use this to retry valid zeros.
+
+The assembler snapshots the complete previous evidence root into the new cohort,
+pins its result index, and validates that prior cohort recursively. Previous
+passes, zeros, and repair receipts remain available for verification. Only new
+replacement receipts describe the current round; earlier receipts remain in the
+snapshot. Each round needs a new output directory. This increases local storage
+and validation work; it neither submits jobs nor raises provider budgets.

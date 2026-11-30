@@ -11,9 +11,9 @@ from typing import Any
 
 from harbor.models.trial.result import TrialResult
 
-from metric_benchmark.config import LoadedCases, PinnedInput, load_cases
+from metric_benchmark.config import Case, LoadedCases, PinnedInput, load_cases
 from metric_benchmark.io import copy_file, digest_bytes, digest_file, file_manifest, json_bytes, read_object, write_json
-from metric_benchmark.models import Execution, ExecutionManifest, RawResults, Score
+from metric_benchmark.models import Execution, ExecutionManifest, RawResults, Score, resolve_evidence
 from metric_benchmark.scaled_import import (
     Bindings,
     Proof,
@@ -28,17 +28,39 @@ from metric_benchmark.scaled_import import (
 
 
 def verify_repair_selection(
-    row: Execution, proof: Proof, bindings: Bindings, root: Path, metadata: dict[str, Any], cache: dict
+    row: Execution,
+    proof: Proof,
+    bindings: Bindings,
+    root: Path,
+    metadata: dict[str, Any],
+    cache: dict,
+    *,
+    case: Case | None = None,
+    input_root: Path | None = None,
 ) -> str | None:
     if bindings.repair_source is None:
         raise ValueError("repaired cohort lacks its pinned original results")
-    key = ("repair-source", bindings.repair_source.path)
+    source_root = root
+    if bindings.repair_source_root is not None:
+        source_root = resolve_evidence(root, bindings.repair_source_root)
+        if source_root.resolve() == root.resolve() or not source_root.is_dir():
+            raise ValueError("repair source root must be a separate descendant directory")
+        if bindings.repair_source.resolve(root) != source_root / "results.json":
+            raise ValueError("repair source pin must identify its snapshot results.json")
+    key = ("repair-source", str(root.resolve()), bindings.repair_source.path)
     if key not in cache:
         raw = RawResults.model_validate(read_object(bindings.repair_source.resolve(root)))
-        if raw.backend != "scaled_evals" or any(
-            r.identity_scheme != "scaled-evals-atom-v1" for r in raw.execution_results
-        ):
-            raise ValueError("repair source must be an original Scaled cohort")
+        allowed = {"scaled-evals-atom-v1"}
+        if bindings.repair_source_root is not None:
+            allowed.add("scaled-evals-atom-repair-v1")
+        if raw.backend != "scaled_evals" or any(r.identity_scheme not in allowed for r in raw.execution_results):
+            raise ValueError("repair source must be an original Scaled cohort or a pinned prior-round snapshot")
+        if bindings.repair_source_root is not None:
+            if case is None or input_root is None:
+                raise ValueError("prior-round validation requires the pinned case and input root")
+            from metric_benchmark.validation import validate_results
+
+            validate_results(raw, case, source_root, input_root)
         cache[key] = {
             (r.agent_bundle_id, r.evaluation.task.key(), r.evaluation.repetition): r for r in raw.execution_results
         }
@@ -48,9 +70,11 @@ def verify_repair_selection(
         raise ValueError("repair cohort must preserve and distinguish the original run identity")
     if original.identity_proof_path is None:
         raise ValueError("original lacks an identity proof")
-    original_proof = Proof.model_validate(read_object(root / original.identity_proof_path))
+    original_proof = Proof.model_validate(read_object(resolve_evidence(source_root, original.identity_proof_path)))
     if proof.repair is None:
         policy_fields = {"grader_policy", "include_verified_grader_reward"}
+        if bindings.repair_source_root is not None:
+            policy_fields.add("repair")
         if proof.model_dump(exclude=policy_fields) != original_proof.model_dump(exclude=policy_fields):
             raise ValueError("unrepaired native evidence differs from original")
         excluded = {"agent_run_id", "identity_scheme", "identity_proof_path", "metrics"}
@@ -58,14 +82,14 @@ def verify_repair_selection(
             raise ValueError("unrepaired observation differs from pinned original")
         if row.metrics["reward"] != original.metrics["reward"]:
             raise ValueError("repair assembly changed the original strict reward")
-        return agent.original_run_id
+        return metadata["benchmark_run_id"] if bindings.repair_source_root is not None else agent.original_run_id
     if proof.repair.original_evaluation_id != original.evaluation.evaluation_id:
         raise ValueError("replacement belongs to another original evaluation")
-    if digest_file(root / original_proof.metadata_path) != original_proof.metadata_sha256:
+    if digest_file(resolve_evidence(source_root, original_proof.metadata_path)) != original_proof.metadata_sha256:
         raise ValueError("original metadata changed")
-    source_metadata = read_object(root / original_proof.metadata_path)
+    source_metadata = read_object(resolve_evidence(source_root, original_proof.metadata_path))
     old_score = original.metrics.get("verified_grader_reward", original.metrics["reward"])
-    old_native = root / original.native_results_path
+    old_native = source_root / original.native_results_path
     if (old_native / "result.json").is_file():
         if file_manifest(old_native) != original_proof.native_files:
             raise ValueError("original native evidence changed")
@@ -123,12 +147,23 @@ def validate_repair_groups(state: dict[str, dict[str, Any]], original_ids: dict[
 
 
 def assemble(
-    loaded: LoadedCases, original: Path, repairs: Path, output: Path, *, recover_native_job_identity: bool = False
+    loaded: LoadedCases,
+    original: Path,
+    repairs: Path,
+    output: Path,
+    *,
+    recover_native_job_identity: bool = False,
+    allow_repaired_source: bool = False,
 ) -> None:
     from metric_benchmark.validation import validate_experiment_results
 
     if output.exists():
         raise ValueError("repair assembly requires a new output directory")
+    previous_root = original / "cases/case-0000/execution-results"
+    previous_bindings = Bindings.model_validate(read_object(previous_root / "scaled/bindings.json"))
+    is_additional_round = previous_bindings.repair_source is not None
+    if is_additional_round and not allow_repaired_source:
+        raise ValueError("a previously repaired cohort requires --allow-repaired-source")
     validate_experiment_results(loaded, original)
     state = read_object(repairs / "repair-state.json")["members"]
     plan_record = read_object(repairs / "plan.json")
@@ -147,8 +182,15 @@ def assemble(
         staged = Path(temporary) / "results"
         shutil.copytree(original, staged, copy_function=copy_file)
         root = staged / "cases/case-0000/execution-results"
-        source = root / "scaled/repair-original-results.json"
-        shutil.copy2(root / "results.json", source)
+        if is_additional_round:
+            snapshot = (
+                root / "scaled/repair-sources" / digest_file(previous_root / "results.json").removeprefix("sha256:")
+            )
+            shutil.copytree(previous_root, snapshot, copy_function=copy_file)
+            source = snapshot / "results.json"
+        else:
+            source = root / "scaled/repair-original-results.json"
+            shutil.copy2(root / "results.json", source)
         raw = RawResults.model_validate(read_object(source))
         if set(planned_ids) - {row.evaluation.evaluation_id for row in raw.execution_results}:
             raise ValueError("repair plan includes an unknown original evaluation")
@@ -157,9 +199,12 @@ def assemble(
             if row.evaluation.evaluation_id in state:
                 assert row.identity_proof_path is not None
                 original_proof = Proof.model_validate(read_object(root / row.identity_proof_path))
-                original_ids[row.evaluation.evaluation_id] = read_object(root / original_proof.metadata_path)["id"]
+                original_ids[row.evaluation.evaluation_id] = read_object(
+                    resolve_evidence(root, original_proof.metadata_path)
+                )["id"]
         validate_repair_groups(state, original_ids)
         bindings = Bindings.model_validate(read_object(root / "scaled/bindings.json"))
+        bindings.repair_source_root = snapshot.relative_to(root).as_posix() if is_additional_round else None
         bindings.repair_source = PinnedInput(path=str(source.relative_to(root)), sha256=digest_file(source))
         selection_digest = digest_bytes(json_bytes(state))
         for name, agent in bindings.agents.items():
@@ -172,6 +217,8 @@ def assemble(
             proof = Proof.model_validate(read_object(root / row.identity_proof_path))
             metadata = read_object(root / proof.metadata_path)
             native = root / row.native_results_path
+            if is_additional_round:
+                proof.repair = None
             proof.include_verified_grader_reward = True
             proof.grader_policy = "terminal-agent-capacity-v2"
             if (native / "result.json").exists():
@@ -289,6 +336,7 @@ def main() -> None:
     for name in ("cases", "original", "repairs", "output"):
         parser.add_argument(f"--{name}", required=True, type=Path)
     parser.add_argument("--recover-native-job-identity", action="store_true")
+    parser.add_argument("--allow-repaired-source", action="store_true")
     args = parser.parse_args()
     assemble(
         load_cases(args.cases),
@@ -296,6 +344,7 @@ def main() -> None:
         args.repairs,
         args.output,
         recover_native_job_identity=args.recover_native_job_identity,
+        allow_repaired_source=args.allow_repaired_source,
     )
 
 

@@ -302,3 +302,11 @@ pins for the archived root job configuration and result. They provide an
 alternative witness only when the provenance runtime handle is absent. The
 validator rechecks the current execution name, repetition budget, job UUID,
 and each native trial's directory and UUID; contradictory handles still fail.
+
+Additional repair rounds retain `bindings.repair_source_root`, a relative path to
+an immutable snapshot of the previous execution-evidence root.
+`bindings.repair_source` pins that snapshot's `results.json`. Validation checks
+the previous cohort, including its earlier repair chain, before accepting a
+current-round selection. A carried observation has no current `proof.repair`;
+its earlier repair proof remains in the pinned source snapshot. See the
+[repair workflow](run-evals.md#import-pinned-atom-runs-from-scaled-evals).
