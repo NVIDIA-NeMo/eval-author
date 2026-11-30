@@ -66,6 +66,10 @@ uv run --locked python labs/generation-benchmark/run_generation_experiment.py \
 
 After you edit the four skill trees or the code the image copies to `/opt/generation/`, rebuild the image, update `image_id`, and re-sign.
 
+## Formal models
+
+[FizzBee](https://fizzbee.io) models in `formal/` check the launcher's signal handling and cleanup, the shim-to-sidecar protocol, and the entrypoint's attempt loop. Each file's header lists the command to run it and the flag that restores the behavior it caught.
+
 ## Roadmap
 
 Details are in [deferred](docs/architecture.md#deferred).

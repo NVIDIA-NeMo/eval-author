@@ -1,0 +1,109 @@
+---
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# G container entrypoint (generator/entrypoint.py): the per-tool attempt loop, the workspace restore
+# between attempts, the accepted-task copy into /output/tasks, and docker stop's SIGTERM.
+# Check: fizz labs/generation-benchmark/formal/entrypoint_attempts.fizz
+# Old behavior: --preinit-hook "CLEAN_PARTIAL_COPY_ON_SIGTERM = False"
+deadlock_detection: false
+liveness: "false"
+options:
+  max_actions: 40
+  max_concurrent_actions: 1
+---
+
+TOOLS = 2
+
+# SIGTERM during the copy of an accepted task removes the half-copied directory before the exit.
+CLEAN_PARTIAL_COPY_ON_SIGTERM = True
+
+action Init:
+    pc = "agent"
+    i = 0                     # the tool being attempted
+    dirty = False             # the coding agent changed /workspace/.eval-author
+    status = None             # outcome of the current attempt
+    tasks = {}                # /output/tasks/<tool>: "partial" or "complete"
+    attempts = []             # (tool, status) in attempts.jsonl order
+    response = None           # None, or the written response.json: (attempts, unattempted)
+
+atomic action RunAgent:
+    require pc == "agent"
+    dirty = True
+    pc = "acceptance"
+
+# journey state, the verification JSON, and check-acceptance all agree, or they do not
+atomic action Acceptance:
+    require pc == "acceptance"
+    status = oneof ["accepted", "draft", "failed"]
+    if status == "accepted":
+        pc = "copy_begin"
+    else:
+        pc = "log"
+
+atomic action CopyBegin:
+    require pc == "copy_begin"
+    tasks[i] = "partial"
+    pc = "copy_end"
+
+atomic action CopyEnd:
+    require pc == "copy_end"
+    tasks[i] = "complete"
+    pc = "log"
+
+atomic action Log:
+    require pc == "log"
+    attempts = attempts + [(i, status)]
+    pc = "restore"
+
+atomic action Restore:
+    require pc == "restore"
+    dirty = False
+    i = i + 1
+    if i == TOOLS:
+        pc = "respond"
+    else:
+        pc = "agent"
+
+atomic action Respond:
+    require pc == "respond"
+    response = (len(attempts), TOOLS - len(attempts))
+    pc = "exit"
+
+# docker stop: the handler raises SystemExit(143); no response.json comes from the container.
+atomic action SigTerm:
+    require pc != "exit"
+    if CLEAN_PARTIAL_COPY_ON_SIGTERM and pc == "copy_end":
+        tasks.pop(i)
+    pc = "exit"
+
+always assertion NoPartialTaskAfterExit:
+    if pc == "exit":
+        for tool in tasks:
+            if tasks[tool] != "complete":
+                return False
+    return True
+
+# A task directory exists only for an accepted attempt, or the one whose log line a SIGTERM preceded.
+always assertion TaskDirsAreAccepted:
+    for tool in tasks:
+        logged = [a[1] for a in attempts if a[0] == tool]
+        if logged and logged[0] != "accepted":
+            return False
+    return True
+
+always assertion EveryAcceptedAttemptHasATask:
+    for a in attempts:
+        if a[1] == "accepted" and tasks.get(a[0]) != "complete":
+            return False
+    return True
+
+# Each tool is attempted or listed unattempted exactly once.
+always assertion ResponseAccountsForEveryTool:
+    if response != None:
+        return response[0] + response[1] == TOOLS
+    return True
+
+# Every attempt starts from the restored snapshot.
+always assertion AttemptStartsClean:
+    return pc != "agent" or not dirty

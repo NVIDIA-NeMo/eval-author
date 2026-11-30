@@ -1,0 +1,2 @@
+# fizz writes the compiled spec next to each .fizz file
+*.json

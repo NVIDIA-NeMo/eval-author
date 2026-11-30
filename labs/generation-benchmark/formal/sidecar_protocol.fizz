@@ -1,0 +1,171 @@
+---
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Harbor shim <-> host sidecar protocol (generator/harbor_shim.py, generator/sidecar.py).
+# Models: POST /jobs idempotency by (name, bundle digest), the serial FIFO worker, token
+# revocation, and the shim unpacking artifacts into a trial directory it may be killed in.
+# Check: fizz labs/generation-benchmark/formal/sidecar_protocol.fizz
+# Old behavior: --preinit-hook "SKIP_ON_RESULT_ONLY = True"
+deadlock_detection: false
+liveness: "false"
+options:
+  max_actions: 60
+  max_concurrent_actions: 2
+---
+
+DIGESTS = ["d1", "d2"]
+MAX_ATTEMPTS = 2
+
+# True models the shim before the fix: it skipped the unpack whenever result.json existed.
+SKIP_ON_RESULT_ONLY = False
+
+# Order of the files in the artifact tar: pack_tree sorts by relative path, and extract_tar
+# writes them in that order, so result.json lands before verifier/.
+FILES = ["agent", "result", "verifier"]
+
+role Sidecar:
+    action Init:
+        self.jobs = {}
+        self.queue = []
+        self.running = None
+        self.revoked = False
+        self.runs = {}
+
+    atomic func Post(name, digest):
+        if self.revoked:
+            return "401"
+        if name in self.jobs:
+            if self.jobs[name].digest == digest:
+                return "200"
+            return "409"
+        self.jobs[name] = record(digest=digest, status="queued")
+        self.queue.append(name)
+        return "202"
+
+    atomic func Status(name):
+        if self.revoked:
+            return "401"
+        return self.jobs[name].status
+
+    atomic func ArtifactDigest(name):
+        if self.revoked:
+            return "401"
+        return self.jobs[name].digest
+
+    atomic action Start:
+        require not self.revoked and self.running == None and len(self.queue) > 0
+        name = self.queue.pop(0)
+        self.running = name
+        self.jobs[name].status = "running"
+
+    atomic action Finish:
+        require self.running != None
+        name = self.running
+        self.jobs[name].status = "completed"
+        self.runs[name] = self.runs.get(name, 0) + 1
+        self.running = None
+
+    atomic action Revoke:
+        require not self.revoked
+        self.revoked = True
+
+symmetric role Shim:
+    action Init:
+        self.name = "trial-" + str(self.__id__)
+        self.dir = {}
+        self.pc = "idle"
+        self.attempts = 0
+        self.post_status = ""
+        self.artifact = ""
+        self.written = 0
+        self.done_dir = None
+
+    # The coding agent reruns the same command, so the retry has the same trial name.
+    atomic action Post:
+        require self.pc == "idle" and self.attempts < MAX_ATTEMPTS
+        digest = oneof DIGESTS
+        self.attempts = self.attempts + 1
+        status = sidecar.Post(self.name, digest)
+        self.post_status = status
+        if status == "200" or status == "202":
+            self.pc = "polling"
+        else:
+            self.pc = "failed"
+
+    atomic action Poll:
+        require self.pc == "polling"
+        status = sidecar.Status(self.name)
+        if status == "401":
+            self.pc = "failed"
+        elif status == "completed":
+            self.pc = "fetch"
+
+    atomic action Fetch:
+        require self.pc == "fetch"
+        digest = sidecar.ArtifactDigest(self.name)
+        if digest == "401":
+            self.pc = "failed"
+            return
+        self.artifact = digest
+        # harbor_shim.submit: skip the unpack only when the job already existed and the directory
+        # already holds every artifact byte-for-byte.
+        if SKIP_ON_RESULT_ONLY:
+            complete = "result" in self.dir
+        else:
+            complete = len([f for f in FILES if self.dir.get(f) == self.artifact]) == len(FILES)
+        if self.post_status == "200" and complete:
+            self.pc = "done"
+            self.done_dir = dict(self.dir)
+        else:
+            self.written = 0
+            self.pc = "unpack"
+
+    atomic action Unpack:
+        require self.pc == "unpack"
+        self.dir[FILES[self.written]] = self.artifact
+        self.written = self.written + 1
+        if self.written == len(FILES):
+            self.pc = "done"
+            self.done_dir = dict(self.dir)
+
+    # Killed by a timeout or SIGTERM at any point of the command.
+    atomic action Killed:
+        require self.pc in ["polling", "fetch", "unpack"] and self.attempts < MAX_ATTEMPTS
+        self.pc = "idle"
+
+action Init:
+    sidecar = Sidecar()
+    shims = bag()
+    shims.add(Shim())
+    shims.add(Shim())
+
+# One job runs at a time.
+always assertion SerialWorker:
+    running = [n for n in sidecar.jobs if sidecar.jobs[n].status == "running"]
+    return len(running) <= 1
+
+# A name is never executed twice, however often the shim resubmits it.
+always assertion RunsAtMostOncePerName:
+    for n in sidecar.runs:
+        if sidecar.runs[n] > 1:
+            return False
+    return True
+
+# A conflicting resubmission never replaces the admitted bundle.
+transition assertion AdmittedDigestNeverChanges(before, after):
+    for n in before.sidecar.jobs:
+        if after.sidecar.jobs[n].digest != before.sidecar.jobs[n].digest:
+            return False
+    return True
+
+# When the shim exits 0, the trial directory holds every artifact of exactly one job.
+always assertion DoneMeansCompleteTrial:
+    for s in shims:
+        if s.pc == "done":
+            if len(s.done_dir) != len(FILES):
+                return False
+            for f in FILES:
+                if f not in s.done_dir or s.done_dir[f] != sidecar.jobs[s.name].digest:
+                    return False
+    return True
