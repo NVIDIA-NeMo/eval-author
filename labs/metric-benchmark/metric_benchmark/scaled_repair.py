@@ -317,6 +317,7 @@ def assemble(
         manifest.execution_sha256 = selection_digest
         (staged / "execution.json").unlink()
         write_json(staged / "execution.json", manifest)
+        (staged / "repair-selection.json").unlink(missing_ok=True)
         write_json(
             staged / "repair-selection.json",
             {

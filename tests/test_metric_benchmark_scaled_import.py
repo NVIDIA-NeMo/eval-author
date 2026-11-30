@@ -518,6 +518,7 @@ def test_additional_round_assembly_keeps_prior_receipts_and_requires_opt_in(tmp_
         ),
     )
     write_json(source / "validation.json", {"previous": True})
+    write_json(source / "repair-selection.json", {"previous": "selection"})
     repairs = tmp_path / "receipts"
     write_json(repairs / "repair-state.json", {"members": {}})
     write_json(repairs / "plan.json", {"maximum_new_evaluations_per_member": 1, "members": []})
@@ -544,3 +545,4 @@ def test_additional_round_assembly_keeps_prior_receipts_and_requires_opt_in(tmp_
     assert Proof.model_validate(read_object(derived_root / derived.identity_proof_path)).repair is None
     assert Proof.model_validate(read_object(snapshot / row.identity_proof_path)).repair == proof.repair
     assert derived_bindings.repair_source.resolve(derived_root) == snapshot / "results.json"
+    assert read_object(output / "repair-selection.json")["source"] == derived_bindings.repair_source.model_dump()
