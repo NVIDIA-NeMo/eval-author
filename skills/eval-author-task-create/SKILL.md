@@ -111,9 +111,9 @@ with the selected runtime's Python; Harbor preparation imports Harbor.
 
 | Script | Purpose | Arguments |
 |---|---|---|
-| `scripts/task_evidence.py` | Record current-revision native controls and agent runs | `prepare --task-dir --contract --out`; `run --manifest --case --run-id --result --out [--trace] -- <command>` |
+| `scripts/task_evidence.py` | Record current-revision native controls and agent runs | `prepare --task-dir --contract --out`; `run --manifest --case --run-id --result --out [--trace] [--regrade-of <receipt>] -- <command>` |
 | `scripts/candidate_admission.py` | Check trace candidacy, privacy and tool-access gates | `--task-dir [--out <private-receipt>]` |
-| `scripts/task_evidence.py workspace` | Retain trace-workspace evidence and finalize/check its status | `<probe\|record-run-inputs\|record-validation\|record-repair\|finalize\|check> --task-dir`; use `<command> --help` |
+| `scripts/task_evidence.py workspace` | Retain trace-workspace evidence and finalize/check its status | `<probe\|record-run-inputs\|record-regrade-inputs\|record-validation\|record-repair\|finalize\|check> --task-dir`; use `<command> --help` |
 | `scripts/task_pipeline.py` | Select, scaffold, and verify one audit-gap task | `select --report`; `scaffold --report --target` plus task metadata; `verify --before --after --target --evidence` |
 
 The three deterministic commands have these verdicts:
@@ -395,12 +395,12 @@ Continue only when the receipt reports `passed`, with no exception and reward
 1.0. Record the incorrect and empty controls separately the same way, choosing their agents as described
 in [Review the verifier before running](../eval-author/references/task-validation.md#review-the-verifier-before-running).
 Fix the task, solution, or verifier when Oracle fails; do not weaken the verifier
-merely to make it pass.
+merely to make it pass. After a tests-only repair, [regrade recorded trials](../eval-author/references/task-validation.md#regrade-after-a-tests-only-change).
 
 ## Step 6: run the real agent twice
 
-Run the real agent when it is part of the user's requested task creation.
-Follow the shared [model-call policy](../eval-author/references/shared-prerequisites.md#model-calls-for-requested-work).
+For journey `expand`, first use [task review and execution approval](../eval-author/references/conversations/expansion.md#task-review-and-execution-approval).
+Run the real agent within the requested scope and shared [model-call policy](../eval-author/references/shared-prerequisites.md#model-calls-for-requested-work).
 Use the repository's proven agent configuration and point it at
 the draft. Record each attempt as its own invocation with fresh native output:
 one NeMo Gym repeat per recorded run, or one Harbor trial per run with a distinct
@@ -466,7 +466,7 @@ These newly generated trials are evidence for the selected draft. Retain their
 relationship to the agreed examples separately from the original selected
 corpus; do not silently add them to or replace that corpus in an audit report.
 
-## Step 8: accept only deterministic closure
+## Step 8: verify closure and review the results
 
 ```bash
 uv run <skill_dir>/scripts/task_pipeline.py verify \
@@ -487,15 +487,15 @@ verification rejects stale revisions, missing controls, unrelated tasks,
 reused native runs, and traces unrelated to the execution receipts. Task
 validation, successful agent execution, and coverage closure are separate fields.
 
-Accept the draft only when `accepted` is `true`. Save that verification JSON and
-run the existing [acceptance recheck](../eval-author/references/task-validation.md#revalidate-saved-acceptance).
-Then record **Accepted** through [Task status](../eval-author/references/shared-prerequisites.md#task-status),
-referencing the verification and its retained evidence. Otherwise keep **Draft**.
-Report native control rewards, both
-real-agent rewards, both run/trace paths, and the verify JSON. If either repeat
-misses the tool, revise the task and rerun both attempts.
-After acceptance, follow
-[Keep task paths stable](../eval-author/SKILL.md#keep-task-paths-stable)
+Save the verification JSON and run the [acceptance recheck](../eval-author/references/task-validation.md#revalidate-saved-acceptance).
+`accepted: true` is required technical closure, not user approval. Report native
+control rewards, both real-agent rewards, both run/trace paths, and the verify JSON.
+For journey `expand`, follow [results review and task acceptance](../eval-author/references/conversations/expansion.md#results-review-and-task-acceptance)
+for the attempt table and explicit post-run user decision before recording
+**Accepted** through [Task status](../eval-author/references/shared-prerequisites.md#task-status).
+In other journeys, record **Accepted** through Task status when `accepted` is `true` and the recheck passes.
+Otherwise keep **Draft**. If either repeat misses the tool, revise and rerun both attempts within the authorized scope.
+After acceptance, follow [Keep task paths stable](../eval-author/SKILL.md#keep-task-paths-stable)
 when adding the task to the runnable suite. Acceptance changes status and explicit
 suite membership at the existing task path; it does not copy or move the task.
 Finish and link the suite's review and rerun guide at handoff, including when

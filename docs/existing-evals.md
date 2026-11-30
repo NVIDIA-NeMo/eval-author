@@ -322,7 +322,23 @@ verifier checks passed, failed, or remain incomplete. It preserves partial work
 and blockers when you return. Changes to task files or evidence reopen affected
 validation; passing verifier checks does not measure your agent's performance.
 Once all agreed tasks have current passing checks, the authored tasks are ready
-for review. Running the agent requires its own authorization.
+for review. Review the task inputs, expected behavior, and grading in the existing
+reports and task READMEs, then approve the complete agreed set or request draft
+changes. Eval Author presents execution settings after task approval; running
+the agent requires separate permission. The run plan includes each task’s scenario
+and expected result alongside its selected examples and attempts. Returning
+preserves applicable answers; task or validation changes reopen affected review, while changed execution
+settings reopen run permission without repeating unchanged validation.
+
+After you accept every task in the agreed plan, Eval Author offers an audit of
+the updated suite or finishing. It offers other audit recommendations only when
+they were not already selected and a supported authoring workflow can implement
+them. Your choice is required before more work starts. Passing task runs alone
+do not establish improved audit coverage; a follow-up audit checks that evidence.
+
+Returning during a setup or dependency interruption shows recovery first and retains your unanswered next-step choice or decision to finish.
+After recovery, Eval Author resumes that decision when the accepted evidence is
+still current. Changed evidence returns you to review without offering finishing.
 
 ### What Eval Author can create or improve
 
