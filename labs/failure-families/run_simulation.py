@@ -24,10 +24,10 @@ from order_world import POLICIES, TASKS, Episode, Task, replay_policy, run_episo
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "skills" / "eval-author-task-create" / "scripts" / "failure_families.py"
-sys.path.insert(0, str(ROOT / "skills" / "eval-author" / "scripts"))
+sys.path[:0] = [str(ROOT / "skills" / "eval-author" / "scripts"), str(CLI.parent)]
 
 import trace_loading  # noqa: E402
-from eval_author_shared.failure_families import matches_family  # noqa: E402
+from failure_families import matches_family  # noqa: E402
 
 SEED = 20261130
 FRESH_TRIALS = 40

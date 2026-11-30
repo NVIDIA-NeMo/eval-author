@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import importlib
 import json
 import subprocess
 import sys
@@ -12,11 +13,15 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 LAB = ROOT / "labs" / "failure-families"
 CLI = ROOT / "skills" / "eval-author-task-create" / "scripts" / "failure_families.py"
-sys.path[:0] = [str(ROOT / "skills" / "eval-author" / "scripts"), str(LAB)]
+sys.path[:0] = [
+    str(ROOT / "skills" / "eval-author" / "scripts"),
+    str(ROOT / "skills" / "eval-author-task-create" / "scripts"),
+    str(LAB),
+]
 
+import failure_families as ff  # noqa: E402
 import order_world  # noqa: E402
 import trace_loading  # noqa: E402
-from eval_author_shared import failure_families as ff  # noqa: E402
 
 
 def _load(tmp_path: Path, episodes: list) -> list:
@@ -305,3 +310,22 @@ def test_manifest_trials_must_match_traces_one_to_one(simulation, tmp_path):
         ff._reproduction_from_manifest(
             json.loads((simulation / "inventory.json").read_text()), tmp_path / "manifest.json"
         )
+
+
+def test_pilot_minimization_keeps_the_failure_and_the_passing_controls():
+    sys.path.insert(0, str(LAB / "pilot"))
+    run_pilot = importlib.import_module("run_pilot")
+
+    recorded = order_world.run_episode(
+        "blind", order_world.TASKS["order-clips"], order_world.POLICIES["clips-order-blindly"]
+    ).atif
+    recorded["steps"][-1] = {
+        "step_id": len(recorded["steps"]),
+        "source": "agent",
+        "message": "",
+        "tool_calls": [{"tool_call_id": "a", "function_name": "submit_answer", "arguments": {"status": "ordered"}}],
+    }
+    assert run_pilot._replay_in_process("order-clips", order_world.CATALOG, recorded) == (0.0, "backorder_created")
+    result = run_pilot.minimize("order-clips", recorded, "backorder_created")
+    assert result["after"] == ["CLIP-5"]
+    assert result["removed"] == ["BOLT-17", "NUT-4", "PIN-2", "WASHER-9"]

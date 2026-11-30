@@ -30,9 +30,9 @@ PILOT = Path(__file__).resolve().parent
 LAB = PILOT.parent
 ROOT = LAB.parents[1]
 CLI = ROOT / "skills" / "eval-author-task-create" / "scripts" / "failure_families.py"
-sys.path[:0] = [str(LAB), str(ROOT / "skills" / "eval-author" / "scripts")]
+sys.path[:0] = [str(LAB), str(ROOT / "skills" / "eval-author" / "scripts"), str(CLI.parent)]
 
-from eval_author_shared.failure_families import family  # noqa: E402
+from failure_families import family  # noqa: E402
 from order_world import POLICIES, TASKS, World  # noqa: E402
 
 IMAGE = "python@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159"
