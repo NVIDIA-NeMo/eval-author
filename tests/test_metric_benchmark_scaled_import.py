@@ -492,7 +492,7 @@ def test_native_job_evidence_is_hash_pinned(tmp_path):
 
 
 def test_additional_round_assembly_keeps_prior_receipts_and_requires_opt_in(tmp_path, monkeypatch):
-    from metric_benchmark.config import PinnedInput
+    from metric_benchmark.config import LoadedCases, PinnedInput
     from metric_benchmark.io import digest_file, file_manifest, read_object, write_json
     from metric_benchmark.models import ExecutionManifest
     from metric_benchmark.scaled_import import Bindings, Proof, RepairEvidence
@@ -557,20 +557,24 @@ def test_additional_round_assembly_keeps_prior_receipts_and_requires_opt_in(tmp_
     write_json(repairs / "plan.json", {"maximum_new_evaluations_per_member": 1, "members": []})
     before = file_manifest(source)
     validated = []
+    loaded_cases = LoadedCases(cases={}, root=tmp_path)
 
-    def validate_cohort(loaded, path):
+    def validate_cohort(loaded: LoadedCases, path: Path) -> dict[str, bool]:
+        assert loaded is loaded_cases
         validated.append(path)
         return {"validated": True}
 
     monkeypatch.setattr("metric_benchmark.validation.validate_experiment_results", validate_cohort)
     output = tmp_path / "output"
     with pytest.raises(ValueError, match="--allow-repaired-source"):
-        assemble(None, source, repairs, output)
+        assemble(loaded_cases, source, repairs, output)
     assert not validated and not output.exists()
-    assemble(None, source, repairs, output, allow_repaired_source=True)
+    assemble(loaded_cases, source, repairs, output, allow_repaired_source=True)
     assert len(validated) == 2 and file_manifest(source) == before
     derived_root = output / "cases/case-0000/execution-results"
     derived_bindings = Bindings.model_validate(read_object(derived_root / "scaled/bindings.json"))
+    assert derived_bindings.repair_source_root is not None
+    assert derived_bindings.repair_source is not None
     snapshot = derived_root / derived_bindings.repair_source_root
     assert file_manifest(snapshot) == file_manifest(root)
     derived = RawResults.model_validate(read_object(derived_root / "results.json")).execution_results[0]
