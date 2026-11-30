@@ -30,9 +30,26 @@ options=(-o "Dir::Etc::sourcelist=$root/ubuntu.sources" -o Dir::Etc::sourceparts
     -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
     -o APT::Update::Error-Mode=any -o Acquire::CompressionTypes::Order=xz
     -o Acquire::ForceHash=SHA256)
-apt-get "${options[@]}" update
+# The snapshot service intermittently returns 502/503. Rerun only the failed
+# acquisition in a fresh process; APT's in-process retries stay off on host APT.
+attempt() {
+    local try status
+    for try in 1 2 3; do
+        status=0
+        "$@" || status=$?
+        (( status == 0 )) && return 0
+        (( try < 3 )) || return "$status"
+        printf 'Snapshot acquisition attempt %s failed; retrying\n' "$try" >&2
+        sleep $((try * 5))
+    done
+}
+# Kept lists make a rerun conditional: unchanged indexes are not fetched again.
+attempt apt-get "${options[@]}" update
 cd "$root/archives"
-apt-get "${options[@]}" download apt=2.8.4ubuntu0.1 libapt-pkg6.0t64=2.8.4ubuntu0.1
+# One package per command, so a transient failure refetches only that archive.
+for package in apt libapt-pkg6.0t64; do
+    attempt apt-get "${options[@]}" download "$package=2.8.4ubuntu0.1"
+done
 for package in apt libapt-pkg6.0t64; do
     archive="$root/archives/${package}_2.8.4ubuntu0.1_${architecture}.deb"
     metadata=$(dpkg-deb --show --showformat='${Package}\n${Version}\n${Architecture}' "$archive")

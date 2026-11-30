@@ -360,6 +360,8 @@ calls.append([name, args])
 state.write_text(json.dumps(calls))
 if name == "curl":
     sys.exit(28)
+elif name == "sleep":
+    assert args in (["5"], ["10"])
 elif name == "timeout":
     assert args[:3] == ["--kill-after=1s", "25s", "bash"]
     if os.environ.get("APT_TEST_DIAGNOSTIC_FAIL"):
@@ -374,9 +376,12 @@ elif name == "apt-get":
     phase = "update" if "update" in args else "download"
     if os.environ.get("APT_TEST_FAIL") == phase:
         sys.exit(7)
+    flaky = os.environ.get("APT_TEST_FLAKY", "")
+    if flaky and flaky in args and sum(flaky in c[1] for c in calls) < 3:
+        sys.exit(100)
     if phase == "download":
-        for package in ("apt", "libapt-pkg6.0t64"):
-            Path(f"{package}_2.8.4ubuntu0.1_amd64.deb").write_bytes(b"synthetic archive")
+        for spec in args[args.index("download") + 1 :]:
+            Path(f"{spec.split('=')[0]}_2.8.4ubuntu0.1_amd64.deb").write_bytes(b"synthetic archive")
 elif name == "dpkg-deb":
     if args[0] == "--show":
         package = Path(args[2]).name.split("_")[0]
@@ -397,7 +402,7 @@ else:
 """
     )
     fake.chmod(0o755)
-    for name in ("dpkg", "dpkg-query", "dpkg-deb", "curl", "timeout"):
+    for name in ("dpkg", "dpkg-query", "dpkg-deb", "curl", "timeout", "sleep"):
         (binary / name).symlink_to(fake)
     root = tmp_path / "private-apt"
 
@@ -429,7 +434,7 @@ def test_native_diagnostic_is_bounded_prebootstrap_and_preserves_status(
         assert not any(name == "dpkg-deb" for name, _ in calls)
         assert not (root / "usr").exists()
         if bootstrap_failure == "update":
-            assert sum(name == "apt-get" for name, _ in calls) == 1
+            assert sum(name == "apt-get" for name, _ in calls) == 3
 
 
 def test_native_bootstrap_isolates_fixed_apt_from_vulnerable_host(native_bootstrap_commands):
@@ -437,9 +442,12 @@ def test_native_bootstrap_isolates_fixed_apt_from_vulnerable_host(native_bootstr
     assert result.returncode == 0, result.stderr
     assert not any(name == "dpkg-query" for name, _ in calls)
     apt_calls = [args for name, args in calls if name == "apt-get"]
-    assert len(apt_calls) == 2
+    assert len(apt_calls) == 3
     assert all("Acquire::Retries=0" in args for args in apt_calls)
-    assert apt_calls[1][-3:] == ["download", "apt=2.8.4ubuntu0.1", "libapt-pkg6.0t64=2.8.4ubuntu0.1"]
+    assert [args[-2:] for args in apt_calls[1:]] == [
+        ["download", "apt=2.8.4ubuntu0.1"],
+        ["download", "libapt-pkg6.0t64=2.8.4ubuntu0.1"],
+    ]
     assert all("install" not in args and "upgrade" not in args for args in apt_calls)
     assert all(f"Dir::Etc::sourcelist={root}/ubuntu.sources" in args for args in apt_calls)
     assert all("Dir::Etc::sourceparts=-" in args for args in apt_calls)
@@ -454,6 +462,25 @@ def test_native_bootstrap_failed_acquisition_never_extracts(native_bootstrap_com
     assert result.returncode == 7
     assert not any(name == "dpkg-deb" for name, _ in calls)
     assert not (root / "usr").exists()
+
+
+@pytest.mark.parametrize(
+    "flaky,expected",
+    [
+        ("update", ["update"] * 3 + ["apt=2.8.4ubuntu0.1", "libapt-pkg6.0t64=2.8.4ubuntu0.1"]),
+        ("apt=2.8.4ubuntu0.1", ["update"] + ["apt=2.8.4ubuntu0.1"] * 3 + ["libapt-pkg6.0t64=2.8.4ubuntu0.1"]),
+        ("libapt-pkg6.0t64=2.8.4ubuntu0.1", ["update", "apt=2.8.4ubuntu0.1"] + ["libapt-pkg6.0t64=2.8.4ubuntu0.1"] * 3),
+    ],
+)
+def test_native_bootstrap_reruns_only_failed_acquisition(native_bootstrap_commands, flaky, expected):
+    result, calls, root = native_bootstrap_commands(APT_TEST_FLAKY=flaky)
+    assert result.returncode == 0, result.stderr
+    apt_calls = [args for name, args in calls if name == "apt-get"]
+    assert [args[-1] for args in apt_calls] == expected
+    assert all("Acquire::Retries=0" in args for args in apt_calls)
+    assert result.stderr.count("retrying") == 2
+    assert [args for name, args in calls if name == "sleep"] == [["5"], ["10"]]
+    assert (root / "usr/lib/apt/apt-helper").is_file()
 
 
 @pytest.mark.parametrize("version", ["2.8.3", "", "2.8.4ubuntu0.2"])
@@ -474,7 +501,7 @@ def test_ci_bootstraps_private_apt_before_both_python_test_groups():
     tests = next(step for step in job["steps"] if step.get("name") == "Run tests across runner CPUs")
     assert job["steps"].index(bootstrap) < job["steps"].index(tests)
     assert bootstrap["run"] == 'bash tools/bootstrap_native_apt.sh "$RUNNER_TEMP/native-apt"'
-    assert bootstrap["timeout-minutes"] == 3
+    assert bootstrap["timeout-minutes"] == 6
     assert tests["env"]["EVAL_AUTHOR_NATIVE_APT_ROOT"] == "${{ runner.temp }}/native-apt"
 
 
