@@ -59,7 +59,7 @@ if Path(sys.argv[0]).name == "apt-get":
     if "--print-uris" in args:
         print(os.environ["APT_TEST_PLAN"], end="")
         sys.exit(int(os.environ.get("APT_TEST_PLAN_EXIT", "0")))
-    assert "--no-download" in args
+    assert ("--no-download" in args) != ("'file:" in os.environ["APT_TEST_PLAN"])
     assert not json.loads(state.read_text())["active"]
     archive = Path(next(arg.split("=", 1)[1] for arg in args if arg.startswith("Dir::Cache::archives=")))
     for destination in json.loads(state.read_text())["finished"]:
@@ -113,6 +113,10 @@ def plan_entry(index):
     return (
         f"'https://snapshot.ubuntu.com/ubuntu/20261105T000000Z/pool/main/p/pkg/{name}' {name} 123 SHA256:{'a' * 64}\n"
     )
+
+
+def local_entry(index):
+    return plan_entry(index).replace("https://snapshot.ubuntu.com/ubuntu/", "file:/srv/apt-snapshot/")
 
 
 @pytest.mark.parametrize("version,query_exit", [("2.8.3", "0"), ("", "0"), ("", "1")])
@@ -210,6 +214,9 @@ assert name == "dependency-helper"
     helper.write_text('exec dependency-helper "$@"\n')
     recipe = (ROOT / "tools/live_shard.Dockerfile").read_text().replace("\\\n", " ")
     script = recipe.split("\nRUN ", 1)[1].split("\nRUN ", 1)[0]
+    mount = "--mount=type=bind,source=apt-snapshot,target=/srv/apt-snapshot "
+    assert script.startswith(mount)
+    script = script.removeprefix(mount).replace("/srv/apt-snapshot", str(tmp_path / "copy"))
     script = script.replace("/etc/apt/sources.list.d/ubuntu.sources", str(sources))
     script = script.replace("/opt/live_shard_apt.sh", str(helper))
     script = script.replace("/opt/execution-image-packages.txt", str(tmp_path / "packages.txt"))
@@ -239,8 +246,16 @@ assert name == "dependency-helper"
     return run, tmp_path
 
 
-def test_generated_recipe_bootstraps_security_only_before_full_update(bootstrap_commands):
+@pytest.mark.parametrize("copy", [False, True])
+def test_generated_recipe_bootstraps_security_only_before_full_update(bootstrap_commands, copy):
     run, tmp_path = bootstrap_commands
+    public = "https://snapshot.ubuntu.com/ubuntu/20261105T000000Z/"
+    uri = public
+    if copy:
+        release = tmp_path / "copy/20261105T000000Z/dists/noble-security/InRelease"
+        release.parent.mkdir(parents=True)
+        release.write_bytes(b"signed")
+        uri = f"file:{tmp_path}/copy/20261105T000000Z/"
     result, calls = run()
     assert result.returncode == 0, result.stderr
     assert [name for name, _, _ in calls] == [
@@ -255,13 +270,15 @@ def test_generated_recipe_bootstraps_security_only_before_full_update(bootstrap_
         "dpkg-query",
     ]
     security = (
-        "Types: deb\nURIs: https://snapshot.ubuntu.com/ubuntu/20261105T000000Z/\n"
+        f"Types: deb\nURIs: {uri}\n"
         "Suites: noble-security\nComponents: main\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n"
     )
     full = security.replace("Suites: noble-security", "Suites: noble noble-updates noble-security").replace(
         "Components: main", "Components: main universe"
     )
     assert [source for _, _, source in calls] == [security] * 6 + [full] * 3
+    # The image keeps the public snapshot source whichever source the build used.
+    assert (tmp_path / "ubuntu.sources").read_text() == full.replace(uri, public)
     update = [
         "update",
         "-o",
@@ -493,6 +510,34 @@ def test_native_bootstrap_isolates_fixed_apt_from_vulnerable_host(native_bootstr
     assert "Suites: noble-security\nComponents: main\n" in (root / "ubuntu.sources").read_text()
     assert "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg" in (root / "ubuntu.sources").read_text()
     assert (root / "usr/lib/apt/apt-helper").is_file()
+
+
+def test_native_bootstrap_reads_only_the_snapshot_copy(native_bootstrap_commands, tmp_path):
+    copy = tmp_path / "copy"
+    release = copy / "20261105T000000Z/dists/noble-security/InRelease"
+    release.parent.mkdir(parents=True)
+    release.write_bytes(b"signed")
+    result, calls, root = native_bootstrap_commands(EA_APT_SNAPSHOT_COPY=str(copy))
+    assert result.returncode == 0, result.stderr
+    assert not any(name in ("timeout", "curl") for name, _ in calls)
+    sources = (root / "ubuntu.sources").read_text()
+    assert f"URIs: file:{copy.resolve()}/20261105T000000Z/\n" in sources
+    assert "snapshot.ubuntu.com" not in sources
+    apt_calls = [args for name, args in calls if name == "apt-get"]
+    assert len(apt_calls) == 3
+    assert all("APT::Architectures=amd64" in args and "Acquire::Languages=none" in args for args in apt_calls)
+    assert (root / "usr/lib/apt/apt-helper").is_file()
+
+
+@pytest.mark.parametrize("problem", ["missing", "empty"])
+def test_native_bootstrap_rejects_unusable_copy_before_acquisition(native_bootstrap_commands, tmp_path, problem):
+    copy = tmp_path / "copy"
+    if problem == "empty":
+        copy.mkdir()
+    result, calls, root = native_bootstrap_commands(EA_APT_SNAPSHOT_COPY=str(copy))
+    assert result.returncode != 0
+    assert not any(name == "apt-get" for name, _ in calls)
+    assert not root.exists()
 
 
 @pytest.mark.parametrize("failure", ["update", "download"])
@@ -841,6 +886,41 @@ def test_entire_plan_validated_before_any_download(apt_commands, bad_line):
     assert result.returncode != 0
     assert len(state["calls"]) == 1
     assert not state["finished"]
+    assert "EA_TOOLING_STAGE=apt_install" not in result.stdout
+
+
+def test_local_copy_plan_installs_directly_without_staging(apt_commands):
+    run, archive = apt_commands
+    result, state = run(APT_TEST_PLAN="".join(local_entry(i) for i in range(9)))
+    assert result.returncode == 0, result.stderr
+    assert [name for name, _ in state["calls"]] == ["apt-get", "apt-get"]
+    install = state["calls"][1][1]
+    assert "--no-download" not in install and "--print-uris" not in install
+    assert install[install.index("install") + 1 :] == PACKAGES
+    assert not list(archive.iterdir())
+    assert [line.split(" uptime=")[0] for line in result.stdout.splitlines()] == [
+        "EA_TOOLING_STAGE=apt_acquire",
+        "EA_TOOLING_STAGE=apt_plan_validate",
+        "EA_TOOLING_STAGE=apt_install",
+        "EA_TOOLING_STAGE=apt_cleanup",
+    ]
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        local_entry(0) + plan_entry(1),
+        plan_entry(0) + local_entry(1),
+        local_entry(0) + local_entry(1).replace("/srv/apt-snapshot/", "/srv/elsewhere/"),
+        local_entry(0) + local_entry(1).replace("20261105T000000Z", "20261104T000000Z"),
+        local_entry(0) + local_entry(1).replace("file:/srv", "file://srv"),
+    ],
+)
+def test_mixed_or_foreign_local_plan_is_rejected_before_install(apt_commands, plan):
+    run, _ = apt_commands
+    result, state = run(APT_TEST_PLAN=plan)
+    assert result.returncode != 0
+    assert len(state["calls"]) == 1
     assert "EA_TOOLING_STAGE=apt_install" not in result.stdout
 
 

@@ -29,13 +29,17 @@ printf 'EA_TOOLING_STAGE=apt_acquire uptime=%s\n' "$( { read -r t _ < /proc/upti
 # signed-index update supplies trust; force SHA256 and keep normal install checks.
 apt-get "${options[@]}" -qq --print-uris -o Acquire::ForceHash=SHA256 install "$@" > "$plan"
 printf 'EA_TOOLING_STAGE=apt_plan_validate uptime=%s\n' "$( { read -r t _ < /proc/uptime && printf '%s' "$t"; } 2>/dev/null)"
-entry="^'(https://snapshot[.]ubuntu[.]com/ubuntu/${snapshot}/pool/[a-zA-Z0-9/%+._:~-]+)' ([a-zA-Z0-9][a-zA-Z0-9%+._:~-]*[.]deb) ([1-9][0-9]*) (SHA256:[a-f0-9]{64})$"
+# The recipe mounts a cached copy of the same snapshot at /srv/apt-snapshot in CI.
+entry="^'(https://snapshot[.]ubuntu[.]com/ubuntu/|file:/srv/apt-snapshot/)(${snapshot}/pool/[a-zA-Z0-9/%+._:~-]+)' ([a-zA-Z0-9][a-zA-Z0-9%+._:~-]*[.]deb) ([1-9][0-9]*) (SHA256:[a-f0-9]{64})$"
 names=("")
+origin=
 while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "$line" =~ $entry ]] || { printf 'Invalid APT acquisition plan\n' >&2; exit 1; }
-    url=${BASH_REMATCH[1]}
-    name=${BASH_REMATCH[2]}
-    digest=${BASH_REMATCH[4]}
+    [[ -z "$origin" || "$origin" == "${BASH_REMATCH[1]}" ]] || { printf 'Mixed APT acquisition plan\n' >&2; exit 1; }
+    origin=${BASH_REMATCH[1]}
+    url=${BASH_REMATCH[1]}${BASH_REMATCH[2]}
+    name=${BASH_REMATCH[3]}
+    digest=${BASH_REMATCH[5]}
     for previous in "${names[@]}"; do
         [[ "$previous" != "$name" ]] || { printf 'Duplicate APT archive\n' >&2; exit 1; }
     done
@@ -43,6 +47,14 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     jobs+=("$url" "$name" "$digest")
     job_count=$((job_count + 3))
 done < "$plan"
+if [[ "$origin" == file:* ]]; then
+    # apt-helper links local files instead of copying them, so skip staging.
+    # apt-get reads the copy directly and checks each archive's signed hash.
+    printf 'EA_TOOLING_STAGE=apt_install uptime=%s\n' "$( { read -r t _ < /proc/uptime && printf '%s' "$t"; } 2>/dev/null)"
+    apt-get "${options[@]}" install "$@"
+    printf 'EA_TOOLING_STAGE=apt_cleanup uptime=%s\n' "$( { read -r t _ < /proc/uptime && printf '%s' "$t"; } 2>/dev/null)"
+    exit 0
+fi
 # apt-helper writes to its supplied destination, unlike apt-get's partial dir.
 # Give _apt only a fresh private child, never ownership of the archive cache.
 printf 'EA_TOOLING_STAGE=apt_staging uptime=%s\n' "$( { read -r t _ < /proc/uptime && printf '%s' "$t"; } 2>/dev/null)"

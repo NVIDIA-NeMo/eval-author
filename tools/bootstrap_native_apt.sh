@@ -5,8 +5,18 @@
 set -euo pipefail
 export LC_ALL=C
 
-# Observation only: preserve bootstrap's fail-closed status and existing CI cap.
-timeout --kill-after=1s 25s bash "$(dirname "${BASH_SOURCE[0]}")/diagnose_native_apt_https.sh" 2>/dev/null || :
+snapshot=20261105T000000Z
+# CI restores a cached copy of the same snapshot; APT verifies it like any source.
+copy=${EA_APT_SNAPSHOT_COPY:-}
+if [[ -n "$copy" ]]; then
+    copy=$(cd "$copy" && pwd -P)
+    test -f "$copy/$snapshot/dists/noble-security/InRelease"
+    uri="file:$copy/$snapshot/"
+else
+    # Observation only: preserve bootstrap's fail-closed status and existing CI cap.
+    timeout --kill-after=1s 25s bash "$(dirname "${BASH_SOURCE[0]}")/diagnose_native_apt_https.sh" 2>/dev/null || :
+    uri="https://snapshot.ubuntu.com/ubuntu/$snapshot/"
+fi
 
 root=$1
 mkdir -m 700 "$root"
@@ -21,7 +31,7 @@ esac
 mkdir -p "$root/lists/partial" "$root/archives/partial" "$root/config-parts"
 printf 'Dir::Etc::parts "%s/config-parts";\nDir::Etc::main "%s/apt.conf";\n' "$root" "$root" > "$root/apt.conf"
 export APT_CONFIG="$root/apt.conf"
-printf 'Types: deb\nURIs: https://snapshot.ubuntu.com/ubuntu/20261105T000000Z/\nSuites: noble-security\nComponents: main\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' > "$root/ubuntu.sources"
+printf 'Types: deb\nURIs: %s\nSuites: noble-security\nComponents: main\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' "$uri" > "$root/ubuntu.sources"
 # USN-8996-1: acquire without retries, never install or change host APT state.
 options=(-o "Dir::Etc::sourcelist=$root/ubuntu.sources" -o Dir::Etc::sourceparts=-
     -o Dir::Etc::main=- -o Dir::Etc::parts=- -o "Dir::State::lists=$root/lists"
@@ -29,7 +39,7 @@ options=(-o "Dir::Etc::sourcelist=$root/ubuntu.sources" -o Dir::Etc::sourceparts
     -o "Dir::Cache::srcpkgcache=$root/srcpkgcache.bin" -o Acquire::Retries=0
     -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
     -o APT::Update::Error-Mode=any -o Acquire::CompressionTypes::Order=xz
-    -o Acquire::ForceHash=SHA256)
+    -o Acquire::ForceHash=SHA256 -o "APT::Architectures=$architecture" -o Acquire::Languages=none)
 # The snapshot service intermittently returns 502/503. Rerun only the failed
 # acquisition in a fresh process; APT's in-process retries stay off on host APT.
 # Each rerun starts clean: leftover partial files are removed first, so host APT
