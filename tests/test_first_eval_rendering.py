@@ -1947,10 +1947,10 @@ def adapter_context(output):
     pytest.fail("Adapter handoff must include its saved context as parseable JSON")
 
 
-@pytest.mark.parametrize("action", [None, "create", "handoff", "build_time_handoff"])
+@pytest.mark.parametrize("action", [None, "reuse", "create", "handoff", "build_time_handoff"])
 @pytest.mark.parametrize("stage", ["blockers", "execution_settings", "ready_to_run", "run_progress", "results"])
 def test_missing_agent_integration_follows_the_saved_runner_assessment(creation, stage, action, monkeypatch):
-    state, record, _, renderer, copy = creation
+    state, record, helper, renderer, copy = creation
     if action == "build_time_handoff":
         runner(record, "create")
         record["runner_handoff"] = {"reason": "No turn completion signal", "source": "src/chat.py:40"}
@@ -1982,13 +1982,14 @@ def test_missing_agent_integration_follows_the_saved_runner_assessment(creation,
     assert "### Blockers" in output
     assert f"- **{copy.ADAPTER_BLOCKER_STEP}:**" in output
     external = action != "create"
-    needed, notice = (
-        (copy.ADAPTER_BLOCKER_NEEDED, copy.ADAPTER_HANDOFF)
-        if external
-        else (copy.RUNNER_SETUP_NEEDED, copy.RUNNER_SETUP)
-    )
+    approved = helper.derive(state, observations(record))["scope_approved"]
+    if external:
+        needed, notice = copy.ADAPTER_BLOCKER_NEEDED, copy.ADAPTER_HANDOFF.split("{context}", 1)[0]
+    else:
+        needed = copy.RUNNER_SETUP_NEEDED if approved else copy.RUNNER_SETUP_AFTER_APPROVAL_NEEDED
+        notice = copy.RUNNER_SETUP_OPENING[approved]
     assert f"**Needed:** {needed}" in output
-    assert notice.split("{context}", 1)[0] in output
+    assert notice in output
     assert ("separate chat with your coding harness" in output) is external
     assert adapter_context(output)["missing_connection"] == "No existing agent connection"
     assert copy.RUN_PROGRESS not in output and copy.AUDIT_QUESTION not in output

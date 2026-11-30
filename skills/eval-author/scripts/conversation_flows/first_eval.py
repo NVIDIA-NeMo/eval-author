@@ -137,11 +137,17 @@ def adapter_task(record: dict, task: dict) -> dict:
     return context
 
 
+# Only a planned Harbor create or extend builds here. A reused integration that
+# proves unusable, a planned handoff, or a failed build eligibility check hands off.
 def external_handoff(record: dict | None) -> bool:
     assessment = runner_plan(record["plan"]) if record else None
-    return (
-        assessment is None or assessment["target_action"] == "handoff" or bool(record and record.get("runner_handoff"))
-    )
+    building = assessment is not None and assessment["target_action"] in ("create", "extend")
+    return not building or bool(record and record.get("runner_handoff"))
+
+
+def design_progress(state: dict) -> dict | None:
+    record = first_eval_state.record(state)
+    return first_eval_state.derive(state, {"tasks": {}, "files": {}}) if record else None
 
 
 def adapter_handoff(state: dict, reason: str) -> str:
@@ -149,7 +155,7 @@ def adapter_handoff(state: dict, reason: str) -> str:
     provider = state["setup"]
     if provider not in {"harbor", "gym"}:
         raise ValueError("Select the evaluation provider before an agent-integration handoff")
-    progress = first_eval_state.derive(state, {"tasks": {}, "files": {}}) if record else None
+    progress = design_progress(state)
     approved = bool(progress and progress["scope_approved"])
     if record and approved and record["plan"].get("execution_path") == "gym_harbor":
         provider = "gym_harbor"
@@ -172,8 +178,9 @@ def adapter_handoff(state: dict, reason: str) -> str:
                 "config": selection["config"],
                 "inputs": selection.get("inputs", []),
             }
-    template = copy.ADAPTER_HANDOFF if external_handoff(record) else copy.RUNNER_SETUP
-    return template.format(context=json_context(context))
+    if external_handoff(record):
+        return copy.ADAPTER_HANDOFF.format(context=json_context(context))
+    return copy.RUNNER_SETUP.format(opening=copy.RUNNER_SETUP_OPENING[approved], context=json_context(context))
 
 
 def blocker_section(state: dict, facts: dict, stage: str) -> str | None:
@@ -199,6 +206,8 @@ def blocker_section(state: dict, facts: dict, stage: str) -> str | None:
                 copy.ADAPTER_BLOCKER_NEEDED
                 if external_handoff(first_eval_state.record(state))
                 else copy.RUNNER_SETUP_NEEDED
+                if (design_progress(state) or {}).get("scope_approved")
+                else copy.RUNNER_SETUP_AFTER_APPROVAL_NEEDED
             ),
         }
     if full_blockers and set(explained) != set(saved):

@@ -269,7 +269,12 @@ BLOCKER = "- **{step}:** {reason} **Needed:** {needed}"
 ADAPTER_BLOCKER_ID = "agent-integration"
 ADAPTER_BLOCKER_STEP = "Connect your agent"
 RUNNER_SETUP_NEEDED = "I’ll build the runner in this chat, then recheck the connection."
-RUNNER_SETUP = """I’ll connect your agent here with a small evaluation runner for the agreed tasks.
+RUNNER_SETUP_AFTER_APPROVAL_NEEDED = "Approve the task design, then I’ll build the runner in this chat."
+RUNNER_SETUP_OPENING = {
+    True: "I’ll connect your agent here with a small evaluation runner for the agreed tasks.",
+    False: "After you approve the task design, I’ll connect your agent here with a small evaluation runner.",
+}
+RUNNER_SETUP = """{opening}
 It will invoke your actual agent and save its trajectory for review. If inspection shows the connection needs broader application work, I’ll explain the gap and give you a prompt for a separate engineering chat instead.
 
 Saved connection context:
