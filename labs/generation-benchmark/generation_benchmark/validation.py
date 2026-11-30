@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Subprocess command execution, DirectoryModel output checks, stage 0-1 validation, and task bundle rules."""
+"""Subprocess command execution, DirectoryModel output checks, stage 0-1 validation, and task bundle rules.
+
+`check_task_directory` is the stage 4 structural check; a generator author can run it on a task directory.
+"""
 
 from __future__ import annotations
 
@@ -14,12 +17,14 @@ import subprocess
 import sys
 import tomllib
 import warnings
+from collections.abc import Iterable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
+from harbor.models.job.config import JobConfig
 from harbor.models.task.task import Task as HarborTask
-from harbor.models.trial.config import AgentConfig
+from harbor.models.trial.config import AgentConfig, EnvironmentConfig
 from harbor.models.trial.result import TrialResult
 from metric_benchmark.io import read_json
 
@@ -457,12 +462,66 @@ def resolve_harbor_agent_config(
     return AgentConfig.model_validate(values)
 
 
+def harbor_job_config(
+    experiment: GenerationExperiment,
+    *,
+    jobs_dir: Path,
+    agent: AgentConfig,
+    task_paths: list[Path],
+) -> JobConfig:
+    """Build the single-attempt, no-retry host Harbor job `run-0001` for one agent on *task_paths*."""
+    if set(experiment.execution.environment) - EnvironmentConfig.model_fields.keys():
+        raise ValueError("unknown Harbor environment setting")
+    return JobConfig.model_validate(
+        {
+            "job_name": "run-0001",
+            "jobs_dir": str(jobs_dir),
+            "n_attempts": 1,
+            "retry": {"max_retries": 0, "exclude_exceptions": []},
+            "n_concurrent_trials": experiment.execution.n_concurrent_trials,
+            "environment": experiment.execution.environment,
+            "agents": [agent.model_dump(mode="json")],
+            "tasks": [{"path": str(p)} for p in task_paths],
+            "quiet": True,
+        }
+    )
+
+
 def task_checksum(task: HarborTask) -> str:
     with warnings.catch_warnings(action="ignore", category=DeprecationWarning):
         return task.checksum
 
 
 _COMPOSE_FILE_RE = re.compile(r"^(?:docker-compose.*|compose\.ya?ml)$", re.IGNORECASE)
+_SAFE_TASK_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+REQUIRED_TASK_FILES = (
+    "instruction.md",
+    "task.toml",
+    "environment/Dockerfile",
+    "tests/test.sh",
+    "solution/solve.sh",
+    "README.md",
+)
+TASK_DIRECTORY_RULES = (
+    "invalid_directory",
+    "unsafe_name",
+    "id_collision",
+    "missing_required_file",
+    "task_name_mismatch",
+    "non_ordinary_entry",
+    "compose_file",
+    "invalid_task_toml",
+    "template",
+    "mcp_servers",
+    "docker_image",
+)
+
+
+@dataclass(frozen=True)
+class _BundleFinding:
+    rule: str
+    message: str
 
 
 def _contains_template(value: object) -> bool:
@@ -486,17 +545,18 @@ def _verifier_environments(data: dict[str, Any], steps: list[dict[str, Any]]) ->
     ]
 
 
-def _check_task_toml(path: Path) -> None:
+def _inspect_task_toml(path: Path) -> tuple[dict[str, Any] | None, list[_BundleFinding]]:
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-        raise ValueError(f"bundle task.toml does not parse: {exc}") from exc
+        return None, [_BundleFinding("invalid_task_toml", f"bundle task.toml does not parse: {exc}")]
     environment = data.get("environment") or {}
     if not isinstance(environment, dict):
-        raise ValueError("bundle task.toml [environment] must be a table")
+        return data, [_BundleFinding("invalid_task_toml", "bundle task.toml [environment] must be a table")]
     steps = data.get("steps") or []
     if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
-        raise ValueError("bundle task.toml [[steps]] must be an array of tables")
+        return data, [_BundleFinding("invalid_task_toml", "bundle task.toml [[steps]] must be an array of tables")]
+    findings: list[_BundleFinding] = []
     for label, value in (
         ("[environment].env", environment.get("env")),
         ("[verifier]", data.get("verifier")),
@@ -504,15 +564,20 @@ def _check_task_toml(path: Path) -> None:
         ("[[steps]]", steps),
     ):
         if _contains_template(value):
-            raise ValueError(f"bundle task.toml must not contain a ${{...}} template in {label}")
+            findings.append(
+                _BundleFinding("template", f"bundle task.toml must not contain a ${{...}} template in {label}")
+            )
     environments = [("[environment]", environment), *_verifier_environments(data, steps)]
     # `harbor task init` writes `mcp_servers = []`; only entries are rejected.
     for label, value in ((f"{label}.mcp_servers", table.get("mcp_servers")) for label, table in environments):
         if value:
-            raise ValueError(f"bundle task.toml must not declare {label} entries")
+            findings.append(_BundleFinding("mcp_servers", f"bundle task.toml must not declare {label} entries"))
     for label, table in environments:
         if table.get("docker_image") not in (None, ""):
-            raise ValueError(f"bundle task.toml must not set a prebuilt {label}.docker_image")
+            findings.append(
+                _BundleFinding("docker_image", f"bundle task.toml must not set a prebuilt {label}.docker_image")
+            )
+    return data, findings
 
 
 def _is_compose_directory(parts: tuple[str, ...]) -> bool:
@@ -520,6 +585,43 @@ def _is_compose_directory(parts: tuple[str, ...]) -> bool:
     if len(parts) == 2 and parts[0] in ("environment", "tests"):
         return True
     return len(parts) == 4 and parts[0] == "steps" and parts[2] == "tests"
+
+
+def _inspect_bundle(
+    path: Path, *, session_token: str | None = None
+) -> tuple[dict[str, Any] | None, list[_BundleFinding]]:
+    """Return the parsed `task.toml` (when it parses) and every bundle rule that *path* breaks, in walk order."""
+    token = session_token.encode("utf-8") if session_token else None
+    findings: list[_BundleFinding] = []
+    for current, dirnames, filenames in os.walk(path, followlinks=False):
+        for name in [*dirnames, *filenames]:
+            entry = Path(current) / name
+            rel = entry.relative_to(path).as_posix()
+            mode = entry.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                findings.append(_BundleFinding("non_ordinary_entry", f"bundle must not contain symlinks: {rel}"))
+                continue
+            if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+                findings.append(
+                    _BundleFinding(
+                        "non_ordinary_entry", f"bundle must contain only ordinary files and directories: {rel}"
+                    )
+                )
+                continue
+            if token is not None and token in name.encode("utf-8"):
+                findings.append(_BundleFinding("session_token", f"bundle must not contain the session token: {rel}"))
+            if not stat.S_ISREG(mode):
+                continue
+            if _is_compose_directory(entry.relative_to(path).parts) and _COMPOSE_FILE_RE.match(name):
+                findings.append(_BundleFinding("compose_file", f"bundle must not contain a docker-compose file: {rel}"))
+            if token is not None and token in entry.read_bytes():
+                findings.append(_BundleFinding("session_token", f"bundle must not contain the session token: {rel}"))
+    task_toml = path / "task.toml"
+    if task_toml.is_symlink() or not task_toml.is_file():
+        findings.append(_BundleFinding("missing_required_file", "bundle must contain task.toml"))
+        return None, findings
+    data, toml_findings = _inspect_task_toml(task_toml)
+    return data, [*findings, *toml_findings]
 
 
 def check_bundle(path: Path, *, session_token: str | None = None) -> None:
@@ -533,28 +635,44 @@ def check_bundle(path: Path, *, session_token: str | None = None) -> None:
     """
     if path.is_symlink() or not path.is_dir():
         raise ValueError(f"bundle must be an ordinary directory: {path}")
-    token = session_token.encode("utf-8") if session_token else None
-    for current, dirnames, filenames in os.walk(path, followlinks=False):
-        for name in [*dirnames, *filenames]:
-            entry = Path(current) / name
-            rel = entry.relative_to(path).as_posix()
-            mode = entry.lstat().st_mode
-            if stat.S_ISLNK(mode):
-                raise ValueError(f"bundle must not contain symlinks: {rel}")
-            if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
-                raise ValueError(f"bundle must contain only ordinary files and directories: {rel}")
-            if token is not None and token in name.encode("utf-8"):
-                raise ValueError(f"bundle must not contain the session token: {rel}")
-            if not stat.S_ISREG(mode):
-                continue
-            if _is_compose_directory(entry.relative_to(path).parts) and _COMPOSE_FILE_RE.match(name):
-                raise ValueError(f"bundle must not contain a docker-compose file: {rel}")
-            if token is not None and token in entry.read_bytes():
-                raise ValueError(f"bundle must not contain the session token: {rel}")
-    task_toml = path / "task.toml"
-    if task_toml.is_symlink() or not task_toml.is_file():
-        raise ValueError("bundle must contain task.toml")
-    _check_task_toml(task_toml)
+    _, findings = _inspect_bundle(path, session_token=session_token)
+    if findings:
+        raise ValueError(findings[0].message)
+
+
+def _is_ordinary_file(root: Path, rel: str) -> bool:
+    current = root
+    for part in PurePosixPath(rel).parts:
+        current = current / part
+        if current.is_symlink():
+            return False
+    return current.is_file()
+
+
+def check_task_directory(path: Path, task_ids: Iterable[str]) -> list[str]:
+    """Return the stage 4 structural rules that the generated task directory *path* breaks.
+
+    *task_ids* are the subset's task ids; a directory named like one of them breaks `id_collision`.
+    Rules are returned once each, in `TASK_DIRECTORY_RULES` order. An empty list means the directory passes.
+    """
+    failed: set[str] = set()
+    if path.is_symlink() or not path.is_dir():
+        failed.add("invalid_directory")
+    if not _SAFE_TASK_NAME_RE.fullmatch(path.name):
+        failed.add("unsafe_name")
+    if path.name in set(task_ids):
+        failed.add("id_collision")
+    if "invalid_directory" not in failed:
+        if not all(_is_ordinary_file(path, rel) for rel in REQUIRED_TASK_FILES):
+            failed.add("missing_required_file")
+        data, findings = _inspect_bundle(path)
+        failed.update(finding.rule for finding in findings)
+        if data is not None:
+            task_table = data.get("task")
+            name = task_table.get("name") if isinstance(task_table, dict) else None
+            if not isinstance(name, str) or name.rsplit("/", 1)[-1] != path.name:
+                failed.add("task_name_mismatch")
+    return [rule for rule in TASK_DIRECTORY_RULES if rule in failed]
 
 
 def _recorded_input_root(task_path: Path | None, relative: str) -> Path:
@@ -569,7 +687,7 @@ def _recorded_input_root(task_path: Path | None, relative: str) -> Path:
     return task_path.parents[len(parts) - 1]
 
 
-def _extract_rewards(trial: TrialResult) -> tuple[str, dict[str, Score]]:
+def extract_trial_rewards(trial: TrialResult) -> tuple[str, dict[str, Score]]:
     if trial.finished_at is None:
         raise ValueError("native trial has not finished")
     if trial.exception_info is not None:
@@ -671,7 +789,7 @@ def collect_stage1_job(
             if native.config.agent != configs[producer_root]:
                 raise ValueError(f"task {task_id}: native agent configuration differs from benchmark")
 
-            status, rewards = _extract_rewards(native)
+            status, rewards = extract_trial_rewards(native)
             if status != "succeeded":
                 raise ValueError(f"task {task_id}: baseline trial status is {status!r}, expected 'succeeded'")
             try:
