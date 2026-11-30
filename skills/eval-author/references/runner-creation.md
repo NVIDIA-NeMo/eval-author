@@ -115,7 +115,8 @@ Record each observed user message, agent reply, tool call, tool result, error,
 and available usage in order. Finish with `completed`, `failed`, or
 `interrupted`; partial evidence is retained. The recorder keeps raw
 `target-events.jsonl` beside the export and reopens the same run if the adapter
-restarts. In `acp_teardown()`, close a conversational recording inside the
+restarts. A final event cut off by a killed process moves to
+`target-events.torn`. In `acp_teardown()`, close a conversational recording inside the
 environment with `environment.exec()`. Harbor runs teardown before it copies
 agent logs to the host, and skips that copy when the log directory is mounted.
 Finishing doesn't count as a restart and leaves an already finished recording

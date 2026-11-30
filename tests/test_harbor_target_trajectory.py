@@ -108,6 +108,19 @@ def test_host_teardown_finishes_a_running_recording_without_counting_a_restart(t
     assert main([*arguments[:2], str(tmp_path / "missing"), *arguments[3:], "--status", "failed"]) == 1
 
 
+def test_restart_after_a_torn_append_keeps_complete_steps_and_quarantines_the_fragment(tmp_path: Path) -> None:
+    conversation(tmp_path)
+    with (tmp_path / "target-events.jsonl").open("a", encoding="utf-8") as stream:
+        stream.write('{"step_id": 4, "times')
+    resumed = recorder(tmp_path)
+    resumed.agent("Reply after restart")
+    resumed.finish("completed")
+    saved = check_target_export(tmp_path, **IDENTITY).to_json_dict()
+    assert [step["step_id"] for step in saved["steps"]] == [1, 2, 3, 4]
+    assert saved["steps"][3]["message"] == "Reply after restart"
+    assert (tmp_path / "target-events.torn").read_text() == '{"step_id": 4, "times\n'
+
+
 def test_tool_results_must_reference_calls_in_their_step(tmp_path: Path) -> None:
     target = recorder(tmp_path)
     with pytest.raises(ValueError, match="reference a tool call"):

@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 TRAJECTORY_FILENAME = "trajectory.json"
 EVENTS_FILENAME = "target-events.jsonl"
+TORN_EVENTS_FILENAME = "target-events.torn"
 SUBJECT = "agent_under_test"
 EXPORTER = "eval-author/harbor_target_trajectory"
 Status = Literal["running", "completed", "failed", "interrupted"]
@@ -124,9 +125,22 @@ class TargetRecorder:
             raise FileExistsError("Target evidence belongs to another run or task; use a fresh evidence directory")
         if extra.get("status") != "running":
             raise FileExistsError("A finished target recording cannot be reopened")
+        self._quarantine_torn_event()
         self.steps = [json.loads(line) for line in self.events_path.read_text(encoding="utf-8").splitlines() if line]
         self.restarts = int(extra.get("adapter_restarts", 0)) + restart
         self._save()
+
+    def _quarantine_torn_event(self) -> None:
+        """Move a final line cut off by a killed process aside, keeping every complete step."""
+        raw = self.events_path.read_bytes()
+        complete, newline, torn = raw.rpartition(b"\n")
+        if not torn:
+            return
+        with (self.directory / TORN_EVENTS_FILENAME).open("ab") as stream:
+            stream.write(torn + b"\n")
+        pending = self.events_path.with_name(self.events_path.name + ".pending")
+        pending.write_bytes(complete + newline)
+        pending.replace(self.events_path)
 
     def user(self, message: str) -> None:
         self._append({"source": "user", "message": message})
