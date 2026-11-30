@@ -110,6 +110,46 @@ and remaining blockers. The shared `summary.json` remains a pending preparation
 record. NeMo Gym controls do not measure model performance. Harbor's automated
 readiness, batch reporting, and publication/export do not cover NeMo Gym products.
 
+## Find recurring failures across traces
+
+**Experimental:** This workflow uses task-create's failure-family mode.
+
+Give Eval Author a set of traces and an outcome for each one:
+
+```text
+Use Eval Author to find recurring failures in /absolute/path/traces.normalized.jsonl.
+Outcome labels are in /absolute/path/labels.json. Turn the most frequent agent
+failures into regression tasks and measure how often a fresh agent repeats them.
+```
+
+The labels file gives each trace an outcome (`success`, `failure` or `unknown`),
+says whether its grade is valid, and names the task it attempted. Take outcomes
+from verifier results or reviewed feedback, not from the agent's own report.
+
+The agent groups failures into families by cause and behavior. Causes are agent
+error, tool or service failure, invalid evaluation and unknown. Behavior comes
+from recorded tool errors, repeated failing calls, and tools that the failure
+used or skipped compared with successful traces on the same task. Each family
+lists its trace IDs, frequency, confidence and comparable successes.
+
+For each selected agent-error family, the agent builds a small resettable task
+from a representative trace. It checks that the verifier rejects the known
+failure for the intended reason and passes a corrected or alternative solution.
+It then reports two results:
+
+- Recorded replay: whether the task fails when the recorded actions run again.
+- Fresh-agent recurrence: how many repeated runs of your agent hit the same
+  failure, with a 95% interval. A run counts only when it shows the family's
+  behavior and fails for the intended reason.
+
+A family is `reproduced` only from fresh-agent runs. Families that lack state,
+controls or runs stay in the report as `missing_evidence` or `not_reproduced`
+with their reasons. Clustering cannot see environment state that the traces do
+not record. Read the representative traces before you trust a family.
+
+To see the whole workflow without a model, run the
+[simulated study](../labs/failure-families/README.md).
+
 ## Sharing generated tasks
 
 **Experimental:** Publication review and export currently cover Harbor products.
