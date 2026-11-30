@@ -246,9 +246,11 @@ confirmed and the Evaluation coverage table), then Key findings. Findings appear
 highest severity first, using their highest linked recommendation priority
 (High, Medium, Low), with unprioritized findings last and ties retaining their
 order. Finding numbers and links stay the same when display order changes;
-coverage gaps remains Finding 1 when present. The findings summary in chat uses
-the same priority order. Recommended
-next actions is a single table, highest priority first, with **Priority**,
+coverage gaps remains Finding 1 when present. In chat, findings appear from
+highest to lowest based on the priorities supplied by the agent. Findings
+without a priority appear last.
+
+Recommended next actions is a single table, highest priority first, with **Priority**,
 **Finding / Advisory**, **Affected coverage** (the tool, capability, or failure
 case involved), and **Description** columns; the description gives the action and
 the proposed task. The closing conversation lists every recommendation in the
