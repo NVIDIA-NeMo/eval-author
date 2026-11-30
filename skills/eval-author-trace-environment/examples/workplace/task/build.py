@@ -11,6 +11,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BASE_IMAGE = "python@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90"
 CONTROLS = ("reference", "alternative", "noop", "wrong-body", "extra-reply", "wrong-id", "duplicate-reply")
+TOOL_SURFACES = ("mcp+client", "mcp")
+CLIENT_ACCESS = """The Workplace tools are available through the configured MCP server. The same tools are available through the public client:
+
+```sh
+python /opt/workplace/client.py --url @WORKPLACE_URL@ --name email_search_emails --arguments '{"query":"Schedule confirmation"}'
+```
+"""
+MCP_ACCESS = "Use the Workplace tools from the configured MCP server.\n"
 
 
 def runtime_files(runtime_dir: Path, entrypoints: tuple[str, ...]) -> set[Path]:
@@ -46,12 +54,20 @@ def runtime_files(runtime_dir: Path, entrypoints: tuple[str, ...]) -> set[Path]:
 
 def build(
     output: Path,
-    control: str = "reference",
+    control: str | None = None,
     *,
     runtime_dir: Path | None = None,
     network_mode: str = "no-network",
+    tool_surface: str = "mcp+client",
 ) -> Path:
-    if control not in CONTROLS:
+    if tool_surface not in TOOL_SURFACES:
+        raise ValueError(f"Unknown tool surface: {tool_surface}")
+    if tool_surface == "mcp" and control is not None:
+        # Scripted controls call client.py, which this surface does not advertise.
+        raise ValueError("Scripted controls require the mcp+client tool surface.")
+    if tool_surface == "mcp+client":
+        control = control or "reference"
+    if control is not None and control not in CONTROLS:
         raise ValueError(f"Unknown control: {control}")
     if network_mode not in {"no-network", "public"}:
         raise ValueError(f"Unknown network mode: {network_mode}")
@@ -66,7 +82,7 @@ def build(
     sidecar = output / "environment" / "workplace"
     tests = output / "tests"
     solution = output / "solution"
-    for directory in (main, sidecar, tests, solution):
+    for directory in (main, sidecar, tests) if control is None else (main, sidecar, tests, solution):
         directory.mkdir(parents=True, exist_ok=True)
     for sources, destination in ((public, main), (backend, sidecar)):
         for source in sources:
@@ -79,14 +95,18 @@ def build(
     shutil.copy2(HERE / "test.sh", tests / "test.sh")
     # Harbor's Docker egress controller puts services in one network namespace.
     workplace_url = "http://127.0.0.1:8080" if network_mode == "no-network" else "http://workplace:8080"
-    (solution / "solve.sh").write_text(
-        (HERE / "controls" / f"{control}.sh").read_text().replace("@WORKPLACE_URL@", workplace_url)
-    )
-    for path in (tests / "test.sh", solution / "solve.sh"):
-        path.chmod(0o755)
-    (output / "instruction.md").write_text(
-        (HERE / "instruction.md").read_text().replace("@WORKPLACE_URL@", workplace_url)
-    )
+    (tests / "test.sh").chmod(0o755)
+    if control is not None:
+        (solution / "solve.sh").write_text(
+            (HERE / "controls" / f"{control}.sh").read_text().replace("@WORKPLACE_URL@", workplace_url)
+        )
+        (solution / "solve.sh").chmod(0o755)
+    instruction = (HERE / "instruction.md").read_text()
+    if tool_surface == "mcp":
+        if instruction.count(CLIENT_ACCESS) != 1:
+            raise ValueError("Instruction client access block changed.")
+        instruction = instruction.replace(CLIENT_ACCESS, MCP_ACCESS)
+    (output / "instruction.md").write_text(instruction.replace("@WORKPLACE_URL@", workplace_url))
     shutil.copy2(HERE / "compose.yaml", output / "environment" / "docker-compose.yaml")
     for source, destination in (
         ("Dockerfile.main", output / "environment" / "Dockerfile"),
@@ -106,16 +126,22 @@ def build(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build a separate-verifier Workplace Harbor task.")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--control", choices=CONTROLS, default="reference")
+    parser.add_argument("--control", choices=CONTROLS, help="Scripted solution; default reference for mcp+client.")
     parser.add_argument(
         "--network-mode",
         choices=("no-network", "public"),
         default="no-network",
         help="Public is an explicit local fallback, not isolated proof.",
     )
+    parser.add_argument(
+        "--tool-surface",
+        choices=TOOL_SURFACES,
+        default="mcp+client",
+        help="mcp omits the client from the instruction and supports model agents only.",
+    )
     args = parser.parse_args()
     try:
-        print(build(args.output, args.control, network_mode=args.network_mode))
+        print(build(args.output, args.control, network_mode=args.network_mode, tool_surface=args.tool_surface))
     except (OSError, ValueError) as exc:
         parser.exit(2, f"Build failed: {exc}\n")
     return 0

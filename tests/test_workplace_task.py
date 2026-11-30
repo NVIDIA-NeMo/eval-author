@@ -345,6 +345,88 @@ def test_variants_change_only_solution(tmp_path, runtime):
     assert len(set(solutions)) == len(controls)
 
 
+def test_default_tool_surface_matches_reference_build(tmp_path, runtime):
+    build = load("build")
+    build.build(tmp_path / "implicit", runtime_dir=runtime)
+    build.build(tmp_path / "explicit", control="reference", runtime_dir=runtime, tool_surface="mcp+client")
+    trees = [
+        {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        for root in (tmp_path / "implicit", tmp_path / "explicit")
+    ]
+    assert trees[0] == trees[1]
+    instruction = trees[0]["instruction.md"].decode()
+    assert "python /opt/workplace/client.py --url http://127.0.0.1:8080" in instruction
+    assert instruction.replace("http://127.0.0.1:8080", "@WORKPLACE_URL@") == (TASK / "instruction.md").read_text()
+
+
+@pytest.mark.parametrize("network_mode", ["no-network", "public"])
+def test_mcp_tool_surface_advertises_only_mcp(tmp_path, runtime, network_mode):
+    build = load("build")
+    default = tmp_path / "default"
+    output = tmp_path / "mcp"
+    build.build(default, runtime_dir=runtime, network_mode=network_mode)
+    build.build(output, runtime_dir=runtime, network_mode=network_mode, tool_surface="mcp")
+    instruction = (output / "instruction.md").read_text()
+    assert "client.py" not in instruction
+    assert "@WORKPLACE_URL@" not in instruction
+    assert "configured MCP server" in instruction
+    for tool in ("email_search_emails", "email_get_email_information_by_id", "email_reply_email"):
+        assert f"`{tool}`" in instruction
+    # The MCP server imports the HTTP transport from client.py, so the image keeps it as a library.
+    assert {p.name for p in (output / "environment" / "main").glob("*.py")} == {
+        "client.py",
+        "mcp_server.py",
+        "public.py",
+    }
+    config = TaskConfig.model_validate_toml((output / "task.toml").read_text())
+    assert [(server.name, server.transport, server.command) for server in config.environment.mcp_servers] == [
+        ("workplace-stateful-simulation", "stdio", "python")
+    ]
+    assert not (output / "solution").exists()
+    unchanged = {
+        str(p.relative_to(default)): p.read_bytes()
+        for p in default.rglob("*")
+        if p.is_file() and "solution" not in p.parts and p.name != "instruction.md"
+    }
+    assert unchanged == {
+        str(p.relative_to(output)): p.read_bytes()
+        for p in output.rglob("*")
+        if p.is_file() and p.name != "instruction.md"
+    }
+
+
+@pytest.mark.parametrize("control", ["reference", "noop"])
+def test_mcp_tool_surface_rejects_scripted_controls(tmp_path, runtime, control):
+    build = load("build")
+    output = tmp_path / "task"
+    with pytest.raises(ValueError, match="Scripted controls"):
+        build.build(output, control=control, runtime_dir=runtime, tool_surface="mcp")
+    assert not output.exists()
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(TASK / "build.py"),
+            "--output",
+            str(output),
+            "--tool-surface",
+            "mcp",
+            "--control",
+            control,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "Scripted controls" in result.stderr
+    assert not output.exists()
+
+
+def test_generator_rejects_unknown_tool_surface(tmp_path, runtime):
+    build = load("build")
+    with pytest.raises(ValueError, match="Unknown tool surface"):
+        build.build(tmp_path / "task", runtime_dir=runtime, tool_surface="client")
+
+
 def test_generator_rejects_nonempty_destination(tmp_path, runtime):
     build = load("build")
     with pytest.raises(FileExistsError):

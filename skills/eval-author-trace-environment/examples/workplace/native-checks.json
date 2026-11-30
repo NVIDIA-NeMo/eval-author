@@ -154,5 +154,39 @@
     "Synthetic pinned-source and identity-heldout-template conformance is not historical corpus or live-service fidelity.",
     "Scripted Harbor controls are not model-backed Harbor task success.",
     "Same-prompt host comparison is a single outcome inspection with unverified CLI-default model identity, not a model-performance comparison."
-  ]
+  ],
+  "model_mcp_trial": {
+    "scope": "One model-backed Harbor trial on the --tool-surface mcp task variant; not a success-rate estimate.",
+    "trial_id": "4c4d4403-40b1-4db9-930c-725f4713118b",
+    "agent": "codex",
+    "cli_version": "0.172.0",
+    "reported_model": "gpt-6.2-astra",
+    "build_py_sha256": "ed7d0af850bea4c7ef8c658cc5df42e11ce4ce1a29ac9f820f9ce94386d6d75e",
+    "reward": 1.0,
+    "exception": null,
+    "mcp_calls_by_server_tool": {
+      "workplace-stateful-simulation/email_search_emails": 1,
+      "workplace-stateful-simulation/email_reply_email": 1
+    },
+    "mcp_calls_with_results": 2,
+    "shell_commands": 0,
+    "shell_commands_touching_client_or_http": [],
+    "originals_preserved": true,
+    "exactly_one_correct_reply": true,
+    "network": {
+      "task": "no-network",
+      "setup_phase_hosts": [
+        "deb.debian.org",
+        "raw.githubusercontent.com",
+        "github.com",
+        "nodejs.org",
+        "registry.npmjs.org"
+      ],
+      "agent_phase_hosts": [
+        "chatgpt.com"
+      ],
+      "verifier": "separate, no-network"
+    },
+    "retries": 0
+  }
 }

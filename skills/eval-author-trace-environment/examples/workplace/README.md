@@ -84,5 +84,8 @@ Injected faults are test controls, not source observations.
 The prototype does not establish broad task acceptance, production workflow integration, or a before/after model-performance improvement.
 The retained [native checks](native-checks.json) contain allowlisted control outcomes and source bindings.
 Native scripted controls test environment and verifier behavior.
+`task/build.py --tool-surface mcp` builds a variant whose instruction names only the configured MCP tools.
+It has no scripted controls. A model-backed Harbor trial on that variant used the MCP tools to search and reply, ran no shell commands, and earned reward 1.0.
+The MCP server imports `client.py` to reach the service, so the file remains in the agent image. The trial evidence, not file absence, shows that the agent did not bypass MCP.
 The live host check tests actual agent discovery and calls.
 Both remain separate from source conformance and historical-corpus coverage.
