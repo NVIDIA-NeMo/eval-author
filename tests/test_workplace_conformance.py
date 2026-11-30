@@ -70,6 +70,18 @@ def test_replay_builder_never_reads_heldout(corpus, tmp_path, monkeypatch):
     assert reads
 
 
+def test_replay_ignores_unlisted_development_observations(corpus, tmp_path):
+    path = corpus / "development/development-read-v1.observations.json"
+    data = runner.load(path)
+    data["session_id"] = "development-unlisted-v1"
+    data["events"] = [{**data["events"][0], "arguments": {"email_id": "424242", "field": "body"}, "output": "Injected"}]
+    runner.save(corpus / "development/development-unlisted-v1.observations.json", data)
+    receipt = runner.compile_replay(corpus, tmp_path / "scenario.json")
+    assert len(receipt["training_sources"]) == 5
+    assert all("unlisted" not in source["path"] for source in receipt["training_sources"])
+    assert "Injected" not in (tmp_path / "scenario.json").read_text()
+
+
 def test_replay_rejects_disguised_heldout_training(corpus, tmp_path):
     path = corpus / "development/development-search-v1.observations.json"
     data = runner.load(path)
@@ -201,6 +213,11 @@ def test_failed_after_comparison_exits_nonzero(tmp_path, monkeypatch, mode):
     assert result["unexpected_after_mismatches"] > 0
     assert len(launches) == 6 and len(set(launches)) == 1
     assert result["runtime_snapshot"]["captured_before_execution"] is True
+    text = report.read_text()
+    assert str(tmp_path) not in text and str(ROOT) not in text
+    assert result["runtime_snapshot"]["source_directory"] is None
+    assert result["before_build"]["runtime"] == "skills/eval-author-trace-environment/scripts/replay_mcp_server.py"
+    shutil.rmtree(work)
     if mode == "all-unsupported":
         assert all(row["state"] == "matched" for row in result["after_cases"])
     if mode == "unavailable-state":
@@ -210,13 +227,37 @@ def test_failed_after_comparison_exits_nonzero(tmp_path, monkeypatch, mode):
 def test_support_predicate_uses_matching_prestate_not_labels():
     schemas = runner.load(CONFORMANCE / "corpus-v1/schemas.json")
     observed = runner.load(CONFORMANCE / "corpus-v1/heldout/heldout-reply-v1.observations.json")
-    tied = next(item for item in observed["events"] if item["label"] == "after-replies")
-    assert runner.allowed_unsupported(tied, schemas) == "date_ties"
-    tied["label"] = "renamed"
-    tied["arguments"] = {"query": "not-present"}
-    assert runner.allowed_unsupported(tied, schemas) is None
-    tied["arguments"] = {"query": "", "date_min": "2024-01-01"}
-    assert runner.allowed_unsupported(tied, schemas) == "date_ties"
+    mixed = next(item for item in observed["events"] if item["label"] == "after-replies")
+    # The seed uses a T separator and replies use a space, so pinned Gym fails to parse the matches.
+    assert "doesn't match format" in mixed["output"]
+    assert runner.allowed_unsupported(mixed, schemas) == "date_format"
+    mixed["label"] = "renamed"
+    mixed["arguments"] = {"query": "not-present"}
+    assert runner.allowed_unsupported(mixed, schemas) is None
+    mixed["arguments"] = {"query": "", "date_min": "2024-01-01"}
+    assert runner.allowed_unsupported(mixed, schemas) == "date_format"
+    mixed["arguments"] = {"query": "acknowledged"}
+    tied = [row for row in mixed["before_state"] if "Acknowledged" in row["body"]]
+    assert len(tied) == 2 and {row["sent_datetime"] for row in tied} == {"2023-11-30 23:59:00"}
+    assert runner.allowed_unsupported(mixed, schemas) == "date_ties"
+    for row in mixed["before_state"]:
+        row["sent_datetime"] = row["sent_datetime"].replace("T", " ")
+    mixed["arguments"] = {"query": ""}
+    assert runner.allowed_unsupported(mixed, schemas) == "date_ties"
+
+
+def test_support_boundary_documentation_hash_is_verified(tmp_path, monkeypatch):
+    readme = runner.README.read_text()
+    section = readme[readme.index("## Supported behavior") :]
+    section = section[: section.index("\n## ", 1) + 1]
+    assert runner.hashlib.sha256(section.encode()).hexdigest() == runner.SUPPORT_BOUNDARY["documentation_sha256"]
+    assert "backend_contract_sha256" not in runner.SUPPORT_BOUNDARY
+    changed = tmp_path / "README.md"
+    changed.write_text(readme.replace("## Supported behavior\n", "## Supported behavior\n\nChanged.\n"))
+    monkeypatch.setattr(runner, "README", changed)
+    with pytest.raises(ValueError, match="Supported behavior"):
+        runner.run(CONFORMANCE / "corpus-v1", tmp_path / "report.json", tmp_path / "work", None, "python", "state.json")
+    assert not (tmp_path / "report.json").exists()
 
 
 def test_unsupported_code_must_match_independent_boundary():
@@ -245,6 +286,10 @@ def test_runtime_capture_excludes_bytecode_and_preserves_bytes(tmp_path):
     assert runner.sha(entrypoint) == receipt["files"]["service.py"]
     assert not (entrypoint.parent / "__pycache__").exists()
     assert entrypoint.stat().st_mode & 0o222 == 0
+    assert "snapshot_directory" not in receipt
+    runtime = ROOT / "skills/eval-author-trace-environment/examples/workplace/runtime"
+    _, receipt = runner.capture_runtime(runtime / "service.py", tmp_path)
+    assert receipt["source_directory"] == "skills/eval-author-trace-environment/examples/workplace/runtime"
 
 
 def test_service_launch_is_loopback_only(tmp_path, monkeypatch):

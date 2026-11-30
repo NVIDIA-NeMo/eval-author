@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 from pathlib import Path
 from uuid import uuid4
 
@@ -205,8 +206,6 @@ def test_run_persists_failure_summary(tmp_path, monkeypatch, failure):
 
 
 def test_collector_change_after_build_prevents_native_launch(tmp_path, monkeypatch):
-    import shutil
-
     source = tmp_path / "source"
     source.mkdir()
     for name in ("task", "runtime"):
@@ -235,3 +234,18 @@ def test_collector_change_after_build_prevents_native_launch(tmp_path, monkeypat
     assert record["source_hashes_before"] != collector.source_hashes(source)
     assert record["source_stable"] is False
     assert "Source changed" in " ".join(record["errors"])
+
+
+def test_controls_come_from_expected_file(tmp_path):
+    expected = json.loads((ROOT / "task/controls/expected.json").read_text())
+    assert collector.CONTROLS == [*expected.items(), ("reference-repeat", expected["reference"])]
+    source = tmp_path / "source"
+    (source / "task/controls").mkdir(parents=True)
+    shutil.copy2(ROOT / "run_harbor.py", source / "run_harbor.py")
+    changed = {"reference": 1, "noop": 0, "alternative": 0}
+    (source / "task/controls/expected.json").write_text(json.dumps(changed))
+    spec = importlib.util.spec_from_file_location("workplace_harbor_copy", source / "run_harbor.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.CONTROLS == [("reference", 1), ("noop", 0), ("alternative", 0), ("reference-repeat", 1)]

@@ -178,6 +178,10 @@ class EmailBackend:
                 word in " ".join(row[key] for key in ("subject", "body", "sender/recipient")).lower() for word in words
             )
         ]
+        # Gym parses all matches with the format inferred from the first, so mixed formats fail before sorting.
+        formats = {("T" in row["sent_datetime"], "." in row["sent_datetime"]) for row in rows}
+        if len(formats) > 1:
+            raise Unsupported("date_format", "Matching emails mix timestamp separators or fractional seconds.")
         dates = [timestamp(row["sent_datetime"]) for row in rows]
         if len(dates) != len(set(dates)):
             raise Unsupported("date_ties", "Equal matching timestamps have unspecified upstream sort order.")

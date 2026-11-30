@@ -17,7 +17,7 @@
   "reset_override": "Only reset_state supplies synthetic six-field pandas rows. All operations and clock are unmodified upstream code.",
   "executed_at": "2026-11-23T21:19:08.947482+00:00",
   "python": "3.13.14",
-  "executable": "/Users/asutermorris/.hermes/cache/scratch/workplace-corpus-venv/bin/python",
+  "executable": "redacted-after-capture",
   "pandas": "3.1.1",
   "freeze_sha256": "8748d7d046815048534a5e4e5e1a43cb4b83fbd71df9ec135c1b72bcd9762c52",
   "schemas_sha256": "052ffc62872b6c8e903667f205967ad7c0f9264def0752e88b2555ec8b4b1d35",

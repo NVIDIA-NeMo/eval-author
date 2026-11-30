@@ -3,9 +3,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
+import os
+import signal
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -42,12 +47,64 @@ def test_auth_removed_on_pre_execution_failure(tmp_path, monkeypatch):
     assert not (output / "home").exists()
 
 
-def test_paired_protocol_uses_production_replay(tmp_path):
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+def test_auth_removed_when_live_run_is_signaled(tmp_path, signum):
+    auth = tmp_path / "synthetic-auth.json"
+    auth.write_text('{"synthetic": true}')
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    codex = bin_dir / "codex"
+    codex.write_text(
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo codex-cli synthetic-test; exit 0; fi\nexec sleep 60\n'
+    )
+    codex.chmod(0o755)
+    output = tmp_path / "run"
+    env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    command = [
+        sys.executable,
+        str(ROOT / "check_harness.py"),
+        "--output",
+        str(output),
+        "--live-codex",
+        "--auth",
+        str(auth),
+    ]
+    process = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 60
+        # The prompt is written after the credential copy and immediately before Codex starts.
+        while not (output / "prompt.txt").exists():
+            assert process.poll() is None, "harness exited before the live run started"
+            assert time.monotonic() < deadline, "live run did not start"
+            time.sleep(0.05)
+        assert (output / "home/.codex/auth.json").is_file()
+        process.send_signal(signum)
+        assert process.wait(timeout=30) == 128 + signum
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    assert not list(output.rglob("auth.json"))
+    assert not (output / "home").exists()
+    assert auth.read_text() == '{"synthetic": true}'
+
+
+def test_paired_protocol_uses_replay_runtime(tmp_path):
     before, after = tmp_path / "before", tmp_path / "after"
     report = harness.run_pair(before, after, False, None, None)
     assert report["read_after_write"] == {"exact_replay": False, "stateful_simulation": True}
     assert report["evidence"] == "credential-free protocol only"
     baseline = json.loads((before / "summary.json").read_text())
+    # The calibration is compiled by the conformance runner, then served by the
+    # same replay runtime that the production fixture compiler deploys.
+    production_runtime = ROOT.parents[2] / "eval-author/scripts/eval_author_shared/runtime/replay_mcp_server.py"
+    repository = ROOT.parents[3]
+    assert repository / baseline["calibration"]["runtime"] == ROOT.parents[1] / "scripts/replay_mcp_server.py"
+    assert baseline["calibration"]["runtime_sha256"] == hashlib.sha256(production_runtime.read_bytes()).hexdigest()
+    assert (
+        baseline["calibration"]["compiler"]
+        == "conformance runner exact-match compiler, not the production fixture compiler"
+    )
     assert baseline["calibration"]["heldout_read"] is False
     assert baseline["calibration"]["basis"] == "runtime-generated calibration, not source-corpus conformance"
     scenario = json.loads((before / "calibration/scenario.json").read_text())
@@ -157,6 +214,7 @@ def test_live_cleanup_entire_home(tmp_path, monkeypatch, failure):
     monkeypatch.setattr(harness.shutil, "which", lambda name: "/synthetic/codex")
     monkeypatch.setattr(harness.subprocess, "run", execute)
     config = {"mcp_servers": {"workplace-stateful-simulation": {"command": "synthetic"}}}
+    handlers = {signum: signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGHUP)}
     if failure == "success":
         report = harness.live_codex(output, auth, "synthetic-model", config, "stateful_simulation")
         assert report["model_requested"] == "synthetic-model"
@@ -164,6 +222,7 @@ def test_live_cleanup_entire_home(tmp_path, monkeypatch, failure):
     else:
         with pytest.raises((OSError, subprocess.TimeoutExpired, ValueError)):
             harness.live_codex(output, auth, None, config, "stateful_simulation")
+    assert {signum: signal.getsignal(signum) for signum in handlers} == handlers
     assert not (output / "home").exists()
     assert auth.read_text() == '{"synthetic": true}'
 

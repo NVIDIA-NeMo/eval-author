@@ -23,10 +23,12 @@ from pathlib import Path
 from typing import Any, Iterator
 
 ROOT = Path(__file__).resolve().parent
+REPOSITORY = ROOT.parents[4]
 CORPUS = ROOT / "corpus-v1"
+README = ROOT.parent / "README.md"
 SCRIPTS = ROOT.parents[2] / "scripts"
 FREEZE_HASH = "8748d7d046815048534a5e4e5e1a43cb4b83fbd71df9ec135c1b72bcd9762c52"
-PROVENANCE_HASH = "bef7dc69c9288755e26b578fd80d6ccda06d0d2b4d9bd718635157cde9414362"
+PROVENANCE_HASH = "874c21dd64f0fbb01b81e79118f82410efedf1f6003d8e528db41d5bd3735bb1"
 TOOLS = ("email_search_emails", "email_get_email_information_by_id", "email_reply_email")
 FIELDS = {"email_id", "inbox/outbox", "sender/recipient", "subject", "sent_datetime", "body"}
 
@@ -34,12 +36,11 @@ FIELDS = {"email_id", "inbox/outbox", "sender/recipient", "subject", "sent_datet
 SUPPORT_BOUNDARY = {
     "basis": "Preexisting documented bounded implementation, not observed service responses",
     "documentation": "examples/workplace/README.md#supported-behavior",
-    "documentation_sha256": "13f6369302690d7d53c1565b3ddf479eb8007d49b78184272d665141ff72e249",
-    "backend_contract_sha256": "6c9a53c2bdbad9e0ab501ae4472d8cf6eae06badad4942b47c4d871b9dc3786e",
+    "documentation_sha256": "444ba0396e4ba86f8012a3e2d3447eb53989f4eacaa99e895ee5f9c88355ed90",
     "rules": {
         "invalid_arguments": "Missing required keys, additional keys, or wrong JSON types in original upstream schemas",
         "page_size": "Search page_size is not positive",
-        "date_format": "Nonempty search date limit is not a valid YYYY-MM-DD date",
+        "date_format": "Nonempty search date limit is not a valid YYYY-MM-DD date, or query-matching pre-state rows differ in timestamp separator or fractional seconds",
         "date_ties": "Two query-matching pre-state rows have equal timestamps before date filters or pagination",
         "id_format": "Reply allocation's lexicographic maximum ID is not integer-convertible",
         "id_collision": "An otherwise valid reply would allocate an ID already present in pre-state",
@@ -79,6 +80,12 @@ def allowed_unsupported(event: dict, schemas: list[dict]) -> str | None:
                 for word in words
             )
         ]
+        # Gym's pd.to_datetime infers one format from the first match and rejects the others.
+        layouts = {
+            (row["sent_datetime"][10], re.search(r"\.[0-9]+$", row["sent_datetime"]) is not None) for row in matching
+        }
+        if len(layouts) > 1:
+            return "date_format"
         timestamps = [datetime.fromisoformat(row["sent_datetime"]) for row in matching]
         if len(timestamps) != len(set(timestamps)):
             return "date_ties"
@@ -108,6 +115,23 @@ def after_failure(row: dict) -> bool:
     return any(row[key] != "matched" for key in ("output", "output_schema", "error_semantics"))
 
 
+def repository_path(path: Path) -> str | None:
+    resolved = path.resolve()
+    return resolved.relative_to(REPOSITORY).as_posix() if resolved.is_relative_to(REPOSITORY) else None
+
+
+def documentation_sha256(readme: Path) -> str:
+    text = readme.read_text()
+    start = text.index("## Supported behavior\n")
+    end = text.find("\n## ", start + 1)
+    return hashlib.sha256(text[start : None if end < 0 else end + 1].encode()).hexdigest()
+
+
+def release_snapshot(directory: Path) -> None:
+    for path in [directory, *directory.rglob("*")]:
+        path.chmod(path.stat().st_mode | 0o200)
+
+
 def capture_runtime(service: Path, scratch: Path) -> tuple[Path, dict]:
     """Capture runtime-local files once, without bytecode or symlinks."""
     source = service.resolve().parent
@@ -132,8 +156,7 @@ def capture_runtime(service: Path, scratch: Path) -> tuple[Path, dict]:
         target.chmod(0o400)
         hashes[relative] = hashlib.sha256(data).hexdigest()
     receipt = {
-        "source_directory": str(source),
-        "snapshot_directory": str(destination),
+        "source_directory": repository_path(source),
         "files": hashes,
         "closure_sha256": hashlib.sha256(canonical(hashes).encode()).hexdigest(),
         "captured_before_execution": True,
@@ -218,13 +241,16 @@ def validate_corpus(root: Path = CORPUS) -> dict:
 
 
 def compile_replay(root: Path, destination: Path) -> dict:
-    """Read development only. Ambiguous input keys have no replay case."""
+    """Read manifest-listed development sessions only. Ambiguous input keys have no replay case."""
     from jsonschema import Draft202012Validator
 
     schemas = load(root / "schemas.json")
     indexed: dict[str, dict[str, list[dict]]] = {name: defaultdict(list) for name in TOOLS}
     sources = []
-    for path in sorted((root / "development").glob("*.observations.json")):
+    for item in load(root / "freeze.json")["sessions"]:
+        if item["split"] != "development":
+            continue
+        path = checked_path(root, item["inputs"].replace(".inputs.json", ".observations.json"))
         session = load(path)
         if session["split"] != "development" or not session["session_id"].startswith("development-"):
             raise ValueError("Heldout observations cannot train replay")
@@ -277,7 +303,7 @@ def compile_replay(root: Path, destination: Path) -> dict:
         "conflicts_unsupported": conflicts,
         "malformed_or_exception_excluded": excluded,
         "scenario_sha256": sha(destination),
-        "runtime": str(SCRIPTS / "replay_mcp_server.py"),
+        "runtime": repository_path(SCRIPTS / "replay_mcp_server.py"),
         "runtime_sha256": sha(SCRIPTS / "replay_mcp_server.py"),
     }
 
@@ -486,6 +512,8 @@ def capture_mcp_schema(service: Path, python: str, expected: list[dict]) -> dict
 
 
 def run(root: Path, report_path: Path, scratch: Path, service: Path | None, python: str, state_file: str) -> int:
+    if documentation_sha256(README) != SUPPORT_BOUNDARY["documentation_sha256"]:
+        raise ValueError("README Supported behavior section does not match the support boundary hash")
     manifest = validate_corpus(root)
     scratch.mkdir(parents=True, exist_ok=True)
     boundary_path = scratch / "support-boundary.json"
@@ -496,49 +524,60 @@ def run(root: Path, report_path: Path, scratch: Path, service: Path | None, pyth
     boundary_hash = sha(boundary_path)
     runner_hash = sha(Path(__file__))
     runtime_receipt = None
+    snapshot = None
     if service is not None:
         service, runtime_receipt = capture_runtime(service, scratch)
-    scenario_path = scratch / "development-replay.json"
-    before_build = compile_replay(root, scenario_path)
-    replay = Replay(scenario_path)
-    before = []
-    after = []
-    schema_check = {"before": None, "after": {"status": "unavailable"}}
-    schemas = load(root / "schemas.json")
-    expected_tools = [
-        {"name": item["name"], "description": item["description"], "inputSchema": item["parameters"]}
-        for item in schemas
-    ]
+        snapshot = service.parent
     try:
-        schema_check["before"] = replay.request("tools/list", {})["tools"] == expected_tools
-        if service is not None:
-            schema_check["after"] = capture_mcp_schema(service, python, expected_tools)
-        for item in manifest["sessions"]:
-            if item["split"] != "heldout":
-                continue
-            session = load(root / item["inputs"])
-            observed = load(root / item["inputs"].replace(".inputs.json", ".observations.json"))
-            for event in observed["events"]:
-                before.append({"session_id": item["session_id"], **compare(event, replay.call(event), session["seed"])})
+        scenario_path = scratch / "development-replay.json"
+        before_build = compile_replay(root, scenario_path)
+        replay = Replay(scenario_path)
+        before = []
+        after = []
+        schema_check = {"before": None, "after": {"status": "unavailable"}}
+        schemas = load(root / "schemas.json")
+        expected_tools = [
+            {"name": item["name"], "description": item["description"], "inputSchema": item["parameters"]}
+            for item in schemas
+        ]
+        try:
+            schema_check["before"] = replay.request("tools/list", {})["tools"] == expected_tools
             if service is not None:
-                with service_session(service, session["seed"], scratch, python) as (url, state_dir):
-                    for event in observed["events"]:
-                        allowed_code = allowed_unsupported(event, schemas)
-                        response = http_json(url + "/call", {"name": event["name"], "arguments": event["arguments"]})
-                        path = state_dir / state_file
-                        state = load(path) if path.exists() else None
-                        if isinstance(state, dict):
-                            state = state.get("state")
-                        after.append(
-                            {
-                                "session_id": item["session_id"],
-                                "allowed_unsupported_code": allowed_code,
-                                "support_boundary": "required" if allowed_code is None else "documented_exclusion",
-                                **compare(event, response, state),
-                            }
-                        )
+                schema_check["after"] = capture_mcp_schema(service, python, expected_tools)
+            for item in manifest["sessions"]:
+                if item["split"] != "heldout":
+                    continue
+                session = load(root / item["inputs"])
+                observed = load(root / item["inputs"].replace(".inputs.json", ".observations.json"))
+                for event in observed["events"]:
+                    before.append(
+                        {"session_id": item["session_id"], **compare(event, replay.call(event), session["seed"])}
+                    )
+                if service is not None:
+                    with service_session(service, session["seed"], scratch, python) as (url, state_dir):
+                        for event in observed["events"]:
+                            allowed_code = allowed_unsupported(event, schemas)
+                            response = http_json(
+                                url + "/call", {"name": event["name"], "arguments": event["arguments"]}
+                            )
+                            path = state_dir / state_file
+                            state = load(path) if path.exists() else None
+                            if isinstance(state, dict):
+                                state = state.get("state")
+                            after.append(
+                                {
+                                    "session_id": item["session_id"],
+                                    "allowed_unsupported_code": allowed_code,
+                                    "support_boundary": "required" if allowed_code is None else "documented_exclusion",
+                                    **compare(event, response, state),
+                                }
+                            )
+        finally:
+            replay.close()
     finally:
-        replay.close()
+        # The service has stopped, so restore owner write access and let callers delete the scratch tree.
+        if snapshot is not None:
+            release_snapshot(snapshot)
     unexpected = [row for row in after if after_failure(row)]
     schema_failure = (
         isinstance(schema_check["after"], dict) and schema_check["after"].get("validation_semantics_match") is False

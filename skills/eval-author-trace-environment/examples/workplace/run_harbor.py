@@ -17,16 +17,9 @@ from uuid import UUID
 
 ROOT = Path(__file__).resolve().parent
 COLLECTOR_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-CONTROLS = [
-    ("reference", 1),
-    ("alternative", 1),
-    ("noop", 0),
-    ("wrong-body", 0),
-    ("extra-reply", 0),
-    ("wrong-id", 0),
-    ("duplicate-reply", 0),
-    ("reference-repeat", 1),
-]
+EXPECTED = json.loads((ROOT / "task/controls/expected.json").read_text())
+# The repeat rebuilds the reference control to compare reset state across trials.
+CONTROLS = [*EXPECTED.items(), ("reference-repeat", EXPECTED["reference"])]
 
 
 def validate_negative_state(control: str, state: list[dict], seed: list[dict]) -> None:

@@ -8,7 +8,6 @@ import hashlib
 import importlib.util
 import json
 import platform
-import sys
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -273,7 +272,6 @@ def observe(scratch: Path) -> None:
             "reset_override": "Only reset_state supplies synthetic six-field pandas rows. All operations and clock are unmodified upstream code.",
             "executed_at": datetime.now(timezone.utc).isoformat(),
             "python": platform.python_version(),
-            "executable": sys.executable,
             "pandas": pd.__version__,
             "freeze_sha256": digest(CORPUS / "freeze.json"),
             "schemas_sha256": digest(CORPUS / "schemas.json"),

@@ -447,6 +447,59 @@ def test_empty_seed_and_unsupported_ties(seed):
     seed[1]["sent_datetime"] = seed[0]["sent_datetime"]
     result = backend_type(seed).call("email_search_emails", {})
     assert result["unsupported"] and result["error"]["code"] == "date_ties"
+    seed[0]["sent_datetime"], seed[1]["sent_datetime"] = "2023-11-29 10:00:00.5", "2023-11-30 11:00:00.123456"
+    assert backend_type(seed).call("email_search_emails", {})["unsupported"] is False
+
+
+@pytest.mark.parametrize(
+    "seed_times,query,code,total",
+    [
+        # Pinned Gym calls pd.to_datetime on the query-matching rows, which fails when their formats differ.
+        (("2023-11-29T10:00:00", "2023-11-30T11:00:00"), "", "date_format", None),
+        (("2023-11-29 10:00:00.5", "2023-11-30 11:00:00.5"), "", "date_format", None),
+        (("2023-11-29 10:00:00", "2023-11-30T11:00:00"), "mira", None, 2),
+        (("2023-11-29T10:00:00", "2023-11-30T11:00:00"), "lee", None, 1),
+        (("2023-11-29 10:00:00", "2023-11-30 11:00:00"), "", None, 3),
+        # The format failure precedes the sort, so it wins over equal timestamps.
+        (("2023-11-30T23:59:00", "2023-11-30T23:59:00"), "", "date_format", None),
+    ],
+)
+def test_search_after_reply_spanning_timestamp_formats(seed, seed_times, query, code, total):
+    for row, value in zip(seed, seed_times, strict=True):
+        row["sent_datetime"] = value
+    backend = load_runtime("backend").EmailBackend(seed)
+    assert (
+        backend.call("email_reply_email", {"email_id": "100", "body": "Reply"})["output"]
+        == "Email replied successfully."
+    )
+    rows = list(backend.rows)
+    result = backend.call("email_search_emails", {"query": query, "date_min": "2023-11-29", "page_size": 20})
+    if code is None:
+        assert result["unsupported"] is False
+        assert result["output"]["pagination"]["total_emails"] == total
+    else:
+        assert result == {
+            "output": None,
+            "unsupported": True,
+            "error": {"code": code, "message": result["error"]["message"]},
+        }
+    assert backend.rows == rows
+
+
+def test_mcp_rejects_non_finite_arguments_with_request_id(live_service):
+    url, _, _ = live_service
+    line = '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"email_search_emails","arguments":{"page":NaN}}}'
+    process = subprocess.run(
+        [sys.executable, str(RUNTIME / "mcp_server.py"), "--url", url],
+        input=line + "\n",
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert process.returncode == 0, process.stderr
+    response = json.loads(process.stdout)
+    assert response["id"] == 7
+    assert response["error"]["code"] == -32602
 
 
 def test_mcp_rejects_malformed_values_without_crashing(live_service, tmp_path):

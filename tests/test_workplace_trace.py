@@ -171,6 +171,11 @@ def test_reconstructed_state_uses_validated_construction(prepared: dict) -> None
     assert seed[0]["body"] == "Please confirm Tuesday at 10:00."
     assert seed[0]["inbox/outbox"] == "inbox"
     assert all(row["basis"] == "authored" and row["source"] is None for row in document["inputs"])
+    alternative = next(case for case in document["cases"] if case["kind"] == "alternative")
+    assert alternative["case"] == "alternative-read-order"
+    assert alternative["rationale"] == (
+        "A different read order with redundant reads and the exact confirmation body should pass. Any other body fails."
+    )
     assessed = prepare_trace.construction.assess(document, mode="proposal", workspace=workspace)
     assert assessed["status"] == "structurally_valid"
     assert assessed["provenance"]["basis_counts"]["observed"] == 0

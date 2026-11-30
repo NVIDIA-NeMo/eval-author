@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -319,15 +320,8 @@ def test_generator_topology_urls(tmp_path, runtime, network_mode, expected_url):
 def test_variants_change_only_solution(tmp_path, runtime):
     build = load("build")
     controls = json.loads((TASK / "controls" / "expected.json").read_text())
-    assert controls == {
-        "reference": 1,
-        "alternative": 1,
-        "noop": 0,
-        "wrong-body": 0,
-        "extra-reply": 0,
-        "wrong-id": 0,
-        "duplicate-reply": 0,
-    }
+    assert build.CONTROLS == tuple(controls)
+    assert {path.stem for path in (TASK / "controls").glob("*.sh")} == set(controls)
     manifests = []
     solutions = []
     for control in controls:
@@ -343,6 +337,19 @@ def test_variants_change_only_solution(tmp_path, runtime):
         solutions.append((output / "solution" / "solve.sh").read_text())
     assert all(m == manifests[0] for m in manifests)
     assert len(set(solutions)) == len(controls)
+
+
+def test_control_names_come_from_expected_file(tmp_path):
+    task = tmp_path / "task"
+    shutil.copytree(TASK, task, ignore=shutil.ignore_patterns("__pycache__"))
+    expected = json.loads((task / "controls" / "expected.json").read_text())
+    del expected["wrong-id"]
+    (task / "controls" / "expected.json").write_text(json.dumps(expected))
+    spec = importlib.util.spec_from_file_location("workplace_build_copy", task / "build.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.CONTROLS == tuple(expected)
 
 
 def test_default_tool_surface_matches_reference_build(tmp_path, runtime):

@@ -14,7 +14,7 @@ From the repository root, use a Python environment that has the existing reposit
 ```bash
 python skills/eval-author-trace-environment/examples/workplace/conformance/runner.py \
   --service skills/eval-author-trace-environment/examples/workplace/runtime/service.py \
-  --scratch "$HOME/.hermes/cache/scratch/workplace-conformance-run" \
+  --scratch "${TMPDIR:-/tmp}/workplace-conformance-run" \
   --report skills/eval-author-trace-environment/examples/workplace/conformance/report.json
 ```
 
@@ -23,7 +23,7 @@ python skills/eval-author-trace-environment/examples/workplace/conformance/runne
 Omit `--service` to run exact replay only. The report then marks the after comparison as missing.
 The runner uses the existing `replay_mcp_server.py` scenario contract and executable. It does not add a second replay implementation.
 
-It compiles replay cases from development observations only.
+It compiles replay cases only from the development sessions that the frozen manifest lists.
 If one canonical input has conflicting outputs, the runner makes no replay case for it.
 Exact replay excludes malformed schema inputs and uncaught source exceptions.
 
@@ -55,10 +55,15 @@ The runner exits nonzero for any of these:
 - any after-state mismatch
 - a change in input-validation schema semantics
 
+The runner also stops before it runs if the README's Supported behavior section no longer matches the support boundary hash.
+The report records repository-relative paths and omits paths outside the repository.
+
 ## Frozen evidence
 
 `corpus-v1/freeze.json` binds every independently seeded input session. We froze it before we inspected the backend.
 `provenance.json` binds the input freeze, the original upstream tool schemas, and the executed observation files. It also records the source URL and revision, source and license hashes, Python and pandas versions, and execution time.
+
+We redacted the `executable` field in `provenance.json` after capture for privacy because it held a local interpreter path. The observations did not change.
 The runner pins both manifest hashes.
 It rejects tampering, overlapping session identities, overlapping seed identifiers, split mismatches, and broken state chains.
 

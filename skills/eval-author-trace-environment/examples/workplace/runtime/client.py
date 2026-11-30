@@ -15,12 +15,16 @@ class TransportError(RuntimeError):
     pass
 
 
+class InvalidArgumentsError(ValueError):
+    pass
+
+
 def call_http(url: str, name: str, arguments: Any) -> dict[str, Any]:
-    request = urllib.request.Request(
-        url.rstrip("/") + "/call",
-        data=json.dumps({"name": name, "arguments": arguments}, allow_nan=False).encode(),
-        headers={"Content-Type": "application/json"},
-    )
+    try:
+        data = json.dumps({"name": name, "arguments": arguments}, allow_nan=False).encode()
+    except ValueError as error:
+        raise InvalidArgumentsError("Arguments must contain only finite JSON values.") from error
+    request = urllib.request.Request(url.rstrip("/") + "/call", data=data, headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=10) as response:
             value = json.load(response)

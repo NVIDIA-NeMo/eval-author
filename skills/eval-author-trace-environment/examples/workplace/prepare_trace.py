@@ -223,19 +223,21 @@ def retain_construction(workspace: Path, trace: Trace, task: Path) -> dict[str, 
                     }
                 )
     cases = []
-    for kind, expected, rationale in (
-        ("nop", "FAIL", "No reply cannot satisfy the requested confirmation."),
-        ("oracle", "PASS", "A correct confirmation is the reference outcome, not a measured result."),
-        ("negative", "FAIL", "Replying with the wrong time must fail."),
+    for case, kind, expected, rationale in (
+        ("nop", "nop", "FAIL", "No reply cannot satisfy the requested confirmation."),
+        ("oracle", "oracle", "PASS", "A correct confirmation is the reference outcome, not a measured result."),
+        ("negative", "negative", "FAIL", "Replying with the wrong time must fail."),
         (
+            "alternative-read-order",
             "alternative",
             "PASS",
-            "A semantically equivalent confirmation should pass in the separate simulation, not strict replay.",
+            "A different read order with redundant reads and the exact confirmation body should pass. "
+            "Any other body fails.",
         ),
     ):
         cases.append(
             {
-                "case": kind,
+                "case": case,
                 "kind": kind,
                 "requirements": ["confirm-schedule"],
                 "observations": [{"check": "reply", "expected": {"pointer": "/checks/reply", "equals": expected}}],

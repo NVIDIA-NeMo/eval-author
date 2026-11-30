@@ -1,17 +1,13 @@
 {
   "disclosure": "Newly executed pinned Gym synthetic-source corpus. Not the requested Oct30 corpus. Not live user service observations. Independent synthetic seeds and session identities.",
   "freeze_sha256": "8748d7d046815048534a5e4e5e1a43cb4b83fbd71df9ec135c1b72bcd9762c52",
-  "provenance_sha256": "bef7dc69c9288755e26b578fd80d6ccda06d0d2b4d9bd718635157cde9414362",
+  "provenance_sha256": "874c21dd64f0fbb01b81e79118f82410efedf1f6003d8e528db41d5bd3735bb1",
   "before_build": {
     "training_split": "development",
     "training_sources": [
       {
-        "path": "development/development-alternate-v1.observations.json",
-        "sha256": "d33c176c43499cfa3af2263a0afaeb709e67314a72e37b2316be3e63c9b0028c"
-      },
-      {
-        "path": "development/development-malformed-v1.observations.json",
-        "sha256": "2fc2c2d34f575edee072cb91e8ab6c7f239769d8b2fce5828784f723afac8eb3"
+        "path": "development/development-search-v1.observations.json",
+        "sha256": "6e97732a14d2d91ede1c603ae8ac5816de77d7ff4278c5fd0b410e15b7c3a7ce"
       },
       {
         "path": "development/development-read-v1.observations.json",
@@ -22,8 +18,12 @@
         "sha256": "572ec31e0af4e27f688f03c99ff9c1e9fba3157cd5a8906a801cfeecc31e0d6c"
       },
       {
-        "path": "development/development-search-v1.observations.json",
-        "sha256": "6e97732a14d2d91ede1c603ae8ac5816de77d7ff4278c5fd0b410e15b7c3a7ce"
+        "path": "development/development-alternate-v1.observations.json",
+        "sha256": "d33c176c43499cfa3af2263a0afaeb709e67314a72e37b2316be3e63c9b0028c"
+      },
+      {
+        "path": "development/development-malformed-v1.observations.json",
+        "sha256": "2fc2c2d34f575edee072cb91e8ab6c7f239769d8b2fce5828784f723afac8eb3"
       }
     ],
     "conflicts_unsupported": [
@@ -38,13 +38,6 @@
       {
         "name": "email_get_email_information_by_id",
         "arguments": {
-          "email_id": 500,
-          "field": "body"
-        }
-      },
-      {
-        "name": "email_get_email_information_by_id",
-        "arguments": {
           "field": "body"
         }
       },
@@ -52,6 +45,13 @@
         "name": "email_get_email_information_by_id",
         "arguments": {
           "email_id": "200"
+        }
+      },
+      {
+        "name": "email_get_email_information_by_id",
+        "arguments": {
+          "email_id": 500,
+          "field": "body"
         }
       },
       {
@@ -85,8 +85,8 @@
         }
       }
     ],
-    "scenario_sha256": "45a0fad2b00611458ce5e25e634353349041febc59d1012797f43d2cba421515",
-    "runtime": "/Users/asutermorris/src/eval-author-stateful-workplace/skills/eval-author-trace-environment/scripts/replay_mcp_server.py",
+    "scenario_sha256": "0228b1a672968341873ead80319eaa70bbdaef1c0c15c253425c0cbf6fc7917d",
+    "runtime": "skills/eval-author-trace-environment/scripts/replay_mcp_server.py",
     "runtime_sha256": "9bbc08fff723c7da43a6775a165725c904be7b35595fd3d882c6d85563203bd1"
   },
   "schema": {
@@ -14552,7 +14552,7 @@
     },
     {
       "session_id": "heldout-reply-v1",
-      "allowed_unsupported_code": "date_ties",
+      "allowed_unsupported_code": "date_format",
       "support_boundary": "documented_exclusion",
       "tool": "email_search_emails",
       "label": "after-replies",
@@ -14567,8 +14567,8 @@
       "expected_exception": null,
       "actual_exception": null,
       "unsupported_reason": {
-        "code": "date_ties",
-        "message": "Equal matching timestamps have unspecified upstream sort order."
+        "code": "date_format",
+        "message": "Matching emails mix timestamp separators or fractional seconds."
       },
       "expected_after_state": [
         {
@@ -16045,7 +16045,7 @@
     },
     {
       "session_id": "heldout-alternate-v1",
-      "allowed_unsupported_code": "date_ties",
+      "allowed_unsupported_code": "date_format",
       "support_boundary": "documented_exclusion",
       "tool": "email_search_emails",
       "label": "search-after-two",
@@ -16060,8 +16060,8 @@
       "expected_exception": null,
       "actual_exception": null,
       "unsupported_reason": {
-        "code": "date_ties",
-        "message": "Equal matching timestamps have unspecified upstream sort order."
+        "code": "date_format",
+        "message": "Matching emails mix timestamp separators or fractional seconds."
       },
       "expected_after_state": [
         {
@@ -17173,33 +17173,31 @@
     "Runtime MCP descriptions differ from the captured upstream definitions."
   ],
   "after_runtime": {
-    "backend.py": "6c9a53c2bdbad9e0ab501ae4472d8cf6eae06badad4942b47c4d871b9dc3786e",
-    "client.py": "564a39700f527a3196f2e613ea18a87931384c2386831b5bd7f9193de62a75ec",
-    "mcp_server.py": "76123aa02e8d605fa3b7eef25beff1c00b07285b0407dcbac999f36a39bc4c58",
+    "backend.py": "adea00d97c3ae6561a10ee25c80df31c4e44a64063d4b433eae57276be261537",
+    "client.py": "b3b4db7b5340cbb06cbe6e8078227a827b9f568ccbb8d6beb67d7405d43cd47b",
+    "mcp_server.py": "dcc27dba996a2d6d345056a4aba6cca5f50d4af29e3be509b6d2cd2cccda04da",
     "service.py": "4e7018165376049caa08eb7a87bd677e34333da9da15ff2004c4b28d6829c54c"
   },
   "runtime_snapshot": {
-    "source_directory": "/Users/asutermorris/src/eval-author-stateful-workplace/skills/eval-author-trace-environment/examples/workplace/runtime",
-    "snapshot_directory": "/Users/asutermorris/.hermes/cache/scratch/workplace-conformance-reviewed-run/runtime-frozen-juznwkbz",
+    "source_directory": "skills/eval-author-trace-environment/examples/workplace/runtime",
     "files": {
-      "backend.py": "6c9a53c2bdbad9e0ab501ae4472d8cf6eae06badad4942b47c4d871b9dc3786e",
-      "client.py": "564a39700f527a3196f2e613ea18a87931384c2386831b5bd7f9193de62a75ec",
-      "mcp_server.py": "76123aa02e8d605fa3b7eef25beff1c00b07285b0407dcbac999f36a39bc4c58",
+      "backend.py": "adea00d97c3ae6561a10ee25c80df31c4e44a64063d4b433eae57276be261537",
+      "client.py": "b3b4db7b5340cbb06cbe6e8078227a827b9f568ccbb8d6beb67d7405d43cd47b",
+      "mcp_server.py": "dcc27dba996a2d6d345056a4aba6cca5f50d4af29e3be509b6d2cd2cccda04da",
       "service.py": "4e7018165376049caa08eb7a87bd677e34333da9da15ff2004c4b28d6829c54c"
     },
-    "closure_sha256": "25afa7b68a9d3a7ebed902900c15d8df5e4f019570122ebe91ec0a0595e7b316",
+    "closure_sha256": "8df07b7c8ce03ac19aff0fc299bde36277e7a3340cdf2fa0fb20618cf243cad8",
     "captured_before_execution": true
   },
   "support_boundary": {
     "definition": {
       "basis": "Preexisting documented bounded implementation, not observed service responses",
       "documentation": "examples/workplace/README.md#supported-behavior",
-      "documentation_sha256": "13f6369302690d7d53c1565b3ddf479eb8007d49b78184272d665141ff72e249",
-      "backend_contract_sha256": "6c9a53c2bdbad9e0ab501ae4472d8cf6eae06badad4942b47c4d871b9dc3786e",
+      "documentation_sha256": "444ba0396e4ba86f8012a3e2d3447eb53989f4eacaa99e895ee5f9c88355ed90",
       "rules": {
         "invalid_arguments": "Missing required keys, additional keys, or wrong JSON types in original upstream schemas",
         "page_size": "Search page_size is not positive",
-        "date_format": "Nonempty search date limit is not a valid YYYY-MM-DD date",
+        "date_format": "Nonempty search date limit is not a valid YYYY-MM-DD date, or query-matching pre-state rows differ in timestamp separator or fractional seconds",
         "date_ties": "Two query-matching pre-state rows have equal timestamps before date filters or pagination",
         "id_format": "Reply allocation's lexicographic maximum ID is not integer-convertible",
         "id_collision": "An otherwise valid reply would allocate an ID already present in pre-state"
@@ -17207,8 +17205,8 @@
       "default": "Require matched output and observed matched after-state. Unsupported needs the prescribed code.",
       "tie_justification": "Original contract excludes equal matching timestamps because upstream sort order is unspecified. Predicate applies to pre-state, not case labels or actual responses."
     },
-    "sha256": "63512d247ac30658d4c3e8f723bf5a61f61f8caf47474e69eeba40842d5dcbb1",
-    "predicate_runner_sha256": "cc9722dadd21a357095249afb420381ee83838bf0c51877f68f8c6f3d63c656d"
+    "sha256": "1ac568ccb192792cdbe818f4da3cac3607bac75fdf93c8a6042c08cca4115e7d",
+    "predicate_runner_sha256": "b202352d69d0086ce290bd17507d230838c1494c145ada6bd44d3a427cc2f26c"
   },
   "split_scope": "Identity-heldout templates with disjoint seeds and session IDs, not independent novel scenarios",
   "required_support_results": {
@@ -17311,13 +17309,13 @@
       "session_id": "heldout-reply-v1",
       "label": "after-replies",
       "category": "supported",
-      "code": "date_ties"
+      "code": "date_format"
     },
     {
       "session_id": "heldout-alternate-v1",
       "label": "search-after-two",
       "category": "supported",
-      "code": "date_ties"
+      "code": "date_format"
     },
     {
       "session_id": "heldout-malformed-v1",

@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -157,6 +158,18 @@ async def capture_calibration(url: str, destination: Path) -> None:
             (destination / "schemas.json").write_text(json.dumps(schemas, indent=2) + "\n")
             development = destination / "development"
             development.mkdir()
+            # The replay compiler reads development sessions from a manifest.
+            manifest = {
+                "basis": "runtime-generated calibration, not a frozen source corpus",
+                "sessions": [
+                    {
+                        "session_id": "development-runtime-calibration",
+                        "split": "development",
+                        "inputs": "development/calibration.inputs.json",
+                    }
+                ],
+            }
+            (destination / "freeze.json").write_text(json.dumps(manifest, indent=2) + "\n")
             (development / "calibration.observations.json").write_text(
                 json.dumps(
                     {
@@ -184,6 +197,7 @@ def prepare_replay(output: Path) -> tuple[list[str], dict]:
     metadata.update(
         {
             "basis": "runtime-generated calibration, not source-corpus conformance",
+            "compiler": "conformance runner exact-match compiler, not the production fixture compiler",
             "reference": "prepare_trace.synthetic_trace email ID1 reference reply",
             "reference_body": REFERENCE_BODY,
             "seed_sha256": hashlib.sha256((ROOT / "task/seed.json").read_bytes()).hexdigest(),
@@ -270,6 +284,12 @@ def live_codex(output: Path, auth: Path | None, model: str | None, config: dict,
     codex_home = home / ".codex"
     codex_home.mkdir(parents=True, mode=0o700)
     private_auth = codex_home / "auth.json"
+
+    def terminate(signum: int, frame: object) -> None:
+        raise SystemExit(128 + signum)
+
+    # Default SIGTERM and SIGHUP handling skips finally blocks and would leave the credential copy.
+    previous = {signum: signal.signal(signum, terminate) for signum in (signal.SIGTERM, signal.SIGHUP)}
     try:
         shutil.copyfile(auth, private_auth)
         private_auth.chmod(0o600)
@@ -326,8 +346,12 @@ def live_codex(output: Path, auth: Path | None, model: str | None, config: dict,
         )
         return report
     finally:
-        # Remove the entire isolated home, including refreshed credentials and caches.
-        shutil.rmtree(home)
+        try:
+            # Remove the entire isolated home, including refreshed credentials and caches.
+            shutil.rmtree(home)
+        finally:
+            for signum, handler in previous.items():
+                signal.signal(signum, handler)
 
 
 def run(

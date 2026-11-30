@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import argparse
 import ast
+import json
 import shutil
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BASE_IMAGE = "python@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90"
-CONTROLS = ("reference", "alternative", "noop", "wrong-body", "extra-reply", "wrong-id", "duplicate-reply")
+CONTROLS = tuple(json.loads((HERE / "controls" / "expected.json").read_text()))
 TOOL_SURFACES = ("mcp+client", "mcp")
 CLIENT_ACCESS = """The Workplace tools are available through the configured MCP server. The same tools are available through the public client:
 

@@ -31,7 +31,7 @@ The harness deletes its copy of the auth file when the run ends.
 This check uses Harbor's registration writer and real Codex MCP calls, but it does not run a Harbor container trial.
 
 Add `--paired-output /path/to/new-simulation-evidence` to run the same prompt against exact replay first and then against the simulation.
-The harness captures the replay calibration from an independent simulation session and compiles it with the production replay compiler.
+The harness captures the replay calibration from an independent simulation session and compiles it with the conformance runner's exact-match compiler. It serves the result through the production replay runtime, `replay_mcp_server.py`.
 This paired check measures one unseen write-then-read outcome. It does not measure source conformance or general model performance.
 
 See [conformance](conformance/README.md) for the frozen development and held-out comparison commands.
@@ -40,7 +40,9 @@ Keep that directory out of agent images.
 ## Supported behavior
 
 The tool interface exposes `email_search_emails`, `email_get_email_information_by_id`, and `email_reply_email`.
-Search supports case-insensitive word matching, inclusive ISO dates, pagination, and empty results.
+Search matches an email when every query word is a case-insensitive substring of its subject, body, or sender/recipient text.
+Search also supports inclusive ISO dates, pagination, and empty results.
+
 A reply adds an outbox record that later reads can see.
 Missing records and fields return the same responses as the source domain.
 Malformed calls and behavior outside the bounded implementation return an explicit unsupported result.
@@ -48,6 +50,9 @@ Transport failures stay protocol or execution errors.
 
 The simulation follows [Gym's pinned email implementation](https://github.com/NVIDIA-NeMo/Gym/blob/0c5cfb71dd8615008fc69b63cdc98c2775278aa5/resources_servers/workplace_assistant/workplace_assistant_tools/email.py) for the documented subset.
 The source clock stays at `2023-11-30 23:59:00`.
+Replies use the source clock's space-separated timestamp format.
+The simulation returns an unsupported result for a search whose matches mix timestamp formats, because the source fails to parse them.
+This includes a reply found together with a seed record that uses a `T` separator or fractional seconds.
 Equal-timestamp ordering, non-ISO date filters, nonpositive page sizes, and generated-ID collisions remain unsupported.
 No fallback returns an unrelated recorded response.
 

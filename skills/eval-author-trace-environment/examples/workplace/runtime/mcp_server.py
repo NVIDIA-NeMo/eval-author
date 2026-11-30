@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from backend import TOOLS
-from client import TransportError, call_http
+from client import InvalidArgumentsError, TransportError, call_http
 
 SERVER_NAME = "workplace-email-stateful-simulation"
 PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
@@ -66,6 +66,8 @@ def dispatch(message: Any, url: str, audit: Any = None) -> dict[str, Any] | None
             return rpc_error(identifier, -32602, "Invalid tool call parameters")
         try:
             envelope = call_http(url, params["name"], params.get("arguments", {}))
+        except InvalidArgumentsError:
+            return rpc_error(identifier, -32602, "Tool arguments must contain only finite JSON values")
         except TransportError:
             return rpc_error(identifier, -32001, "Workplace HTTP transport failed")
         result = {
