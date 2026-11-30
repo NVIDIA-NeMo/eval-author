@@ -117,7 +117,7 @@ def _rewrite_response(output_dir: Path, **changes: object) -> None:
 
 def test_generation_request_and_response_schemas_round_trip() -> None:
     request = GenerationRequest(
-        case_id="smoke",
+        case_id="smoke_case",
         eval_subset_id="s1",
         tasks=[Task(task_id="alpha", revision=1)],
         metric_output_dir="/work/cases/case-0000/metric-subsets/subset-000000/output",
@@ -173,7 +173,7 @@ def test_validate_generation_output_rejects_bad_response(
     _write_valid_output(output_dir)
     _rewrite_response(output_dir, **changes)
     with pytest.raises(ValueError) as excinfo:
-        validate_generation_output(output_dir, case_id="smoke", subset_id="s1")
+        validate_generation_output(output_dir, case_id="smoke_case", subset_id="s1")
     message = str(excinfo.value)
     assert "subset s1" in message
     assert path_text in message
@@ -202,14 +202,14 @@ def test_validate_generation_output_rejects_symlinks(tmp_path: Path) -> None:
 
 def test_stage_workspace_holds_only_agent_ethos_and_subset_tasks(tmp_path: Path) -> None:
     exp = _configure(_write_pipeline_experiment(tmp_path / "exp"), excludes=["items.yaml", "private/"])
-    agent_dir = exp.parent / "agents" / "smoke"
+    agent_dir = exp.parent / "agents" / "smoke_case"
     _add_skipped_and_private_entries(agent_dir)
     (agent_dir / "private").mkdir()
     (agent_dir / "private" / "notes.md").write_text("private notes\n", encoding="utf-8")
-    _add_skipped_and_private_entries(exp.parent / "tasks" / "smoke" / "alpha")
+    _add_skipped_and_private_entries(exp.parent / "tasks" / "smoke_case" / "alpha")
 
     loaded = load_experiment(exp)
-    lc = loaded.cases["smoke"]
+    lc = loaded.cases["smoke_case"]
     subset = next(s for s in lc.subsets.eval_subsets if s.eval_subset_id == "s1")
     workspace = tmp_path / "work" / "workspace"
     stage_workspace(lc, subset, workspace, work_root=tmp_path / "work")
@@ -245,20 +245,20 @@ def test_stage_workspace_refuses_held_out_task_inside_agent_tree(tmp_path: Path)
     cases_path = exp.parent / "cases.yml"
     cases = yaml.safe_load(cases_path.read_text(encoding="utf-8"))
     cases[0]["agent"] = {"path": "agent.yml"}
-    shutil.copyfile(exp.parent / "agents" / "smoke" / "agent.yml", exp.parent / "agent.yml")
+    shutil.copyfile(exp.parent / "agents" / "smoke_case" / "agent.yml", exp.parent / "agent.yml")
     raw_agent = yaml.safe_load((exp.parent / "agent.yml").read_text(encoding="utf-8"))
-    raw_agent["inputs"]["source"]["path"] = "agents/smoke/smoke_agent.py"
+    raw_agent["inputs"]["source"]["path"] = "agents/smoke_case/smoke_agent.py"
     (exp.parent / "agent.yml").write_text(yaml.safe_dump(raw_agent), encoding="utf-8")
     cases_path.write_text(yaml.safe_dump(cases, sort_keys=False), encoding="utf-8")
     sign_experiment(exp, resign=True)
 
-    lc = load_experiment(exp).cases["smoke"]
+    lc = load_experiment(exp).cases["smoke_case"]
     subset = next(s for s in lc.subsets.eval_subsets if s.eval_subset_id == "s1")
     with pytest.raises(ValueError, match="held-out task delta .* agent_source_excludes"):
         stage_workspace(lc, subset, tmp_path / "ws-1")
 
-    _configure(exp, excludes=["tasks", "agents/smoke/items.yaml", "gen_prompt.txt", "cases.yml"])
-    lc = load_experiment(exp).cases["smoke"]
+    _configure(exp, excludes=["tasks", "agents/smoke_case/items.yaml", "gen_prompt.txt", "cases.yml"])
+    lc = load_experiment(exp).cases["smoke_case"]
     with pytest.raises(ValueError, match="work root .* inside the agent source tree"):
         stage_workspace(lc, subset, tmp_path / "ws-2", work_root=exp.parent / "work")
     stage_workspace(lc, subset, tmp_path / "ws-3", work_root=tmp_path / "work")
@@ -266,7 +266,7 @@ def test_stage_workspace_refuses_held_out_task_inside_agent_tree(tmp_path: Path)
     assert sorted(p.name for p in (tmp_path / "ws-3" / "tasks").iterdir()) == ["alpha", "beta"]
 
 
-STUB_COMMAND = [sys.executable, "-m", "examples.smoke.stub_generator"]
+STUB_COMMAND = [sys.executable, "-m", "examples.smoke_experiment.stub_generator"]
 ONLY_S1: list[dict[str, object]] = [{"eval_subset_id": "s1", "task_ids": ["alpha", "beta"]}]
 STAGE_0_2_RECEIPTS = (
     "metric-setup/receipt.json",
@@ -321,7 +321,7 @@ def _stub_experiment(
     command: list[str] | None = None,
     settings: dict[str, object] | None = None,
 ) -> Path:
-    exp = _write_pipeline_experiment(root, subsets_by_case={"smoke": subsets} if subsets is not None else None)
+    exp = _write_pipeline_experiment(root, subsets_by_case={"smoke_case": subsets} if subsets is not None else None)
     gen_settings: dict[str, object] = {"prompt": {"path": "gen_prompt.txt"}, **(settings or {})}
     if mode is not None:
         gen_settings["mode"] = mode
@@ -355,7 +355,7 @@ def test_stage3_stub_run_publishes_request_workspace_and_cover_task(
     _, runner = _runner(exp)
     summary = run_experiment(exp, "run-1", work, runner=runner)
 
-    assert summary["cases"]["smoke"]["generation"]["s1"] == {
+    assert summary["cases"]["smoke_case"]["generation"]["s1"] == {
         "status": "complete",
         "generated_tasks": ["cover-gamma"],
         "unavailable_reason": None,
@@ -363,7 +363,7 @@ def test_stage3_stub_run_publishes_request_workspace_and_cover_task(
     assert len(launches) == 2
     case_dir = work / "cases" / "case-0000"
     loaded = load_experiment(exp)
-    lc = loaded.cases["smoke"]
+    lc = loaded.cases["smoke_case"]
     for subset in lc.subsets.eval_subsets:
         subset_dir = {"s1": "subset-000000", "s2": "subset-000001"}[subset.eval_subset_id]
         published = case_dir / "generation" / subset_dir
@@ -551,7 +551,7 @@ def test_stage3_zero_gap_never_launches(tmp_path: Path, launches: list[dict[str,
     run_experiment(exp, "run-1", work, runner=runner)
 
     assert launches == []
-    assert summary["cases"]["smoke"]["generation"]["s1"]["status"] == "zero_gap"
+    assert summary["cases"]["smoke_case"]["generation"]["s1"]["status"] == "zero_gap"
     receipt = _receipt(work)
     assert receipt.status == "zero_gap"
     assert receipt.request_sha256 is None
@@ -686,7 +686,7 @@ def test_stage3_unloadable_stage2_output_is_unavailable_without_launch(
     monkeypatch.setenv("FLAKY_OUTPUT_FAIL", "1")
     computed, actual = check_experiment(exp2)
     verified = verify_lock_entries(actual, computed.lock, list(actual.entries))
-    receipts = generate(computed.loaded, verified, computed.loaded.cases["smoke"], case_dir)
+    receipts = generate(computed.loaded, verified, computed.loaded.cases["smoke_case"], case_dir)
     assert len(launches) == 1
     assert receipts["s1"].status == "unavailable"
     assert receipts["s1"].unavailable_reason is not None
@@ -733,7 +733,7 @@ def test_smoke_docker_stage3_generates_cover_gamma(tmp_path: Path) -> None:
     )
     assert proc.returncode == 0, proc.stderr
     summary = json.loads(proc.stdout[proc.stdout.index("{") :])
-    assert summary["cases"]["smoke"]["generation"]["s1"] == {
+    assert summary["cases"]["smoke_case"]["generation"]["s1"] == {
         "status": "complete",
         "generated_tasks": ["cover-gamma"],
         "unavailable_reason": None,
