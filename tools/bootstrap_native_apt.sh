@@ -32,23 +32,29 @@ options=(-o "Dir::Etc::sourcelist=$root/ubuntu.sources" -o Dir::Etc::sourceparts
     -o Acquire::ForceHash=SHA256)
 # The snapshot service intermittently returns 502/503. Rerun only the failed
 # acquisition in a fresh process; APT's in-process retries stay off on host APT.
+# Each rerun starts clean: leftover partial files are removed first, so host APT
+# never takes its cross-process resume path (USN-8996-1).
 attempt() {
-    local try status
+    local discard=$1 try status
+    shift
     for try in 1 2 3; do
         status=0
         "$@" || status=$?
         (( status == 0 )) && return 0
         (( try < 3 )) || return "$status"
         printf 'Snapshot acquisition attempt %s failed; retrying\n' "$try" >&2
+        rm -rf -- "$root/lists/partial/"* "$root/archives/partial/"*
+        [[ -z "$discard" ]] || rm -f -- "$root/archives/$discard"
         sleep $((try * 5))
     done
 }
-# Kept lists make a rerun conditional: unchanged indexes are not fetched again.
-attempt apt-get "${options[@]}" update
+# A failed update commits no lists, so its rerun fetches every index again.
+attempt "" apt-get "${options[@]}" update
 cd "$root/archives"
-# One package per command, so a transient failure refetches only that archive.
+# One package per command: a rerun discards only that package's incomplete archive.
 for package in apt libapt-pkg6.0t64; do
-    attempt apt-get "${options[@]}" download "$package=2.8.4ubuntu0.1"
+    attempt "${package}_2.8.4ubuntu0.1_${architecture}.deb" \
+        apt-get "${options[@]}" download "$package=2.8.4ubuntu0.1"
 done
 for package in apt libapt-pkg6.0t64; do
     archive="$root/archives/${package}_2.8.4ubuntu0.1_${architecture}.deb"

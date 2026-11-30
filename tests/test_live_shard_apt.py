@@ -180,7 +180,12 @@ if name == "apt-get":
     phase = "index" if args[0] == "update" else "bootstrap"
     if phase == "index" and "Suites: noble noble-updates noble-security" in source:
         phase = "full"
+    debris = [Path(os.environ["APT_TEST_LISTS"], "partial/InRelease"), Path(os.environ["APT_TEST_ARCHIVES"], "partial/x.deb")]
+    assert not any(path.exists() for path in debris), "partial state survived into a rerun"
     if os.environ.get("APT_TEST_FLAKY") == phase and sum(c[1] == args for c in calls) < 3:
+        for path in debris:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"truncated")
         sys.exit(100)
     sys.exit(7 if os.environ.get("APT_TEST_FAIL") == phase else 0)
 if name == "dpkg-query":
@@ -217,6 +222,8 @@ assert name == "dependency-helper"
         "APT_SNAPSHOT": "20261105T000000Z",
         "APT_TEST_STATE": str(state),
         "APT_TEST_SOURCES": str(sources),
+        "APT_TEST_LISTS": str(tmp_path / "lists"),
+        "APT_TEST_ARCHIVES": str(tmp_path / "archives"),
     }
 
     def run(**changes):
@@ -398,9 +405,19 @@ elif name == "apt-get":
     phase = "update" if "update" in args else "download"
     if os.environ.get("APT_TEST_FAIL") == phase:
         sys.exit(7)
+    root = Path(next(a for a in args if a.startswith("Dir::State::lists=")).split("=", 1)[1]).parent
+    debris = [root / "lists/partial/InRelease", root / "archives/partial/x.deb"]
+    assert not any(path.exists() for path in debris), "partial state survived into a rerun"
     flaky = os.environ.get("APT_TEST_FLAKY", "")
     if flaky and flaky in args and sum(flaky in c[1] for c in calls) < 3:
+        for path in debris:
+            path.write_bytes(b"truncated")
+        if phase == "download":
+            Path(f"{flaky.split('=')[0]}_2.8.4ubuntu0.1_amd64.deb").write_bytes(b"truncated")
         sys.exit(100)
+    if phase == "download":
+        for spec in args[args.index("download") + 1 :]:
+            assert not Path(f"{spec.split('=')[0]}_2.8.4ubuntu0.1_amd64.deb").exists()
     if phase == "download":
         for spec in args[args.index("download") + 1 :]:
             Path(f"{spec.split('=')[0]}_2.8.4ubuntu0.1_amd64.deb").write_bytes(b"synthetic archive")

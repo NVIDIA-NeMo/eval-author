@@ -21,8 +21,9 @@ COPY live_shard_apt.sh /opt/live_shard_apt.sh
 # Prefer the smaller signed xz index over the snapshot's slow gzip delivery path.
 # Bootstrap USN-8996-1's APT fix with retries disabled before parallel acquisition.
 # The snapshot service intermittently returns 502/503: rerun only a failed command
-# in a fresh process. Kept lists and archives mean a rerun refetches only what failed.
-RUN attempt() { try=1; while :; do status=0; "$@" || status=$?; [ "$status" -eq 0 ] && return 0; [ "$try" -ge 3 ] && return "$status"; printf 'Snapshot acquisition attempt %s failed; retrying\n' "$try" >&2; sleep $((try * 5)); try=$((try + 1)); done; } && \
+# in a fresh process. Each rerun first removes partial files, so the unpatched APT
+# never resumes one (USN-8996-1); completed, hash-checked archives are kept.
+RUN attempt() { try=1; while :; do status=0; "$@" || status=$?; [ "$status" -eq 0 ] && return 0; [ "$try" -ge 3 ] && return "$status"; printf 'Snapshot acquisition attempt %s failed; retrying\n' "$try" >&2; rm -rf -- /var/lib/apt/lists/partial/* /var/cache/apt/archives/partial/*; sleep $((try * 5)); try=$((try + 1)); done; } && \
     printf 'Types: deb\nURIs: https://snapshot.ubuntu.com/ubuntu/%s/\nSuites: noble-security\nComponents: main\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' "$APT_SNAPSHOT" > /etc/apt/sources.list.d/ubuntu.sources && \
     printf 'EA_TOOLING_STAGE=apt_index uptime=%s\n' "$( { read -r t _ < /proc/uptime && printf '%s' "$t"; } 2>/dev/null)" && attempt apt-get update -o Acquire::Retries=0 -o APT::Update::Error-Mode=any -o Acquire::CompressionTypes::Order=xz && \
     printf 'EA_TOOLING_STAGE=apt_bootstrap uptime=%s\n' "$( { read -r t _ < /proc/uptime && printf '%s' "$t"; } 2>/dev/null)" && \
