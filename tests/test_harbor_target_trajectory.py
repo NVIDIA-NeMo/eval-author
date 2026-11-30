@@ -121,6 +121,46 @@ def test_restart_after_a_torn_append_keeps_complete_steps_and_quarantines_the_fr
     assert (tmp_path / "target-events.torn").read_text() == '{"step_id": 4, "times\n'
 
 
+def test_a_live_recorder_honors_steps_and_finish_saved_by_other_processes(tmp_path: Path) -> None:
+    first = recorder(tmp_path)
+    first.user("Refund order 42")
+    second = recorder(tmp_path)
+    second.agent("Checking the order.")
+    first.agent("Your refund is approved.")
+    assert [step["step_id"] for step in json.loads((tmp_path / "trajectory.json").read_text())["steps"]] == [1, 2, 3]
+    assert (
+        main(
+            [
+                "finish",
+                "--agent-dir",
+                str(tmp_path),
+                "--run-id",
+                IDENTITY["run_id"],
+                "--task-id",
+                IDENTITY["task_id"],
+                "--status",
+                "completed",
+            ]
+        )
+        == 0
+    )
+    with pytest.raises(ValueError, match="finished"):
+        first.agent("late reply")
+    saved = check_target_export(tmp_path, **IDENTITY).to_json_dict()
+    assert (len(saved["steps"]), saved["extra"]["status"]) == (3, "completed")
+
+
+def test_no_llm_steps_reject_model_usage_and_reasoning(tmp_path: Path) -> None:
+    target = recorder(tmp_path)
+    with pytest.raises(ValueError, match="llm_call_count 0"):
+        target.agent("dispatch", llm_call_count=0, usage=Usage(prompt_tokens=5, completion_tokens=5))
+    with pytest.raises(ValueError, match="llm_call_count 0"):
+        target.agent("dispatch", llm_call_count=0, reasoning="planned")
+    target.agent("dispatch", llm_call_count=0)
+    target.finish("completed")
+    check_target_export(tmp_path, **IDENTITY)
+
+
 def test_tool_results_must_reference_calls_in_their_step(tmp_path: Path) -> None:
     target = recorder(tmp_path)
     with pytest.raises(ValueError, match="reference a tool call"):

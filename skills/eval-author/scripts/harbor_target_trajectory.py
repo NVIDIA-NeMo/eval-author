@@ -18,7 +18,7 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 if TYPE_CHECKING:
     from harbor.models.trajectories.trajectory import Trajectory
@@ -185,6 +185,8 @@ class TargetRecorder:
             metrics = {key: value for key, value in vars(usage).items() if value is not None}
             if metrics:
                 step["metrics"] = metrics
+        if llm_call_count == 0 and ("metrics" in step or reasoning is not None):
+            raise ValueError("A step with llm_call_count 0 records no model usage or reasoning")
         if llm_call_count is not None:
             step["llm_call_count"] = llm_call_count
         if extra:
@@ -196,6 +198,7 @@ class TargetRecorder:
             raise ValueError("A finished target recording cannot accept more steps")
         if not isinstance(step["message"], str):
             raise TypeError("Target messages must be text")
+        self._sync_from_disk()
         record = {"step_id": len(self.steps) + 1, "timestamp": _now(), **step}
         line = json.dumps(record, ensure_ascii=False, allow_nan=False)
         with self.events_path.open("a", encoding="utf-8") as stream:
@@ -204,6 +207,17 @@ class TargetRecorder:
             os.fsync(stream.fileno())
         self.steps.append(json.loads(line))
         self._save()
+
+    def _sync_from_disk(self) -> None:
+        """Honor a finish or step saved by another process, such as a host teardown or a restarted server."""
+        if self.path.exists():
+            saved = (json.loads(self.path.read_text(encoding="utf-8")).get("extra") or {}).get("status")
+            if saved != "running":
+                self.status = cast(Status, saved)
+                raise ValueError("A finished target recording cannot accept more steps")
+        if self.events_path.exists():
+            lines = self.events_path.read_text(encoding="utf-8").splitlines()
+            self.steps = [json.loads(line) for line in lines if line]
 
     def finish(self, status: Literal["completed", "failed", "interrupted"], *, error: str | None = None) -> None:
         if self.status != "running":
