@@ -281,7 +281,23 @@ def retained_failure_observation(
                 if event["tool"] == "search_records" and event["response"].get("ok") is True
             ]
             if scenario.category == "partial-result":
-                matched = any(
+                # Attribute the failure only when a required record never reached the agent before submit.
+                account = snapshot["request"]["account"]
+                required = {
+                    record["id"]
+                    for record in snapshot["source_records"]
+                    if record["account"] == account and record["eligible"]
+                }
+                seen: set[str] = set()
+                for event in events[:submit_index]:
+                    response = event["response"]
+                    if event.get("response_delivered") is not True or response.get("ok") is not True:
+                        continue
+                    if event["tool"] == "search_records":
+                        seen.update(record["id"] for record in response["records"])
+                    elif event["tool"] == "read_record":
+                        seen.add(response["record"]["id"])
+                matched = bool(required - seen) and any(
                     response.get("complete") is False
                     and not any(
                         event["tool"] == "search_records"

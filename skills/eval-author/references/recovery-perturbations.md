@@ -39,7 +39,7 @@ The repository's recovery comparison runner, `labs/metric-benchmark/recovery_tri
 
 Read the failed baseline trials before you interpret an effect. A target can fail both arms for a reason unrelated to the perturbation, such as an arithmetic error. That baseline failure weakens the comparison.
 
-The detectors recognize stale and distractor failures by an exact total. They check whether the submitted total equals the sum the agent would get from the stale or unfiltered records. If the agent also makes an arithmetic error, the detector reports no signature even though the trace shows the intended mistake. Inspect those trials by hand and report them as unconfirmed.
+The detectors recognize stale and distractor failures by an exact total. They check whether the submitted total equals the sum the agent would get from the stale or unfiltered records. If the agent also makes an arithmetic error, the detector reports no signature even though the trace shows the intended mistake. Inspect those trials by hand and report them as unconfirmed. The partial-result detector reports a signature only if a required record never reached the agent before it submitted. An earlier search or an authoritative read can supply that record.
 
 To export these backends to Harbor or NeMo Gym, use the existing native task-evidence workflow. A local state-machine trial is not a native runtime receipt. The metric-benchmark mutant analysis compares different agents on one task. Do not use it unchanged to compare task variants.
 

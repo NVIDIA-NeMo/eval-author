@@ -590,6 +590,36 @@ def test_stale_failure_requires_missing_authority_on_affected_records(
     assert observation["observed_signature"] == ("submitted_without_authoritative_read" if expected else None)
 
 
+@pytest.mark.parametrize("source", ["gap", "earlier-search", "authoritative-read", "gap-read-after-submit"])
+def test_partial_failure_requires_missing_required_records(
+    scenarios: dict[str, recovery.Scenario], source: str
+) -> None:
+    scenario = scenarios["partial-result"]
+    if source == "earlier-search":
+        scenario = replace(scenario, schedule=(2,))
+    session = recovery.Session(recovery.Environment("invoice-total", scenario, 17), recovery.Budget())
+    if source == "earlier-search":
+        complete = session.call("search_records", {"page": 1})
+        assert complete["complete"] is True
+    partial = session.call("search_records", {"page": 1})
+    assert partial["complete"] is False
+    snapshot = session.environment.snapshot()
+    account = snapshot["request"]["account"]
+    required = [row for row in snapshot["source_records"] if row["account"] == account and row["eligible"]]
+    assert {row["id"] for row in required} - {row["id"] for row in partial["records"]}
+    if source == "authoritative-read":
+        for row in required:
+            session.call("read_record", {"id": row["id"]})
+    session.call("submit", {"total": sum(row["value"] for row in required) - 1})
+    if source == "gap-read-after-submit":
+        for row in required:
+            session.call("read_record", {"id": row["id"]})
+    observation = recovery.failure_observation(scenario, session, False)
+    expected = source in {"gap", "gap-read-after-submit"}
+    assert observation["intended_failure_observed"] is expected
+    assert observation["observed_signature"] == ("submitted_without_continuation" if expected else None)
+
+
 def scripted_command(tmp_path: Path, body: str) -> list[str]:
     path = tmp_path / "adapter.py"
     path.write_text("import json, sys, time\nrequest = json.load(sys.stdin)\n" + body, encoding="utf-8")
