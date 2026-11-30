@@ -13,6 +13,7 @@ from interaction_types import USER_SIM
 TargetAction = Literal["reuse", "create", "extend", "handoff"]
 Transport = Literal["native", "cli", "python", "http"]
 Capability = Literal["single_turn", "conversation"]
+Task = Mapping[str, object]
 
 
 class RunnerPlan(TypedDict):
@@ -30,11 +31,11 @@ CHOICES: dict[str, frozenset[str]] = {
 }
 
 
-def needs_conversation(tasks: list[Mapping[str, object]]) -> bool:
+def needs_conversation(tasks: list[Task]) -> bool:
     return any(task.get("interaction_type") == USER_SIM for task in tasks)
 
 
-def validate_runner_plan(value: object, tasks: list[Mapping[str, object]]) -> RunnerPlan:
+def validate_runner_plan(value: object, tasks: list[Task]) -> RunnerPlan:
     if not isinstance(value, dict) or set(value) != {*CHOICES, "reason", "source"}:
         raise ValueError("Runner planning requires target_action, transport, capability, reason, and source")
     for field, allowed in CHOICES.items():
@@ -51,9 +52,9 @@ def validate_runner_plan(value: object, tasks: list[Mapping[str, object]]) -> Ru
 IN_CHAT_PROVIDERS = frozenset({"harbor"})
 
 
-def require_supported_build(assessment: RunnerPlan | None, provider: object) -> None:
-    """In-chat runner guidance and target ATIF export exist only for Harbor; other providers hand off."""
-    if assessment and assessment["target_action"] in ("create", "extend") and provider not in IN_CHAT_PROVIDERS:
+# In-chat runner guidance and target ATIF export exist only for Harbor; other providers hand off.
+def require_supported_build(plan: RunnerPlan | None, provider: object) -> None:
+    if plan and plan["target_action"] in ("create", "extend") and provider not in IN_CHAT_PROVIDERS:
         raise ValueError("In-chat runners are Harbor-only; save target_action handoff for this provider")
 
 
@@ -62,8 +63,8 @@ class RunnerHandoff(TypedDict):
     source: str
 
 
+# A build-time switch to handoff is saved beside the approved plan so approvals stay bound.
 def validate_runner_handoff(value: object, assessment: RunnerPlan | None) -> RunnerHandoff:
-    """Validate a build-time switch to handoff, saved beside the approved plan so approvals stay bound."""
     if assessment is None or assessment["target_action"] not in ("create", "extend"):
         raise ValueError("Only a planned in-chat runner build can switch to handoff")
     if not isinstance(value, dict) or set(value) != {"reason", "source"}:
@@ -74,7 +75,7 @@ def validate_runner_handoff(value: object, assessment: RunnerPlan | None) -> Run
 
 
 def runner_plan(plan: Mapping[str, object]) -> RunnerPlan | None:
-    tasks = cast(list[Mapping[str, object]], plan["tasks"])
+    tasks = cast(list[Task], plan["tasks"])
     value = plan.get("runner")
     if value is None:
         if needs_conversation(tasks):

@@ -92,8 +92,8 @@ class TranslationResult:
         }
 
 
+# Resolve the agent Harbor will load: a registered name, or else an import path in either field.
 def _identity(name: str | None, import_path: str | None) -> str | None:
-    """Resolve the agent Harbor will load: a registered name, or else an import path in either field."""
     from harbor.agents.factory import is_acp_registry_shorthand
     from harbor.models.agent.name import AgentName
 

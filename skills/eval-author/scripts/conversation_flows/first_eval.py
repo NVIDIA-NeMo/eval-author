@@ -232,7 +232,6 @@ def source_prompt(state: dict) -> str:
 
 
 def interaction_details(title: str, task: dict) -> str | None:
-    """List a planned task's interaction fields under its title, if it has any."""
     details = []
     for field, label in copy.INTERACTION_FIELDS.items():
         value = task.get(field)
@@ -245,7 +244,6 @@ def interaction_details(title: str, task: dict) -> str | None:
 
 
 def runner_connection(plan: dict) -> list[str]:
-    """Explain the saved runner assessment for a task plan before the user agrees to it."""
     lines = []
     assessment = runner_plan(plan)
     if assessment:

@@ -9,7 +9,13 @@ agreed tasks need. Build it after design approval. Hand it to a separate
 engineering chat only when the assessment shows that a thin adapter cannot
 preserve the agent.
 
-## Two roles
+When an eligibility check fails during planning, save `target_action: "handoff"`
+with the unmet check in `reason`. When one fails while building after approval,
+save `runner_handoff` as the
+[missing-integration procedure](conversations/first-eval.md#missing-actual-agent-integration-handoff)
+describes, which keeps the approved design. Execution then uses that external
+engineering handoff, whose prompt carries the same ATIF and conversation
+requirements.
 
 | Task type | Runners |
 |---|---|
@@ -132,9 +138,7 @@ python <uploaded dir>/harbor_target_trajectory.py finish --agent-dir <environmen
 Customer evidence stays under `user-agent/`. Simulator messages, usage, and
 logs are never target evidence.
 
-## Prove it
-
-Report runner status in three distinct states. Don't merge them.
+**Prove it.** Report runner status in three distinct states. Don't merge them.
 
 1. **Runner created:** files exist and load.
 2. **Offline checks passed:** controls exercise invocation, turn completion,
@@ -153,13 +157,3 @@ Report runner status in three distinct states. Don't merge them.
 
 Load the export through the audit's normal `--trial-dir` path. Created or offline
 runners don't authorize agent runs; execution still needs its own checkpoint.
-
-## Hand off when it isn't simple
-
-When an eligibility check fails during planning, save `target_action: "handoff"`
-with the unmet check in `reason`. When one fails while building after approval,
-save `runner_handoff` as the
-[missing-integration procedure](conversations/first-eval.md#missing-actual-agent-integration-handoff)
-describes, which keeps the approved design. Execution then uses the
-[external engineering handoff](conversations/first-eval.md#missing-actual-agent-integration-handoff),
-whose prompt carries these same ATIF and conversation requirements.

@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Record the agent under test as ATIF at Harbor's target trajectory path.
-
-The recorder uses only the standard library so a generated adapter can copy it
-into a task container, where an ACP target runs during user simulation. The
-host checks the export with Harbor's own ATIF model through ``check``.
-"""
+# Record the agent under test as ATIF at Harbor's target trajectory path.
+#
+# The recorder uses only the standard library so a generated adapter can copy it
+# into a task container, where an ACP target runs during user simulation. The
+# host checks the export with Harbor's own ATIF model through ``check``.
 
 from __future__ import annotations
 
@@ -28,7 +27,8 @@ EVENTS_FILENAME = "target-events.jsonl"
 TORN_EVENTS_FILENAME = "target-events.torn"
 SUBJECT = "agent_under_test"
 EXPORTER = "eval-author/harbor_target_trajectory"
-Status = Literal["running", "completed", "failed", "interrupted"]
+Outcome = Literal["completed", "failed", "interrupted"]
+Status = Literal["running", Outcome]
 
 
 @dataclass(frozen=True)
@@ -62,13 +62,10 @@ def _identity(value: str, label: str) -> str:
     return value
 
 
+# Append observed target steps and checkpoint ATIF after each one. A restarted
+# adapter process reopens the same run's events and continues numbering. A
+# different run or task in the same directory is rejected.
 class TargetRecorder:
-    """Append observed target steps and checkpoint ATIF after each one.
-
-    A restarted adapter process reopens the same run's events and continues
-    numbering. A different run or task in the same directory is rejected.
-    """
-
     def __init__(
         self,
         directory: Path,
@@ -130,8 +127,8 @@ class TargetRecorder:
         self.restarts = int(extra.get("adapter_restarts", 0)) + restart
         self._save()
 
+    # Move a final line cut off by a killed process aside, keeping every complete step.
     def _quarantine_torn_event(self) -> None:
-        """Move a final line cut off by a killed process aside, keeping every complete step."""
         raw = self.events_path.read_bytes()
         complete, newline, torn = raw.rpartition(b"\n")
         if not torn:
@@ -208,8 +205,8 @@ class TargetRecorder:
         self.steps.append(json.loads(line))
         self._save()
 
+    # Honor a finish or step saved by another process, such as a teardown or a restarted server.
     def _sync_from_disk(self) -> None:
-        """Honor a finish or step saved by another process, such as a host teardown or a restarted server."""
         if self.path.exists():
             saved = (json.loads(self.path.read_text(encoding="utf-8")).get("extra") or {}).get("status")
             if saved != "running":
@@ -219,7 +216,7 @@ class TargetRecorder:
             lines = self.events_path.read_text(encoding="utf-8").splitlines()
             self.steps = [json.loads(line) for line in lines if line]
 
-    def finish(self, status: Literal["completed", "failed", "interrupted"], *, error: str | None = None) -> None:
+    def finish(self, status: Outcome, *, error: str | None = None) -> None:
         if self.status != "running":
             raise ValueError("Target recording already finished")
         self.status = status
@@ -298,7 +295,7 @@ def main(argv: list[str] | None = None) -> int:
     finish.add_argument("--agent-dir", type=Path, required=True)
     finish.add_argument("--run-id", required=True)
     finish.add_argument("--task-id", required=True)
-    finish.add_argument("--status", choices=("completed", "failed", "interrupted"), required=True)
+    finish.add_argument("--status", choices=Outcome.__args__, required=True)
     finish.add_argument("--error")
     args = parser.parse_args(argv)
     if args.command == "finish":
