@@ -46,8 +46,8 @@ from pydantic import ValidationError
 from test_generation_benchmark_models import write_sample_experiment
 
 GEN_LAB_ROOT = REPO_ROOT / "labs" / "generation-benchmark"
-SMOKE = GEN_LAB_ROOT / "examples" / "smoke"
-REFERENCE_EXPERIMENT = SMOKE / "generation-experiment-reference.yml"
+SMOKE_EXPERIMENT_DIR = GEN_LAB_ROOT / "examples" / "smoke_experiment"
+REFERENCE_EXPERIMENT = SMOKE_EXPERIMENT_DIR / "generation-experiment-reference.yml"
 RUN_CLI = GEN_LAB_ROOT / "run_generation_experiment.py"
 IMAGE = "sha256:" + "a" * 64
 MARKER = ".eval-author/.working/fake-agent-marker"
@@ -70,7 +70,7 @@ docker_only = pytest.mark.skipif(
 
 
 def smoke_answers() -> dict[str, Any]:
-    return yaml.safe_load((SMOKE / "operator-answers.yaml").read_text(encoding="utf-8"))
+    return yaml.safe_load((SMOKE_EXPERIMENT_DIR / "operator-answers.yaml").read_text(encoding="utf-8"))
 
 
 def matching_image(image_id: str) -> ImageInfo:
@@ -215,7 +215,7 @@ class HostTree:
     def run(self, docker: DockerCli, sidecar: FakeSidecar | None = None) -> int:
         def start(agent: GenerationAgent, config: AgentConfig, pythonpath: list[Path]) -> FakeSidecar:
             assert agent.agent_bundle_id == "smoke-agent"
-            assert config.import_path == "examples.smoke.agents.smoke.smoke_agent:SmokeAgent"
+            assert config.import_path == "examples.smoke_experiment.agents.smoke_case.smoke_agent:SmokeAgent"
             if sidecar is None:
                 raise OSError("address already in use")
             return sidecar
@@ -249,7 +249,7 @@ def host_tree(
     trial.mkdir(parents=True)
     write_json(
         trial / "result.json",
-        {"config": {"agent": {"import_path": "examples.smoke.agents.smoke.smoke_agent:SmokeAgent"}}},
+        {"config": {"agent": {"import_path": "examples.smoke_experiment.agents.smoke_case.smoke_agent:SmokeAgent"}}},
     )
     setup = case / "metric-setup"
     (setup / ".eval-author").mkdir(parents=True)
@@ -258,7 +258,7 @@ def host_tree(
     write_json(subset / "output" / "audit-coverage-report.json", {"covered": []})
     score_request = ScoreRequest.model_validate(
         {
-            "case_id": "smoke",
+            "case_id": "smoke_case",
             "scope": "subset",
             "subset_id": "s1",
             "metric_setup_dir": str(setup),
@@ -275,14 +275,15 @@ def host_tree(
     answers_path.write_text(yaml.safe_dump(answers or smoke_answers()), encoding="utf-8")
     request = GenerationRequest.model_validate(
         {
-            "case_id": "smoke",
+            "case_id": "smoke_case",
             "eval_subset_id": "s1",
             "tasks": [{"task_id": "alpha", "revision": 1}],
             "metric_output_dir": str(subset / "output"),
             "agent": {
                 "agent_bundle_id": "smoke-agent",
                 "revision": "1",
-                "harbor": harbor or {"import_path": "examples.smoke.agents.smoke.smoke_agent:SmokeAgent"},
+                "harbor": harbor
+                or {"import_path": "examples.smoke_experiment.agents.smoke_case.smoke_agent:SmokeAgent"},
             },
             "settings": {
                 "image_id": IMAGE,
@@ -407,7 +408,7 @@ def test_agent_inputs_resolve_from_the_recorded_trial_config(tmp_path: Path) -> 
     request = GenerationRequest.model_validate(read_json(tree.request))
     trials = Path(request.metric_output_dir).parent / "workspace" / "trials"
     config = eval_author_generation.resolve_agent_config(request, trials)
-    assert config.import_path == "examples.smoke.agents.smoke.smoke_agent:SmokeAgent"
+    assert config.import_path == "examples.smoke_experiment.agents.smoke_case.smoke_agent:SmokeAgent"
 
 
 def test_container_name_falls_back_to_sanitized_ids(tmp_path: Path) -> None:
@@ -430,7 +431,7 @@ def test_container_name_falls_back_to_sanitized_ids(tmp_path: Path) -> None:
 
 def _reference_shaped_experiment(root: Path, *, answers: dict[str, Any] | None = None) -> Path:
     exp = write_sample_experiment(root, with_setup=False)
-    shutil.copyfile(SMOKE / "prompt.md", exp.parent / "prompt.md")
+    shutil.copyfile(SMOKE_EXPERIMENT_DIR / "prompt.md", exp.parent / "prompt.md")
     (exp.parent / "operator-answers.yaml").write_text(yaml.safe_dump(answers or smoke_answers()), encoding="utf-8")
     raw = yaml.safe_load(exp.read_text(encoding="utf-8"))
     raw["generation"]["digest"] = {"method": "glob", "patterns": ["prompt.md"]}
@@ -480,7 +481,7 @@ def test_settings_without_image_id_never_inspect_an_image() -> None:
     def refuse(image_id: str) -> ImageInfo | None:
         raise AssertionError(f"inspected {image_id}")
 
-    check_experiment(SMOKE / "generation-experiment.yml", image_inspector=refuse)
+    check_experiment(SMOKE_EXPERIMENT_DIR / "generation-experiment.yml", image_inspector=refuse)
 
 
 def test_committed_reference_lock_pins_the_skill_trees_and_settings() -> None:
@@ -533,8 +534,8 @@ def reference_run(tmp_path_factory: pytest.TempPathFactory) -> ReferenceRun:
             target = checkout / "skills" / name / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
-    smoke = checkout / "labs" / "generation-benchmark" / "examples" / "smoke"
-    shutil.copytree(SMOKE, smoke, ignore=shutil.ignore_patterns("__pycache__"))
+    smoke = checkout / "labs" / "generation-benchmark" / "examples" / "smoke_experiment"
+    shutil.copytree(SMOKE_EXPERIMENT_DIR, smoke, ignore=shutil.ignore_patterns("__pycache__"))
     raw = yaml.safe_load(REFERENCE_EXPERIMENT.read_text(encoding="utf-8"))
     raw["generation"]["settings"]["image_id"] = image
     raw["generation"]["settings"]["agent_argv"] += ["--write-marker", MARKER]

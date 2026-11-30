@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-benchmark_id: smoke
+benchmark_id: smoke_experiment
 revision: 1
 cases:
   path: cases.yml

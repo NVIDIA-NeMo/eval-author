@@ -52,15 +52,15 @@ The reference generator image installs Codex CLI as its coding agent and runs as
 
 The experiment takes a metric and a generator command. The metric names a score command and an optional setup command. v0 supplies both in the [reference generator implementation](docs/reference-generator-implementation.md).
 
-To run the reference generator on the smoke benchmark, with a scripted driver in place of the coding agent:
+To run the reference generator on the smoke experiment, with a scripted driver in place of the coding agent:
 
 ```bash
 PYTHONPATH=labs/generation-benchmark:labs/metric-benchmark uv run --locked python -m generator.build
-# Set generation.settings.image_id in examples/smoke/generation-experiment-reference.yml to the printed id.
+# Set generation.settings.image_id in examples/smoke_experiment/generation-experiment-reference.yml to the printed id.
 uv run --locked labs/generation-benchmark/tools/sign-generation \
-  labs/generation-benchmark/examples/smoke/generation-experiment-reference.yml --resign
+  labs/generation-benchmark/examples/smoke_experiment/generation-experiment-reference.yml --resign
 uv run --locked python labs/generation-benchmark/run_generation_experiment.py \
-  --benchmark labs/generation-benchmark/examples/smoke/generation-experiment-reference.yml \
+  --benchmark labs/generation-benchmark/examples/smoke_experiment/generation-experiment-reference.yml \
   --run-id smoke-ref-1 --work-root /tmp/gen-smoke-ref
 ```
 
