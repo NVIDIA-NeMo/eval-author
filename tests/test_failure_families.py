@@ -343,3 +343,39 @@ def test_stopping_pagination_early_is_a_fewer_calls_signature(tmp_path):
     assert (family["cause"], family["signature"]) == ("agent_error", ["fewer_calls:list_orders"])
     # 13 ACME orders at 5 per page take 3 calls.
     assert family["tool_baselines"]["open-orders"]["min_calls"] == {"list_orders": 3}
+
+
+def test_signatureless_family_counts_verifier_reason_but_never_reproduces(tmp_path):
+    runs = [("words-1", "count-bolts", "bolts-spelled-out"), ("words-2", "count-bolts", "bolts-spelled-out")]
+    labels = {trace_id: ("failure", "valid", "count-bolts") for trace_id, _, _ in runs}
+    inventory = ff.cluster(_traces(tmp_path, runs), _labels(labels))
+    (record,) = inventory["families"]
+    assert record["signature"] == []
+    fresh = []
+    for trace_id, policy in (("f-words", "bolts-spelled-out"), ("f-ok", "bolts-normalized")):
+        episode = order_world.run_episode(trace_id, order_world.TASKS["count-bolts"], order_world.POLICIES[policy])
+        (trace,) = _load(tmp_path, [episode])
+        fresh.append((ff.TrialResult(trace_id, episode.reward, episode.reason), trace))
+    result = ff.record_reproduction(
+        inventory,
+        record["family_id"],
+        task="count-bolts",
+        task_version="v1",
+        intended_reason="missing_quantity",
+        controls=[
+            ff.ControlResult("known_failing", "reject", 0.0, "missing_quantity"),
+            ff.ControlResult("corrected", "pass", 1.0, None),
+        ],
+        fresh=fresh,
+        replay=[],
+        missing_state=[],
+        reconstructed_state=[],
+        commands=[],
+    )
+    assert result["fresh_agent"]["matching"] == "verifier_reason_only"
+    assert [(r["signature_matched"], r["recurred"]) for r in result["fresh_agent"]["results"]] == [
+        (None, True),
+        (None, False),
+    ]
+    assert result["status"] == "not_reproduced"
+    assert "the family has no behavioral signature, so recurrence counts the verifier reason only" in result["reasons"]

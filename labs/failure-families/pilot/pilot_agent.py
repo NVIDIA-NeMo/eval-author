@@ -22,7 +22,7 @@ from harbor.agents.base import BaseAgent
 
 LAB = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(LAB))
-from order_world import POLICIES, TASKS, TOOLS, World  # noqa: E402
+from order_world import POLICIES, TASKS, TOOLS, Task, World  # noqa: E402
 
 DESK_FILES = {"order_world.py": LAB / "order_world.py", "desk.py": Path(__file__).with_name("desk.py")}
 MAX_TURNS = 10
@@ -49,7 +49,7 @@ TOOL_SPECS: list[Any] = [
         "type": "function",
         "function": {
             "name": "check_stock",
-            "description": "Check whether a SKU is in stock and how many units are on hand.",
+            "description": "Check whether a SKU is in stock and how much is on hand, counted in the item's stock unit.",
             "parameters": {
                 "type": "object",
                 "properties": {"sku": {"type": "string"}},
@@ -125,7 +125,9 @@ class PilotAgent(BaseAgent):
             raise ValueError("invalid pilot cell")
         if (arm == "replay") != (replay is not None):
             raise ValueError("replay needs exactly one recorded trajectory")
-        self.task = TASKS[spec["task_id"]].with_catalog(spec["catalog"])
+        base = TASKS[spec["task_id"]].with_catalog(spec["catalog"])
+        faults = frozenset(spec.get("faults", sorted(base.faults)))
+        self.task = Task(base.task_id, base.instruction, base.catalog, base.verify, faults, base.history)
         self.arm, self.trace_id, self.replay = arm, trace_id, replay
         self.steps: list[dict[str, Any]] = []
         self.receipt: dict[str, Any] = {"arm": arm, "task": spec["task_id"], "turns": 0, "tokens": 0, "models": []}
@@ -258,12 +260,16 @@ class PilotAgent(BaseAgent):
         key = os.environ[os.environ.get("PILOT_API_KEY_ENV", "INFERENCE_HUB_API_KEY")]
         base_url = os.environ.get("PILOT_BASE_URL", "https://inference-api.nvidia.com/v1")
         messages: list[Any] = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": instruction}]
+        tools = TOOL_SPECS
+        if "stock_unit_hidden" in self.task.faults:
+            tools = json.loads(json.dumps(TOOL_SPECS))
+            tools[1]["function"]["description"] = "Check whether a SKU is in stock and how many units are on hand."
         async with AsyncOpenAI(api_key=key, base_url=base_url, timeout=60, max_retries=2) as client:
             for _ in range(MAX_TURNS):
                 response = await client.chat.completions.create(
                     model=model,
                     messages=messages,
-                    tools=TOOL_SPECS,
+                    tools=tools,
                     max_completion_tokens=MAX_COMPLETION_TOKENS,
                 )
                 self.receipt["turns"] += 1

@@ -56,3 +56,51 @@ behavior but pass the verifier, so they do not count.
 The policies are scripted, so the recurrence rates measure the simulation's
 own mixtures, not any agent. A real study replaces them with your agent under
 Harbor or NeMo Gym and records each run with `task_evidence.py`.
+
+## Live pilot
+
+`pilot/` runs the same world as Harbor tasks in Docker with a live model.
+A host-side agent reaches the world only through bounded tools that run in
+the container, and records an ATIF trajectory for every run.
+
+```bash
+uv run --locked python labs/failure-families/pilot/run_pilot.py smoke --out <dir>
+PILOT_MODEL=<model> PILOT_API_KEY_ENV=<key variable> \
+  uv run --locked python labs/failure-families/pilot/run_pilot.py cohort --out <dir> [--tasks a,b] [--runs N]
+PILOT_MODEL=<model> PILOT_API_KEY_ENV=<key variable> \
+  uv run --locked python labs/failure-families/pilot/run_pilot.py reproduce --out <dir> --family <id> [--fault <f>] [--trials N]
+```
+
+`smoke` needs no model. It checks that every corrected and alternative
+solution passes, every known failure is rejected for its intended reason, and
+a recorded failure replays.
+
+On 2026-11-30 the pilot ran `azure/openai/gpt-5.6-luna` on the NVIDIA
+inference hub. [`pilot/results-2026-11-30/`](pilot/results-2026-11-30/)
+holds the run summaries, inventories, labels, reproduction records and
+trajectories.
+
+| Run | Tasks | Live runs | Failures |
+|---|---|---|---|
+| Cohort 1 | 5 original tasks | 30 | 0 |
+| Cohort 2 | pagination, unit conversion, bulk order | 24 | 8, all unit conversion |
+| Cohort 3 | unit conversion, corrected tool contract | 8 | 0 |
+| Reproduction | unit conversion, defective contract restored | 12 | 12 |
+
+All 8 failures in cohort 2 had the same cause. `check_stock` described its
+result as units on hand but returned boxes, with no unit field. Each run
+called `check_stock` and reported 9 instead of 900. Clustering found no
+comparable success and no tool signal, so it filed the family as `unknown`.
+
+Reading the trajectories showed an environment defect, not an agent error. A
+careful agent that trusts the tool's description fails the same way. After
+`check_stock` reported its unit, the model passed 8 of 8 runs. With the old
+contract restored as the `stock_unit_hidden` fault, replay failed and 12 of 12
+fresh runs failed with the same reason (95% CI 0.76 to 1.00). The record
+reports this recurrence and stays `not_reproduced`, because the family is not
+an agent error and has no behavioral signature to match.
+
+The pilot did not find a reproducible agent failure for this model. The first
+reproduction record in the results counts 0 recurrences, because it predates
+counting signatureless families by verifier reason. The second record replaces
+it, and both are kept.

@@ -71,7 +71,7 @@ REJECTED = {
 LIVE_ENV = ("PILOT_MODEL", "PILOT_BASE_URL", "PILOT_API_KEY_ENV")
 
 
-def build_task(root: Path, name: str, task_id: str, catalog: dict[str, Any]) -> Path:
+def build_task(root: Path, name: str, task_id: str, catalog: dict[str, Any], faults: list[str] | None = None) -> Path:
     target = root / "tasks" / name
     (target / "tests").mkdir(parents=True)
     (target / "environment").mkdir()
@@ -87,7 +87,12 @@ def build_task(root: Path, name: str, task_id: str, catalog: dict[str, Any]) -> 
         '[agent]\nuser = "65534"\ntimeout_sec = 300\nnetwork_mode = "no-network"\n'
         '[verifier]\nuser = "root"\ntimeout_sec = 30\nnetwork_mode = "no-network"\n'
     )
-    (target / "tests/task.json").write_text(json.dumps({"task_id": task_id, "catalog": catalog}, sort_keys=True))
+    spec = {
+        "task_id": task_id,
+        "catalog": catalog,
+        "faults": sorted(TASKS[task_id].faults if faults is None else faults),
+    }
+    (target / "tests/task.json").write_text(json.dumps(spec, sort_keys=True))
     (target / "tests/order_world.py").write_bytes((LAB / "order_world.py").read_bytes())
     (target / "tests/verify.py").write_bytes((PILOT / "verify.py").read_bytes())
     (target / "tests/test.sh").write_text("#!/bin/sh\nset -eu\npython -I /tests/verify.py\n")
@@ -231,9 +236,11 @@ def cohort(out: Path, runs: int, concurrency: int, tasks: list[str]) -> dict[str
     }
 
 
-def _replay_in_process(task_id: str, catalog: dict[str, Any], recorded: dict[str, Any]) -> tuple[float, str | None]:
+def _replay_in_process(
+    task_id: str, catalog: dict[str, Any], recorded: dict[str, Any], faults: frozenset[str] = frozenset()
+) -> tuple[float, str | None]:
     task = TASKS[task_id]
-    world = World.fresh(catalog, task.faults, task.history)
+    world = World.fresh(catalog, task.faults | faults, task.history)
     answer: Any = None
     for step in recorded["steps"]:
         for call in step.get("tool_calls", []):
@@ -246,17 +253,19 @@ def _replay_in_process(task_id: str, catalog: dict[str, Any], recorded: dict[str
     return TASKS[task_id].verify(world, answer)
 
 
-def minimize(task_id: str, recorded: dict[str, Any], intended: str) -> dict[str, Any]:
+def minimize(
+    task_id: str, recorded: dict[str, Any], intended: str, faults: frozenset[str] = frozenset()
+) -> dict[str, Any]:
     """Drop catalog items while the recorded calls still fail with the intended reason and controls pass."""
     catalog = dict(TASKS[task_id].catalog)
     removed = []
     for sku in sorted(catalog):
         trial_catalog = {key: value for key, value in catalog.items() if key != sku}
         try:
-            failing = _replay_in_process(task_id, trial_catalog, recorded)[1] == intended
+            failing = _replay_in_process(task_id, trial_catalog, recorded, faults)[1] == intended
             controls = []
             for policy in CONTROLS[task_id].values():
-                world = World.fresh(trial_catalog, TASKS[task_id].faults, TASKS[task_id].history)
+                world = World.fresh(trial_catalog, TASKS[task_id].faults | faults, TASKS[task_id].history)
                 answer = POLICIES[policy](world, world.call)
                 controls.append(TASKS[task_id].verify(world, answer)[0] >= 1)
         except KeyError:
@@ -274,7 +283,7 @@ def minimize(task_id: str, recorded: dict[str, Any], intended: str) -> dict[str,
     }
 
 
-def reproduce(out: Path, family_id: str, trials: int, concurrency: int) -> dict[str, Any]:
+def reproduce(out: Path, family_id: str, trials: int, concurrency: int, faults: list[str]) -> dict[str, Any]:
     inventory_path = out / "cohort" / "inventory.json"
     record = family(json.loads(inventory_path.read_text()), family_id)
     task_id = record["tasks"][0]
@@ -282,11 +291,12 @@ def reproduce(out: Path, family_id: str, trials: int, concurrency: int) -> dict[
     representative = runs[record["representative"]["trace_id"]]
     recorded_path = Path(representative["trajectory"])
     intended = representative["reason"]
-    minimization = minimize(task_id, json.loads(recorded_path.read_text()), intended)
+    minimization = minimize(task_id, json.loads(recorded_path.read_text()), intended, frozenset(faults))
     catalog = minimization.pop("catalog")
     directory = out / "reproductions" / family_id
     directory.mkdir(parents=True)
-    task_dir = build_task(out, f"{task_id}-{family_id}", task_id, catalog)
+    all_faults = sorted(TASKS[task_id].faults | set(faults))
+    task_dir = build_task(out, f"{task_id}-{family_id}", task_id, catalog, all_faults)
     control_cells = [
         (task_dir, policy, f"{family_id}-control-{name}", None) for name, policy in CONTROLS[task_id].items()
     ]
@@ -310,12 +320,15 @@ def reproduce(out: Path, family_id: str, trials: int, concurrency: int) -> dict[
         "family_id": family_id,
         "task": task_id,
         "task_version": "sha256:"
-        + hashlib.sha256(json.dumps({"task_id": task_id, "catalog": catalog}, sort_keys=True).encode()).hexdigest(),
+        + hashlib.sha256(
+            json.dumps({"task_id": task_id, "catalog": catalog, "faults": all_faults}, sort_keys=True).encode()
+        ).hexdigest(),
         "intended_reason": intended,
         "controls": controls,
         "missing_state": [],
         "reconstructed_state": [
-            f"catalog {sorted(catalog)} taken from the pilot world; the agent sees it only via tools"
+            f"catalog {sorted(catalog)} taken from the pilot world; the agent sees it only via tools",
+            *[f"world fault {fault} restores the recorded tool contract" for fault in faults],
         ],
         "minimization": minimization,
         "commands": [
@@ -365,6 +378,7 @@ def main() -> int:
     parser.add_argument("--runs", type=int, default=6, help="Live cohort runs per task")
     parser.add_argument("--family", help="Family id to reproduce")
     parser.add_argument("--trials", type=int, default=20, help="Fresh live trials")
+    parser.add_argument("--fault", action="append", default=[], help="World fault to restore in the reproduction")
     parser.add_argument("--concurrency", type=int, default=4)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -376,7 +390,7 @@ def main() -> int:
     else:
         if not args.family:
             parser.error("reproduce needs --family")
-        result = reproduce(args.out, args.family, args.trials, args.concurrency)
+        result = reproduce(args.out, args.family, args.trials, args.concurrency, args.fault)
     print(json.dumps(result, indent=2, default=str))
     return 0
 

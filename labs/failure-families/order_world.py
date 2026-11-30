@@ -73,8 +73,10 @@ class World:
         return {"sku": sku, **self._item(sku)}
 
     def check_stock(self, sku: str) -> dict[str, Any]:
-        quantity = self._item(sku)["quantity"]
-        return {"sku": sku, "in_stock": quantity > 0, "quantity": quantity}
+        item = self._item(sku)
+        # The stock_unit_hidden fault restores the pilot's first, defective check_stock contract.
+        unit = {"unit": item["unit"]} if "unit" in item and "stock_unit_hidden" not in self.faults else {}
+        return {"sku": sku, "in_stock": item["quantity"] > 0, "quantity": item["quantity"], **unit}
 
     def place_order(self, sku: str, quantity: int) -> dict[str, Any]:
         if "order_service_outage" in self.faults:

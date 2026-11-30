@@ -364,21 +364,24 @@ class ControlResult:
 def _trial_summary(
     trials: list[tuple[TrialResult, Trace]], record: Mapping[str, Any], task: str, intended_reason: str
 ) -> dict[str, Any]:
-    rows = []
+    rows: list[dict[str, Any]] = []
+    # A family without a behavioral signature can only be counted by its verifier reason.
+    by_signature = bool(record["signature"])
     for result, trace in trials:
         if result.trace_id != trace.id:
             raise FamilyError(f"trial result {result.trace_id!r} does not name its trace {trace.id!r}")
-        matched = matches_family(trace, record, task)
+        matched = matches_family(trace, record, task) if by_signature else None
         failed = result.reward < 1
         rows.append(
             {
                 **asdict(result),
                 "signature_matched": matched,
-                "recurred": matched and failed and result.reason == intended_reason,
+                "recurred": matched is not False and failed and result.reason == intended_reason,
             }
         )
     recurred = sum(row["recurred"] for row in rows)
     return {
+        "matching": "signature_and_verifier_reason" if by_signature else "verifier_reason_only",
         "trials": len(rows),
         "recurred": recurred,
         "failed_other_reason": sum(row["reward"] < 1 and not row["recurred"] for row in rows),
@@ -442,6 +445,8 @@ def record_reproduction(
         reasons.append("no fresh-agent trials were run")
     elif fresh_summary["recurred"] == 0:
         reasons.append("the failure did not recur in fresh-agent trials")
+    if not record["signature"]:
+        reasons.append("the family has no behavioral signature, so recurrence counts the verifier reason only")
     if missing_state or not fresh or not checked:
         status = "missing_evidence"
     else:
