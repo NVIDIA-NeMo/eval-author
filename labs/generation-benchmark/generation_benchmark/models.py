@@ -11,7 +11,7 @@ from abc import ABC, abstractmethod
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, get_args
 
 import yaml
 from metric_benchmark.io import digest_bytes, json_bytes, read_json, write_json
@@ -33,6 +33,10 @@ from pydantic import ConfigDict, Field, JsonValue, field_validator, model_valida
 from generation_benchmark.digests import path_digest
 
 __all__ = [
+    "STAGE4_AGENTS",
+    "STAGE4_OUTCOMES",
+    "Analysis",
+    "CaseAnalysis",
     "CaseDefinition",
     "CommandDigest",
     "Digest",
@@ -60,6 +64,7 @@ __all__ = [
     "MetricScoreConfig",
     "MetricSetupConfig",
     "Model",
+    "OutcomeCounts",
     "OutputSpec",
     "PathRef",
     "SchemaModel",
@@ -73,7 +78,14 @@ __all__ = [
     "Stage1ExecutionRow",
     "Stage1Results",
     "Stage3GenerationReceipt",
+    "Stage4Agent",
+    "Stage4ExecutionRow",
+    "Stage4Outcome",
+    "Stage4Results",
+    "Stage4SubsetReceipt",
+    "StatusCounts",
     "Subset",
+    "SubsetAnalysis",
     "Subsets",
     "SubsetsStageReceipt",
     "Task",
@@ -596,6 +608,201 @@ class Stage3GenerationReceipt(SchemaModel):
     def reason_matches_status(self) -> Self:
         if (self.status == "unavailable") != (self.unavailable_reason is not None):
             raise ValueError("unavailable_reason is required exactly when status is unavailable")
+        return self
+
+
+Stage4Outcome = Literal[
+    "structural_failed",
+    "oracle_failed",
+    "nop_passed",
+    "nop_no_reward",
+    "agent_error",
+    "agent_no_trace",
+]
+STAGE4_OUTCOMES: tuple[Stage4Outcome, ...] = get_args(Stage4Outcome)
+Stage4Agent = Literal["agent", "oracle", "nop"]
+STAGE4_AGENTS: tuple[Stage4Agent, ...] = get_args(Stage4Agent)
+
+
+def _canonical_outcomes(outcomes: list[Stage4Outcome]) -> list[Stage4Outcome]:
+    if outcomes != [o for o in STAGE4_OUTCOMES if o in outcomes]:
+        raise ValueError("outcomes must be unique and in STAGE4_OUTCOMES order")
+    return outcomes
+
+
+class Stage4ExecutionRow(Model):
+    """One generated task's `A`, `oracle`, and `nop` trials; paths are relative to the stage 4 job root."""
+
+    agent_run_id: Text
+    agent_bundle_id: Text
+    task: Task
+    status: Literal["succeeded", "error"]
+    rewards: dict[Text, Score] = Field(default_factory=dict)
+    native_results_path: Text
+    trajectory_path: Text | None = None
+    oracle_results_path: Text
+    oracle_rewards: dict[Text, Score] = Field(default_factory=dict)
+    nop_results_path: Text
+    nop_rewards: dict[Text, Score] = Field(default_factory=dict)
+    outcomes: list[Stage4Outcome] = Field(default_factory=list)
+    structural_rules: list[Text] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def safe_paths(self) -> Self:
+        for value in (self.native_results_path, self.oracle_results_path, self.nop_results_path):
+            relative_path(value)
+        if self.trajectory_path is not None:
+            relative_path(self.trajectory_path)
+        _canonical_outcomes(self.outcomes)
+        if ("structural_failed" in self.outcomes) != bool(self.structural_rules):
+            raise ValueError("structural_failed is recorded exactly when structural_rules is nonempty")
+        return self
+
+
+class Stage4Results(Model):
+    """Stage 4 rows for `Gᵢ`. A task Harbor cannot load has no trials and is listed in `harbor_load_errors`."""
+
+    case_id: Text
+    eval_subset_id: Text
+    generated_tasks: list[Task] = Field(min_length=1)
+    execution_results: list[Stage4ExecutionRow] = Field(default_factory=list)
+    harbor_load_errors: dict[Text, Text] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def every_task_once(self) -> Self:
+        task_ids = [t.task_id for t in self.generated_tasks]
+        unique(task_ids, "generated task IDs")
+        covered = [row.task.task_id for row in self.execution_results] + list(self.harbor_load_errors)
+        if sorted(covered) != sorted(task_ids):
+            raise ValueError("every generated task needs exactly one row or one Harbor load error")
+        return self
+
+
+class Stage4SubsetReceipt(SchemaModel):
+    schema_id: Literal["nemo.eval_author.stage4_measure_receipt.v1"] = Field(
+        default="nemo.eval_author.stage4_measure_receipt.v1",
+        alias="schema",
+    )
+    case_id: Text
+    eval_subset_id: Text
+    generation_receipt_sha256: Digest
+    execution_sha256: Digest
+    agent_sha256: Digest
+    agent_inputs_sha256: dict[Text, Digest] = Field(default_factory=dict)
+    agent_digest_sha256: Digest | None = None
+    generated_tasks: list[Text] = Field(default_factory=list)
+    m_after_source: Literal["measured", "unchanged"]
+    task_outcomes: dict[Text, list[Stage4Outcome]] = Field(default_factory=dict)
+    structural_rules: dict[Text, list[Text]] = Field(default_factory=dict)
+    job_manifests: dict[Stage4Agent, dict[Text, Digest]] = Field(default_factory=dict)
+    results_sha256: Digest | None = None
+    metric_plus_receipt_sha256: Digest | None = None
+
+    @model_validator(mode="after")
+    def source_matches_tasks(self) -> Self:
+        unique(self.generated_tasks, "generated task IDs")
+        if self.m_after_source == "unchanged":
+            if self.generated_tasks or self.task_outcomes or self.structural_rules or self.job_manifests:
+                raise ValueError("an unchanged M(Bᵢ⁺) has no generated tasks, outcomes, or Harbor jobs")
+            if self.results_sha256 is not None or self.metric_plus_receipt_sha256 is not None:
+                raise ValueError("an unchanged M(Bᵢ⁺) has no results or metric-plus receipt")
+        else:
+            if not self.generated_tasks:
+                raise ValueError("a measured M(Bᵢ⁺) needs generated tasks")
+            if self.results_sha256 is None or self.metric_plus_receipt_sha256 is None:
+                raise ValueError("a measured M(Bᵢ⁺) needs results_sha256 and metric_plus_receipt_sha256")
+            if sorted(self.task_outcomes) != sorted(self.generated_tasks):
+                raise ValueError("task_outcomes must name every generated task")
+        for outcomes in self.task_outcomes.values():
+            _canonical_outcomes(outcomes)
+        if set(self.structural_rules) - set(self.generated_tasks):
+            raise ValueError("structural_rules names a task outside generated_tasks")
+        return self
+
+
+class OutcomeCounts(Model):
+    structural_failed: int = Field(default=0, ge=0)
+    oracle_failed: int = Field(default=0, ge=0)
+    nop_passed: int = Field(default=0, ge=0)
+    nop_no_reward: int = Field(default=0, ge=0)
+    agent_error: int = Field(default=0, ge=0)
+    agent_no_trace: int = Field(default=0, ge=0)
+
+
+class StatusCounts(Model):
+    included: int = Field(default=0, ge=0)
+    partial: int = Field(default=0, ge=0)
+    zero_gap: int = Field(default=0, ge=0)
+    unavailable: int = Field(default=0, ge=0)
+
+
+class SubsetAnalysis(Model):
+    eval_subset_id: Text
+    status: Literal["included", "zero_gap", "unavailable"]
+    partial: bool = False
+    m_before: float | None = None
+    m_after: float | None = None
+    delta_m: float | None = None
+    r: float | None = None
+    m_after_source: Literal["measured", "unchanged"] | None = None
+    missing_reason: Text | None = None
+    generated_tasks: list[Text] = Field(default_factory=list)
+    outcome_counts: OutcomeCounts
+    task_outcomes: dict[Text, list[Stage4Outcome]] = Field(default_factory=dict)
+    structural_rules: dict[Text, list[Text]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def values_match_status(self) -> Self:
+        if self.status == "included":
+            if None in (self.m_before, self.m_after, self.delta_m, self.r) or self.m_after_source is None:
+                raise ValueError("an included subset needs M(Bᵢ), M(Bᵢ⁺), ΔMᵢ, Rᵢ, and m_after_source")
+        elif self.status == "zero_gap":
+            if self.r is not None:
+                raise ValueError("a zero_gap subset has no Rᵢ")
+        else:
+            if self.r is not None:
+                raise ValueError("an unavailable subset has no Rᵢ")
+            if self.missing_reason is None:
+                raise ValueError("an unavailable subset needs missing_reason")
+        return self
+
+
+class CaseAnalysis(Model):
+    case_id: Text
+    m_full: float
+    median_r: float | None = None
+    defined_r_count: int = Field(ge=0)
+    delta_m_values: list[float] = Field(default_factory=list)
+    status_counts: StatusCounts
+    outcome_counts: OutcomeCounts
+    subsets: list[SubsetAnalysis]
+
+    @model_validator(mode="after")
+    def unique_subsets(self) -> Self:
+        unique([s.eval_subset_id for s in self.subsets], f"subset IDs in case {self.case_id}")
+        return self
+
+
+class Analysis(SchemaModel):
+    """`generation-analysis.json`: per-subset `Rᵢ`, per-case and overall medians of defined `Rᵢ`, and counts."""
+
+    schema_id: Literal["nemo.eval_author.generation_analysis.v1"] = Field(
+        default="nemo.eval_author.generation_analysis.v1",
+        alias="schema",
+    )
+    benchmark_id: Text
+    run_id: Text
+    inputs_sha256: Digest
+    median_r: float | None = None
+    defined_r_count: int = Field(ge=0)
+    delta_m_values: list[float] = Field(default_factory=list)
+    status_counts: StatusCounts
+    outcome_counts: OutcomeCounts
+    cases: list[CaseAnalysis]
+
+    @model_validator(mode="after")
+    def unique_cases(self) -> Self:
+        unique([c.case_id for c in self.cases], "case IDs")
         return self
 
 
