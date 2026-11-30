@@ -143,9 +143,9 @@ def test_patched_apt_allows_acquisition(apt_commands, version):
 
 def test_recipe_bootstraps_patched_apt_without_retries_before_helper():
     recipe = (ROOT / "tools/live_shard.Dockerfile").read_text().replace("\\\n", " ")
-    update = "apt-get update -o Acquire::Retries=0"
+    update = "attempt apt-get update -o Acquire::Retries=0"
     bootstrap = (
-        "apt-get install -y --no-install-recommends -o Acquire::Retries=0 "
+        "attempt apt-get install -y --no-install-recommends -o Acquire::Retries=0 "
         "apt=2.8.4ubuntu0.1 libapt-pkg6.0t64=2.8.4ubuntu0.1"
     )
     helper = 'bash /opt/live_shard_apt.sh /var/cache/apt/archives "$APT_SNAPSHOT"'
@@ -173,10 +173,15 @@ calls = json.loads(state.read_text())
 source = Path(os.environ["APT_TEST_SOURCES"]).read_text()
 calls.append([name, args, source])
 state.write_text(json.dumps(calls))
+if name == "sleep":
+    assert args in (["5"], ["10"])
+    sys.exit(0)
 if name == "apt-get":
     phase = "index" if args[0] == "update" else "bootstrap"
     if phase == "index" and "Suites: noble noble-updates noble-security" in source:
         phase = "full"
+    if os.environ.get("APT_TEST_FLAKY") == phase and sum(c[1] == args for c in calls) < 3:
+        sys.exit(100)
     sys.exit(7 if os.environ.get("APT_TEST_FAIL") == phase else 0)
 if name == "dpkg-query":
     if args == ["-W"]:
@@ -194,7 +199,7 @@ assert name == "dependency-helper"
 """
     )
     fake.chmod(0o755)
-    for name in ("dpkg", "dpkg-query", "dependency-helper"):
+    for name in ("dpkg", "dpkg-query", "dependency-helper", "sleep"):
         (binary / name).symlink_to(fake)
     helper = tmp_path / "helper.sh"
     helper.write_text('exec dependency-helper "$@"\n')
@@ -280,8 +285,8 @@ def test_generated_recipe_bootstraps_security_only_before_full_update(bootstrap_
     ]
 
 
-@pytest.mark.parametrize("failure,expected", [("index", 1), ("bootstrap", 2), ("full", 7)])
-def test_generated_recipe_failed_apt_command_aborts_transaction(bootstrap_commands, failure, expected):
+@pytest.mark.parametrize("failure,expected,attempts", [("index", 5, 3), ("bootstrap", 6, 3), ("full", 7, 1)])
+def test_generated_recipe_failed_apt_command_aborts_transaction(bootstrap_commands, failure, expected, attempts):
     run, tmp_path = bootstrap_commands
     result, calls = run(APT_TEST_FAIL=failure)
     assert result.returncode == 7
@@ -290,11 +295,28 @@ def test_generated_recipe_failed_apt_command_aborts_transaction(bootstrap_comman
     assert (tmp_path / "helper.sh").is_file()
     assert not (tmp_path / "packages.txt").exists()
     assert not any(name == "dependency-helper" for name, _, _ in calls)
-    assert [args for name, args, _ in calls if name == "apt-get"].count(calls[-1][1]) == 1
+    assert [args for name, args, _ in calls if name == "apt-get"].count(calls[-1][1]) == attempts
     if failure != "full":
         assert all("Suites: noble-security\nComponents: main\n" in source for _, _, source in calls)
         assert all("Acquire::Retries=1" not in args for _, args, _ in calls)
         assert "EA_TOOLING_STAGE=apt_full_index" not in result.stdout
+
+
+@pytest.mark.parametrize("phase", ["index", "bootstrap"])
+def test_generated_recipe_reruns_only_the_failed_snapshot_command(bootstrap_commands, phase):
+    run, _ = bootstrap_commands
+    result, calls = run(APT_TEST_FLAKY=phase)
+    assert result.returncode == 0, result.stderr
+    apt_calls = [args[0] for name, args, _ in calls if name == "apt-get"]
+    rerun = "update" if phase == "index" else "install"
+    assert apt_calls == (
+        ["update"] * 3 + ["install", "update"] if rerun == "update" else ["update"] + ["install"] * 3 + ["update"]
+    )
+    assert [args for name, args, _ in calls if name == "sleep"] == [["5"], ["10"]]
+    retried = [args for name, args, _ in calls if name == "apt-get"][:4]
+    assert all("Acquire::Retries=0" in args for args in retried)
+    assert result.stderr.count("retrying") == 2
+    assert any(name == "dependency-helper" for name, _, _ in calls)
 
 
 @pytest.mark.parametrize("package", ["apt", "libapt-pkg6.0t64"])
