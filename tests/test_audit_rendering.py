@@ -386,6 +386,33 @@ def forbid_io(*_args, **_kwargs):
     raise AssertionError("Audit rendering must use only the supplied state and observed facts")
 
 
+def test_findings_sort_by_priority_preserving_labels_ties_and_input(modules):
+    payload = checkpoint(modules, "findings")
+    findings = [
+        {"label": "Finding 2", "priority": "low"},
+        {"label": "Finding 3", "priority": "high"},
+        {"label": "Finding 4"},
+        {"label": "Finding 5", "priority": "medium"},
+        {"label": "Finding 6", "priority": "high"},
+    ]
+    payload["facts"]["findings"] = [
+        {"kind": "grading_weakness", "evidence": "Inspected verifier.", **row} for row in findings
+    ]
+    original = copy.deepcopy(payload)
+    output = modules[2].render(payload)
+    labels = ["Finding 3", "Finding 6", "Finding 5", "Finding 2", "Finding 4"]
+    assert [output.index(label) for label in labels] == sorted(output.index(label) for label in labels)
+    assert payload == original
+
+
+@pytest.mark.parametrize("priority", ["critical", "", None, [], {}])
+def test_findings_reject_invalid_priority(modules, priority):
+    payload = checkpoint(modules, "findings")
+    payload["facts"]["findings"][0]["priority"] = priority
+    with pytest.raises(ValueError, match="Finding priority"):
+        modules[2].render(payload)
+
+
 @pytest.mark.parametrize("group", ["checkpoints", "continuations"])
 def test_reviewed_transcripts_are_exact_and_render_without_side_effects(modules, monkeypatch, group):
     expected = json.loads((FIXTURES / (group + ".json")).read_text())

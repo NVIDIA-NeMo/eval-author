@@ -146,8 +146,16 @@ with recommendation:
 ## Key findings
 
 **The renderer writes:**
-- `Finding 1 - Coverage gaps`, the first key finding when any item lacks demonstrated coverage or a mapped task, or a `missing_task` finding exists. It carries computed counts of undemonstrated and unmapped items and a link to the coverage tables. Whether coverage was measured, and how to measure it, appear only in Summary and in Scope and Execution Evidence. Don't restate either in any finding.
+- `Finding 1 - Coverage gaps`, when any item lacks demonstrated coverage or a mapped task, or a `missing_task` finding exists. It carries computed counts of undemonstrated and unmapped items and a link to the coverage tables. Whether coverage was measured, and how to measure it, appear only in Summary and in Scope and Execution Evidence. Don't restate either in any finding.
 - Finding numbers, headings, evidence citations, and `Proposed task:` lines
+
+Findings appear highest severity first, using the highest linked recommendation
+priority (High, Medium, Low); findings without a priority follow. Coverage gaps
+uses the highest priority linked to any folded `missing_task` finding. Equal
+priorities retain their original order, with coverage gaps first among ties.
+Advisories follow the same ordering within Summary's ADVISORY section. Sorting
+changes presentation only: keep the content IDs and existing report numbers,
+cross-references, and anchors. Do not reorder the authored findings to sort them.
 
 **You author:** `title` and `explanation` for every finding that isn't an
 advisory, plus the `proposed_task` of each related recommendation.

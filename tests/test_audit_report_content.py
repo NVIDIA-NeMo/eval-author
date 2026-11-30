@@ -399,8 +399,8 @@ def test_key_findings_are_paragraphs_without_revision_or_recommendation_boilerpl
     headings = [tokens[index + 1].content for index, token in enumerate(tokens) if token.type == "heading_open"]
     assert headings == [
         "Finding 1 - Coverage gaps",
-        "Finding 2 - Retained controls are unavailable",
         "Finding 3 - Quotation accuracy is unchecked",
+        "Finding 2 - Retained controls are unavailable",
     ]
     for task in model.tasks.values():
         assert task["revision"] not in report
@@ -409,6 +409,43 @@ def test_key_findings_are_paragraphs_without_revision_or_recommendation_boilerpl
             proposal = "Proposed task: " + renderer.prose(model, row["proposed_task"])
             assert (summary + key_findings).count(proposal) == 1
             assert recommendations.count(renderer.prose(model, row["proposed_task"])) == 1
+
+
+@pytest.mark.parametrize(
+    ("priorities", "expected"),
+    [
+        (("low", "medium", "high"), ["3", "2", "1"]),
+        (("high", "high", "high"), ["1", "2", "3"]),
+        ((None, "low", "medium"), ["3", "2", "1"]),
+        ((None, None, None), ["1", "2", "3"]),
+    ],
+)
+def test_findings_order_preserves_identifiers_links_and_content(audit_report, priorities, expected):
+    _, renderer, root = audit_report
+    data = example_data(root)
+    for row, priority in zip(data["recommendations"][1:], priorities):
+        row["priority"] = priority
+    data["recommendations"] = [row for row in data["recommendations"] if row["priority"] is not None]
+    model = load(audit_report, data)
+    original = copy.deepcopy(model.data)
+    report = renderer.render(model)[0].decode()
+    key = report.split("## Key findings\n\n", 1)[1].split("## Recommended next actions", 1)[0]
+    assert re.findall(r"^### Finding (\d+) - ", key, re.M) == expected
+    assert "### Finding 1 - Coverage gaps\n" in key
+    assert "### Finding 2 - Retained controls are unavailable\n" in key
+    assert "### Finding 3 - Quotation accuracy is unchecked\n" in key
+    assert model.data == original
+    assert_markdown_links(report, renderer)
+
+
+def test_finding_severity_uses_highest_linked_priority(audit_report):
+    _, renderer, root = audit_report
+    data = example_data(root)
+    data["recommendations"].append({**data["recommendations"][2], "id": "R5", "priority": "high", "order": 5})
+    model = load(audit_report, data)
+    report = renderer.render(model)[0].decode()
+    key = report.split("## Key findings\n\n", 1)[1].split("## Recommended next actions", 1)[0]
+    assert key.startswith("### Finding 2 - Retained controls are unavailable\n")
 
 
 def test_key_findings_remain_visible_without_recommendations(audit_report):

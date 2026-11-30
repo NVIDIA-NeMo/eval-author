@@ -20,6 +20,9 @@ import history  # noqa: E402
 import report_content as content  # noqa: E402
 import report_layout as layout  # noqa: E402
 
+sys.path.insert(0, str(content.core_scripts()))
+from eval_author_shared.audit_priorities import AUDIT_PRIORITY_RANK  # noqa: E402
+
 # The core skill's suite report owns the report locations and publishes the audit in report.html.
 suite_report = content.suite_report_module()
 
@@ -137,6 +140,22 @@ def finding_labels(model: content.Content) -> dict[str, str]:
             count += 1
             labels[row["id"]] = f"Finding {count}"
     return labels
+
+
+def finding_rank(model: content.Content, identifier: str) -> int:
+    identifiers = (
+        {row["id"] for row in model.data["findings"] if row["category"] == "missing_task"}
+        if identifier == GAP
+        else {identifier}
+    )
+    return min(
+        (
+            AUDIT_PRIORITY_RANK[row["priority"]]
+            for row in model.data["recommendations"]
+            if row["finding_id"] in identifiers
+        ),
+        default=len(AUDIT_PRIORITY_RANK),
+    )
 
 
 def relabel(model: content.Content, value: str) -> str:
@@ -588,7 +607,7 @@ def coverage_gap_finding(model: content.Content, covered: set[str], measured: se
         )
     gaps = [row for row in model.data["findings"] if row["category"] == "missing_task"]
     lines = ["### " + literal(finding_heading(model, GAP)), "", " ".join(sentences), ""]
-    for row in gaps:
+    for row in sorted(gaps, key=lambda row: finding_rank(model, row["id"])):
         lead = "**" + literal(finding_title(model, row).rstrip(".")) + ".** "
         lines.append("- " + lead + finding_explanation(model, row))
         lines.extend("  - " + line for line in proposed_tasks(model, {row["id"]}) if line)
@@ -670,15 +689,18 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
     add(history_lines(model, covered, measured, inputs), "inputs.measurement")
     if cheats:
         add(["### " + layout.SUBHEADINGS["advisory"], ""], "findings")
-        for row in cheats:
+        for row in sorted(cheats, key=lambda row: finding_rank(model, row["id"])):
             add(_finding(model, row, level=4), f"findings[{data['findings'].index(row)}]")
     section(2, "findings")
-    if gaps_present:
-        add(coverage_gap_finding(model, covered, measured), "findings")
-    elif not key_findings:
+    finding_ids = ([GAP] if gaps_present else []) + [row["id"] for row in key_findings]
+    if not finding_ids:
         add([layout.COPY["no_findings"], ""], "findings")
-    for row in key_findings:
-        add(_finding(model, row), f"findings[{data['findings'].index(row)}]")
+    for identifier in sorted(finding_ids, key=lambda identifier: finding_rank(model, identifier)):
+        if identifier == GAP:
+            add(coverage_gap_finding(model, covered, measured), "findings")
+        else:
+            row = next(row for row in key_findings if row["id"] == identifier)
+            add(_finding(model, row), f"findings[{data['findings'].index(row)}]")
     section(3, "recommendations")
     if not data["recommendations"]:
         add([layout.COPY["no_recommendations"], ""], "recommendations")
@@ -686,7 +708,7 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
         add(
             [layout.COPY["recommended_with_ethos" if data["inputs"]["ethos"] else "recommended"], ""], "recommendations"
         )
-    ranked = sorted(data["recommendations"], key=lambda row: (layout.PRIORITY_RANK[row["priority"]], row["order"]))
+    ranked = sorted(data["recommendations"], key=lambda row: (AUDIT_PRIORITY_RANK[row["priority"]], row["order"]))
     if ranked:
         add(
             table(

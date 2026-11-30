@@ -11,6 +11,7 @@ import audit_state
 import conversation_templates as shared
 import journey_state
 from conversation_formatting import link, literal, mapping, text
+from eval_author_shared.audit_priorities import AUDIT_PRIORITY_RANK
 
 from . import audit_templates as copy
 from . import onboarding
@@ -268,12 +269,19 @@ def render_findings(state: dict, lifecycle: dict, audit: dict, facts: dict) -> l
         raise ValueError("Supply at least one finding, including an evidence limit when no result is established")
     lines = [copy.FINDINGS_TABLE]
     for item in findings:
-        mapping(item, "finding", {"kind", "label", "evidence"})
+        mapping(item, "finding", {"kind", "label", "evidence", "priority"})
         kind = item.get("kind")
         if not isinstance(kind, str) or kind not in copy.FINDING_KINDS:
             raise ValueError("Findings must distinguish strengths, gaps, failures, and evidence limits")
+        if "priority" in item:
+            priority = item["priority"]
+            if not isinstance(priority, str) or priority not in AUDIT_PRIORITY_RANK:
+                raise ValueError("Finding priority must be high, medium, or low")
+    for item in sorted(
+        findings, key=lambda item: AUDIT_PRIORITY_RANK.get(item.get("priority"), len(AUDIT_PRIORITY_RANK))
+    ):
         lines.append(
-            f"| **{copy.FINDING_KINDS[kind]}: {literal(item.get('label'), 'finding', table=True)}** | {literal(item.get('evidence'), 'finding evidence', table=True)} |"
+            f"| **{copy.FINDING_KINDS[item['kind']]}: {literal(item.get('label'), 'finding', table=True)}** | {literal(item.get('evidence'), 'finding evidence', table=True)} |"
         )
     parts = [
         literal(facts.get("conclusion"), "audit conclusion"),
