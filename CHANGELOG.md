@@ -12,6 +12,14 @@ preview: workflows, skills, and saved artifacts may change between releases.
 
 - Harbor proof can regrade stored control and agent runs after a tests-only repair. Use `run --regrade-of` for recorded trials or `record-regrade-inputs` for workspace jobs. Regrade records retain source identities and the old and new test digests. Added negative controls run fresh. See [task evidence checks](docs/determinism-checks.md#verification-integrity-checks).
 
+- First-eval proposals and expansion task plans explain how Eval Author will
+  connect your agent before you agree to them. Simple single-turn and
+  conversational runners are built in the same chat; broader integration work
+  goes to a separate engineering chat. Every runner saves your agent's
+  trajectory to `agent/trajectory.json` for the Harbor viewer, including in
+  User Simulation trials, where a structured customer runner chooses each user
+  message. See [first evals](docs/first-evals.md).
+
 - The experimental rubric scores 23 criteria in one table through one scorer,
   with METHOD-J1 (corroboration method qualification) beside them. Recorded and
   simulated criterion evidence use the same predicates. The

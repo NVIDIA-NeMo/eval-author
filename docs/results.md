@@ -90,8 +90,8 @@ Translation rejects tasks with `trajectory.json` and target
 their behavior with user simulation.
 
 An interactive runner and checked information boundaries are still required
-before execution. The generated prompt requests the exact opening message, but
-the conversation evidence must confirm that the simulator sent it. Valid files
+before execution. In each trial, your agent's trajectory is in `agent/` and the
+simulated user's messages are in `user-agent/`. Valid files
 and passing synthetic controls do not establish an actual-agent run or measured
 coverage. Native NeMo Gym User-sim authoring is not supported yet.
 

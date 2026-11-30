@@ -13,7 +13,7 @@
 
 | Task | Scenario | Expected outcome | Verification |
 |---|---|---|---|
-| Partial refund | A customer requests part of an eligible order's price | Refund the requested amount and retain the remaining balance | Check the saved refund amount and order balance |
+| **Single Turn:** Partial refund | A customer requests part of an eligible order's price | Refund the requested amount and retain the remaining balance | Check the saved refund amount and order balance |
 
 **Limits:** At most two construction attempts; running the agent requires separate approval
 

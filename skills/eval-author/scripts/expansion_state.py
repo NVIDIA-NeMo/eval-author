@@ -12,6 +12,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 
+from interaction_types import INTERACTION_DETAIL_FIELDS, InteractionType, validate_interaction_plan
+from runner_plan import RunnerHandoff, RunnerPlan, require_supported_build, runner_plan, validate_runner_handoff
+
 if TYPE_CHECKING:
     from journey_state import ArtifactObservations
 
@@ -62,6 +65,10 @@ class ScopeTask(TypedDict):
     scenario: str
     outcome: str
     verification: str
+    interaction_type: InteractionType
+    state_requirements: NotRequired[str]
+    prerequisite_checks: NotRequired[list[str]]
+    conversation_scenario: NotRequired[str]
 
 
 class ScopePlan(TypedDict):
@@ -70,6 +77,11 @@ class ScopePlan(TypedDict):
     breadth: str
     limits: str
     deferred: list[str]
+    runner: NotRequired[RunnerPlan]
+
+
+SCOPE_TEXT_FIELDS = ("task", "scenario", "outcome", "verification")
+SCOPE_PLAN_FIELDS = {"summary", "tasks", "breadth", "limits", "deferred"}
 
 
 class ScopeDecision(TypedDict):
@@ -139,6 +151,7 @@ class ScopeRecord(TypedDict):
     creation: NotRequired[CreationRecord]
     review: NotRequired[ReviewRecord]
     execution: NotRequired[ExecutionRecord]
+    runner_handoff: NotRequired[RunnerHandoff]
 
 
 ExpansionScreen = Literal[
@@ -302,7 +315,7 @@ def validate(value: object) -> None:
     }
     if scope:
         fields |= {"path", "plan", "decision"}
-    if (set(value) - {"creation", "review", "execution"} if scope else set(value)) != fields:
+    if (set(value) - {"creation", "review", "execution", "runner_handoff"} if scope else set(value)) != fields:
         raise ValueError("Expansion checkpoint requires current context bindings and its decision fields")
     if value["checkpoint"] not in ("entry", "scope"):
         raise ValueError("Unsupported expansion checkpoint")
@@ -463,7 +476,7 @@ def _validate_plan(value: dict) -> None:
     if value["path"] not in ("starter_suite", "audit_tool_gap", "recorded_interaction"):
         raise ValueError("Use the existing supported authoring workflow")
     plan = value["plan"]
-    if not isinstance(plan, dict) or set(plan) != {"summary", "tasks", "breadth", "limits", "deferred"}:
+    if not isinstance(plan, dict) or set(plan) - {"runner"} != SCOPE_PLAN_FIELDS:
         raise ValueError("Save the existing coverage-planning checkpoint's presentation fields")
     if not all(_text(plan[key]) for key in ("summary", "breadth", "limits")):
         raise ValueError("Scope summary, breadth and limits require bounded nonempty text")
@@ -473,10 +486,16 @@ def _validate_plan(value: dict) -> None:
     if not all(_text(item) for item in plan["deferred"]):
         raise ValueError("Retain deferred work as bounded nonempty text")
     for task in plan["tasks"]:
-        if not isinstance(task, dict) or set(task) != {"task", "scenario", "outcome", "verification"}:
-            raise ValueError("Scope task rows require the task, scenario, outcome and verification")
-        if not all(_text(item) for item in task.values()):
+        required = {*SCOPE_TEXT_FIELDS, "interaction_type"}
+        if not isinstance(task, dict) or not required <= set(task) <= required | set(INTERACTION_DETAIL_FIELDS):
+            raise ValueError("Scope task rows require the task, scenario, outcome, verification and interaction_type")
+        if not all(_text(task[key]) for key in SCOPE_TEXT_FIELDS):
             raise ValueError("Scope task cells require bounded nonempty text")
+        validate_interaction_plan(task)
+    assessment = runner_plan(plan)
+    require_supported_build(assessment, value["setup"])
+    if "runner_handoff" in value:
+        validate_runner_handoff(value["runner_handoff"], assessment)
     if "creation" in value and len({task_key(task) for task in plan["tasks"]}) != len(plan["tasks"]):
         raise ValueError("Distinguish agreed task scenarios before recording creation progress")
     decision = value["decision"]

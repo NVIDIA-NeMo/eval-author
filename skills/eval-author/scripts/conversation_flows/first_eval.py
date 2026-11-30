@@ -14,6 +14,7 @@ import first_eval_state
 import journey_state
 from conversation_formatting import checklist, json_context, link, literal, mapping, text
 from interaction_types import USER_SIM_SCENARIO_FILENAME
+from runner_plan import needs_conversation, runner_plan
 
 from . import first_eval_templates as copy
 
@@ -136,12 +137,25 @@ def adapter_task(record: dict, task: dict) -> dict:
     return context
 
 
+# Only a planned Harbor create or extend builds here. A reused integration that
+# proves unusable, a planned handoff, or a failed build eligibility check hands off.
+def external_handoff(record: dict | None) -> bool:
+    assessment = runner_plan(record["plan"]) if record else None
+    building = assessment is not None and assessment["target_action"] in ("create", "extend")
+    return not building or bool(record and record.get("runner_handoff"))
+
+
+def design_progress(state: dict) -> dict | None:
+    record = first_eval_state.record(state)
+    return first_eval_state.derive(state, {"tasks": {}, "files": {}}) if record else None
+
+
 def adapter_handoff(state: dict, reason: str) -> str:
     record = first_eval_state.record(state)
     provider = state["setup"]
     if provider not in {"harbor", "gym"}:
         raise ValueError("Select the evaluation provider before an agent-integration handoff")
-    progress = first_eval_state.derive(state, {"tasks": {}, "files": {}}) if record else None
+    progress = design_progress(state)
     approved = bool(progress and progress["scope_approved"])
     if record and approved and record["plan"].get("execution_path") == "gym_harbor":
         provider = "gym_harbor"
@@ -164,7 +178,9 @@ def adapter_handoff(state: dict, reason: str) -> str:
                 "config": selection["config"],
                 "inputs": selection.get("inputs", []),
             }
-    return copy.ADAPTER_HANDOFF.format(context=json_context(context))
+    if external_handoff(record):
+        return copy.ADAPTER_HANDOFF.format(context=json_context(context))
+    return copy.RUNNER_SETUP.format(opening=copy.RUNNER_SETUP_OPENING[approved], context=json_context(context))
 
 
 def blocker_section(state: dict, facts: dict, stage: str) -> str | None:
@@ -186,7 +202,13 @@ def blocker_section(state: dict, facts: dict, stage: str) -> str | None:
         explained[copy.ADAPTER_BLOCKER_ID] = {
             "step": copy.ADAPTER_BLOCKER_STEP,
             "reason": text(entry.get("reason") or adapter["message"], "missing agent integration"),
-            "needed": copy.ADAPTER_BLOCKER_NEEDED,
+            "needed": (
+                copy.ADAPTER_BLOCKER_NEEDED
+                if external_handoff(first_eval_state.record(state))
+                else copy.RUNNER_SETUP_NEEDED
+                if (design_progress(state) or {}).get("scope_approved")
+                else copy.RUNNER_SETUP_AFTER_APPROVAL_NEEDED
+            ),
         }
     if full_blockers and set(explained) != set(saved):
         raise ValueError("Saved blockers must be explained with a specific needed action")
@@ -216,6 +238,33 @@ def source_prompt(state: dict) -> str:
     if not first_eval_state.trace_choice(state):
         result += "\n\n" + copy.TRACE_QUESTION + "\n\n" + "\n".join(f"- {label}" for label in copy.TRACE_CHOICES)
     return result
+
+
+def interaction_details(title: str, task: dict) -> str | None:
+    details = []
+    for field, label in copy.INTERACTION_FIELDS.items():
+        value = task.get(field)
+        if value:
+            value = ", ".join(value) if isinstance(value, list) else value
+            details.append(f"- **{label}:** {literal(value, field)}")
+    if not details:
+        return None
+    return copy.INTERACTION_TITLE.format(task_id=literal(title, "task ID")) + "\n\n" + "\n".join(details)
+
+
+def runner_connection(plan: dict) -> list[str]:
+    lines = []
+    assessment = runner_plan(plan)
+    if assessment:
+        lines.append(
+            copy.RUNNER_PLAN[assessment["target_action"]].format(
+                capability=copy.RUNNER_CAPABILITIES[assessment["capability"]],
+                reason=literal(assessment["reason"], "runner reason"),
+            )
+        )
+    if needs_conversation(plan["tasks"]):
+        lines.append(copy.CUSTOMER_RUNNER)
+    return lines
 
 
 def task_table(tasks: list[dict]) -> str:
@@ -317,23 +366,13 @@ def proposal(record: dict) -> str:
         for task in tasks
     ]
     examples = len({example for task in tasks for example in task["example_ids"]})
-    interactions = []
-    for task in tasks:
-        details = []
-        for field, label in copy.INTERACTION_FIELDS.items():
-            value = task.get(field)
-            if value:
-                value = ", ".join(value) if isinstance(value, list) else value
-                details.append(f"- **{label}:** {literal(value, field)}")
-        if details:
-            interactions.append(
-                copy.INTERACTION_TITLE.format(task_id=literal(task["id"], "task ID")) + "\n\n" + "\n".join(details)
-            )
+    interactions = [details for task in tasks if (details := interaction_details(task["id"], task))]
     return "\n\n".join(
         [
             copy.PROPOSAL_INTRO,
             task_table(rows),
             *interactions,
+            *runner_connection(plan),
             literal(presentation.get("coverage_note"), "coverage_note"),
             copy.FIRST_CHOICE.format(task_id=literal(record["first_task"], "first task ID")),
             copy.PROPOSAL_PROCESS.format(tasks=len(tasks), examples=examples),
