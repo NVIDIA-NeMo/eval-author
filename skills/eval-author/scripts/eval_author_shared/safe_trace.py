@@ -57,7 +57,7 @@ _IMAGE_OBJECT_START = re.compile(r'\{\s*"type"\s*:\s*"image"')
 _EMAIL = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
 _SSN = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)")
 _IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
-_PHONE = re.compile(r"(?<!\w)(?:\+?\d[\d(). -]{6,}\d)(?!\w)")
+_PHONE = re.compile(r"(?<![\w-])(?:\+?\d[\d(). -]{6,}\d)(?![\w-])")
 _HOME_PATH = re.compile(r"(?<![\w/])/(?:home|Users)/[^/\s]+")
 _BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{12,}")
 _PRIVATE_KEY = re.compile(

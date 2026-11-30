@@ -488,3 +488,17 @@ def test_image_only_user_turn_is_reported_by_its_safe_id():
     assert counts["image"] == 1
     assert safe.root_spans[0].turns is not UNSET
     assert safe.root_spans[0].turns[1].content == [TextPart(text=safe_trace.IMAGE_MARKER)]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("call +1 (303) 555-0119.", "call <redacted:phone>."),
+        ("555-0119", "<redacted:phone>"),
+        ("id 12345678-1234-4abc-8def-0123456789ab", "id 12345678-1234-4abc-8def-0123456789ab"),
+        ("ref 01234567-89ab-4cde-8f01-23456789abcd", "ref 01234567-89ab-4cde-8f01-23456789abcd"),
+    ],
+)
+def test_phone_redaction_leaves_uuid_segments_intact(text: str, expected: str) -> None:
+    # A UUID whose leading segments are all digits once matched the phone pattern, corrupting identifiers.
+    assert safe_trace.redact_text(text, {}) == expected
