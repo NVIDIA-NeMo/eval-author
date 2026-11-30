@@ -498,7 +498,7 @@ def test_deleting_the_analysis_file_by_hand_is_the_same_operation(tmp_path: Path
 def test_invalidate_analysis_with_case_fails_before_any_stage_runs(tmp_path: Path) -> None:
     fx = single_subset_fixture(tmp_path)
     with pytest.raises(ValueError, match="analysis"):
-        fx.run(invalidate_stages=["analysis"], case_filter="smoke")
+        fx.run(invalidate_stages=["analysis"], case_filter="smoke_case")
     assert not fx.work.exists()
     assert fx.counter == {"calls": 0, "stage4_calls": 0}
 
@@ -508,7 +508,7 @@ def test_case_run_skips_the_analysis_and_leaves_an_existing_file_alone(tmp_path:
     fx.run()
     path = fx.work / ANALYSIS_FILE
     original = path.read_bytes()
-    summary = fx.run(case_filter="smoke")
+    summary = fx.run(case_filter="smoke_case")
     assert summary["analysis"] is None
     assert path.read_bytes() == original
     assert json.loads(path.read_text(encoding="utf-8"))["schema"] == "nemo.eval_author.generation_analysis.v1"

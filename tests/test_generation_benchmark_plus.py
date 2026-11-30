@@ -40,7 +40,7 @@ from test_generation_benchmark_pipeline import (
 )
 from test_generation_benchmark_staging import ONLY_S1, _configure, _stub_experiment
 
-REFERENCE_EXPERIMENT = GEN_LAB_ROOT / "examples" / "smoke" / "generation-experiment-reference.yml"
+REFERENCE_EXPERIMENT = GEN_LAB_ROOT / "examples" / "smoke_experiment" / "generation-experiment-reference.yml"
 SUBSET_DIR = "subset-000000"
 
 SCRIPTED_TASKS_GENERATOR = """
@@ -371,7 +371,7 @@ def test_stage4_writes_three_jobs_with_run_ids_and_measures_the_plus_set(
     assert plus_runs(metric_runs) == 1
     assert plus_score(fx) == pytest.approx(0.75)
     assert summary["analysis"]["cases"][0]["subsets"][0]["r"] == pytest.approx(0.5)
-    assert "measure" in summary["cases"]["smoke"]
+    assert "measure" in summary["cases"]["smoke_case"]
 
 
 def test_plus_measurement_uses_stage1_rows_for_base_and_stage4_rows_for_generated(tmp_path: Path) -> None:
@@ -649,7 +649,7 @@ def test_invalidating_an_earlier_stage_names_every_later_stage_and_drops_the_ana
 
 def test_case_filter_runs_stage4_but_not_stage5(tmp_path: Path) -> None:
     fx = make_fixture(tmp_path, {"default": {"tasks": {"cover-gamma": _task("gamma")}}})
-    summary = fx.run(case_filter="smoke")
+    summary = fx.run(case_filter="smoke_case")
     assert summary["analysis"] is None
     assert (fx.stage4_dir() / "receipt.json").is_file()
     assert not (fx.work / "generation-analysis.json").exists()
@@ -660,8 +660,8 @@ def test_reference_metric_gives_repeated_task_ids_distinct_run_ids(tmp_path: Pat
     fx.run()
     measurements = fx.plus_dir() / "output" / "measurements" / "task=alpha"
     assert sorted(p.name for p in measurements.iterdir()) == [
-        "run=smoke%3Aplus%3A0%3Aalpha",
-        "run=smoke%3Aplus%3A1%3Aalpha",
+        "run=smoke_case%3Aplus%3A0%3Aalpha",
+        "run=smoke_case%3Aplus%3A1%3Aalpha",
     ]
 
 
