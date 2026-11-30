@@ -358,7 +358,12 @@ class Generation:
             reason = "; ".join(part for part in (reason, f"agent exited {agent.returncode}") if part)
         task_path: str | None = None
         if status == "draft":
-            copy_tree_filtered(EVAL_AUTHOR / "tasks" / slug, OUTPUT / "tasks" / slug)
+            published = OUTPUT / "tasks" / slug
+            try:
+                copy_tree_filtered(EVAL_AUTHOR / "tasks" / slug, published)
+            except BaseException:  # SIGTERM raises SystemExit; stage 4 must not measure a half-copied task
+                shutil.rmtree(published, ignore_errors=True)
+                raise
             task_path = f"tasks/{slug}"
         log(f"{slug}: {status}{f' ({reason})' if reason else ''}")
         return GenerationAttempt(

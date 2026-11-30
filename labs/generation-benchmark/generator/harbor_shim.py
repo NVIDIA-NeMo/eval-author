@@ -302,6 +302,22 @@ def _control_script(task_dir: Path) -> str:
     return base64.b64encode(script.read_bytes()).decode("ascii")
 
 
+def _already_unpacked(data: bytes, dest: Path) -> bool:
+    """True when *dest* holds every regular file of the artifacts tar byte for byte."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
+            for member in tar:
+                if not member.isreg():
+                    continue
+                source = tar.extractfile(member)
+                target = dest.joinpath(*_member_parts(member.name))
+                if source is None or not target.is_file() or target.read_bytes() != source.read():
+                    return False
+    except (OSError, ValueError, tarfile.TarError):
+        return False
+    return True
+
+
 def submit(options: dict[str, str], kind: str) -> int:
     """Send one trial or job to the sidecar, wait for it, and unpack its artifacts into the client's directory."""
     url, token = os.environ.get(URL_ENV), os.environ.get(TOKEN_ENV)
@@ -350,7 +366,8 @@ def submit(options: dict[str, str], kind: str) -> int:
             break
         time.sleep(POLL_SECONDS)
     _, artifacts = client.request("GET", f"/jobs/{name}/artifacts")
-    if not (status == 200 and (target / "result.json").is_file()):
+    # A 200 means an earlier shim already submitted this job; an unpack it did not finish is redone.
+    if not (status == 200 and _already_unpacked(artifacts, target)):
         try:
             extract_tar(artifacts, target, durable=True)
         except (OSError, ValueError) as exc:

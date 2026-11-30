@@ -222,6 +222,24 @@ def test_shim_writes_a_trial_into_a_preexisting_empty_directory(capsys, sidecar,
     assert len(runner.runs) == 1
 
 
+def test_shim_repeats_an_unpack_that_a_killed_shim_left_incomplete(capsys, sidecar, tmp_path: Path) -> None:
+    _server, runner = sidecar
+    task = make_task(tmp_path / "client")
+    trials = tmp_path / "client" / "trials"
+    args = ["trial", "start", "-p", str(task), "-a", "oracle", "--trial-name", "t", "--trials-dir", str(trials)]
+    code, err = run_shim(capsys, *args)
+    assert code == 0, err
+    files = sorted(path for path in (trials / "t").rglob("*") if path.is_file() and path.name != "result.json")
+    assert files
+    expected = files[0].read_bytes()
+    files[0].unlink()
+
+    code, err = run_shim(capsys, *args)
+    assert code == 0, err
+    assert files[0].read_bytes() == expected
+    assert len(runner.runs) == 1
+
+
 def test_shim_runs_a_job_and_reports_a_failed_run(capsys, sidecar, tmp_path: Path, monkeypatch) -> None:
     _server, runner = sidecar
     task = make_task(tmp_path / "client")

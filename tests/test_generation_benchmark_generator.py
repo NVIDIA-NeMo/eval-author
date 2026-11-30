@@ -17,6 +17,8 @@ import stat
 import subprocess
 import sys
 import threading
+import time
+import types
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +38,7 @@ from generation_benchmark.reference_generator import (
     ReferenceSettings,
 )
 from generation_benchmark.signing import check_experiment, lock_path_for, sign_experiment
+from generator import entrypoint
 from generator.build import REPO_ROOT, SKILL_TREES, build_image, generator_source_digest, stage_build_context
 from generator.entrypoint import covered_tools
 from generator.harbor_shim import TOKEN_ENV, URL_ENV
@@ -126,6 +129,28 @@ def test_reference_prompt_tells_the_agent_to_record_the_verification_evidence() 
     prompt = (SMOKE_EXPERIMENT_DIR / "prompt.md").read_text(encoding="utf-8")
     assert "`verification.json`" in prompt
     assert "`--evidence`" in prompt
+
+
+def test_sigterm_during_the_task_copy_leaves_no_half_copied_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "output"
+    monkeypatch.setattr(entrypoint, "OUTPUT", output)
+    monkeypatch.setattr(entrypoint, "EVAL_AUTHOR", tmp_path / "workspace" / ".eval-author")
+    monkeypatch.setattr(entrypoint.subprocess, "run", lambda *_a, **_k: subprocess.CompletedProcess([], 0))
+
+    def interrupted_copy(_source: Path, target: Path) -> None:
+        (target / "tests").mkdir(parents=True)
+        raise SystemExit(143)
+
+    monkeypatch.setattr(entrypoint, "copy_tree_filtered", interrupted_copy)
+    generation = entrypoint.Generation.__new__(entrypoint.Generation)
+    setattr(generation, "settings", types.SimpleNamespace(agent_argv=["agent"]))
+    monkeypatch.setattr(generation, "prompt_for", lambda _tool: "prompt", raising=False)
+    monkeypatch.setattr(generation, "acceptance", lambda _slug, _log_dir: ("draft", None, None), raising=False)
+    with pytest.raises(SystemExit):
+        generation.attempt({"name": "tool", "task_slug": "cover-tool"})
+    assert not (output / "tasks" / "cover-tool").exists()
 
 
 def test_build_context_ships_the_generation_code_outside_the_label_digest(tmp_path: Path) -> None:
@@ -383,6 +408,48 @@ def test_sigterm_stops_the_container_and_sidecar_and_exits_143(tmp_path: Path) -
     assert docker.process is not None and docker.process.poll() is not None
     assert tree.response()["error"] == "terminated"
     assert signal.getsignal(signal.SIGTERM) == previous
+
+
+def test_sigterm_while_the_container_starts_still_stops_it(tmp_path: Path) -> None:
+    tree = host_tree(tmp_path)
+    docker = FakeDocker(
+        tree.output,
+        image=matching_image(IMAGE),
+        script="import time; time.sleep(60)",
+        on_start=lambda: os.kill(os.getpid(), signal.SIGTERM),
+    )
+    assert tree.run(docker, FakeSidecar()) == 143
+    assert docker.names() == ["inspect", "remove", "start", "stop", "remove"]
+    assert docker.process is not None and docker.process.poll() is not None
+    assert tree.response()["error"] == "terminated"
+
+
+def test_sigterm_during_cleanup_still_removes_the_container(tmp_path: Path) -> None:
+    class InterruptedSidecar(FakeSidecar):
+        def stop(self, timeout: float | None = None) -> None:
+            if not self.stopped:
+                self.stopped = True
+                os.kill(os.getpid(), signal.SIGTERM)
+                time.sleep(5)
+
+    tree = host_tree(tmp_path)
+    docker = FakeDocker(tree.output, image=matching_image(IMAGE), script=WRITE_RESPONSE)
+    assert tree.run(docker, InterruptedSidecar()) == 143
+    assert docker.names() == ["inspect", "remove", "start", "remove"]
+
+
+def test_sigterm_before_launch_writes_a_response(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tree = host_tree(tmp_path)
+
+    def terminate(_path: Path) -> None:
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(5)
+
+    monkeypatch.setattr(eval_author_generation, "load_operator_answers", terminate)
+    docker = FakeDocker(tree.output, image=matching_image(IMAGE))
+    assert tree.run(docker, FakeSidecar()) == 143
+    assert tree.response()["error"] == "terminated"
+    assert docker.calls == []
 
 
 def test_agent_inputs_resolve_from_the_recorded_trial_config(tmp_path: Path) -> None:

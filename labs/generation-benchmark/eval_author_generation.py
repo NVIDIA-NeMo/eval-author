@@ -15,7 +15,8 @@ import re
 import signal
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -107,9 +108,32 @@ class _Terminated(BaseException):
     pass
 
 
-def _on_sigterm(_signum: int, _frame: object) -> None:
+_deferral = {"active": False, "pending": False}
+
+
+def _raise_terminated() -> None:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     raise _Terminated
+
+
+def _on_sigterm(_signum: int, _frame: object) -> None:
+    if _deferral["active"]:
+        _deferral["pending"] = True
+        return
+    _raise_terminated()
+
+
+@contextmanager
+def _sigterm_deferred() -> Iterator[None]:
+    """Hold SIGTERM until the body ends, so `container` is assigned before the launcher stops it."""
+    _deferral["active"] = True
+    try:
+        yield
+    finally:
+        _deferral["active"] = False
+    if _deferral["pending"]:
+        _deferral["pending"] = False
+        _raise_terminated()
 
 
 class LaunchError(Exception):
@@ -242,6 +266,7 @@ def run(
 ) -> int:
     """Run one generation; `docker rm -f` and `sidecar.stop()` run on every exit path."""
     previous = signal.signal(signal.SIGTERM, _on_sigterm)
+    _deferral.update(active=False, pending=False)
     docker = docker or DockerCli()
     try:
         try:
@@ -262,7 +287,7 @@ def run(
             return _fail(output_dir, f"invalid_inputs: {exc}")
         return _launch(request, settings, workspace, mounts, name, output_dir, docker, start_sidecar)
     except _Terminated:
-        return EXIT_TERMINATED
+        return _fail(output_dir, "terminated", "SIGTERM", EXIT_TERMINATED)
     finally:
         signal.signal(signal.SIGTERM, previous)
 
@@ -308,7 +333,8 @@ def _launch(
                 user=_container_user(),
             )
             docker.remove(name)
-            container = docker.start(args, env)
+            with _sigterm_deferred():
+                container = docker.start(args, env)
             code = container.wait()
             if code != 0:
                 return _fail(output_dir, f"container exited {code}", code=code)
@@ -323,9 +349,18 @@ def _launch(
             _fail(output_dir, "terminated", "SIGTERM: stopped the container")
             return EXIT_TERMINATED
     finally:
-        if sidecar is not None:
-            sidecar.stop(timeout=10)
-        docker.remove(name)
+        # The first SIGTERM can interrupt cleanup once; the steps are idempotent, so run them again.
+        interrupted = False
+        for _ in range(2):
+            try:
+                if sidecar is not None:
+                    sidecar.stop(timeout=10)
+                docker.remove(name)
+                break
+            except _Terminated:
+                interrupted = True
+        if interrupted:
+            raise _Terminated
 
 
 def main(argv: list[str] | None = None) -> int:
