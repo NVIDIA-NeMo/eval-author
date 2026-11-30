@@ -698,9 +698,11 @@ in the separate field. The renderer formats these verified values without
 reading files or proving that navigation exists.
 
 Both task reviews require `readme` and `tasks_view` with its actual `cases`
-fragment; first-task review also requires `task_readme`. Results require
-`report`, `readme`, and `rerun` with a verified
-fragment. Optional `task_rerun` also requires a verified fragment. Do not hard-code
+fragment; first-task review also requires `task_readme`. Results require `report`,
+`rerun` with a verified fragment, and
+`runs_markdown` for Harbor or `readme` for native Gym. These provider-specific
+links are required for incomplete, failed, and unreviewed results as well.
+Optional `task_rerun` also requires a verified fragment. Do not hard-code
 a heading slug without checking the generated README.
 
 Results additionally require `links.run_evidence` and `links.attempt_evidence`.

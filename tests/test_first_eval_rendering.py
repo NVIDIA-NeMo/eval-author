@@ -2293,6 +2293,7 @@ def test_results_preserve_job_failures_without_attempts_or_a_saved_review(creati
     assert output.index("[HTML report]") < output.index("Your first evaluations remain incomplete.")
     assert ("/jobs/baseline/result.json>)" in output) == (evidence_status == "current")
     assert (copy.RUN_LINK_UNAVAILABLE in output) == (evidence_status != "current")
+    assert ("Open the actual run’s saved results:" in output) == (evidence_status == "current")
     assert "Your first evaluations remain incomplete." in output
     assert "Selected suite: 0/2 completed attempts" in output and "(0 observed attempts)" in output
     assert copy.JOB_ERRORS.format(runs="baseline-job", recovery=copy.RECOVERY_PENDING) in output

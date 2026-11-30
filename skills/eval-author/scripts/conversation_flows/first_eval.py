@@ -743,7 +743,7 @@ def unavailable_results(record: dict, progress: dict, facts: dict) -> str:
                 for ref in run["evidence"]
                 if facts["observations"]["files"].get(ref["path"]) == ref["digest"]
             ]
-            parts.append(copy.RUN_EVIDENCE.format(links=" · ".join(current) or copy.RUN_LINK_UNAVAILABLE))
+            parts.append(copy.RUN_EVIDENCE.format(links=" · ".join(current)) if current else copy.RUN_LINK_UNAVAILABLE)
     if facts.get("links", {}).get("rerun"):
         parts.append(copy.RERUN.format(instructions=named_link(facts, "rerun", fragment=True)))
     parts.append(literal(facts.get("reconciliation"), "agreed versus delivered reconciliation"))

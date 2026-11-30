@@ -192,8 +192,8 @@ partial or blocked tasks. Reuse the current report's Tasks view and each task's
 [Input, Behavior under test, Expected result, and Verifier sections](../suite-readme.md#task-documentation);
 do not create another review report or change their formats. Refresh the existing
 HTML and Markdown reports before review and bind the refresh to the current
-derived `review.digest`. Link the Markdown task report first and the HTML report
-second, without a fragment; Tasks is the default report view. Passing controls
+derived `review.digest`. Link the HTML report first and the Markdown task report
+second. The HTML link has no fragment; Tasks is the default report view. Passing controls
 establish verifier validity, not agent performance. Missing artifacts or required
 validation prevent approval, not an
 honest display of unfinished work. Never substitute a ready subset for the
