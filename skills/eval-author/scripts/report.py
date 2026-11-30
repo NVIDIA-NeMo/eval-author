@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from html import escape
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, unquote
 
 # Isolated Python invocations must resolve the bundled sibling, never cwd code.
@@ -43,6 +43,9 @@ from journey_state import load_state, task_digest, task_lifecycle  # noqa: E402
 from journey_state import state_path as journey_state_path
 from search_tasks import search_tasks, within_task_scope  # noqa: E402
 from working_paths import working_path  # noqa: E402
+
+if TYPE_CHECKING:
+    from markdown_it.rules_inline import StateInline
 
 MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_REPORT_BYTES = 32 * 1024 * 1024
@@ -1464,8 +1467,26 @@ def render_readme_section() -> str:
 
 
 def heading_slug(title: str) -> str:
-    """Match the audit renderer's GitHub-style heading anchors."""
+    """Use GitHub-style anchors for section headings."""
     return re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
+
+
+AUDIT_FINDING_ANCHOR = re.compile(r'<a name="(finding-(?:f[1-9][0-9]*|coverage-gaps))"></a>')
+
+
+def audit_finding_anchor_id(identifier: str) -> str:
+    return "finding-" + identifier.lower()
+
+
+def parse_audit_finding_anchor(state: StateInline, silent: bool) -> bool:
+    match = AUDIT_FINDING_ANCHOR.match(state.src, 0, state.posMax) if state.pos == 0 else None
+    if match is None:
+        return False
+    if not silent:
+        state.push("audit_finding_anchor_open", "a", 1).attrSet("id", "audit-" + match[1])
+        state.push("audit_finding_anchor_close", "a", -1)
+    state.pos = match.end()
+    return True
 
 
 def audit_link(href: str, base: str, targets: dict[str, str]) -> tuple[str, bool]:
@@ -1505,6 +1526,7 @@ def task_directory(repo: Path, task: dict) -> str:
 def render_audit_html(source: str, path: str, tasks: list[dict], runs: list[dict], repo: Path) -> str:
     """Render the generated audit Markdown for the Audit tab, linking tasks and runs to their report rows."""
     renderer = markdown_renderer()
+    renderer.inline.ruler.before("html_inline", "audit_finding_anchor", parse_audit_finding_anchor)
     targets: dict[str, str] = {}
     for run in runs:
         targets[PurePosixPath(run["path"]).as_posix()] = "#run:" + quote(run["path"], safe="")
@@ -1524,11 +1546,13 @@ def render_audit_html(source: str, path: str, tasks: list[dict], runs: list[dict
     for index, token in enumerate(tokens):
         if token.type == "heading_open":
             inline = tokens[index + 1]
-            title = "".join(child.content for child in inline.children or [] if child.type in {"text", "code_inline"})
-            slug = heading_slug(title)
-            count = used.get(slug, 0)
-            used[slug] = count + 1
-            token.attrSet("id", "audit-" + slug + (f"-{count}" if count else ""))
+            children = inline.children or []
+            if not any(child.type == "audit_finding_anchor_open" for child in children):
+                title = "".join(child.content for child in children if child.type in {"text", "code_inline"})
+                slug = heading_slug(title)
+                count = used.get(slug, 0)
+                used[slug] = count + 1
+                token.attrSet("id", "audit-" + slug + (f"-{count}" if count else ""))
         for child in token.children or []:
             if child.type == "link_open":
                 href, external = audit_link(str(child.attrGet("href") or ""), posixpath.dirname(path), targets)

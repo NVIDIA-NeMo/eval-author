@@ -386,6 +386,41 @@ def forbid_io(*_args, **_kwargs):
     raise AssertionError("Audit rendering must use only the supplied state and observed facts")
 
 
+def test_findings_show_priority_and_sort_preserving_ties_and_input(modules):
+    payload = checkpoint(modules, "findings")
+    findings = [
+        {"label": "Retained controls are unavailable", "priority": "low"},
+        {"label": "Empty answers pass", "priority": "high"},
+        {"label": "The verifier omits diagnostics"},
+        {"label": "Quotation accuracy is unchecked", "priority": "medium"},
+        {"label": "Stale results pass", "priority": "high"},
+    ]
+    payload["facts"]["findings"] = [
+        {"kind": "grading_weakness", "evidence": "Inspected verifier.", **row} for row in findings
+    ]
+    original = copy.deepcopy(payload)
+    output = modules[2].render(payload)
+    labels = [
+        "Empty answers pass (High)",
+        "Stale results pass (High)",
+        "Quotation accuracy is unchecked (Medium)",
+        "Retained controls are unavailable (Low)",
+        "The verifier omits diagnostics",
+    ]
+    assert [line for line in output.splitlines() if line.startswith("| **Verifier weakness:")] == [
+        f"| **Verifier weakness: {label}** | Inspected verifier. |" for label in labels
+    ]
+    assert payload == original
+
+
+@pytest.mark.parametrize("priority", ["critical", "", None, [], {}])
+def test_findings_reject_invalid_priority(modules, priority):
+    payload = checkpoint(modules, "findings")
+    payload["facts"]["findings"][0]["priority"] = priority
+    with pytest.raises(ValueError, match="Finding priority"):
+        modules[2].render(payload)
+
+
 @pytest.mark.parametrize("group", ["checkpoints", "continuations"])
 def test_reviewed_transcripts_are_exact_and_render_without_side_effects(modules, monkeypatch, group):
     expected = json.loads((FIXTURES / (group + ".json")).read_text())

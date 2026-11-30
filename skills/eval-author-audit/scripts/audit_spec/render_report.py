@@ -20,6 +20,9 @@ import history  # noqa: E402
 import report_content as content  # noqa: E402
 import report_layout as layout  # noqa: E402
 
+sys.path.insert(0, str(content.core_scripts()))
+from eval_author_shared.audit_priorities import AUDIT_PRIORITY_RANK  # noqa: E402
+
 # The core skill's suite report owns the report locations and publishes the audit in report.html.
 suite_report = content.suite_report_module()
 
@@ -37,10 +40,6 @@ def cell(value: str) -> str:
     return " ".join(literal(value).splitlines())
 
 
-def heading_slug(title: str) -> str:
-    return re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
-
-
 def md_link(label: str, target: str) -> str:
     """Every report link: escaped label and a percent-encoded target, never a title."""
     return f"[{literal(label)}]({target})"
@@ -51,7 +50,7 @@ def path_target(path: str) -> str:
 
 
 def anchor_target(heading: str) -> str:
-    return "#" + heading_slug(heading)
+    return "#" + suite_report.heading_slug(heading)
 
 
 def task_identifier(model: content.Content, identifier: str) -> str:
@@ -99,7 +98,8 @@ def task_mentions(model: content.Content, value: str):
 
 
 FINDING_ID = content.FINDING_REFERENCE
-GAP = "coverage_gaps"
+GAP = "coverage-gaps"
+PRIORITY_LABELS = {rank: layout.PRIORITIES[priority] for priority, rank in AUDIT_PRIORITY_RANK.items()}
 
 
 def is_advisory(row: dict) -> bool:
@@ -120,28 +120,32 @@ def has_coverage_gaps(model: content.Content) -> bool:
     return model.__dict__["_has_gaps"]
 
 
-def finding_labels(model: content.Content) -> dict[str, str]:
-    """Map content finding IDs to report labels: Advisory 1..n, then Finding 1 (coverage gaps, when any) and the rest."""
-    data = model.data
-    labels = {row["id"]: f"Advisory {index}" for index, row in enumerate(filter(is_advisory, data["findings"]), 1)}
-    count = 0
-    if has_coverage_gaps(model):
-        labels[GAP] = "Finding 1"
-        count = 1
-    for row in data["findings"]:
-        if row["id"] in labels:
-            continue
-        if row["category"] == "missing_task":
-            labels[row["id"]] = labels[GAP]
-        else:
-            count += 1
-            labels[row["id"]] = f"Finding {count}"
-    return labels
+def finding_rank(model: content.Content, identifier: str) -> int:
+    identifiers = (
+        {row["id"] for row in model.data["findings"] if row["category"] == "missing_task"}
+        if identifier == GAP
+        else {identifier}
+    )
+    return min(
+        (
+            AUDIT_PRIORITY_RANK[row["priority"]]
+            for row in model.data["recommendations"]
+            if row["finding_id"] in identifiers
+        ),
+        default=len(AUDIT_PRIORITY_RANK),
+    )
+
+
+def finding_row(model: content.Content, identifier: str) -> dict | None:
+    return next((row for row in model.data["findings"] if row["id"] == identifier), None)
 
 
 def relabel(model: content.Content, value: str) -> str:
-    labels = finding_labels(model)
-    return FINDING_ID.sub(lambda match: labels.get(match[1], match[0]), value)
+    def caption(match: re.Match[str]) -> str:
+        row = finding_row(model, match[1])
+        return finding_title(model, row) if row is not None else match[0]
+
+    return FINDING_ID.sub(caption, value)
 
 
 def display_text(model: content.Content, value: str) -> str:
@@ -170,13 +174,14 @@ def advisory_status(model: content.Content, row: dict) -> str:
     return ""
 
 
-def finding_heading(model: content.Content, identifier: str) -> str:
-    labels = finding_labels(model)
-    if identifier == GAP or labels[identifier] == labels.get(GAP):
-        return labels[GAP] + " - " + layout.COPY["coverage_gap_title"]
-    row = next(row for row in model.data["findings"] if row["id"] == identifier)
-    suffix = advisory_status(model, row) if is_advisory(row) else ""
-    return labels[identifier] + " - " + finding_title(model, row) + suffix
+def finding_anchor(identifier: str) -> str:
+    return f'<a name="{suite_report.audit_finding_anchor_id(identifier)}"></a>'
+
+
+def finding_heading_text(model: content.Content, identifier: str, title: str) -> str:
+    title = literal(title)
+    priority = PRIORITY_LABELS.get(finding_rank(model, identifier))
+    return f"{title} ({priority})" if priority else title
 
 
 def finding_title(model: content.Content, row: dict) -> str:
@@ -204,17 +209,14 @@ def finding_explanation(model: content.Content, row: dict) -> str:
     return prefix + prose(model, value)
 
 
-def reference(model: content.Content, identifier: str, label: str | None = None) -> str:
+def reference(model: content.Content, identifier: str) -> str:
     if identifier in model.tasks:
         return task_link(model, identifier)
-    labels = finding_labels(model)
-    if identifier not in labels:
-        recommendation = next((row for row in model.data["recommendations"] if row["id"] == identifier), None)
-        if recommendation is None:
-            raise ValueError(f"No report anchor for {identifier!r}")
-        identifier = recommendation["finding_id"]
-    heading = finding_heading(model, identifier)
-    return md_link(label or labels[identifier], anchor_target(heading))
+    row = finding_row(model, identifier)
+    if row is None:
+        raise ValueError(f"No report anchor for {identifier!r}")
+    title = finding_title(model, row)
+    return md_link(title, "#" + suite_report.audit_finding_anchor_id(identifier))
 
 
 def link(model: content.Content, identifier: str, label: str | None = None) -> str:
@@ -536,8 +538,12 @@ def proposed_tasks(model: content.Content, finding_ids: set[str]) -> list[str]:
 
 
 def _finding(model: content.Content, row: dict, level: int = 3) -> list[str]:
-    lines = ["#" * level + " " + literal(finding_heading(model, row["id"])), "", finding_paragraph(model, row), ""]
-    if is_advisory(row):
+    advisory = is_advisory(row)
+    title = finding_heading_text(model, row["id"], finding_title(model, row))
+    if advisory:
+        title += advisory_status(model, row)
+    lines = ["#" * level + " " + finding_anchor(row["id"]) + title, "", finding_paragraph(model, row), ""]
+    if advisory:
         consequence = (
             row["advisory"]
             if row["advisory"] is not None
@@ -587,10 +593,12 @@ def coverage_gap_finding(model: content.Content, covered: set[str], measured: se
             )
         )
     gaps = [row for row in model.data["findings"] if row["category"] == "missing_task"]
-    lines = ["### " + literal(finding_heading(model, GAP)), "", " ".join(sentences), ""]
-    for row in gaps:
-        lead = "**" + literal(finding_title(model, row).rstrip(".")) + ".** "
-        lines.append("- " + lead + finding_explanation(model, row))
+    title = finding_heading_text(model, GAP, layout.COPY["coverage_gap_title"])
+    lines = ["### " + finding_anchor(GAP) + title, "", " ".join(sentences), ""]
+    for row in sorted(gaps, key=lambda row: finding_rank(model, row["id"])):
+        title = finding_heading_text(model, row["id"], finding_title(model, row).rstrip("."))
+        lead = "**" + title + ".** "
+        lines.append("- " + finding_anchor(row["id"]) + lead + finding_explanation(model, row))
         lines.extend("  - " + line for line in proposed_tasks(model, {row["id"]}) if line)
     return lines + ([""] if gaps else [])
 
@@ -604,8 +612,8 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
     task_for_run = {row["id"]: row["task_id"] for row in data["runs"]}
     declared_kinds = {row["kind"] for row in items}
 
-    def jump(identifier: str, label: str | None = None) -> str:
-        return reference(model, identifier, label)
+    def jump(identifier: str) -> str:
+        return reference(model, identifier)
 
     lines: list[str] = []
     owners: dict[int, str] = {}
@@ -670,15 +678,18 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
     add(history_lines(model, covered, measured, inputs), "inputs.measurement")
     if cheats:
         add(["### " + layout.SUBHEADINGS["advisory"], ""], "findings")
-        for row in cheats:
+        for row in sorted(cheats, key=lambda row: finding_rank(model, row["id"])):
             add(_finding(model, row, level=4), f"findings[{data['findings'].index(row)}]")
     section(2, "findings")
-    if gaps_present:
-        add(coverage_gap_finding(model, covered, measured), "findings")
-    elif not key_findings:
+    finding_ids = ([GAP] if gaps_present else []) + [row["id"] for row in key_findings]
+    if not finding_ids:
         add([layout.COPY["no_findings"], ""], "findings")
-    for row in key_findings:
-        add(_finding(model, row), f"findings[{data['findings'].index(row)}]")
+    for identifier in sorted(finding_ids, key=lambda identifier: finding_rank(model, identifier)):
+        if identifier == GAP:
+            add(coverage_gap_finding(model, covered, measured), "findings")
+        else:
+            row = next(row for row in key_findings if row["id"] == identifier)
+            add(_finding(model, row), f"findings[{data['findings'].index(row)}]")
     section(3, "recommendations")
     if not data["recommendations"]:
         add([layout.COPY["no_recommendations"], ""], "recommendations")
@@ -686,7 +697,7 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
         add(
             [layout.COPY["recommended_with_ethos" if data["inputs"]["ethos"] else "recommended"], ""], "recommendations"
         )
-    ranked = sorted(data["recommendations"], key=lambda row: (layout.PRIORITY_RANK[row["priority"]], row["order"]))
+    ranked = sorted(data["recommendations"], key=lambda row: (AUDIT_PRIORITY_RANK[row["priority"]], row["order"]))
     if ranked:
         add(
             table(
@@ -694,7 +705,7 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
                 [
                     [
                         layout.PRIORITIES[row["priority"]],
-                        jump(row["finding_id"], finding_heading(model, row["finding_id"])),
+                        jump(row["finding_id"]),
                         involved_items(model, row),
                         " ".join(
                             [action_text(model, row), *detail_parts(model, row), *follow_through_parts(model, row)]
@@ -730,7 +741,7 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
         )
         relevant = [row for row in data["findings"] if any(ref["task_id"] == task["id"] for ref in row["tasks"])]
         issues = "; ".join(
-            jump(row["id"], finding_heading(model, row["id"]))
+            jump(row["id"])
             + " ("
             + row["status"]
             + (

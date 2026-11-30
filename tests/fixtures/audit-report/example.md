@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-[eval-author-audit-report]: urn:eval-author:audit-report:%7B%22body_sha256%22%3A%20%2281ce9cdc5b95d4e9273efeff872476a61986a7bb1b93b976bb25a6c606e6f739%22%2C%20%22content_sha256%22%3A%20%224ac97454cee3e6dd1a9894962e205422f81e54038319d63826d48b814115181c%22%2C%20%22renderer_version%22%3A%201%2C%20%22sources_sha256%22%3A%20%22c3f754c65550da88c25a6f2457ee1139d23bc0181574efe31c2cdec19c9d535b%22%2C%20%22validator_version%22%3A%201%7D
+[eval-author-audit-report]: urn:eval-author:audit-report:%7B%22body_sha256%22%3A%20%22d0bd610c319cc2ffb8d0a1fb7a5f3fb18e7070639f43a557c577b659c9310b86%22%2C%20%22content_sha256%22%3A%20%224ac97454cee3e6dd1a9894962e205422f81e54038319d63826d48b814115181c%22%2C%20%22renderer_version%22%3A%201%2C%20%22sources_sha256%22%3A%20%22c3f754c65550da88c25a6f2457ee1139d23bc0181574efe31c2cdec19c9d535b%22%2C%20%22validator_version%22%3A%201%7D
 
 # Audit coverage report: research-agent
 
@@ -30,7 +30,7 @@ No comparable previous audit
 
 ### ADVISORY
 
-#### Advisory 1 - The verifier accepts an unchecked success response
+#### <a name="finding-f1"></a>The verifier accepts an unchecked success response (High)
 
 [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md)'s verifier prints success without checking the submitted answer, so an empty submission can pass even when the task's quotation requirement is unmet. Code inspection confirmed verifier cheating, as documented in [verify.py](../../report-sources/tasks/source-answer/verify.py).
 
@@ -40,22 +40,22 @@ Proposed task: Revise the verifier to compare the submitted quotation with verif
 
 ## Key findings
 
-### Finding 1 - Coverage gaps
+### <a name="finding-coverage-gaps"></a>Coverage gaps (Medium)
 
 0 of 1 capabilities, 0 of 1 tools and 1 of 1 failure cases have no mapped task. The [Coverage report](#coverage-report) lists every declared item with its tasks and run evidence.
 
-- **The suite lacks a missing-evidence task.** [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md) asks the agent to return a quotation from the supplied source, but the inspected suite has no scenario for a question that the source cannot answer. The audit therefore cannot assess how the agent handles missing evidence.
+- <a name="finding-f2"></a>**The suite lacks a missing-evidence task (Medium).** [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md) asks the agent to return a quotation from the supplied source, but the inspected suite has no scenario for a question that the source cannot answer. The audit therefore cannot assess how the agent handles missing evidence.
   - Proposed task: Supply a source without an answer and require the agent to acknowledge that limitation.
 
-### Finding 2 - Retained controls are unavailable
-
-[T1-source-answer](../../report-sources/tasks/source-answer/instruction.md) has no supported control receipts in the selected material, so the audit cannot establish whether its verifier rejects wrong answers or accepts valid alternatives. The available code inspection evidence in the task files leaves this finding unproven.
-
-### Finding 3 - Quotation accuracy is unchecked
+### <a name="finding-f4"></a>Quotation accuracy is unchecked (Medium)
 
 [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md)'s verifier does not compare the answer with the selected source, so a passing result does not establish whether the quotation is accurate. Code inspection confirmed a weak verifier, as documented in [verify.py](../../report-sources/tasks/source-answer/verify.py).
 
 Proposed task: Require the trace to show a read\_file call on the cited source before the answer, and reject quotations that do not appear in what was read.
+
+### <a name="finding-f3"></a>Retained controls are unavailable (Low)
+
+[T1-source-answer](../../report-sources/tasks/source-answer/instruction.md) has no supported control receipts in the selected material, so the audit cannot establish whether its verifier rejects wrong answers or accepts valid alternatives. The available code inspection evidence in the task files leaves this finding unproven.
 
 ## Recommended next actions
 
@@ -63,10 +63,10 @@ The recommendations draw on the inspected task definitions, the audit specificat
 
 | Priority | Finding / Advisory | Affected coverage | Description |
 | --- | --- | --- | --- |
-| High | [Advisory 1 - The verifier accepts an unchecked success response](#advisory-1---the-verifier-accepts-an-unchecked-success-response) | cited\_answers (capability) | Repair the verifier. Revise the verifier to compare the submitted quotation with verifier-owned source data and reject empty answers. |
-| Medium | [Finding 1 - Coverage gaps](#finding-1---coverage-gaps) | missing\_evidence (failure case) | Add a task. Supply a source without an answer and require the agent to acknowledge that limitation. **Verification:** Accept a reply that says the sources do not contain the answer. Reject a reply that supplies a quotation, a participant, or a count, because none can come from the supplied source. **Breadth:** Provisionally three inputs: no answer in the source, a partial answer, and an answer that exists only in a different source. Exclude multi-turn variants until the first set is agreed. **Next step:** Needs manual task design. |
-| Medium | [Finding 3 - Quotation accuracy is unchecked](#finding-3---quotation-accuracy-is-unchecked) | read\_file (tool) | Revise a task ([T1-source-answer](../../report-sources/tasks/source-answer/instruction.md)). Require the trace to show a read\_file call on the cited source before the answer, and reject quotations that do not appear in what was read. |
-| Low | [Finding 2 - Retained controls are unavailable](#finding-2---retained-controls-are-unavailable) | no mapped capability or tool | Collect more evidence. |
+| High | [The verifier accepts an unchecked success response](#finding-f1) | cited\_answers (capability) | Repair the verifier. Revise the verifier to compare the submitted quotation with verifier-owned source data and reject empty answers. |
+| Medium | [The suite lacks a missing-evidence task](#finding-f2) | missing\_evidence (failure case) | Add a task. Supply a source without an answer and require the agent to acknowledge that limitation. **Verification:** Accept a reply that says the sources do not contain the answer. Reject a reply that supplies a quotation, a participant, or a count, because none can come from the supplied source. **Breadth:** Provisionally three inputs: no answer in the source, a partial answer, and an answer that exists only in a different source. Exclude multi-turn variants until the first set is agreed. **Next step:** Needs manual task design. |
+| Medium | [Quotation accuracy is unchecked](#finding-f4) | read\_file (tool) | Revise a task ([T1-source-answer](../../report-sources/tasks/source-answer/instruction.md)). Require the trace to show a read\_file call on the cited source before the answer, and reject quotations that do not appear in what was read. |
+| Low | [Retained controls are unavailable](#finding-f3) | no mapped capability or tool | Collect more evidence. |
 
 ## Task catalog
 
@@ -74,7 +74,7 @@ The catalog lists inspected runnable tasks, their intended behavior, and their a
 
 | Task | Behavior | Capabilities and tools | Findings |
 | --- | --- | --- | --- |
-| [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md): Source answer | Answer with a quotation from the project source. | Capabilities: cited\_answers. Tools: Unmeasured. The selected record for [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md) does not establish a source read. | [Advisory 1 - The verifier accepts an unchecked success response](#advisory-1---the-verifier-accepts-an-unchecked-success-response) (confirmed); [Finding 2 - Retained controls are unavailable](#finding-2---retained-controls-are-unavailable) (unproven); [Finding 3 - Quotation accuracy is unchecked](#finding-3---quotation-accuracy-is-unchecked) (confirmed) |
+| [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md): Source answer | Answer with a quotation from the project source. | Capabilities: cited\_answers. Tools: Unmeasured. The selected record for [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md) does not establish a source read. | [The verifier accepts an unchecked success response](#finding-f1) (confirmed); [Retained controls are unavailable](#finding-f3) (unproven); [Quotation accuracy is unchecked](#finding-f4) (confirmed) |
 
 ## Coverage report
 
