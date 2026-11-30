@@ -4,13 +4,13 @@
 tasks:
   - task_id: alpha
     revision: 1
-    path: tasks/smoke/alpha
+    path: tasks/smoke_case/alpha
   - task_id: beta
     revision: 1
-    path: tasks/smoke/beta
+    path: tasks/smoke_case/beta
   - task_id: gamma
     revision: 1
-    path: tasks/smoke/gamma
+    path: tasks/smoke_case/gamma
   - task_id: delta
     revision: 1
-    path: tasks/smoke/delta
+    path: tasks/smoke_case/delta

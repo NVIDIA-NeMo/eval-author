@@ -19,7 +19,7 @@ GEN_LAB_ROOT = Path(__file__).resolve().parents[1] / "labs" / "generation-benchm
 SIGN_TOOL = GEN_LAB_ROOT / "tools" / "sign-generation"
 
 
-def _write_signable_experiment(root: Path, *, with_setup: bool = True, case_id: str = "smoke") -> Path:
+def _write_signable_experiment(root: Path, *, with_setup: bool = True, case_id: str = "smoke_case") -> Path:
     exp = write_sample_experiment(root, with_setup=with_setup, case_id=case_id)
     (exp.parent / "local_outputs.py").write_text(
         "from pathlib import Path\n"
@@ -73,9 +73,9 @@ def test_sign_and_check_cli_round_trip_without_editing_yaml(tmp_path: Path) -> N
     assert "revision" not in lock.entries
     assert "execution.n_concurrent_trials" not in lock.entries
     assert "metric.setup.output.type" in lock.entries
-    assert "cases[smoke].agent.inputs.source" in lock.entries
-    assert "cases[smoke].settings.items" in lock.entries
-    assert "cases[smoke].agent.digest" not in lock.entries
+    assert "cases[smoke_case].agent.inputs.source" in lock.entries
+    assert "cases[smoke_case].settings.items" in lock.entries
+    assert "cases[smoke_case].agent.digest" not in lock.entries
 
     res_check = _cli(exp, "--check")
     assert res_check.returncode == 0, res_check.stderr
@@ -135,32 +135,32 @@ def test_moved_ethos_missing_and_orphan_keys_in_check(tmp_path: Path) -> None:
     sign_experiment(exp)
     lock_path = lock_path_for(exp)
     initial_lock = GenerationLock.model_validate(read_json(lock_path))
-    ethos_sha_before = initial_lock.entries["cases[smoke].ethos"].sha256
+    ethos_sha_before = initial_lock.entries["cases[smoke_case].ethos"].sha256
 
     # Move ethos.md and update cases.yml
-    old_ethos = exp.parent / "agents/smoke/ethos.md"
-    new_ethos = exp.parent / "agents/smoke/moved_ethos.md"
+    old_ethos = exp.parent / "agents/smoke_case/ethos.md"
+    new_ethos = exp.parent / "agents/smoke_case/moved_ethos.md"
     new_ethos.write_bytes(old_ethos.read_bytes())
     old_ethos.unlink()
 
     cases_path = exp.parent / "cases.yml"
     cases_data = yaml.safe_load(cases_path.read_text(encoding="utf-8"))
-    cases_data[0]["ethos"]["path"] = "agents/smoke/moved_ethos.md"
+    cases_data[0]["ethos"]["path"] = "agents/smoke_case/moved_ethos.md"
     cases_path.write_text(yaml.safe_dump(cases_data, sort_keys=False), encoding="utf-8")
 
     # --check reports the changed path without modifying the lock file
     lock_bytes_before = lock_path.read_bytes()
     res_moved = _cli(exp, "--check")
     assert res_moved.returncode != 0
-    assert "cases[smoke].ethos" in res_moved.stderr
+    assert "cases[smoke_case].ethos" in res_moved.stderr
     assert "path" in res_moved.stderr
     assert lock_path.read_bytes() == lock_bytes_before
 
     # --resign updates path while keeping same key and ethos sha256; --check then passes
     sign_experiment(exp, resign=True)
     resigned_lock = GenerationLock.model_validate(read_json(lock_path))
-    assert resigned_lock.entries["cases[smoke].ethos"].path == "agents/smoke/moved_ethos.md"
-    assert resigned_lock.entries["cases[smoke].ethos"].sha256 == ethos_sha_before
+    assert resigned_lock.entries["cases[smoke_case].ethos"].path == "agents/smoke_case/moved_ethos.md"
+    assert resigned_lock.entries["cases[smoke_case].ethos"].sha256 == ethos_sha_before
     check_experiment(exp)
 
     # Missing key in lock fails --check naming the key and writes nothing
@@ -168,18 +168,18 @@ def test_moved_ethos_missing_and_orphan_keys_in_check(tmp_path: Path) -> None:
     assert isinstance(payload, dict)
     entries = payload["entries"]
     assert isinstance(entries, dict)
-    removed_entry = entries.pop("cases[smoke].ethos")
+    removed_entry = entries.pop("cases[smoke_case].ethos")
     lock_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     before_missing = lock_path.read_bytes()
-    with pytest.raises(ValueError, match=r"missing lock key: cases\[smoke\]\.ethos"):
+    with pytest.raises(ValueError, match=r"missing lock key: cases\[smoke_case\]\.ethos"):
         check_experiment(exp)
     assert lock_path.read_bytes() == before_missing
 
     # Orphan key in lock fails --check naming the orphan key
-    entries["cases[smoke].ethos"] = removed_entry
-    entries["cases[smoke].orphan"] = removed_entry
+    entries["cases[smoke_case].ethos"] = removed_entry
+    entries["cases[smoke_case].orphan"] = removed_entry
     lock_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    with pytest.raises(ValueError, match=r"orphan lock key: cases\[smoke\]\.orphan"):
+    with pytest.raises(ValueError, match=r"orphan lock key: cases\[smoke_case\]\.orphan"):
         check_experiment(exp)
 
 
@@ -208,7 +208,7 @@ def test_generation_settings_and_digest_methods_in_lock(tmp_path: Path) -> None:
     exp.write_text(yaml.safe_dump(exp_data, sort_keys=False), encoding="utf-8")
 
     # Add agent.yml digest
-    agent_path = root / "agents/smoke/agent.yml"
+    agent_path = root / "agents/smoke_case/agent.yml"
     agent_data = yaml.safe_load(agent_path.read_text(encoding="utf-8"))
     agent_data["digest"] = {"method": "command", "command": [sys.executable, "-c", "print('agent-v1')"]}
     agent_path.write_text(yaml.safe_dump(agent_data, sort_keys=False), encoding="utf-8")
@@ -218,7 +218,7 @@ def test_generation_settings_and_digest_methods_in_lock(tmp_path: Path) -> None:
     assert "generation.digest" in lock_v1.entries
     assert "metric.score.digest" in lock_v1.entries
     assert "metric.setup.digest" not in lock_v1.entries
-    assert "cases[smoke].agent.digest" in lock_v1.entries
+    assert "cases[smoke_case].agent.digest" in lock_v1.entries
     assert "generation.settings.prompt" in lock_v1.entries
 
     # Changing excluded file does NOT change generation.digest or --check
@@ -279,8 +279,8 @@ def test_output_module_resolution_and_stage_verify_subset(tmp_path: Path) -> Non
     assert actual.entries["metric.score.output.type"].selector == "MyScore"
     assert actual.entries["metric.score.output.type"].sha256 == digest_file(mod_file)
 
-    verified = verify_lock_entries(actual, computed.lock, ["cases[smoke].ethos", "metric.score.output.type"])
-    assert set(verified.keys()) == {"cases[smoke].ethos", "metric.score.output.type"}
+    verified = verify_lock_entries(actual, computed.lock, ["cases[smoke_case].ethos", "metric.score.output.type"])
+    assert set(verified.keys()) == {"cases[smoke_case].ethos", "metric.score.output.type"}
 
     # Editing the output module file fails --check naming metric.score.output.type
     mod_file.write_text(mod_file.read_text(encoding="utf-8") + "# touched\n", encoding="utf-8")

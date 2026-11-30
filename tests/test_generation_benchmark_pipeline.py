@@ -31,7 +31,7 @@ from metric_benchmark.io import read_json
 from test_generation_benchmark_reference_metric import _write_items_yaml
 
 GEN_LAB_ROOT = Path(__file__).resolve().parents[1] / "labs" / "generation-benchmark"
-SMOKE_EXPERIMENT = GEN_LAB_ROOT / "examples" / "smoke" / "generation-experiment.yml"
+SMOKE_EXPERIMENT = GEN_LAB_ROOT / "examples" / "smoke_experiment" / "generation-experiment.yml"
 SIGN_TOOL = GEN_LAB_ROOT / "tools" / "sign-generation"
 RUN_CLI = GEN_LAB_ROOT / "run_generation_experiment.py"
 REF_METRIC_CLI = GEN_LAB_ROOT / "reference_metric.py"
@@ -137,7 +137,7 @@ def _write_pipeline_experiment(
     with_setup: bool = True,
 ) -> Path:
     root.mkdir(parents=True, exist_ok=True)
-    cids = case_ids or ["smoke"]
+    cids = case_ids or ["smoke_case"]
     cases_entries = []
     (root / "gen_prompt.txt").write_text("prompt v1\n", encoding="utf-8")
 
@@ -152,7 +152,7 @@ def _write_pipeline_experiment(
                 {
                     "agent_bundle_id": f"{cid}-agent",
                     "revision": "1",
-                    "harbor": {"import_path": "examples.smoke.agents.smoke.smoke_agent:SmokeAgent"},
+                    "harbor": {"import_path": "examples.smoke_experiment.agents.smoke_case.smoke_agent:SmokeAgent"},
                     "inputs": {"source": {"path": f"agents/{cid}/smoke_agent.py"}},
                 },
                 sort_keys=False,
@@ -270,9 +270,9 @@ def test_stages_0_to_2_receipts_reuse_generation_settings_and_setup_change(tmp_p
 
     res1 = run_experiment(exp, "run-1", work, runner=runner)
     assert counter["calls"] == 1
-    assert res1["cases"]["smoke"]["m_full"]["value"] == pytest.approx(1.0)
-    assert res1["cases"]["smoke"]["subsets"]["s1"]["score"]["value"] == pytest.approx(0.5)
-    assert res1["cases"]["smoke"]["subsets"]["s2"]["score"]["value"] == pytest.approx(0.25)
+    assert res1["cases"]["smoke_case"]["m_full"]["value"] == pytest.approx(1.0)
+    assert res1["cases"]["smoke_case"]["subsets"]["s1"]["score"]["value"] == pytest.approx(0.5)
+    assert res1["cases"]["smoke_case"]["subsets"]["s2"]["score"]["value"] == pytest.approx(0.25)
 
     # Verify generation-inputs.json records run_id, implementation, and case/metric/execution keys only
     gen_inputs = GenerationInputs.model_validate(read_json(work / "generation-inputs.json"))
@@ -288,7 +288,7 @@ def test_stages_0_to_2_receipts_reuse_generation_settings_and_setup_change(tmp_p
 
     # Stage 1 and Stage 2 receipts name the same metric command and same metric-setup digest
     setup_receipt_sha = Stage0SetupReceipt.model_validate(read_json(case_dir / "metric-setup" / "receipt.json"))
-    assert setup_receipt_sha.case_id == "smoke"
+    assert setup_receipt_sha.case_id == "smoke_case"
     full_rec = MetricCommandReceipt.model_validate(read_json(case_dir / "metric-full" / "receipt.json"))
     sub1_rec = MetricCommandReceipt.model_validate(
         read_json(case_dir / "metric-subsets" / "subset-000000" / "receipt.json")
@@ -322,7 +322,7 @@ def test_stages_0_to_2_receipts_reuse_generation_settings_and_setup_change(tmp_p
         run_experiment(exp, "run-2", work, runner=runner)
 
     # Changing ETHOS after render and resigning fails with "metric-setup changed; use a new work root"
-    (exp.parent / "agents/smoke/ethos.md").write_text(
+    (exp.parent / "agents/smoke_case/ethos.md").write_text(
         "---\nname: smoke-agent\n---\n# Changed ETHOS\n", encoding="utf-8"
     )
     sign_experiment(exp, resign=True)
@@ -453,11 +453,11 @@ def test_stage0_and_stage1_failure_and_stage2_unavailable_and_no_setup(tmp_path:
     c3 = {"calls": 0}
     work3 = tmp_path / "work3"
     res3 = run_experiment(exp3, "run-1", work3, runner=_make_fake_runner(counter=c3, loaded_exp_path=exp3))
-    assert res3["cases"]["smoke"]["metric_setup_sha256"] is None
-    assert res3["cases"]["smoke"]["subsets"]["s1"]["status"] == "unavailable"
-    assert res3["cases"]["smoke"]["subsets"]["s1"]["unavailable_reason"] == "subset_failed"
+    assert res3["cases"]["smoke_case"]["metric_setup_sha256"] is None
+    assert res3["cases"]["smoke_case"]["subsets"]["s1"]["status"] == "unavailable"
+    assert res3["cases"]["smoke_case"]["subsets"]["s1"]["unavailable_reason"] == "subset_failed"
     res3_again = run_experiment(exp3, "run-1", work3, runner=_make_fake_runner(counter=c3, loaded_exp_path=exp3))
-    assert res3_again["cases"]["smoke"]["subsets"]["s1"]["status"] == "unavailable"
+    assert res3_again["cases"]["smoke_case"]["subsets"]["s1"]["status"] == "unavailable"
     assert c3["calls"] == 1
 
     # Stage1ExecutionReceipt & SubsetsStageReceipt validate cleanly
@@ -507,8 +507,8 @@ def test_smoke_docker_end_to_end_and_rerun_no_new_harbor_jobs(tmp_path: Path) ->
     )
     assert res1.returncode == 0, res1.stderr
     summary1 = json.loads(res1.stdout[res1.stdout.index("{") :])
-    assert summary1["cases"]["smoke"]["m_full"]["value"] == pytest.approx(1.0)
-    assert summary1["cases"]["smoke"]["subsets"]["s1"]["score"]["value"] == pytest.approx(0.5)
+    assert summary1["cases"]["smoke_case"]["m_full"]["value"] == pytest.approx(1.0)
+    assert summary1["cases"]["smoke_case"]["subsets"]["s1"]["score"]["value"] == pytest.approx(0.5)
 
     case_dir = work_root / "cases" / "case-0000"
     m_full = read_json(case_dir / "metric-full" / "output" / "score.json")

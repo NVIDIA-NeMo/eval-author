@@ -96,7 +96,7 @@ def test_reference_setup_renders_tool_audit_and_detects_changes(tmp_path: Path) 
         json_bytes(
             {
                 "schema": "nemo.eval_author.metric_setup_request.v1",
-                "case_id": "smoke",
+                "case_id": "smoke_case",
                 "ethos_path": str(ethos),
                 "agent_path": str(src_dir / "agent.yml"),
                 "tasks_path": str(src_dir / "tasks.yml"),
@@ -168,7 +168,7 @@ def test_reference_score_reads_setup_in_place_and_computes_fractions(tmp_path: P
         json_bytes(
             {
                 "schema": "nemo.eval_author.metric_setup_request.v1",
-                "case_id": "smoke",
+                "case_id": "smoke_case",
                 "ethos_path": str(ethos),
                 "agent_path": str(src_dir / "agent.yml"),
                 "tasks_path": str(src_dir / "tasks.yml"),
@@ -203,7 +203,7 @@ def test_reference_score_reads_setup_in_place_and_computes_fractions(tmp_path: P
             json_bytes(
                 {
                     "schema": "nemo.eval_author.metric_score_request.v1",
-                    "case_id": "smoke",
+                    "case_id": "smoke_case",
                     "scope": scope,
                     "subset_id": None if scope == "full" else "s1",
                     "metric_setup_dir": str(metric_setup),
@@ -247,7 +247,7 @@ def test_reference_score_reads_setup_in_place_and_computes_fractions(tmp_path: P
             ),
             output_dir,
             require_score_output=True,
-            case_id="smoke",
+            case_id="smoke_case",
             subset_id=None if scope == "full" else "s1",
         )
         loaded = ToolCallsScoreOutput.load(output_dir)

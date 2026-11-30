@@ -4,7 +4,7 @@
 agent_bundle_id: smoke-agent
 revision: "1"
 harbor:
-  import_path: examples.smoke.agents.smoke.smoke_agent:SmokeAgent
+  import_path: examples.smoke_experiment.agents.smoke_case.smoke_agent:SmokeAgent
 inputs:
   source:
-    path: agents/smoke/smoke_agent.py
+    path: agents/smoke_case/smoke_agent.py

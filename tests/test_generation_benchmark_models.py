@@ -81,7 +81,7 @@ def make_task_dir(task_dir: Path, slug: str) -> None:
     (task_dir / "README.md").write_text(f"# {slug}\n", encoding="utf-8")
 
 
-def write_sample_experiment(root: Path, *, with_setup: bool = True, case_id: str = "smoke") -> Path:
+def write_sample_experiment(root: Path, *, with_setup: bool = True, case_id: str = "smoke_case") -> Path:
     root.mkdir(parents=True, exist_ok=True)
     agent_dir = root / "agents" / case_id
     agent_dir.mkdir(parents=True, exist_ok=True)
@@ -162,7 +162,7 @@ def write_sample_experiment(root: Path, *, with_setup: bool = True, case_id: str
         }
 
     exp = {
-        "benchmark_id": "smoke",
+        "benchmark_id": "smoke_experiment",
         "revision": 1,
         "cases": {"path": "cases.yml"},
         "execution": {
@@ -263,7 +263,7 @@ def test_directory_model_and_metric_output_checks(tmp_path: Path) -> None:
     res = validate_directory_output(
         None,
         out_dir,
-        case_id="smoke",
+        case_id="smoke_case",
         require_score_output=True,
         extra_pythonpath=[tests_dir],
     )
@@ -272,20 +272,20 @@ def test_directory_model_and_metric_output_checks(tmp_path: Path) -> None:
     # Absent metric.setup skips setup check
     exp = write_sample_experiment(tmp_path / "no_setup", with_setup=False)
     loaded_exp = load_experiment(exp)
-    assert validate_stage0_setup(loaded_exp.experiment, "smoke", tmp_path / "nonexistent") is None
+    assert validate_stage0_setup(loaded_exp.experiment, "smoke_case", tmp_path / "nonexistent") is None
 
     # Missing score.json fails
     empty_dir = tmp_path / "empty_out"
     empty_dir.mkdir()
     with pytest.raises(ValueError, match="score.json"):
-        validate_directory_output(None, empty_dir, case_id="smoke", require_score_output=True)
+        validate_directory_output(None, empty_dir, case_id="smoke_case", require_score_output=True)
 
     # Null score without reason fails
     bad_dir = tmp_path / "bad_score"
     bad_dir.mkdir()
     (bad_dir / "score.json").write_text('{"value": null}\n', encoding="utf-8")
-    with pytest.raises(ValueError, match="smoke"):
-        validate_directory_output(None, bad_dir, case_id="smoke", require_score_output=True)
+    with pytest.raises(ValueError, match="smoke_case"):
+        validate_directory_output(None, bad_dir, case_id="smoke_case", require_score_output=True)
 
     # Non-ScoreOutput rejected for score output
     non_score_dir = tmp_path / "non_score"
@@ -295,7 +295,7 @@ def test_directory_model_and_metric_output_checks(tmp_path: Path) -> None:
         validate_directory_output(
             OutputSpec(python=sys.executable, type="test_generation_benchmark_models:NonScoreDirectoryOutput"),
             non_score_dir,
-            case_id="smoke",
+            case_id="smoke_case",
             require_score_output=True,
             extra_pythonpath=[tests_dir],
         )
@@ -382,9 +382,9 @@ def test_identity_fields_and_workspace_modification_guard(tmp_path: Path) -> Non
 
 
 def test_stage1_completion_check_accepts_succeeded_with_trajectory_and_rejects_nop(tmp_path: Path) -> None:
-    exp_path = write_sample_experiment(tmp_path / "stage1", case_id="smoke")
+    exp_path = write_sample_experiment(tmp_path / "stage1", case_id="smoke_case")
     loaded_exp = load_experiment(exp_path)
-    loaded_case = loaded_exp.cases["smoke"]
+    loaded_case = loaded_exp.cases["smoke_case"]
 
     exec_root = tmp_path / "execution"
     run_dir = exec_root / "agents/agent/run-0001"
@@ -434,7 +434,7 @@ def test_stage1_completion_check_accepts_succeeded_with_trajectory_and_rejects_n
         exec_root / "results.json",
         Stage1Results(
             run_id="r1",
-            case_id="smoke",
+            case_id="smoke_case",
             task_inventory=loaded_case.tasks.task_inventory.tasks,
             execution_results=rows,
         ),
