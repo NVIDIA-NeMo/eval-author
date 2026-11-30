@@ -291,3 +291,17 @@ def test_cli_refuses_to_overwrite_and_reports_contract_errors(simulation):
     )
     assert code == 1 and not result["ok"]
     assert (simulation / "inventory.json").stat().st_mode & 0o777 == 0o600
+
+
+def test_manifest_trials_must_match_traces_one_to_one(simulation, tmp_path):
+    directory = next((simulation / "reproductions").glob("*/fresh.atif.jsonl")).parent
+    manifest = json.loads((directory / "manifest.json").read_text())
+    results = manifest["fresh"]["results"]
+    manifest["fresh"]["results"] = [results[0], *results[:-1]]
+    for name in ("fresh.atif.jsonl", "replay.atif.jsonl"):
+        (tmp_path / name).write_bytes((directory / name).read_bytes())
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ff.FamilyError, match="one-to-one"):
+        ff._reproduction_from_manifest(
+            json.loads((simulation / "inventory.json").read_text()), tmp_path / "manifest.json"
+        )

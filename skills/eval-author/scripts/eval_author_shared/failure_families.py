@@ -496,9 +496,10 @@ def _trials(section: Mapping[str, Any] | None, base: Path) -> list[tuple[TrialRe
         return []
     traces = {trace.id: trace for trace in _load(base / section["traces"], section.get("source_kind", "atif"))}
     results = [TrialResult(row["trace_id"], float(row["reward"]), row.get("reason")) for row in section["results"]]
-    unknown = sorted({result.trace_id for result in results} - set(traces))
-    if unknown or len(results) != len(traces):
-        raise FamilyError(f"trial results and traces must match one-to-one; unmatched {unknown[:5]}")
+    named = [result.trace_id for result in results]
+    if len(set(named)) != len(named) or set(named) != set(traces):
+        unmatched = sorted(set(named) ^ set(traces))
+        raise FamilyError(f"trial results and traces must match one-to-one; unmatched {unmatched[:5]}")
     return [(result, traces[result.trace_id]) for result in results]
 
 
