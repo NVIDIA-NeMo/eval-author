@@ -18,7 +18,7 @@ from metric_benchmark.config import (
     ScoringPolicy,
     file_manifest,
 )
-from metric_benchmark.io import read_json
+from metric_benchmark.io import check_file_tree, read_json
 from metric_benchmark.models import ExecutionManifest, RawResults, Score, resolve_evidence, unique
 
 
@@ -119,6 +119,24 @@ def validate_results(
     This validates structural consistency, not whether a mutation actually changed
     behavior, the verifier is correct, or a model judgment is scientifically sound.
     """
+    summary = _validate_result_summary(raw, case, root, input_root, allow_unsigned=allow_unsigned)
+    manifest = file_manifest(root)
+    # The index is hashed separately and may be published after backend validation.
+    manifest.pop("results.json", None)
+    return {**summary, "files": manifest}
+
+
+def validate_source_results(
+    raw: RawResults, case: Case, root: Path, input_root: Path, *, allow_unsigned: bool = False
+) -> None:
+    # Native proofs still verify referenced bytes; publication hashes the complete tree.
+    _validate_result_summary(raw, case, root, input_root, allow_unsigned=allow_unsigned)
+    check_file_tree(root)
+
+
+def _validate_result_summary(
+    raw: RawResults, case: Case, root: Path, input_root: Path, *, allow_unsigned: bool
+) -> dict:
     # Revalidate callers' mutable model instances as well as file inputs.
     raw = RawResults.model_validate(raw.model_dump())
     validate_matrix_run_ids(case, raw)
@@ -218,17 +236,12 @@ def validate_results(
     for rows in groups.values():
         if len({r.evaluation.evaluation_id for r in rows}) != 1:
             raise ValueError("ambiguous evaluations for agent/task repetition")
-    manifest = file_manifest(root)
-    # Derived reports are outside this root. The index is hashed separately by
-    # consumers, so it may be published after validation by an execution backend.
-    manifest.pop("results.json", None)
     return {
         "case_id": case.case_id,
         "run_id": raw.run_id,
         "expected_pairs": len(expected),
         "observations": len(raw.execution_results),
         "unavailable": unavailable,
-        "files": manifest,
     }
 
 
@@ -250,6 +263,14 @@ def read_case_index(root: Path, manifest: ExecutionManifest, case_id: str) -> tu
 
 
 def validate_experiment_results(loaded: LoadedCases, root: Path, *, case_id: str | None = None) -> dict:
+    return _validate_experiment(loaded, root, case_id=case_id, report=True)
+
+
+def validate_experiment_source(loaded: LoadedCases, root: Path, *, case_id: str | None = None) -> None:
+    _validate_experiment(loaded, root, case_id=case_id, report=False)
+
+
+def _validate_experiment(loaded: LoadedCases, root: Path, *, case_id: str | None, report: bool) -> dict:
     manifest = ExecutionManifest.model_validate(read_json(resolve_evidence(root, "execution.json")))
     if manifest.cases_sha256 != loaded.identity:
         raise ValueError("execution case definitions differ from supplied cases")
@@ -268,13 +289,16 @@ def validate_experiment_results(loaded: LoadedCases, root: Path, *, case_id: str
             if index.parent in directories:
                 raise ValueError("results directory reused by multiple cases")
             directories.add(index.parent)
-            reports[selected_id] = validate_results(
+            validator = validate_results if report else validate_source_results
+            result = validator(
                 raw,
                 prepared.case,
                 index.parent,
                 prepared.root,
                 allow_unsigned=prepared.allow_unsigned,
             )
+            if result is not None:
+                reports[selected_id] = result
         except (OSError, ValueError) as error:
             raise ValueError(f"case {selected_id}: {error}") from error
     return {"run_id": manifest.run_id, "cases": reports}

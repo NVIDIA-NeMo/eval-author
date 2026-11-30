@@ -65,9 +65,9 @@ def verify_repair_selection(
         if bindings.repair_source_root is not None:
             if case is None or input_root is None:
                 raise ValueError("prior-round validation requires the pinned case and input root")
-            from metric_benchmark.validation import validate_results
+            from metric_benchmark.validation import validate_source_results
 
-            validate_results(raw, case, source_root, input_root)
+            validate_source_results(raw, case, source_root, input_root)
         cache[key] = {
             (r.agent_bundle_id, r.evaluation.task.key(), r.evaluation.repetition): r for r in raw.execution_results
         }
@@ -162,7 +162,7 @@ def assemble(
     recover_native_job_identity: bool = False,
     allow_repaired_source: bool = False,
 ) -> None:
-    from metric_benchmark.validation import validate_experiment_results
+    from metric_benchmark.validation import validate_experiment_results, validate_experiment_source
 
     if output.exists():
         raise ValueError("repair assembly requires a new output directory")
@@ -171,7 +171,7 @@ def assemble(
     is_additional_round = previous_bindings.repair_source is not None
     if is_additional_round and not allow_repaired_source:
         raise ValueError("a previously repaired cohort requires --allow-repaired-source")
-    validate_experiment_results(loaded, original)
+    validate_experiment_source(loaded, original)
     state = read_object(repairs / "repair-state.json")["members"]
     plan_record = read_object(repairs / "plan.json")
     plan = plan_record["members"]

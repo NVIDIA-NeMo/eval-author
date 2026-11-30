@@ -15,7 +15,14 @@ from harbor.models.trial.result import TrialResult
 from metric_benchmark.config import ScoringPolicy, load_cases
 from metric_benchmark.io import read_json, write_json
 from metric_benchmark.models import RawResults
-from metric_benchmark.validation import agent_config, task_checksum, validate_experiment_results, validate_results
+from metric_benchmark.validation import (
+    agent_config,
+    task_checksum,
+    validate_experiment_results,
+    validate_experiment_source,
+    validate_results,
+    validate_source_results,
+)
 from test_metric_benchmark_config import FIXTURE, LAB, case_definition, prepared_benchmark, write_case, write_definition
 
 RESULT_FIXTURE = FIXTURE.parent / "metric_benchmark_results"
@@ -129,6 +136,7 @@ def test_contract_and_cli_parity(tmp_path, case_id):
     assert case_report["expected_pairs"] == 9
     assert report["cases"]["rho-agent"] == case_report
     assert report == read_json(RESULT_FIXTURE / "validation.json")
+    assert validate_experiment_source(loaded, root, case_id=case_id) is None
     out = tmp_path / "validation.json"
     subprocess.run(
         [
@@ -150,7 +158,8 @@ def test_contract_and_cli_parity(tmp_path, case_id):
 @pytest.mark.parametrize(
     "change", ["missing", "score", "task", "checksum", "agent", "unfinished", "symlink", "repetition"]
 )
-def test_inconsistent_matrix_or_evidence_rejected(tmp_path, change):
+@pytest.mark.parametrize("report", [False, True])
+def test_inconsistent_matrix_or_evidence_rejected(tmp_path, change, report):
     loaded, case, raw, root, _ = result_example(tmp_path)
     native_path = root / raw.execution_results[0].native_results_path / "result.json"
     native = json.loads(native_path.read_text())
@@ -172,6 +181,44 @@ def test_inconsistent_matrix_or_evidence_rejected(tmp_path, change):
         raw.execution_results.append(raw.execution_results[0].model_copy(deep=True))
     native_path.write_text(json.dumps(native))
     with pytest.raises(ValueError):
+        (validate_results if report else validate_source_results)(raw, case, root, loaded.case(case.case_id).root)
+
+
+def test_source_validation_does_not_build_a_discarded_manifest(tmp_path, monkeypatch):
+    loaded, case, raw, root, _ = result_example(tmp_path)
+    (root / "unreferenced").write_bytes(b"retained evidence")
+    before = validate_results(raw, case, root, loaded.case(case.case_id).root)
+    assert "unreferenced" in before["files"]
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("source validation must not build a discarded report")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("metric_benchmark.validation.file_manifest", forbidden)
+        assert validate_source_results(raw, case, root, loaded.case(case.case_id).root) is None
+    assert validate_results(raw, case, root, loaded.case(case.case_id).root) == before
+
+
+@pytest.mark.parametrize("referenced", [False, True])
+def test_source_and_publication_readability_boundaries(tmp_path, monkeypatch, referenced):
+    loaded, case, raw, root, _ = result_example(tmp_path)
+    target = root / raw.execution_results[0].native_results_path / "result.json" if referenced else root / "extra"
+    if not referenced:
+        target.write_bytes(b"unused retained evidence")
+    original_open = Path.open
+
+    def denied(path, *args, **kwargs):
+        if path == target:
+            raise PermissionError("unreadable evidence")
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", denied)
+    if referenced:
+        with pytest.raises(ValueError, match="unreadable evidence"):
+            validate_source_results(raw, case, root, loaded.case(case.case_id).root)
+    else:
+        assert validate_source_results(raw, case, root, loaded.case(case.case_id).root) is None
+    with pytest.raises((PermissionError, ValueError), match="unreadable evidence"):
         validate_results(raw, case, root, loaded.case(case.case_id).root)
 
 
