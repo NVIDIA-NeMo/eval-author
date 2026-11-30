@@ -112,10 +112,7 @@ readiness, batch reporting, and publication/export do not cover NeMo Gym product
 
 ## Build a tool corpus from many traces
 
-**Experimental:** Collect the tool calls from a set of traces into one private,
-versioned corpus. Mock improvements and failure reproduction draw their
-evidence from it. Declare the sources, the tools you care about, and the
-development/held-out split in a cohort file, then import it:
+This experimental workflow collects tool calls from multiple traces into a private, versioned corpus. Use the calls as evidence for improving mocks and reproducing failures. In a cohort file, specify the sources, tool names and development/held-out split. Then import the cohort:
 
 ```bash
 uv run --with-requirements skills/eval-author/requirements.txt \
@@ -123,22 +120,13 @@ uv run --with-requirements skills/eval-author/requirements.txt \
   --cohort cohort.json --corpus-dir .eval-author/.working/tool-corpus
 ```
 
-Each call keeps its arguments, results, errors, order, timing and source
-digests. Every call the cohort selects is either recorded or counted with a
-reason, such as a missing result or an unloaded subagent.
+Each call record keeps its arguments, results, errors, order, timing and source digests when available. The import accounts for every selected call and notes gaps such as a missing result or an unloaded subagent.
 
-Traces that share a session or a linked argument value, such as a customer ID,
-land on the same side of the split. The split stays fixed across later imports.
-Import new sources into the same directory. The import skips sources and traces
-already in the corpus and never changes earlier records. `coverage.md`
-summarizes outcomes, input shapes, pagination, retries and gaps per tool and
-trace family. `validate` checks the whole corpus.
+Traces that share a session or a linked argument value, such as a customer ID, stay in the same partition. To add sources, import them into the same directory. Later imports keep the split fixed, skip sources and traces already in the corpus, and leave earlier records unchanged.
 
-The corpus uses the same privacy scrubbing as task creation, so redacted values,
-such as emails, cannot be replayed exactly. See the
-[tool corpus reference](../skills/eval-author-trace-environment/references/tool-corpus.md)
-for the cohort format, files and limits, and the
-[simulated Mariner experiment](../labs/tool-corpus/README.md) for measured fidelity.
+Use `coverage.md` to review outcomes, input shapes, pagination, retries and gaps by tool and trace family. Run `validate` to check the whole corpus.
+
+Task creation and corpus import use the same privacy scrubber. You cannot replay redacted values such as emails exactly. See the [tool corpus reference](../skills/eval-author-trace-environment/references/tool-corpus.md) for the cohort format, files and limits. The [simulated Mariner experiment](../labs/tool-corpus/README.md) measures how closely the corpus matches the source calls.
 
 ## Sharing generated tasks
 

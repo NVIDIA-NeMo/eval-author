@@ -332,9 +332,7 @@ object and exits nonzero on contract errors.
 See the [command reference](references/commands.md) for workspace preparation,
 privacy and candidate review, proof and repair recording, and publication commands.
 
-To collect tool calls across many traces into one versioned corpus with a frozen
-development/held-out split, use `scripts/tool_corpus.py`. Read
-[references/tool-corpus.md](references/tool-corpus.md) first.
+To collect tool calls from many traces, use `scripts/tool_corpus.py`. It builds a versioned corpus and keeps the development/held-out split fixed. Start with the [tool corpus reference](references/tool-corpus.md).
 
 ## Prerequisites
 
@@ -350,7 +348,7 @@ Docker are not required unless the selected NeMo Gym components need them.
 - `prepare` needs a trace that records turns; NeMo Gym `ng_trajectory` rollouts do not. Workspaces prepared by an older version are refused; re-run `prepare` in a new task directory.
 - Text-only evidence; image-only instructions block candidacy.
 - Execution verification with binary rewards only: no model judge, rubric, or graded scoring.
-- One bounded trace per task, with no merging or deduplication. Multi-trace tool evidence goes in the [tool corpus](references/tool-corpus.md).
+- Use one bounded trace per task. Do not merge or deduplicate task traces. Collect tool evidence from multiple traces in the [tool corpus](references/tool-corpus.md).
 - Cannot prove unrecorded side effects, subjective outcomes, unavailable software, or private and live external state.
 - Harbor probes and proof run on the local Harbor+Docker runtime; NeMo Gym uses its native local runtime.
 - NeMo Gym output has native validation and a private report; Harbor's automated proof, batch readiness, and publication/export commands do not cover NeMo Gym products.

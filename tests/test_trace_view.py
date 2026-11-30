@@ -500,5 +500,5 @@ def test_image_only_user_turn_is_reported_by_its_safe_id():
     ],
 )
 def test_phone_redaction_leaves_uuid_segments_intact(text: str, expected: str) -> None:
-    # A UUID whose leading segments are all digits once matched the phone pattern, corrupting identifiers.
+    # Keep digit-led UUID segments intact when redacting phone numbers.
     assert safe_trace.redact_text(text, {}) == expected

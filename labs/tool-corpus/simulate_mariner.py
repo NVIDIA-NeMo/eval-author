@@ -26,7 +26,10 @@ CLI = ROOT / "skills" / "eval-author-trace-environment" / "scripts" / "tool_corp
 EDGE = ROOT / "tests" / "fixtures" / "tool-corpus" / "edge.atif.json"
 sys.path.insert(0, str(ROOT / "skills" / "eval-author" / "scripts"))
 
-from eval_author_shared import safe_trace, tool_corpus  # noqa: E402
+sys.path.insert(0, str(CLI.parent))
+
+import tool_corpus  # noqa: E402
+from eval_author_shared import safe_trace  # noqa: E402
 
 SPLIT = {"heldout_fraction": 0.2, "salt": "ase-1472-sim"}
 
@@ -102,7 +105,7 @@ def _rate(numerator: int, denominator: int) -> float | None:
 
 
 def score(corpus: Path, hidden: Path) -> dict[str, Any]:
-    """Compare Mariner call records with the generator's hidden audit, joined on span id."""
+    """Match Mariner calls to the hidden audit by span ID, then compare their records."""
     calls = [call for call in _jsonl(corpus / "calls.jsonl") if call["family"] == "mariner-v4"]
     by_span = {call["span_id"]: call for call in calls}
     traces = {trace["trace_id"]: trace for trace in _jsonl(corpus / "traces.jsonl")}
@@ -154,7 +157,7 @@ def score(corpus: Path, hidden: Path) -> dict[str, Any]:
     for pairs in per_trace_ordinals.values():
         order_ok += [ordinal for _, ordinal in sorted(pairs)] == sorted(ordinal for _, ordinal in pairs)
 
-    # Controlled pairs share one sampled world; both traces must land on one side of the split.
+    # Both traces in a controlled pair share one sampled world and must stay in the same partition.
     worlds: dict[str, set[str]] = defaultdict(set)
     for trace_id, case in cases.items():
         worlds[json.dumps(sorted(case["world"]["customers"]))].add(trace_id)

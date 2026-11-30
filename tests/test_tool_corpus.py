@@ -18,11 +18,11 @@ import pytest
 from trace_ingest import AgentInfo, Span, SpanKind, ToolCall, Trace, TraceAggregate
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "skills/eval-author/scripts"))
-
-from eval_author_shared import tool_corpus  # noqa: E402
-
 CLI = ROOT / "skills/eval-author-trace-environment/scripts/tool_corpus.py"
+sys.path.insert(0, str(CLI.parent))
+
+import tool_corpus  # noqa: E402
+
 EDGE = ROOT / "tests/fixtures/tool-corpus/edge.atif.json"
 
 
@@ -79,7 +79,7 @@ def test_edge_cases_are_extracted_with_reviewed_values(edge_corpus: Path) -> Non
     assert {call["order_basis"] for call in calls.values()} == {"turns"}
     assert first["inferred"]["pagination_response"] == "more_available"
     assert (first["schema_status"], first["outcome"], first["outcome_basis"]) == ("declared", "unknown", "none")
-    # The source flagged the error; the retry with the same arguments links back to it.
+    # The source flagged the error. The retry uses the same arguments and refers to the failed call.
     assert (failed["error_status"], failed["outcome"], failed["outcome_basis"]) == ("error", "failure", "observed")
     assert retried["inferred"]["retry_of"] == failed["record_id"]
     assert retried["arguments"] == {"path": "/home/<redacted:user>/README.md"}
@@ -261,7 +261,7 @@ def test_split_keeps_linked_traces_together_and_never_moves_frozen_keys() -> Non
     assert placed["a"] == placed["b"] and not conflicts
     side = placed["a"][1]
     other = "development" if side == "heldout" else "heldout"
-    # A later trace linked to a frozen key inherits its side, whatever its own hash would give.
+    # A later trace that shares a frozen key inherits its partition regardless of its own hash.
     _, later, _ = tool_corpus.assign_split([_trace("c", "s:3", "c:x")], policy, added)
     assert later["c"][1] == side
     # The split refuses a trace that joins keys frozen on both sides, so history stays fixed.
