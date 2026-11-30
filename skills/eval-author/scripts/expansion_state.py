@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 
-from interaction_types import INTERACTION_TYPE_LABELS, InteractionType
+from interaction_types import INTERACTION_DETAIL_FIELDS, InteractionType, validate_interaction_plan
 from runner_plan import RunnerPlan, runner_plan
 
 if TYPE_CHECKING:
@@ -55,6 +55,9 @@ class ScopeTask(TypedDict):
     outcome: str
     verification: str
     interaction_type: InteractionType
+    state_requirements: NotRequired[str]
+    prerequisite_checks: NotRequired[list[str]]
+    conversation_scenario: NotRequired[str]
 
 
 class ScopePlan(TypedDict):
@@ -288,12 +291,12 @@ def _validate_plan(value: dict) -> None:
     if not all(_text(item) for item in plan["deferred"]):
         raise ValueError("Retain deferred work as bounded nonempty text")
     for task in plan["tasks"]:
-        if not isinstance(task, dict) or set(task) != {*SCOPE_TEXT_FIELDS, "interaction_type"}:
+        required = {*SCOPE_TEXT_FIELDS, "interaction_type"}
+        if not isinstance(task, dict) or not required <= set(task) <= required | set(INTERACTION_DETAIL_FIELDS):
             raise ValueError("Scope task rows require the task, scenario, outcome, verification and interaction_type")
         if not all(_text(task[key]) for key in SCOPE_TEXT_FIELDS):
             raise ValueError("Scope task cells require bounded nonempty text")
-        if task["interaction_type"] not in INTERACTION_TYPE_LABELS:
-            raise ValueError("Unknown task interaction_type")
+        validate_interaction_plan(task)
     runner_plan(plan)
     if "creation" in value and len({task_key(task) for task in plan["tasks"]}) != len(plan["tasks"]):
         raise ValueError("Distinguish agreed task scenarios before recording creation progress")

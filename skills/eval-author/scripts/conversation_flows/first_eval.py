@@ -229,6 +229,19 @@ def source_prompt(state: dict) -> str:
     return result
 
 
+def interaction_details(title: str, task: dict) -> str | None:
+    """List a planned task's interaction fields under its title, if it has any."""
+    details = []
+    for field, label in copy.INTERACTION_FIELDS.items():
+        value = task.get(field)
+        if value:
+            value = ", ".join(value) if isinstance(value, list) else value
+            details.append(f"- **{label}:** {literal(value, field)}")
+    if not details:
+        return None
+    return copy.INTERACTION_TITLE.format(task_id=literal(title, "task ID")) + "\n\n" + "\n".join(details)
+
+
 def runner_connection(plan: dict) -> list[str]:
     """Explain the saved runner assessment for a task plan before the user agrees to it."""
     lines = []
@@ -344,18 +357,7 @@ def proposal(record: dict) -> str:
         for task in tasks
     ]
     examples = len({example for task in tasks for example in task["example_ids"]})
-    interactions = []
-    for task in tasks:
-        details = []
-        for field, label in copy.INTERACTION_FIELDS.items():
-            value = task.get(field)
-            if value:
-                value = ", ".join(value) if isinstance(value, list) else value
-                details.append(f"- **{label}:** {literal(value, field)}")
-        if details:
-            interactions.append(
-                copy.INTERACTION_TITLE.format(task_id=literal(task["id"], "task ID")) + "\n\n" + "\n".join(details)
-            )
+    interactions = [details for task in tasks if (details := interaction_details(task["id"], task))]
     return "\n\n".join(
         [
             copy.PROPOSAL_INTRO,

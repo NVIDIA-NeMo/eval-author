@@ -13,7 +13,7 @@ from interaction_types import interaction_type_label
 
 from . import expansion_templates as copy
 from . import onboarding
-from .first_eval import runner_connection
+from .first_eval import interaction_details, runner_connection
 from .first_eval_templates import INTERACTION_TYPE
 
 JOURNEYS = ("expand",)
@@ -77,6 +77,7 @@ def _scope(state: dict, progress: expansion_state.ExpansionProgress) -> str:
         cells[0] = INTERACTION_TYPE.format(label=interaction_type_label(task["interaction_type"])) + cells[0]
         rows.append("| " + " | ".join(cells) + " |")
     parts.append("\n".join(rows) if plan["tasks"] else copy.SCOPE_EMPTY)
+    parts.extend(details for task in plan["tasks"] if (details := interaction_details(task["task"], cast(dict, task))))
     parts.extend(runner_connection(cast(dict, plan)))
     parts.append(copy.SCOPE_FIELDS["limits"].format(value=literal(plan["limits"], "scope limits")))
     if plan["deferred"]:

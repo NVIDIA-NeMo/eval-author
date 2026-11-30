@@ -111,19 +111,32 @@ CONVERSATION_RUNNER = {
 }
 
 
+USER_SIM_DETAILS = {
+    "interaction_type": "user_sim",
+    "state_requirements": "The order and refund persist across turns",
+    "conversation_scenario": "The customer asks for part of the price back, then confirms the amount",
+}
+
+
 @pytest.mark.parametrize(
-    ("runner", "error"),
+    ("runner", "drop", "error"),
     [
-        (None, "Assess the conversational target runner"),
-        ({**CONVERSATION_RUNNER, "capability": "single_turn"}, "requires a conversational target runner"),
-        (CONVERSATION_RUNNER, None),
+        (None, None, "Assess the conversational target runner"),
+        ({**CONVERSATION_RUNNER, "capability": "single_turn"}, None, "requires a conversational target runner"),
+        (CONVERSATION_RUNNER, "conversation_scenario", "conversation_scenario must describe"),
+        (CONVERSATION_RUNNER, "state_requirements", "state_requirements must describe"),
+        (CONVERSATION_RUNNER, None, None),
     ],
 )
-def test_user_sim_scope_explains_the_runner_plan_before_agreement(modules, tmp_path, runner, error):
+def test_user_sim_scope_explains_the_interaction_and_runner_plan_before_agreement(
+    modules, tmp_path, runner, drop, error
+):
     _, expansion, renderer = modules
     saved = start(modules, tmp_path)
     value = copy.deepcopy(expansion.record(saved))
-    value["plan"]["tasks"][0]["interaction_type"] = "user_sim"
+    value["plan"]["tasks"][0].update(USER_SIM_DETAILS)
+    if drop:
+        del value["plan"]["tasks"][0][drop]
     if runner is not None:
         value["plan"]["runner"] = runner
     if error:
@@ -134,6 +147,8 @@ def test_user_sim_scope_explains_the_runner_plan_before_agreement(modules, tmp_p
         return
     text = renderer.render(payload(modules, save_scope(modules, tmp_path, saved, value)))
     assert "| **User Simulation:** Partial refund |" in text
+    assert "**Partial refund: interaction details**" in text
+    assert "- **Conversation scenario:** The customer asks for part of the price back" in text
     assert "I’ll build a small conversational runner here. It saves your agent’s trajectory for review. " in text
     assert "\\`ura chat send\\` keeps history per project." in text
     assert "**User simulation:** I’ll add a customer runner alongside your agent’s runner." in text
