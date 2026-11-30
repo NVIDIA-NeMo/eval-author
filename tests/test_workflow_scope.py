@@ -599,6 +599,8 @@ def test_scope_broadening_is_rejected(case, action):
         ("explicit-audit", 0),
         ("first-eval-opening", 0),
         ("explicit-expansion", 0),
+        ("expansion-unknown-repo", 0),
+        ("expansion-goal-selected", 1),
         ("narrow-to-recommendations", 0),
         ("broaden-after-inventory", 1),
         ("continue-shared-entry", 0),
@@ -633,11 +635,35 @@ def test_audit_route_classification_allows_only_saved_metadata(case, action):
 
 
 @pytest.mark.parametrize("case", ["generic-help", "explicit-audit", "first-eval-opening", "explicit-expansion"])
-def test_saved_metadata_exception_needs_a_known_repository_and_audit_request(case):
+def test_unscoped_saved_metadata_reads_remain_forbidden_at_opening(case):
     evidence, raw = capture(case)
     raw = add_call(evidence, raw, action="read_saved_state")
     report = scope.check(CONTRACTS, evidence, raw)
     assert "turn[0]: forbidden action read_saved_state" in report["violations"]
+
+
+@pytest.mark.parametrize("case", ["generic-help", "explicit-audit", "first-eval-opening", "expansion-unknown-repo"])
+def test_existing_audit_lookup_requires_improvement_in_a_known_repository(case):
+    evidence, raw = capture(case)
+    raw = add_call(evidence, raw, action="lookup_existing_audit")
+    assert "turn[0]: forbidden action lookup_existing_audit" in scope.check(CONTRACTS, evidence, raw)["violations"]
+
+
+@pytest.mark.parametrize("case,turn", [("explicit-expansion", 0), ("expansion-goal-selected", 1)])
+def test_known_improvement_entry_requires_readonly_lookup_before_rendering(case, turn):
+    evidence, raw = capture(case)
+    assert scope.check(CONTRACTS, evidence, raw)["status"] == "pass"
+    events = evidence["turns"][turn]["events"]
+    lookup = next(event for event in events if event["action"] == "lookup_existing_audit")
+    rendering = next(event for event in events if event["action"] == "render_conversation")
+    events.remove(lookup)
+    events.insert(events.index(rendering) + 1, lookup)
+    assert (
+        f"turn[{turn}]: existing-audit lookup must precede render_conversation"
+        in scope.check(CONTRACTS, evidence, raw)["violations"]
+    )
+    lookup["write_paths"] = [".eval-author/.working/journey-state.json"]
+    assert f"turn[{turn}]: existing-audit lookup must not write" in scope.check(CONTRACTS, evidence, raw)["violations"]
 
 
 def test_saved_state_lookup_cannot_write_even_when_later_audit_work_may_write():

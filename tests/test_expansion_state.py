@@ -696,10 +696,16 @@ def test_cli_continuation_uses_the_same_stateful_contract(modules, tmp_path, han
     assert state.state_path(tmp_path).read_bytes() == before
 
 
-@pytest.mark.parametrize("kind", ["starter", "existing_audit"])
-def test_prerequisite_entry_choice_preserves_bound_lifecycle_and_audit_handoff(modules, tmp_path, monkeypatch, kind):
+@pytest.mark.parametrize(
+    "kind,journey", [("starter", "expand"), ("existing_audit", "expand"), ("existing_audit", "audit")]
+)
+def test_prerequisite_entry_choice_preserves_bound_lifecycle_and_audit_handoff(
+    modules, tmp_path, monkeypatch, kind, journey
+):
     state, expansion, _ = modules
     saved = start(modules, tmp_path, handoff=True)
+    if journey == "audit":
+        saved = state.initialize(tmp_path, journey=journey, state_only=True)
     scope = copy.deepcopy(saved["scopes"]["expand"])
     choice = {"kind": kind, "source": "User selected this improvement path"}
 
@@ -708,18 +714,21 @@ def test_prerequisite_entry_choice_preserves_bound_lifecycle_and_audit_handoff(m
 
     monkeypatch.setattr(expansion, "observe", forbidden)
     monkeypatch.setattr(state, "ethos_digest", forbidden)
+    patch = {"scopes": {"expand": {"entry_choice": choice}}}
+    question = saved["pending_question"]
+    if journey == "expand":
+        question = "Can you restore the runtime?"
+        patch.update(
+            blockers=[{"id": "python", "phase": "setup", "message": "Runtime missing"}], pending_question=question
+        )
     updated = state.update(
         tmp_path,
-        {
-            "scopes": {"expand": {"entry_choice": choice}},
-            "blockers": [{"id": "python", "phase": "setup", "message": "Runtime missing"}],
-            "pending_question": "Can you restore the runtime?",
-        },
+        patch,
         expected_revision=saved["revision"],
         state_only=True,
     )
     assert updated["scopes"]["expand"] == {**scope, "entry_choice": choice}
-    resumed = state.initialize(tmp_path, journey="expand", state_only=True)
+    resumed = state.initialize(tmp_path, journey=journey, state_only=True)
     assert resumed["scopes"] == updated["scopes"]
-    assert resumed["pending_question"] == "Can you restore the runtime?"
+    assert resumed["pending_question"] == question
     assert resumed["ethos"] == saved["ethos"]

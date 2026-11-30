@@ -2879,9 +2879,9 @@ def test_state_only_framework_observation_never_replaces_nonmapping_history(stat
     assert state.load_state(tmp_path, state_only=True) == original
 
 
-@pytest.fixture
-def retained_audit_findings(state, tmp_path):
-    saved = state.initialize(tmp_path, agent="assistant", journey="expand", state_only=True)
+@pytest.fixture(params=["audit", "expand", "create"])
+def retained_audit_findings(state, tmp_path, request):
+    saved = state.initialize(tmp_path, agent="assistant", journey=request.param, state_only=True)
     lifecycle = state.audit_state.new_record()
     findings = {"source": "Recorded audit findings", "inputs": []}
     for key, name, raw in (
@@ -2900,6 +2900,50 @@ def retained_audit_findings(state, tmp_path):
     saved["scopes"]["audit"] = {"lifecycle": lifecycle}
     state.save(tmp_path, saved)
     return saved, state.audit_state.record(saved)["findings"]
+
+
+@pytest.mark.parametrize("revision", [None, -1, "current"])
+def test_existing_audit_choice_can_be_saved_without_switching_journeys(
+    state, tmp_path, retained_audit_findings, monkeypatch, revision
+):
+    saved, _ = retained_audit_findings
+    for row in saved["prerequisites"].values():
+        row.update(status="confirmed", source="Prior user confirmation")
+    state.save(tmp_path, saved)
+    before = copy.deepcopy(saved)
+    choice = {"kind": "existing_audit", "source": "User chose the saved audit findings"}
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("Saving the route must not read or reconcile audit artifacts")
+
+    monkeypatch.setattr(state, "ethos_digest", forbidden)
+    monkeypatch.setattr(state.audit_state, "observe", forbidden)
+    expected = saved["revision"] if revision == "current" else revision
+    if revision != "current":
+        with pytest.raises(ValueError, match="expected-revision|State changed"):
+            state.update(
+                tmp_path, {"scopes": {"expand": {"entry_choice": choice}}}, state_only=True, expected_revision=expected
+            )
+        assert state.load_state(tmp_path, state_only=True) == before
+        return
+    updated = state.update(
+        tmp_path, {"scopes": {"expand": {"entry_choice": choice}}}, state_only=True, expected_revision=expected
+    )
+    assert updated["journey"] == before["journey"]
+    assert updated["scopes"]["expand"]["entry_choice"] == choice
+    for field in ("prerequisites", "ethos", "journey_status", "pending_question", "next_handoff"):
+        assert updated[field] == before[field]
+    assert updated["scopes"]["audit"] == before["scopes"]["audit"]
+    assert state.load_state(tmp_path, state_only=True) == updated
+
+
+@pytest.mark.parametrize("extra", [{"pending_question": "Replace audit question?"}, {"blockers": []}])
+def test_audit_entry_choice_exception_cannot_change_other_workflow_fields(state, tmp_path, extra):
+    saved = state.initialize(tmp_path, journey="audit", state_only=True)
+    patch = {"scopes": {"expand": {"entry_choice": {"kind": "existing_audit", "source": "User choice"}}}, **extra}
+    with pytest.raises(ValueError, match="Select an authoring journey"):
+        state.update(tmp_path, patch, state_only=True, expected_revision=saved["revision"])
+    assert state.load_state(tmp_path, state_only=True) == saved
 
 
 def test_improvement_entry_detects_bound_findings_without_other_reads_or_writes(

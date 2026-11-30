@@ -107,6 +107,21 @@ def test_existing_audit_fact_is_scoped_to_expansion_entry(onboarding, journey):
         onboarding[1].render({"stage": "orientation", "journey": journey, "facts": {"existing_audit": True}})
 
 
+@pytest.mark.parametrize("stage", ["orientation", "goal_selected"])
+def test_expansion_entry_cli_accepts_complete_stdin_payload(onboarding, stage):
+    request = {"stage": stage, "journey": "expand", "facts": {"existing_audit": True}}
+    script = Path(__file__).resolve().parents[1] / "skills/eval-author/scripts/conversation_renderer.py"
+    completed = subprocess.run(
+        [sys.executable, "-B", str(script), "--input", "-"],
+        input=json.dumps(request),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert completed.stdout == onboarding[1].render(request)
+    assert "Address findings from an existing audit" in completed.stdout
+
+
 @pytest.mark.parametrize("stage", ["orientation", "goal_selected", "audit_mode"])
 def test_new_audit_collects_approach_without_readiness_or_repository_access(onboarding, monkeypatch, stage):
     state_helper, renderer, _, _, _ = onboarding

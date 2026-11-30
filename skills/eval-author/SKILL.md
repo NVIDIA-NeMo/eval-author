@@ -206,7 +206,8 @@ It reads saved metadata and only the retained audit's report and recommendation
 content, checking their saved digests. It does not initialize state, reconcile
 upstream evidence, read Ethos or traces, or probe prerequisites. Pass its returned
 object as `facts` to `orientation` or `goal_selected` with journey `expand`, using
-renderer stdin. Only `facts.existing_audit: true` enables the existing-audit option.
+the [complete stdin payload](references/conversations/onboarding.md#orientation-and-prerequisite-entry).
+Only `facts.existing_audit: true` enables the existing-audit option.
 For an unknown repository, omit facts. A false result means no usable saved
 findings were detected, not that no audit ever existed; history summaries alone
 do not qualify. A state lookup error is not absence: preserve the state, omit the
@@ -215,8 +216,10 @@ claiming no audit exists, and keep independent improvement paths available.
 
 When the user selects the existing-audit option, save `entry_choice` with
 `kind: existing_audit` through the revision-checked state-only update below.
+This routing-only update is also permitted while the saved journey is `audit`;
+keep that journey and its prerequisites intact instead of switching through `expand`.
 Resume that choice after blockers or in a new chat without showing the menu again.
-Switch to journey `audit` retaining its scope and selected approach, without
+If not already there, switch to journey `audit` retaining its scope and selected approach, without
 starting a new audit or asking another approach question. Reuse the saved audit's
 report/content references. Link the report and present its existing findings and
 recommendations through the audit's existing findings/next-action rendering, then
