@@ -110,6 +110,36 @@ and remaining blockers. The shared `summary.json` remains a pending preparation
 record. NeMo Gym controls do not measure model performance. Harbor's automated
 readiness, batch reporting, and publication/export do not cover NeMo Gym products.
 
+## Build a tool corpus from many traces
+
+**Experimental:** Collect the tool calls from a set of traces into one private,
+versioned corpus. Mock improvements and failure reproduction draw their
+evidence from it. Declare the sources, the tools you care about, and the
+development/held-out split in a cohort file, then import it:
+
+```bash
+uv run --with-requirements skills/eval-author/requirements.txt \
+  skills/eval-author-trace-environment/scripts/tool_corpus.py import \
+  --cohort cohort.json --corpus-dir .eval-author/.working/tool-corpus
+```
+
+Each call keeps its arguments, results, errors, order, timing and source
+digests. Every call the cohort selects is either recorded or counted with a
+reason, such as a missing result or an unloaded subagent.
+
+Traces that share a session or a linked argument value, such as a customer ID,
+land on the same side of the split. The split stays fixed across later imports.
+Import new sources into the same directory. The import skips sources and traces
+already in the corpus and never changes earlier records. `coverage.md`
+summarizes outcomes, input shapes, pagination, retries and gaps per tool and
+trace family. `validate` checks the whole corpus.
+
+The corpus uses the same privacy scrubbing as task creation, so redacted values,
+such as emails, cannot be replayed exactly. See the
+[tool corpus reference](../skills/eval-author-trace-environment/references/tool-corpus.md)
+for the cohort format, files and limits, and the
+[simulated Mariner experiment](../labs/tool-corpus/README.md) for measured fidelity.
+
 ## Sharing generated tasks
 
 **Experimental:** Publication review and export currently cover Harbor products.
