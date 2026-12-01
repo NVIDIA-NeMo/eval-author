@@ -399,6 +399,15 @@ The tooling build has a 360-second cap. Image inspection uses the remaining time
 APT may retry a transient package-download failure once within that budget.
 The build itself is not retried. Permanent errors and failed hash checks remain fatal.
 
+CI keeps a cached copy of the pinned Ubuntu snapshot so the tooling build and the
+native APT bootstrap do not depend on snapshot.ubuntu.com being up. The
+`Ubuntu snapshot cache` workflow fills the copy on `main` with
+`tools/apt_snapshot_copy.py`, then saves it only after both steps succeed using
+the copy alone. Jobs that restore it read the snapshot from local `file:`
+sources, and APT still checks every file against Ubuntu's signed `InRelease`.
+On a cache miss, jobs use snapshot.ubuntu.com as before. The job summary says
+which source a run used, because the cached copy makes the build faster.
+
 The diagnostic records host phase, elapsed/build/inspection seconds, process
 exit code when available, and fixed failure categories. `observed_stage` is
 only the last recognized marker in a bounded 256 KiB tail scan: apt index, apt bootstrap,

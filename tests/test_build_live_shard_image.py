@@ -18,6 +18,8 @@ BUILDER = ROOT / "tools/build_live_shard_image.py"
 @pytest.fixture(autouse=True)
 def tools_import_path(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / "tools"))
+    # CI sets this when it restores the snapshot copy; tests opt in explicitly.
+    monkeypatch.delenv("EA_APT_SNAPSHOT_COPY", raising=False)
 
 
 def load_builder():
@@ -57,7 +59,8 @@ def test_build_uses_pinned_inputs_private_context_and_verified_image(tmp_path, m
             assert "--force-rm" in argv
             Path(argv[argv.index("--iidfile") + 1]).write_text(image + "\n")
             context = Path(argv[-1])
-            assert {p.name for p in context.iterdir()} == {"Dockerfile", "live_shard_apt.sh"}
+            assert {p.name for p in context.iterdir()} == {"Dockerfile", "live_shard_apt.sh", "apt-snapshot"}
+            assert not list((context / "apt-snapshot").iterdir())
             assert (context / "live_shard_apt.sh").read_bytes() == (ROOT / "tools/live_shard_apt.sh").read_bytes()
             assert (context / "live_shard_apt.sh").stat().st_mode & 0o777 == 0o600
             assert "COPY live_shard_apt.sh /opt/live_shard_apt.sh" in (context / "Dockerfile").read_text()
@@ -128,7 +131,8 @@ def test_build_preserves_legacy_compatible_argv_and_builder_selection(tmp_path, 
 def test_system_dependencies_use_the_same_fixed_signed_snapshot():
     recipe = (ROOT / "tools/live_shard.Dockerfile").read_text()
     assert "ARG APT_SNAPSHOT=20261105T000000Z" in recipe
-    assert "URIs: https://snapshot.ubuntu.com/ubuntu/%s/" in recipe
+    assert 'uri="https://snapshot.ubuntu.com/ubuntu/$APT_SNAPSHOT/"' in recipe
+    assert 'full_sources "https://snapshot.ubuntu.com/ubuntu/$APT_SNAPSHOT/"' in recipe
     assert "/etc/apt/sources.list.d/ubuntu.sources" in recipe
     assert "APT::Update::Error-Mode=any" in recipe
     assert "-o Acquire::CompressionTypes::Order=xz" in recipe
@@ -136,6 +140,45 @@ def test_system_dependencies_use_the_same_fixed_signed_snapshot():
     assert "--allow-unauthenticated" not in recipe
     assert "COPY --from=engine /usr/local/bin/dind /usr/local/bin/docker-init /usr/local/bin/" in recipe
     assert 'CMD ["dind", "docker-init", "--", "dockerd",' in recipe
+
+
+def test_snapshot_copy_is_staged_readable_for_the_recipe_mount(tmp_path, monkeypatch):
+    builder = load_builder()
+    copy = tmp_path / "copy"
+    release = copy / "20261105T000000Z/dists/noble-security/InRelease"
+    release.parent.mkdir(parents=True)
+    release.write_bytes(b"signed")
+    release.chmod(0o600)
+    monkeypatch.setenv("EA_APT_SNAPSHOT_COPY", str(copy))
+    context = tmp_path / "context"
+    context.mkdir()
+    builder.stage_apt_snapshot_copy(context)
+    staged = context / "apt-snapshot/20261105T000000Z/dists/noble-security/InRelease"
+    assert staged.read_bytes() == b"signed"
+    assert staged.stat().st_mode & 0o777 == 0o644
+    assert staged.parent.stat().st_mode & 0o777 == 0o755
+    assert (context / "apt-snapshot").stat().st_mode & 0o777 == 0o755
+
+
+@pytest.mark.parametrize("problem", ["relative", "file_link", "directory_link"])
+def test_unsafe_snapshot_copy_is_rejected(tmp_path, monkeypatch, problem):
+    builder = load_builder()
+    copy = tmp_path / "copy"
+    (copy / "dists").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret").write_text("x")
+    if problem == "file_link":
+        (copy / "dists/InRelease").symlink_to(outside / "secret")
+    elif problem == "directory_link":
+        (copy / "pool").symlink_to(outside)
+    monkeypatch.setenv("EA_APT_SNAPSHOT_COPY", "copy" if problem == "relative" else str(copy))
+    context = tmp_path / "context"
+    context.mkdir()
+    with pytest.raises(ValueError, match="unsafe APT snapshot copy"):
+        builder.stage_apt_snapshot_copy(context)
+    assert not (context / "apt-snapshot/dists/InRelease").exists()
+    assert not (context / "apt-snapshot/pool").exists()
 
 
 def test_disposable_vm_guard_precedes_output_creation(tmp_path, monkeypatch):

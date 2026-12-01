@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Ubuntu snapshot cache
+
+on:
+  push:
+    branches: [main]
+    paths: &copy-inputs
+      - tools/apt_snapshot_copy.py
+      - tools/live_shard.Dockerfile
+      - tools/live_shard_apt.sh
+      - tools/build_live_shard_image.py
+      - tools/bootstrap_native_apt.sh
+      - .github/actions/apt-snapshot-copy/action.yml
+      - .github/workflows/apt-snapshot-cache.yml
+  # PRs that change the copy's inputs fill and check a copy but never save it.
+  pull_request:
+    branches: [main]
+    paths: *copy-inputs
+  # Restoring the copy counts as use, so a daily run keeps GitHub from
+  # evicting it after 7 idle days.
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: >-
+      github.ref == 'refs/heads/main' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
+      - id: copy
+        uses: ./.github/actions/apt-snapshot-copy
+        timeout-minutes: 3
+      - name: Fill the copy from snapshot.ubuntu.com
+        if: steps.copy.outputs.cache-hit != 'true'
+        timeout-minutes: 20
+        run: python3 tools/apt_snapshot_copy.py --dest "$RUNNER_TEMP/apt-snapshot"
+      # Both checks read only file: sources, so they fail if the copy is incomplete.
+      - name: Check the native APT bootstrap from the copy
+        if: steps.copy.outputs.cache-hit != 'true'
+        timeout-minutes: 3
+        env:
+          EA_APT_SNAPSHOT_COPY: ${{ runner.temp }}/apt-snapshot
+        run: bash tools/bootstrap_native_apt.sh "$RUNNER_TEMP/native-apt"
+      - name: Check the live shard image build from the copy
+        if: steps.copy.outputs.cache-hit != 'true'
+        timeout-minutes: 8
+        env:
+          EA_APT_SNAPSHOT_COPY: ${{ runner.temp }}/apt-snapshot
+        run: >-
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,EA_APT_SNAPSHOT_COPY
+          python3 tools/build_live_shard_image.py --output "$RUNNER_TEMP/image-check" --platform linux/amd64
+      # Only main's cache is visible to every PR.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.copy.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        timeout-minutes: 3
+        with:
+          path: ${{ runner.temp }}/apt-snapshot
+          key: ${{ steps.copy.outputs.key }}
