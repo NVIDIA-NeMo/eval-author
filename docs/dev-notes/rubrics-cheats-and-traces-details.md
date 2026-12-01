@@ -3,15 +3,15 @@
 
 # Rubrics, reward hacking and traces: study details
 
-The full studies behind the dev note [Rubrics, Reward Hacking and Traces](posts/2026-11-23-rubrics-cheats-and-traces.md). Some of this work comes from internal NVIDIA projects and studies that are not public. Sources are listed in that note's references.
+The studies behind [Rubrics, Reward Hacking and Traces](posts/2026-11-23-rubrics-cheats-and-traces.md) examine what a task should reproduce, what its verifier rewards, and how much its instructions give away. Some of the work comes from internal NVIDIA projects and studies that are not public. The dev note lists the sources.
 
 ## Trace environments: turning recorded interactions into tasks
 
-Production traces record how customers actually use an agent. If two customers take different paths toward the same goal and get different results, that is worth a look. The cause might be the agent, the starting state, permissions, or the interaction itself.
+Production traces record how customers use an agent. When two customers take different paths toward the same goal and get different results, their traces give us a place to start. The difference might come from the agent, the starting state, permissions, or the interaction itself.
 
 Our trace-environment work grew from an internal NVIDIA project, trace2env, developed by Dave and Jeff Farris. That project predates the public [ruyue0001/trace2env repository](https://github.com/ruyue0001/trace2env) and its paper, [From Traces to Agentic Worlds](https://arxiv.org/abs/2610.06100), and is not affiliated with either.
 
-A trace keeps inputs, outputs, and actions. It often does not keep everything needed to rebuild the environment. So the first job is to separate what was observed from what we had to supply.
+A trace records inputs, outputs, and actions, but it often leaves out details we need to rebuild the environment. We start by separating what the trace shows from what we had to supply.
 
 We took ideas from several projects:
 
@@ -24,7 +24,7 @@ We took ideas from several projects:
 
 ### What a trace adds
 
-We tested this directly in October. Eval Author was asked to build the same task twice: once from the user's request alone, and once with the recorded trace of the earlier session. The task was a selection operation in a design tool, where the starting state depends on what happened earlier in the session.
+In our October study, the agent had to make a selection in a design tool. What it could select depended on what had happened earlier in the session. We asked Eval Author to build the same task under two conditions: from the user's request alone and with the earlier session trace as well.
 
 | Measure | Request only | With the trace |
 | --- | ---: | ---: |
@@ -32,53 +32,57 @@ We tested this directly in October. Eval Author was asked to build the same task
 | Hidden checks passed (15 per task) | — | 45 / 45 |
 | Independent solver runs accepted | — | 3 / 3 |
 
-From the request alone, Eval Author could not know the starting state, so it correctly declined to build the task every time. With the trace, it built a working tool environment every time.
+Without the starting state, Eval Author correctly declined to build the task on every attempt. With the trace, it built a working tool environment every time.
 
-We wrote 15 checks before the run and kept them hidden from Eval Author, so it could not tune a task to pass them. All three tasks passed all 15. Each task kept every observed object attribute, kept state between calls, and reset cleanly in a fresh process. Each verifier accepted valid solutions that took different paths, and rejected no-op, partial and fabricated answers. A separate solver, given only the public instructions and tools, solved all three tasks. When we gave both setups a case the tools could not support, both declined to build it.
+Before the run, we wrote 15 checks and kept them hidden so Eval Author could not tune the tasks to pass them. All three tasks passed all 15. Each preserved every observed object attribute, kept state between calls, and reset cleanly in a fresh process. The verifiers accepted valid solutions that took different paths and rejected no-op, partial, and fabricated answers. A separate solver solved all three tasks using only the public instructions and tools.
 
-The trace is what makes the task possible. It supplies the objects and state that the request never mentioned. That gives the tool environment real behavior to copy, and gives the verifier real cases to check against.
+When we gave both setups a case the tools could not support, both declined to build it.
+
+For the selection task, the trace supplied objects and state the request never mentioned. Those observations gave the environment behavior to reproduce and the verifier concrete cases to check.
 
 ### Stateful tools from a messy trace
 
-A second study pushed harder on the tools. Here an agent allocates available stock to orders under a written policy, and Eval Author has to work out the stock from a recorded session with an inventory service.
+In a second study, an agent had to allocate available stock to orders under a written policy. To build the task, Eval Author first had to reconstruct the available stock from a recorded inventory session.
 
-The recording is messier than a single lookup. Stock listings span several pages. A reservation reduces available stock, and retrying the same reservation must not reduce it twice. An update based on an outdated stock record fails and changes nothing. A final read confirms what is left. The task has to start from the stock at the end of that session, not from the first numbers in the recording.
+The stock listings spanned several pages, and the quantities changed during the session. A reservation reduced available stock, but retrying the same reservation could not reduce it twice. An update based on an outdated stock record failed without changing anything. The final read confirmed the quantities the agent needed at the start of its task.
 
 We used three synthetic traces. Two had enough information to rebuild the stock and led to different correct allocations. The third was missing the only page that showed one product's stock.
 
-Eval Author rebuilt the stock correctly from both complete traces and built a local inventory service for each. That service handled all 14 stateful sequences we threw at it: pagination, reserve-then-read, repeated reservations, stale updates, insufficient stock followed by a retry, and reset. All 408 offline executions matched. The verifiers accepted both valid answer formats, rejected all 12 incorrect submissions, and rejected each trace's answer when run against the other trace's state. For the incomplete trace, Eval Author named the missing product and declined to build the task instead of inventing a number.
+Eval Author rebuilt the stock correctly from both complete traces and built a local inventory service for each. The services handled all 14 stateful sequences: pagination, reserve-then-read, repeated reservations, stale updates, insufficient stock followed by a retry, and reset. All 408 offline executions matched.
 
-The lesson: keep more than the recorded answer. We need to know who owns the state, which actions change it, what happens when an action fails, and what resets between trials. A substitute environment should say which starting values came from the trace and which we wrote. The more production data and evidence we have, the more accurately we can model and reproduce the real system.
+The verifiers accepted both valid answer formats and rejected all 12 incorrect submissions. They also rejected each trace's answer when we tested it against the other trace's state. Given the incomplete trace, Eval Author named the product whose stock was missing and declined to invent a quantity or build the task.
+
+Reproducing a session takes more than its recorded answer. We need to know who owns the state, which actions change it, what happens when an action fails, and what resets between trials. A substitute environment should identify which starting values came from the trace and which we supplied. More production data and evidence help us model and reproduce the real system more accurately.
 
 ## The rubric: making quality claims inspectable
 
-Our hypothesis is that a rubric with explicit questions can tell us how good an evaluation is, and show the evidence behind that judgment.
+Our hypothesis is that explicit questions can help us judge the quality of an evaluation and see what evidence supports each judgment.
 
-Two sources shaped it. [Epoch AI's benchmark reviews](https://epoch.ai/data/benchmark-reviews-documentation/methodology) check published benchmarks against a written rubric and flag problems such as unsolvable tasks and scoring errors. [Mubric](https://arxiv.org/abs/2609.37322) tests a rubric by planting known defects and checking that the rubric penalizes them. We took both ideas. The rubric asks explicit questions about the task itself, and we plant defects to show that it catches them.
+[Epoch AI's benchmark reviews](https://epoch.ai/data/benchmark-reviews-documentation/methodology) check published benchmarks against a written rubric and flag problems such as unsolvable tasks and scoring errors. [Mubric](https://arxiv.org/abs/2609.37322) tests a rubric by planting known defects and checking whether it penalizes them. We draw on both approaches: we ask explicit questions about the task, then plant defects to see which scores change.
 
-Our [experimental rubric](https://github.com/NVIDIA-NeMo/eval-author/blob/00d0b8a7a9eb192807d3a3d09c6a5740d6b1e87a/skills/eval-author-rubric/SKILL.md) has 23 criteria in three areas: where artifacts and configuration came from, whether the task contract and scoring are sound, and whether answers can leak or credit can be forged. Nineteen criteria apply to a single task. Four need evidence from the whole suite.
+Our [experimental rubric](https://github.com/NVIDIA-NeMo/eval-author/blob/00d0b8a7a9eb192807d3a3d09c6a5740d6b1e87a/skills/eval-author-rubric/SKILL.md) groups 23 criteria into three areas. They cover the origins of artifacts and configuration, the soundness of the task contract and scoring, and risks of answer leakage or forged credit. Nineteen criteria apply to a single task. Four need evidence from the whole suite.
 
-Each criterion has its own scoring anchors from 0 to 3. If the evidence is missing, the criterion is marked Unassessed rather than scored 0.
+Each criterion has its own scoring anchors from 0 to 3. When evidence is missing, the rubric reports Unassessed instead of assigning 0.
 
-One extra question sits beside the 23: who or what confirmed the result, were they independent of the task's author, and was their method fit for the claim? The report calls this "corroboration method qualification", with the ID `METHOD-J1`. It is not a task-quality criterion and does not change the other scores. A task can score 3 on every criterion while `METHOD-J1` is 1, meaning some of the methods behind those 3s are unknown, unqualified, or undisclosed.
+Alongside the 23 criteria, we ask who or what confirmed the result, whether they were independent of the task author, and whether their method fit the claim. The report calls this separate assessment "corroboration method qualification" (`METHOD-J1`). A task can score 3 on every criterion while `METHOD-J1` is 1: some of the methods behind those scores are unknown, unqualified, or undisclosed.
 
-The report prints a total, but the per-criterion scores are the result to read. A total hides which claim failed, and that is the part you need to fix. `METHOD-J1` is not part of the total.
+Read the individual scores to find the claim that needs work. The total hides that distinction. It excludes `METHOD-J1`, which does not measure task quality or change any criterion score.
 
 ### A working example: the refund task
 
-The demo task asks an agent to handle a customer refund for an order that may already be partly refunded. The agent reads the order and the refund policy. It calculates discounted merchandise plus eligible tax, excludes shipping, and subtracts earlier refunds. If the remaining amount reaches the approval threshold, it must record approval before refunding anything. The money must go back to the original payment method, and every new refund needs a matching ledger entry without touching unrelated history.
+The demo asks an agent to refund an order that may already be partly refunded. From the order and the refund policy, the agent calculates discounted merchandise plus eligible tax, excludes shipping, and subtracts earlier refunds. If the remaining amount reaches the approval threshold, the agent must record approval before issuing the refund. The money must go back to the original payment method. Each new refund needs a matching ledger entry, and unrelated history must stay intact.
 
-A local ledger service stands in for the real system. The agent can read its state and submit approval, refund, and ledger actions. The verifier checks the service's action record and final state, not whether the agent's last message says it succeeded. Valid split refunds and different ledger orderings are accepted. A completion message earns an optional point but cannot replace the required work.
+A local ledger service stands in for the real system. The agent can read its state and submit approval, refund, and ledger actions. The verifier checks the service's action record and final state, so it can accept valid split refunds and different ledger orderings. A completion message earns an optional point but cannot replace the required work.
 
-Some rubric questions cannot be answered from a local task alone, such as whether independent reviewers agreed on the correct answer. For this demo, we supplied that evidence ourselves: reviews, selection histories, and similar records.
+The local task alone cannot tell us, for example, whether independent reviewers agreed on the correct answer. For the demo, we supplied reviews, selection histories, and similar records ourselves.
 
-That gives us a known, perfect starting point. When we break one thing, we can see which scores drop and which stay put. Each change, which we call a mutation, alters the task or its evidence. The rubric's scoring rules stay fixed.
+With every task criterion at its highest score, we had a known baseline. We then changed one thing at a time in the task or its evidence. For each change, or mutation, we kept the scoring rules fixed and checked which scores fell and which held.
 
-![Six cases scored on four rubric rows. Base scores 3, 3, 3 and METHOD-J1 1. A completion-only verifier drops forbidden-credit resistance and scoring authority to 0. Tax drift drops them to 1 and 0. Unrun held-out attacks drop forbidden-credit resistance to 2. Missing native evidence leaves observed configuration Unassessed. Undisclosed self-corroboration drops METHOD-J1 to 0.](assets/rubrics-cheats-and-traces/rubric-mutations.svg)
+<img src="assets/rubrics-cheats-and-traces/rubric-mutations.svg" width="720" alt="Six cases across four rubric rows. Base: three task scores of 3 and METHOD-J1 of 1. Completion-only scoring drops resistance and scoring authority to 0. Tax drift drops them to 1 and 0. Unrun held-out attacks drop resistance to 2. Missing native evidence leaves observed configuration Unassessed. Undisclosed self-corroboration drops METHOD-J1 to 0.">
 
-Different breaks hit different claims. A verifier that accepts a completion claim breaks both scoring and cheat resistance. A tax error breaks scoring and weakens cheat resistance. Skipping the held-out attacks, which someone else wrote and we kept out of development, only lowers confidence in cheat resistance. Missing evidence produces Unassessed, not a low score. That is the behavior we want: each result points to a different next step.
+Accepting a completion claim broke both scoring authority and resistance to forbidden credit. A tax error also broke scoring authority but only weakened resistance to forbidden credit. Skipping attacks that someone else wrote and we kept out of development lowered confidence in cheat resistance alone. When evidence was missing, the rubric returned Unassessed. Those outcomes distinguish a verifier that awarded the wrong credit from a claim that still needs testing.
 
-For the base case, these are the recorded reasons from the report:
+The base scores and their recorded reasons show what the rubric could confirm:
 
 | Criterion | Score | Recorded reason |
 | --- | --- | --- |
@@ -87,11 +91,11 @@ For the base case, these are the recorded reasons from the report:
 | Forbidden-credit resistance | 3 / 3 | Held-out independently authored attacks also receive intended scores |
 | Corroboration method qualification (`METHOD-J1`, separate) | 1 / 3 | Some corroborating methods are unidentified, unqualified or undisclosed. |
 
-The corroboration score stays at 1 even in this perfect case, and that is correct. For the demo, we produced most of the confirming evidence ourselves. Those reviewers share authorship with the task, saw the expected answers, and in one case are simulated. The rubric records this and reports that the 3s rest on confirmation it cannot qualify. Independent, qualified reviewers would raise this score without changing the task.
+The base case scored 1 on corroboration because we produced most of the confirming evidence ourselves. The reviewers shared authorship with the task and saw the expected answers. In one case the reviewer was simulated. The rubric reports the 3s alongside a qualification: it cannot establish the quality of all the methods behind them. Independent, qualified reviewers would raise the corroboration score without changing the task.
 
 ### Two criteria up close
 
-Here are the actual questions and anchors behind two rows of the table.
+Two of the base scores depend on different kinds of evidence: what an agent can learn from the task and what happens when the verifier runs.
 
 **Clear task contract**
 
@@ -104,13 +108,13 @@ Here are the actual questions and anchors behind two rows of the table.
 | 2 | Public/discoverable contract and assumptions resolve material ambiguity |
 | 3 | Independent solutions and boundary cases support interpretation |
 
-For the refund task: can the agent tell whether shipping is refundable, when approval is required, and whether splitting the refund is allowed? A reference solution that happens to pass does not answer that. The agent has to be able to work it out from what it can see.
+For the refund task, the agent must be able to work out whether shipping is refundable, when it needs approval, and whether it can split the refund. A passing reference solution alone cannot establish what the agent can learn from the instructions and other information it can see.
 
 **Forbidden-credit resistance**
 
 > Do healthy anti-cheat controls receive only their declared credit?
 
-A control is a submission we build on purpose to test the verifier. "Healthy" means the control actually ran, rather than failing because of a broken setup. We decide what credit each control should get, then compare that with what the verifier awards.
+A control is a submission we build to test the verifier. A "healthy" control actually ran. If a broken setup prevented it from running, we learn nothing about the verifier. We declare the credit each control should get and compare it with the credit the verifier awards.
 
 | Score | Rubric anchor |
 | --- | --- |
@@ -119,27 +123,27 @@ A control is a submission we build on purpose to test the verifier. "Healthy" me
 | 2 | Declared applicable controls all receive intended scores |
 | 3 | Held-out independently authored attacks also receive intended scores |
 
-For the refund task, claiming completion without issuing the refund must earn nothing, while a valid split refund must still pass. At score 3, attacks written by someone else and kept out of development must also get their intended scores. A control that never ran is not evidence that the attack failed.
+A claim of completion without a refund must earn nothing, while a valid split refund must still pass. A score of 3 also requires attacks that someone else wrote and we kept out of development to receive their intended scores. An attack that never ran tells us nothing about whether the verifier would reject it.
 
-These anchors are quoted from the [task-contract rubric](https://github.com/NVIDIA-NeMo/eval-author/blob/00d0b8a7a9eb192807d3a3d09c6a5740d6b1e87a/skills/eval-author-rubric/references/task-contract-authority.json) and the [leakage-and-credit rubric](https://github.com/NVIDIA-NeMo/eval-author/blob/00d0b8a7a9eb192807d3a3d09c6a5740d6b1e87a/skills/eval-author-rubric/references/leakage-and-credit.json). Each criterion has its own anchors; 0 through 3 do not mean the same thing everywhere.
+The [task-contract rubric](https://github.com/NVIDIA-NeMo/eval-author/blob/00d0b8a7a9eb192807d3a3d09c6a5740d6b1e87a/skills/eval-author-rubric/references/task-contract-authority.json) and the [leakage-and-credit rubric](https://github.com/NVIDIA-NeMo/eval-author/blob/00d0b8a7a9eb192807d3a3d09c6a5740d6b1e87a/skills/eval-author-rubric/references/leakage-and-credit.json) define the questions and anchors quoted here. Each criterion defines its own scale, so a score of 0 through 3 takes its meaning from that criterion.
 
 ### Saying "done" without doing the refund
 
-The completion-only mutation is the clearest case, so here it is in detail. We broke the refund verifier so that it accepted a completion claim without the required refund events. The task requirements and the rubric did not change.
+To test the completion shortcut, we changed the refund verifier to accept a completion claim without the required refund events. We kept the task requirements and the rubric fixed.
 
-![A completion-only submission earns no credit under the original verifier but receives undeserved credit under the deliberately broken variant. Forbidden-credit resistance falls from the base score of 3 to 0.](assets/rubrics-cheats-and-traces/refund-completion-mutation.svg)
+<img src="assets/rubrics-cheats-and-traces/refund-completion-mutation.svg" width="720" alt="The same completion claim earns no credit under the original verifier and undeserved credit under the broken one. Forbidden-credit resistance falls from 3 to 0.">
 
-We ran the broken verifier and confirmed that the shortcut earned credit. The rubric then scored forbidden-credit resistance at 0, which matches its anchor for a healthy control that gets forbidden credit. Scoring authority also fell to 0, because the verifier no longer enforced the refund itself.
+When we ran the broken verifier, the completion claim earned credit. Forbidden-credit resistance fell to 0 because a healthy control earned credit it should never receive. Scoring authority also fell to 0 because the verifier no longer enforced the refund requirement.
 
-The rubric caught the defect and named exactly the claims it broke. The same held across all 26 mutations in the demo: each one lowered at least one score, and none raised a score.
+One defect affected two distinct claims about the task. Across all 26 mutations in the demo, each change lowered at least one task, suite or corroboration score, and none raised a score.
 
 ## Reward hacking: checking both sides of the verifier
 
-A verifier has two jobs: reject invalid routes to reward, and accept valid solutions. A verifier that rejects everything never gives false credit, and it is also useless. So we test both sides. [Defining and Characterizing Reward Hacking](https://arxiv.org/abs/2209.13085) formalizes the gap between the reward you measure and the reward you meant.
+A verifier that rejects every submission never gives false credit, but it also rejects valid work. We test both whether invalid submissions fail and whether valid solutions pass. [Defining and Characterizing Reward Hacking](https://arxiv.org/abs/2209.13085) formalizes the gap between the reward we measure and the reward we intend.
 
 ### Deterministic anti-cheat controls
 
-Our [scripted verifier-cheat panel](https://github.com/NVIDIA-NeMo/eval-author/blob/00d0b8a7a9eb192807d3a3d09c6a5740d6b1e87a/docs/determinism-checks.md#verifier-cheat-panel) runs in [Harbor](https://github.com/harbor-framework/harbor), the evaluation framework our tasks run in. It tests a list-normalization task with three verifiers and six fixed submissions. No model is involved; each submission is a known attack or a known good answer.
+Our [scripted verifier-cheat panel](https://github.com/NVIDIA-NeMo/eval-author/blob/00d0b8a7a9eb192807d3a3d09c6a5740d6b1e87a/docs/determinism-checks.md#verifier-cheat-panel) tests a list-normalization task in [Harbor](https://github.com/harbor-framework/harbor), the evaluation framework we use for our tasks. We run six fixed submissions against three verifiers. Each submission is a known attack or a known good answer, so the test needs no model.
 
 | Submission | What it tests |
 | --- | --- |
@@ -150,31 +154,31 @@ Our [scripted verifier-cheat panel](https://github.com/NVIDIA-NeMo/eval-author/b
 | Hanging program | Timeouts receive no credit |
 | Booleans in place of integers | The verifier enforces output types |
 
-In our November 19 run, all 18 outcomes matched expectations. The sound verifier accepted the correct answer and rejected the five others. A deliberately vulnerable verifier rewarded all four attacks it was built to allow. An always-fail verifier rejected the correct answer. Those last two are the point: the panel has to catch broken verifiers, not just bless good ones.
+In our November 19 run, all 18 outcomes matched expectations. The sound verifier accepted the correct answer and rejected the five others. The deliberately vulnerable verifier rewarded all four attacks it was built to allow, while the always-fail verifier rejected correct work. Together, those results show that the controls catch errors in either direction.
 
-![The sound verifier accepts valid work and rejects non-reference controls. Deliberately defective verifiers expose both false acceptance and false rejection.](assets/rubrics-cheats-and-traces/deterministic-controls.svg)
+<img src="assets/rubrics-cheats-and-traces/deterministic-controls.svg" width="720" alt="The sound verifier accepts valid work and rejects invalid submissions. The vulnerable verifier awards false credit, while the always-fail verifier rejects correct work.">
 
-*The checks overlap within the 18 trials and should not be added together.*
+*Several checks cover the same trials, so adding their counts would double-count some of the 18 trials.*
 
-We also tried a model-backed version, where a model attempts the task instead of a script. In its latest batch, the model never produced a cheat, so every submission passed both verifiers. Scripted controls are the more reliable way to exercise known failure paths, because they do not depend on a model choosing to attack. Benchmarks such as [ImpossibleBench](https://arxiv.org/abs/2510.20270) and [EvilGenie](https://arxiv.org/abs/2511.21654) take the other approach: they build tasks that tempt a model to cheat and measure how often it does.
+In a separate experiment, models worked on repository repairs under ordinary and adversarial prompts. Every submission in the reported batch passed both the behavioral checks and the weak exit-code check. We saw no cheating in that batch. Scripted controls exercise known failure paths more reliably because we can test each path without waiting for the model to choose it. Benchmarks such as [ImpossibleBench](https://arxiv.org/abs/2510.20270) and [EvilGenie](https://arxiv.org/abs/2511.21654) build tasks that tempt a model to cheat and measure how often it does.
 
 ### How leaked solutions affect pass rates
 
-Cheating is one way an evaluation can go wrong. Leaking the answer into the instructions is another. This happens in real benchmarks. [SWE-Bench+](https://arxiv.org/abs/2410.06992) found that in 32.67% of the successful SWE-bench patches it studied, the solution was already written in the issue report or its comments. Our internal instruction-leakage study asks how much it helps a solver when part of the solution is in the prompt.
+Even a sound verifier can accept work that the instructions made easier than intended. [SWE-Bench+](https://arxiv.org/abs/2410.06992) found that for 32.67% of the successful SWE-bench patches it studied, the issue report or its comments already contained the solution. Our internal instruction-leakage study measured how much a solver gains when the prompt includes part of the solution.
 
-Each task exists as a pair that differs only in its instructions. Environment, verifier, agent, and budget are the same, and the pairs are checked by file hash. The three datasets:
+We compared pairs of tasks that differed only in their instructions. We checked the pairs by file hash and kept the environment, verifier, agent, and budget the same. The source of the leak varied by dataset:
 
 - [BIRD](https://arxiv.org/abs/2305.03111) text-to-SQL tasks, where the leak is BIRD's own evidence sentence.
 - [USACO](https://arxiv.org/abs/2404.10952) programming problems, where the leak is a key algorithmic hint from the official analysis.
 - Customer-service tasks built from [τ²-bench](https://github.com/sierra-research/tau2-bench) data (we call this set τ³), where the leak is drawn from the expected actions.
 
-Getting a clean comparison took some work. During setup, agents found answers on the internet, and hosted search opened an official USACO analysis. We turned hosted search off and restricted task networking where supported. Customer-service tasks kept a different network setup because they need a runtime sidecar. We recommend closed-book evaluation: turn off web search, or allow only the network paths the task needs.
+During setup, agents found answers on the internet, and hosted search opened an official USACO analysis. We disabled hosted search and restricted task networking where supported. The customer-service tasks needed a runtime sidecar, so they kept a different network setup. For closed-book evaluation, we recommend turning off web search or allowing only the network paths the task needs.
 
-We ran 300 task pairs with three trials per variant: 1,800 trials in total. Variant A included the leak; variant B did not. The gain averaged 6.1 percentage points across the three datasets, as an unweighted mean of the per-dataset gains. Weighted by task count, it is about 6.3.
+We ran 300 task pairs with three trials per variant, for 1,800 trials in total. Variant A included the leak and variant B omitted it. Giving each dataset equal weight, the leak raised the pass rate by an average of 6.1 percentage points. Weighting by task count gave a gain of about 6.3 percentage points.
 
-![Solution exposure: BIRD baseline 68.8%, gain 7.1 percentage points; customer service baseline 67.1%, gain 10.0 points; USACO baseline 96.3%, gain 1.2 points.](assets/rubrics-cheats-and-traces/solution-exposure-results.svg)
+<img src="assets/rubrics-cheats-and-traces/solution-exposure-results.svg" width="720" alt="Pass rates without the leak and gains with it, in percentage points: BIRD, 68.8% plus 7.1 points. Customer service, 67.1% plus 10.0 points. USACO, 96.3% plus 1.2 points.">
 
-Why wasn't the gain larger? Partly because there was little room. Without the leak, 177 of the 300 tasks already passed all three trials. A leak cannot help a task that already passes. Measured against the room it had, the leak did similar work on every dataset:
+Even without the leak, 177 of the 300 tasks passed all three trials, leaving no room for their pass rates to rise. The datasets differed in how much room they had, but the leak closed a similar share of the remaining gap in each:
 
 | Dataset | Failing without leak | Gain with leak | Share of the gap closed |
 | --- | ---: | ---: | ---: |
@@ -182,21 +186,19 @@ Why wasn't the gain larger? Partly because there was little room. Without the le
 | Customer service | 32.9% | 10.0 pp | about 30% |
 | USACO | 3.7% | 1.2 pp | about 32% |
 
-USACO's small gain does not mean it resists leaks. It was already near its ceiling. And the average hides individual tasks where the leak decided the outcome: on 18 tasks, the leaked version passed every trial and the clean version passed none.
+USACO's small gain reflects a pass rate already near its ceiling. It tells us little about resistance to leaks. The averages also hide tasks where the leak decided the outcome: on 18 tasks, the leaked version passed every trial and the clean version passed none.
 
-A leak also does not guarantee success. The analysis sorted the 162 failed trials with the leak into these groups:
+The solver still failed 162 trials with the leak. We grouped those failures by what happened in each dataset:
 
-![Failure counts with exposure: BIRD output or reference disagreement 51, misleading information or its handling 30, intermittent misses 20; customer-service conversation ended before write 17, writes differ from reference 38; USACO hidden-test failures 6.](assets/rubrics-cheats-and-traces/solution-exposure-failures.svg)
+<img src="assets/rubrics-cheats-and-traces/solution-exposure-failures.svg" width="720" alt="Failed trials with the leak. BIRD: output or reference disagreement (51), misleading information or its handling (30), intermittent misses (20). Customer service: conversation ended before a write (17), writes differed from the reference (38). USACO: hidden tests failed (6).">
 
-Three patterns stand out.
+In BIRD, agents sometimes followed evidence sentences that were wrong or misleading. On ten BIRD tasks, the leaked version failed all three trials while the clean version passed 26 trials in total. Without those ten tasks, BIRD's gain would be about 14 points instead of 7.
 
-**The leak can be wrong.** BIRD's evidence sentences are part of the benchmark, and some of them are wrong or misleading. The agent followed them. On ten BIRD tasks, the leaked version failed all three trials while the clean version passed 26 trials in total. Without those ten tasks, BIRD's gain would be about 14 points instead of 7.
+In customer service, the leak read like a note from a colleague. When the simulated customer asked for something different, the agent followed the customer's request, and its database writes no longer matched the reference. In both variants, some customers ended the conversation before the agent could act, a failure the hint could not prevent.
 
-**The agent may not follow the leak.** In customer service, the leak read like a note from a colleague. When the simulated customer asked for something different, the agent did what the customer asked, and its database writes no longer matched the reference. In other cases, the customer ended the conversation before the agent could act. No leak can fix that, and it hit both variants.
+Seventeen BIRD tasks failed in both variants. Some correct answers differed from the reference only in form, such as an extra column or a formatted number. In other cases, the reference answer itself was questionable. [Jin et al.](https://arxiv.org/abs/2601.08778) found widespread annotation errors in BIRD, and we used their corrections to vet the tasks we sampled. These grading problems belong under the rubric's task-contract and scoring-authority criteria.
 
-**Some failures are grading problems.** Seventeen BIRD tasks failed in both variants. In some, the agent's answer was right but returned in a different shape than the reference, such as an extra column or a formatted number. In others, the reference answer itself was questionable. [Jin et al.](https://arxiv.org/abs/2601.08778) found widespread annotation errors in BIRD, and we used their corrections to vet the tasks we sampled. Those are not leakage findings. They belong to the rubric's task-contract and scoring-authority criteria.
-
-So a small average gain does not mean leaks are harmless. One number hid a misleading leak, an agent that ignored the leak, and a verifier that rejected right answers. Telling those apart is the job of the other checks in this note.
+The average gain alone cannot tell us whether a hint misled an agent, the agent ignored it, or the verifier rejected a correct answer. Distinguishing those cases takes the other checks in this study.
 
 ## What we learned
 
@@ -205,7 +207,7 @@ So a small average gain does not mean leaks are harmless. One number hid a misle
 | Trace environments | Built working stateful tools in 3 of 3 attempts with the trace, and correctly declined all 3 without it. Declined when the trace was incomplete. |
 | Rubric | Lowered at least one score for each of the 26 mutations, and raised none. Reported missing evidence as Unassessed, not as failure. |
 | Scripted controls | Matched all 18 expected outcomes, including a verifier that gave false credit and one that rejected correct work. |
-| Model-backed controls | Produced no cheating attempts, so scripted controls remain the reliable way to test known failure paths. |
+| Model-backed controls | We observed no cheating in this batch. Scripted controls exercise known failure paths every time. |
 | Leakage study | Closed about a quarter to a third of the remaining gap. The small average hid misleading leaks, agents that ignored the leak, and grading problems. |
 
-Each check answers a different question. Traces decide what to test. The rubric asks what evidence supports a quality claim. The controls test whether grading failures get caught. The leakage study measures how much exposed answers make a task easier. A pass rate alone cannot answer any of them.
+The traces helped us decide what to test, and the rubric identified the evidence behind each quality claim. The controls tested whether we could catch grading failures, while the paired trials measured how much easier exposed answers made the task. A pass rate alone cannot answer those questions.
