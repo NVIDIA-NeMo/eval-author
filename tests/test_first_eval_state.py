@@ -280,14 +280,29 @@ def ready(modules, repo, provider="harbor", examples=None, *, simulation=False):
     return value
 
 
-def select(modules, repo, value, repeats=1, *, user_sim_bindings=None, user_sim_settings=None):
-    value["execution_settings"] = {
+def run_settings(repeats):
+    return {
         "agent_model": "actual-agent / configured-model",
         "attempts": str(repeats),
         "validation": "Native controls",
         "limits": "180 seconds; no retries; $1 maximum",
         "open_questions": [],
     }
+
+
+def planned_execution(value, repeats):
+    return {
+        "agent": "actual-agent",
+        "model": "configured-model",
+        "cases": [
+            {"task_id": task["id"], "example_ids": task["example_ids"], "attempts": repeats}
+            for task in value["plan"]["tasks"]
+        ],
+    }
+
+
+def select(modules, repo, value, repeats=1, *, user_sim_bindings=None, user_sim_settings=None, authorize=True):
+    value["execution_settings"] = run_settings(repeats)
     if user_sim_settings is not None:
         value["execution_settings"]["user_sim"] = user_sim_settings
     save(modules, repo, value)
@@ -297,13 +312,8 @@ def select(modules, repo, value, repeats=1, *, user_sim_bindings=None, user_sim_
     }
     save(modules, repo, value)
     value["selection"] = {
+        **planned_execution(value, repeats),
         "config": evidence(repo, ".eval-author/run.yaml", "explicit task selection"),
-        "cases": [
-            {"task_id": task["id"], "example_ids": task["example_ids"], "attempts": repeats}
-            for task in value["plan"]["tasks"]
-        ],
-        "agent": "actual-agent",
-        "model": "configured-model",
         "source": "Inspected provider-resolved explicit selection",
         "settings_digest": facts(modules, repo)["settings_digest"],
     }
@@ -314,11 +324,12 @@ def select(modules, repo, value, repeats=1, *, user_sim_bindings=None, user_sim_
         for case in value["selection"]["cases"]:
             case["rows"] = list(range(1, len(case["example_ids"]) + 1))
     save(modules, repo, value)
-    value["selection"]["authorization"] = {
-        "digest": facts(modules, repo)["selection_digest"],
-        "source": "User authorizes this exact bounded run",
-    }
-    save(modules, repo, value)
+    if authorize:
+        value["selection"]["authorization"] = {
+            "digest": facts(modules, repo)["selection_digest"],
+            "source": "User authorizes this exact bounded run",
+        }
+        save(modules, repo, value)
 
 
 def run(modules, repo, value, run_id="baseline"):
@@ -2664,3 +2675,183 @@ def test_legacy_reporting_exemption_does_not_allow_restarting_task_construction(
             value["remaining_build"]["source"] = "Restart task authoring"
             save(modules, tmp_path, value)
     assert modules[0].load_state(tmp_path) == before
+
+
+def choose_build(modules, repo, value, mode):
+    value["build_choice"] = {
+        "digest": facts(modules, repo)["plan_digest"],
+        "mode": mode,
+        "source": "User chooses " + mode,
+    }
+    return save(modules, repo, value)
+
+
+def configure_build_run(modules, repo, value):
+    value["execution_settings"] = run_settings(1)
+    value["execution_plan"] = planned_execution(value, 1)
+    save(modules, repo, value)
+    digest = facts(modules, repo)["settings_digest"]
+    value["execution_settings_presented"] = {"digest": digest, "source": "Displayed early run settings"}
+    save(modules, repo, value)
+    value["execution_settings_confirmed"] = {
+        "digest": digest,
+        "source": "User supplies the missing model and attempts within their build-and-run choice",
+    }
+    return save(modules, repo, value)
+
+
+@pytest.mark.parametrize("provider", ["harbor", "gym"])
+def test_build_and_run_collects_settings_before_build_and_retains_permission(modules, tmp_path, provider):
+    value = start(modules, tmp_path, provider)
+    approve(modules, tmp_path, value)
+    choose_build(modules, tmp_path, value, "build_and_run")
+    assert facts(modules, tmp_path)["next_stage"] == "execution_settings"
+    with pytest.raises(ValueError, match="Resolve build-and-run settings"):
+        author(modules, tmp_path, value, "refund")
+    value["tasks"].clear()
+    configure_build_run(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["next_stage"] == "prepare_first"
+    for index, task in enumerate(value["plan"]["tasks"]):
+        key = task["id"]
+        author(modules, tmp_path, value, key)
+        check(modules, tmp_path, value, key, "environment")
+        check(modules, tmp_path, value, key, "validation")
+        assert not facts(modules, tmp_path)["execution_authorized"]
+        if index == 0:
+            assert facts(modules, tmp_path)["next_stage"] == "review_first"
+            review_first(modules, tmp_path, value)
+    start_remaining(modules, tmp_path, value)
+    refresh_remaining_artifacts(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["next_stage"] == "review_suite"
+    approve_suite(modules, tmp_path, value)
+    select(modules, tmp_path, value, authorize=False)
+    progress = facts(modules, tmp_path)
+    assert progress["execution_authorized"]
+    assert progress["next_stage"] == "ready_to_run"
+    assert modules[1].progress(tmp_path, modules[0].load_state(tmp_path))["execution_authorized"]
+    value["selection"]["cases"].reverse()
+    save(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["execution_authorized"]
+
+
+@pytest.mark.parametrize("provider", ["harbor", "gym"])
+def test_build_only_completes_after_suite_review_without_agent_selection(modules, tmp_path, provider):
+    value = ready(modules, tmp_path, provider)
+    choose_build(modules, tmp_path, value, "build_only")
+    progress = facts(modules, tmp_path)
+    assert progress["build_complete"] and progress["complete"]
+    assert progress["next_stage"] == "build_complete"
+    assert value["selection"] is None
+    assert not progress["execution_authorized"]
+    assert not any(task["executed"] for task in progress["tasks"].values())
+    modules[0].update(tmp_path, {"journey_status": {"create": "complete"}})
+    assert modules[0].load_state(tmp_path)["journey_status"]["create"] == "complete"
+    task_path = tmp_path / value["tasks"]["policy"]["path"] / "instruction.md"
+    task_path.write_text("Changed task")
+    assert not facts(modules, tmp_path)["complete"]
+    assert modules[0].load_state(tmp_path)["journey_status"]["create"] == "in_progress"
+
+
+@pytest.mark.parametrize(
+    "change", ["model", "attempts", "limits", "choice", "suite", "settings_confirmation", "plan", "task", "config"]
+)
+def test_build_run_permission_does_not_cover_changed_scope(modules, tmp_path, change):
+    value = ready(modules, tmp_path)
+    choose_build(modules, tmp_path, value, "build_and_run")
+    configure_build_run(modules, tmp_path, value)
+    select(modules, tmp_path, value)
+    value["selection"].pop("authorization")
+    save(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["execution_authorized"]
+    if change == "model":
+        value["selection"]["model"] = "another-model"
+    elif change == "attempts":
+        value["selection"]["cases"][0]["attempts"] = 2
+    elif change == "limits":
+        value["execution_settings"]["limits"] = "A different limit"
+    elif change == "choice":
+        choose_build(modules, tmp_path, value, "build_only")
+    elif change == "suite":
+        value["suite_approval"] = None
+    elif change == "plan":
+        value["plan"]["tasks"][0]["expected_result"] = "A revised expected result"
+    elif change == "task":
+        (tmp_path / value["tasks"]["refund"]["path"] / "instruction.md").write_text("Revised task")
+    elif change == "config":
+        (tmp_path / value["selection"]["config"]["path"]).write_text("Changed native settings")
+    else:
+        value["execution_settings_confirmed"] = None
+    save(modules, tmp_path, value)
+    assert not facts(modules, tmp_path)["execution_authorized"]
+
+
+@pytest.mark.parametrize("field", ["mode", "digest", "source"])
+def test_build_choice_requires_current_plan_and_actual_reply(modules, tmp_path, field):
+    value = start(modules, tmp_path)
+    approve(modules, tmp_path, value)
+    value["build_choice"] = {
+        "mode": "build_only",
+        "digest": facts(modules, tmp_path)["plan_digest"],
+        "source": "User reply",
+    }
+    value["build_choice"][field] = {"mode": "guess", "digest": "a" * 64, "source": " "}[field]
+    with pytest.raises(ValueError):
+        save(modules, tmp_path, value)
+
+
+@pytest.mark.parametrize("mode", ["build_only", "build_and_run"])
+def test_null_execution_plan_has_the_same_settings_digest_as_absence(modules, tmp_path, mode):
+    value = start(modules, tmp_path)
+    approve(modules, tmp_path, value)
+    choose_build(modules, tmp_path, value, mode)
+    original = facts(modules, tmp_path)
+    value["execution_plan"] = None
+    save(modules, tmp_path, value)
+    assert facts(modules, tmp_path) == original
+
+
+@pytest.mark.parametrize("provider", ["harbor", "gym"])
+def test_later_run_request_updates_build_only_choice_and_keeps_reviews(modules, tmp_path, provider):
+    value = ready(modules, tmp_path, provider)
+    choose_build(modules, tmp_path, value, "build_only")
+    modules[0].update(tmp_path, {"journey_status": {"create": "complete"}})
+    first_review = copy.deepcopy(value["tasks"]["refund"]["review"])
+    suite_review = copy.deepcopy(value["suite_approval"])
+    choose_build(modules, tmp_path, value, "build_and_run")
+    assert facts(modules, tmp_path)["next_stage"] == "execution_settings"
+    assert modules[0].load_state(tmp_path)["journey_status"]["create"] == "in_progress"
+    configure_build_run(modules, tmp_path, value)
+    select(modules, tmp_path, value, authorize=False)
+    progress = facts(modules, tmp_path)
+    assert progress["execution_authorized"] and progress["next_stage"] == "ready_to_run"
+    assert "authorization" not in value["selection"]
+    assert value["tasks"]["refund"]["review"] == first_review
+    assert value["suite_approval"] == suite_review
+
+
+def test_answered_settings_need_a_current_display_before_retained_confirmation(modules, tmp_path):
+    value = start(modules, tmp_path)
+    approve(modules, tmp_path, value)
+    choose_build(modules, tmp_path, value, "build_and_run")
+    value["execution_settings"] = {**run_settings(1), "open_questions": ["Which model?"]}
+    save(modules, tmp_path, value)
+    unanswered_digest = facts(modules, tmp_path)["settings_digest"]
+    value["execution_settings_presented"] = {"digest": unanswered_digest, "source": "Displayed missing model"}
+    save(modules, tmp_path, value)
+    value["execution_settings"] = run_settings(1)
+    value["execution_plan"] = planned_execution(value, 1)
+    save(modules, tmp_path, value)
+    answered_digest = facts(modules, tmp_path)["settings_digest"]
+    assert answered_digest != unanswered_digest
+    value["execution_settings_confirmed"] = {"digest": answered_digest, "source": "User supplies model"}
+    with pytest.raises(ValueError, match="Display and resolve the current run settings"):
+        save(modules, tmp_path, value)
+    value["execution_settings_confirmed"] = None
+    value["execution_settings_presented"] = {
+        "digest": answered_digest,
+        "source": "Displayed resolved model and settings",
+    }
+    save(modules, tmp_path, value)
+    value["execution_settings_confirmed"] = {"digest": answered_digest, "source": "User supplies model"}
+    save(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["next_stage"] == "prepare_first"

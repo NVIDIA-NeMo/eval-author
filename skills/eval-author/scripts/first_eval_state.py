@@ -63,6 +63,16 @@ class SelectedCase(TypedDict):
     rows: NotRequired[list[int]]
 
 
+class ExecutionPlan(TypedDict):
+    agent: str
+    model: str
+    cases: list[SelectedCase]
+
+
+class BuildChoice(BoundSource):
+    mode: Literal["build_only", "build_and_run"]
+
+
 class SelectionBridge(TypedDict):
     source: str
     evidence: list[EvidenceReference]
@@ -166,6 +176,27 @@ def validate_execution_settings(settings: object) -> None:
         raise ValueError("Malformed structured creation record") from exc
 
 
+def validate_execution_plan(plan: dict) -> None:
+    for key in ("agent", "model"):
+        _text(plan[key])
+    _strings([case["task_id"] for case in plan["cases"]])
+    for case in plan["cases"]:
+        _strings(case["example_ids"])
+        if type(case["attempts"]) is not int or case["attempts"] < 1:
+            raise ValueError("Attempts must be positive integers")
+
+
+def execution_plan(selection: dict) -> ExecutionPlan:
+    return {
+        "agent": selection["agent"],
+        "model": selection["model"],
+        "cases": [
+            {"task_id": case["task_id"], "example_ids": sorted(case["example_ids"]), "attempts": case["attempts"]}
+            for case in sorted(selection["cases"], key=lambda case: case["task_id"])
+        ],
+    }
+
+
 def validate_selection(provider: str, selection: object) -> None:
     selection = cast(dict | None, selection)
     try:
@@ -196,11 +227,8 @@ def validate_selection(provider: str, selection: object) -> None:
             if selection.get("bridge"):
                 _text(selection["bridge"]["source"])
                 _evidence(selection["bridge"]["evidence"])
-            _strings([case["task_id"] for case in selection["cases"]])
+            validate_execution_plan(selection)
             for case in selection["cases"]:
-                _strings(case["example_ids"])
-                if type(case["attempts"]) is not int or case["attempts"] < 1:
-                    raise ValueError("Attempts must be positive integers")
                 if provider == "gym":
                     rows = case.get("rows", [])
                     if (
@@ -337,6 +365,18 @@ def validate(value: dict) -> None:
                 raise ValueError("A broader proposal requires the user's request provenance")
             _text(breadth.get("source"))
         _decision(value["plan_approval"])
+        build_choice = value.get("build_choice")
+        if build_choice is not None:
+            if not isinstance(build_choice, dict) or set(build_choice) != {"mode", "digest", "source"}:
+                raise ValueError("Build choice requires mode, plan digest, and user reply provenance")
+            _decision(build_choice)
+            if build_choice["mode"] not in {"build_only", "build_and_run"}:
+                raise ValueError("Choose build_only or build_and_run")
+        if value.get("execution_plan") is not None:
+            if set(value["execution_plan"]) != {"agent", "model", "cases"}:
+                raise ValueError("Execution plan requires agent, model, and cases")
+            validate_execution_plan(value["execution_plan"])
+        _decision(value.get("execution_settings_confirmed"))
         setup = value.get("validation_setup")
         if setup is not None:
             if not isinstance(setup, dict) or set(setup) != {
@@ -714,6 +754,7 @@ def derive(state: dict, observed: object) -> dict | None:
         and value["plan"].get("trace_choice")
         and value["plan_approval"]
         and value["plan_approval"]["digest"] == plan_digest
+        and (not value.get("build_choice") or value["build_choice"]["digest"] == plan_digest)
         and not saved_review_needed
     )
     setup = value.get("validation_setup")
@@ -772,7 +813,14 @@ def derive(state: dict, observed: object) -> dict | None:
     suite_approved = bool(
         suite_presented and value.get("suite_approval") and value["suite_approval"]["digest"] == suite_digest
     )
-    settings_digest = fingerprint({"plan_digest": plan_digest, "settings": execution_settings(value)})
+    choice = value.get("build_choice")
+    choice_current = bool(approved and choice and choice["digest"] == plan_digest)
+    build_only = bool(choice_current and choice["mode"] == "build_only")
+    build_and_run = bool(choice_current and choice["mode"] == "build_and_run")
+    settings_binding = {"plan_digest": plan_digest, "settings": execution_settings(value)}
+    if value.get("execution_plan") is not None:
+        settings_binding["execution_plan"] = execution_plan(value["execution_plan"])
+    settings_digest = fingerprint(settings_binding)
     settings = execution_settings(value)
     simulation_tasks = user_sim_tasks(value)
     simulation_blocked = bool(
@@ -784,10 +832,27 @@ def derive(state: dict, observed: object) -> dict | None:
         and (not simulation_tasks or _user_sim_settings(settings.get("user_sim")))
     )
     settings_shown = bool(
-        suite_approved
+        (suite_approved or build_and_run)
         and value.get("execution_settings_presented")
         and value["execution_settings_presented"]["digest"] == settings_digest
     )
+    confirmed = value.get("execution_settings_confirmed")
+    planned_execution = value.get("execution_plan")
+    planned_cases = {case["task_id"]: case for case in planned_execution["cases"]} if planned_execution else {}
+    execution_plan_current = bool(
+        planned_execution
+        and set(planned_cases) == set(planned)
+        and all(set(planned_cases[key]["example_ids"]) == set(examples) for key, examples in planned.items())
+    )
+    settings_confirmed = bool(
+        build_and_run
+        and settings_shown
+        and settings_resolved
+        and execution_plan_current
+        and confirmed
+        and confirmed["digest"] == settings_digest
+    )
+    execution_setup_needed = bool(build_and_run and not settings_confirmed)
     selection = value["selection"]
     selection_digest = (
         fingerprint(
@@ -834,8 +899,19 @@ def derive(state: dict, observed: object) -> dict | None:
         and selection_current
         and settings_shown
         and settings_resolved
-        and selection.get("authorization")
-        and selection["authorization"]["digest"] == selection_digest
+        and not build_only
+        and (
+            (
+                settings_confirmed
+                and planned_execution is not None
+                and execution_plan(selection) == execution_plan(planned_execution)
+            )
+            or (
+                not build_and_run
+                and selection.get("authorization")
+                and selection["authorization"]["digest"] == selection_digest
+            )
+        )
     )
     runs, run_digests = {}, {}
     for run in value["runs"]:
@@ -975,7 +1051,15 @@ def derive(state: dict, observed: object) -> dict | None:
             "current": True,
             **{key: activity[key] for key in ("run_id", "status", "active_task_ids")},
         }
-    complete = bool(suite_approved and validated and suite_complete and reviewed and review["run_id"] in selected_runs)
+    build_complete = bool(build_only and suite_approved and validated and remaining["artifacts_current"])
+    complete = build_complete or bool(
+        not build_only
+        and suite_approved
+        and validated
+        and suite_complete
+        and reviewed
+        and review["run_id"] in selected_runs
+    )
     artifact_receipt = (value.get("remaining_build") or {}).get("artifacts")
     remaining_work = bool(
         remaining["current"]
@@ -997,6 +1081,8 @@ def derive(state: dict, observed: object) -> dict | None:
         if not approved
         else "simulation_disabled"
         if simulation_blocked
+        else "execution_settings"
+        if execution_setup_needed
         else "validation_setup"
         if setup_needed
         else "prepare_first"
@@ -1015,6 +1101,10 @@ def derive(state: dict, observed: object) -> dict | None:
         if value.get("remaining_build") and not suite_approved
         else "prepare_remaining"
         if not suite_approved
+        else "build_complete"
+        if build_complete
+        else "remaining_progress"
+        if build_only
         else "execution_settings"
         if not settings_shown
         else "remaining_progress"
@@ -1030,6 +1120,12 @@ def derive(state: dict, observed: object) -> dict | None:
     return {
         "user_simulation_blocked": simulation_blocked,
         "scope_approved": approved,
+        "build_choice_current": choice_current,
+        "build_only": build_only,
+        "build_and_run": build_and_run,
+        "build_complete": build_complete,
+        "execution_setup_needed": execution_setup_needed,
+        "execution_settings_confirmed": settings_confirmed,
         "plan_approved": approved,
         "plan_digest": plan_digest,
         "validation_setup_current": setup_current,
@@ -1046,6 +1142,7 @@ def derive(state: dict, observed: object) -> dict | None:
         "settings_digest": settings_digest,
         "execution_settings_presented": settings_shown,
         "execution_settings_resolved": settings_resolved,
+        "execution_plan_current": execution_plan_current,
         "first_task_approved": first_approved,
         "tasks": tasks,
         "selection_digest": selection_digest,
@@ -1139,6 +1236,21 @@ def transition(repo, previous: dict, updated: dict) -> None:
             for task in chain(old["tasks"].values(), now["tasks"].values())
         )
     )
+    choice = after.get("build_choice")
+    if (before or {}).get("build_choice") is not None and choice is None:
+        raise ValueError("Retain the saved build/run choice; revise it using the actual user reply")
+    if choice != (before or {}).get("build_choice") and choice is not None:
+        if not now["build_choice_current"]:
+            raise ValueError("Bind the actual build/run choice to the current approved task plan")
+    confirmation = after.get("execution_settings_confirmed")
+    if confirmation and confirmation != (before or {}).get("execution_settings_confirmed"):
+        if not (
+            old
+            and old["execution_settings_presented"]
+            and now["execution_settings_confirmed"]
+            and old["settings_digest"] == now["settings_digest"]
+        ):
+            raise ValueError("Display and resolve the current run settings before recording their confirmation")
     build = after.get("first_task_build")
     prior_build = (before or {}).get("first_task_build")
     if prior_build is not None and build is None:
@@ -1154,6 +1266,8 @@ def transition(repo, previous: dict, updated: dict) -> None:
             and all(build[key] == prior_build[key] for key in ("plan_digest", "task_id"))
             and all(build["receipts"].get(step) == prior_build["receipts"].get(step) for step in BUILD_STEPS[:-1])
         )
+        if now["execution_setup_needed"] and not reporting_only:
+            raise ValueError("Resolve build-and-run settings before task construction")
         if not (setup_saved_ready or reporting_only):
             raise ValueError("Resolve and save grader validation setup before recording first-task build progress")
         if not now["first_task_build"]["current"]:
@@ -1273,8 +1387,14 @@ def transition(repo, previous: dict, updated: dict) -> None:
             )
     shown = after.get("execution_settings_presented")
     if shown and shown != (before or {}).get("execution_settings_presented"):
-        if not (old and old["suite_approved"] and now["suite_approved"] and now["execution_settings_presented"]):
-            raise ValueError("Approve the full suite before recording current execution settings display")
+        if not (
+            old
+            and now["execution_settings_presented"]
+            and ((old["suite_approved"] and now["suite_approved"]) or (old["build_and_run"] and now["build_and_run"]))
+        ):
+            raise ValueError(
+                "Approve the full suite or choose build-and-run before recording current execution settings display"
+            )
     selection = after["selection"]
     if (
         selection
@@ -1331,6 +1451,8 @@ def transition(repo, previous: dict, updated: dict) -> None:
                     "Save authorization, task checks, and explicit selection before recording a running native job"
                 )
     added = after["tasks"].keys() - prior_tasks.keys()
+    if added and now["execution_setup_needed"]:
+        raise ValueError("Resolve build-and-run settings before task construction")
     if added and not (old and old["scope_approved"] and now["scope_approved"]):
         raise ValueError("Save task-design approval before creating tasks")
     if added - {after["first_task"]} and not (old and old["first_task_approved"] and now["first_task_approved"]):
