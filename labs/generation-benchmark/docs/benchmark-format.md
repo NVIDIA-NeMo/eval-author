@@ -135,7 +135,7 @@ Paths under `generation` resolve from the directory that contains `generation-ex
 
 `output` declares the type of what an invocation writes. `setup.output` declares `D`, the setup invocation's `output/`, and is required when `setup` is declared. `score.output` declares the metric output and is optional. `type` is `module:Class`, a `DirectoryModel` subclass that the orchestrator loads with `python` in a subprocess. Consumers read the producer's type, so there is no separate declaration for them. Without `setup`, there is no `D`, and the score command gets no setup input. See [metric contracts](architecture.md#metric-contracts).
 
-The score is part of the contract. `metric.score.command` writes `score.json` in the metric output directory. It holds a `Score`: a finite `value`, or a null `value` with a `missing_score_reason`. The base type `ScoreOutput` loads `score.json`. `score.output` is optional. When given, it must extend `ScoreOutput` and add the files that `G` reads, such as a gap report. When omitted, the metric output is `ScoreOutput`.
+The score is part of the contract. A higher score is better: `Rᵢ` and the negative-gap rule in [stage 3](stages.md#stage-3-generate) assume it, and a lower-is-better metric is not supported yet. `metric.score.command` writes `score.json` in the metric output directory. It holds a `Score`: a finite `value`, or a null `value` with a `missing_score_reason`. The base type `ScoreOutput` loads `score.json`. `score.output` is optional. When given, it must extend `ScoreOutput` and add the files that `G` reads, such as a gap report. When omitted, the metric output is `ScoreOutput`.
 
 ## Lock file
 

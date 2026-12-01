@@ -73,7 +73,7 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
 
 **Outputs.** `metric-subsets/`: one result per subset, in `subset-NNNNNN/` order of sorted subset id. Stage 3 stages that output into the generator's workspace under `metric-output/`.
 
-**Completion.** Every subset has a score or an explicit unavailable value. A subset whose score is null, or whose output does not load as `metric.score.output`, is `unavailable` in stage 5.
+**Completion.** Every subset has a score or an explicit unavailable value. A subset whose score is null, or whose output does not load as `metric.score.output`, is `unavailable`. Stage 3 does not launch `G` for a null `M(Bᵢ)`.
 
 ## Stage 3: generate
 
@@ -83,7 +83,7 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
 
 **Operation.** For each subset, in `subset-NNNNNN` order:
 
-1. When `M(B) = M(Bᵢ)`, record `zero_gap` and do not launch `G`.
+1. When `M(B)` or `M(Bᵢ)` is null, record `unavailable` with its `missing_score_reason` and do not launch `G`. When `M(B) = M(Bᵢ)`, record `zero_gap` and do not launch `G`. When `M(B) − M(Bᵢ) < 0`, record `unavailable` with reason `negative_gap` and do not launch `G`.
 2. Check that the subset's stage 2 metric output loads as `metric.score.output`. Stage the workspace with the agent, ETHOS, `Bᵢ`, the stage 1 trials `H(Bᵢ)`, that metric output under `metric-output/`, and `D` under `metric-setup/` when declared. Write `request.json` and run the [generator command](architecture.md#generator-contract).
 
 **Outputs.** `generation/<subset-dir>/`. The directories under `output/tasks/` are `Gᵢ`. The generation receipt is defined under the [generator contract](architecture.md#generator-contract).
