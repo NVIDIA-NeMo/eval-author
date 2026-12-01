@@ -44,7 +44,7 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
 
 **Operation.** Check config schemas, and that the locked files exist and match the lock. A failed check is a stage error. Then run `metric.setup.command` if declared. See [metric setup](architecture.md#metric-setup).
 
-**Outputs.** `metric-setup/`, if declared. That directory is `D`.
+**Outputs.** `metric-setup/`, if declared. That directory is `D`. The score command and `G` both read it, so it must not leak anything about `B`. See [invariant 3](architecture.md#invariants).
 
 **Completion.** The input check passes. If setup is declared, `metric.setup.command` exits 0 and `metric-setup/` loads as `metric.setup.output`.
 
@@ -79,12 +79,12 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
 
 **Purpose.** Run `G` on one subset in isolation.
 
-**Inputs.** `M(B)` from `metric-full/` and `M(Bᵢ)` from `metric-subsets/`. `Bᵢ`'s task directories and `A`'s source from the locked case. ETHOS from the case's `ethos` reference. The `generation` settings.
+**Inputs.** `M(B)` from `metric-full/` and `M(Bᵢ)` from `metric-subsets/`. `Bᵢ`'s task directories and `A`'s source from the locked case. The stage 1 trial directories for `Bᵢ` from `execution/`, staged under `trials/`. `metric-setup/` when declared. ETHOS from the case's `ethos` reference. The `generation` settings.
 
 **Operation.** For each subset, in `subset-NNNNNN` order:
 
 1. When `M(B) = M(Bᵢ)`, record `zero_gap` and do not launch `G`.
-2. Stage the workspace with the agent, ETHOS, and `Bᵢ`. The request names the subset's metric output directory. Check that it loads as `metric.score.output`. Write `request.json` and run the [generator command](architecture.md#generator-contract).
+2. Stage the workspace with the agent, ETHOS, `Bᵢ`, the stage 1 trials `H(Bᵢ)`, and `metric-setup/` when declared. The request names the subset's metric output directory. Check that it loads as `metric.score.output`. Write `request.json` and run the [generator command](architecture.md#generator-contract).
 
 **Outputs.** `generation/<subset-dir>/`. The directories under `output/tasks/` are `Gᵢ`. The generation receipt is defined under the [generator contract](architecture.md#generator-contract).
 

@@ -21,7 +21,7 @@ Preparation stays outside the six stages. The experiment consumes the prepared c
 
 1. **`B` is read-only.** No stage writes into the case directory. Each stage's own output is immutable: a later stage consumes it and writes only its own directory. Refer to the [stage contract](stages.md#stage-contract).
 2. **Subsets never mix.** One subset's workspace, logs, `execution-gen/`, and metric results live under that subset. The same task id can appear in two subsets. Nothing is merged into the case inventory or the baseline results.
-3. **`G` must see only its subset.** The staged workspace contains the agent, ETHOS, and `Bᵢ`. The request names the path of that subset's stage 2 metric output, and `G` reads that directory in place. The orchestrator does not stage held-out tasks, `M(B)`, `H(B)` outside `Bᵢ`, other subsets, or host measurement trees. The metric output must not name held-out tasks.
+3. **`G` must see only its subset.** The staged workspace contains the agent, ETHOS, `Bᵢ`, `H(Bᵢ)`, and `metric-setup/` when declared. The request names the path of that subset's stage 2 metric output, and `G` reads that directory in place. The orchestrator does not stage held-out tasks, `M(B)`, `H(B)` outside `Bᵢ`, other subsets, or other host measurement trees. `metric-setup/` and the metric output must not leak held-out content. Task ids, short task descriptions, and hints about how to cover a tool are all potential leaks, so the rule is not limited to naming tasks. The orchestrator does not check this. It is part of the contract the user adheres to for correctness.
 4. **One metric per case.** Stage 0 calls `metric.setup.command` if it is declared. Stages 1, 2, and 4 call `metric.score.command` on the same `metric-setup/`, or on the trials alone when setup is absent.
 
 ## Generated tasks
@@ -93,7 +93,7 @@ Stages 1, 2, and 4 run `metric.score.command` on the trials for one task set. Th
 
 Stage 0 checks the experiment config and the lock. A failed check is a stage error.
 
-If `metric.setup` is declared, the stage then runs `metric.setup.command`. The invocation prepares `D`, the metric's fixed inputs, and writes them to `metric-setup/`. The orchestrator then checks that directory against the type declared in `metric.setup.output`. See [metric contracts](#metric-contracts). With no `metric.setup`, there is no `metric-setup/`.
+If `metric.setup` is declared, the stage then runs `metric.setup.command`. The invocation prepares `D`, the metric's fixed inputs, and writes them to `metric-setup/`. The orchestrator then checks that directory against the type declared in `metric.setup.output`. See [metric contracts](#metric-contracts). With no `metric.setup`, there is no `metric-setup/`. The score command and `G` both read `metric-setup/`, so it must not leak anything about `B`. See [invariant 3](#invariants).
 
 ## Generator contract
 
@@ -109,6 +109,8 @@ The staged workspace is:
 ETHOS.md
 agent/                  # after agent_source_excludes
 tasks/<task_id>/        # Bᵢ
+trials/<task_id>/       # H(Bᵢ): the stage 1 trial directory for each task in Bᵢ
+metric-setup/           # D, when metric.setup is declared
 ```
 
 Copies skip the [skipped names](benchmark-format.md#skipped-names). Prefixes in `agent_source_excludes` are left out of `agent/`.
@@ -129,7 +131,7 @@ Two directories pass data between user commands, by path: `metric-setup/`, when 
 
 The user declares each `U` as a Pydantic type that subclasses `DirectoryModel` from `generation_benchmark/models.py`. The type has a `load(directory)` classmethod that reads the declared files and raises on a missing or invalid one. Files the type does not name, such as logs, are ignored. `metric.setup.output` declares the type for `metric-setup/`, and is required when `metric.setup` is declared. `metric.score.output` declares the type for the metric output. It extends `ScoreOutput`, which loads the required `score.json`, and is `ScoreOutput` itself when omitted. A reader has no declaration of its own. `metric.score.command` reads `metric-setup/` as the setup type, and `G` reads the stage 2 metric output directory as the score type. The command and the generator can call the same `load`, so their types check them during development.
 
-Every user-supplied invocation runs in a subprocess with a timeout: `metric.setup.command`, `metric.score.command`, the generator, and `load`. `load` runs under its declared interpreter. It checks `metric-setup/` after stage 0 when setup is declared, the metric output after stages 1, 2, and 4, and the stage 2 metric output before stage 3 runs `G`. A failed check at stage 0 or 1 is a stage error. At stages 2, 3, and 4 the subset is `unavailable`, with the validation message as the reason. The message names the case, the subset, and the path. The metric author keeps held-out task names out of the metric output (invariant 3).
+Every user-supplied invocation runs in a subprocess with a timeout: `metric.setup.command`, `metric.score.command`, the generator, and `load`. `load` runs under its declared interpreter. It checks `metric-setup/` after stage 0 when setup is declared, the metric output after stages 1, 2, and 4, and the stage 2 metric output before stage 3 runs `G`. A failed check at stage 0 or 1 is a stage error. At stages 2, 3, and 4 the subset is `unavailable`, with the validation message as the reason. The message names the case, the subset, and the path. The metric author keeps held-out content out of `metric-setup/` and the metric output (invariant 3).
 
 ## Work root
 

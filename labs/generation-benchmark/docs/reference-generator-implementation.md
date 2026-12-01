@@ -17,7 +17,7 @@ uv run --with pyyaml --with jsonschema skills/eval-author-audit/scripts/audit_sp
   --out .eval-author/audit.md --mode replace --items-mode full
 ```
 
-The command copies those inputs. It does not generate items from ETHOS. Its items file is the case setting `settings.items` in `cases.yml`. Every item has `kind: tool`. `sources[0].path` is `../ETHOS.md`. The command checks the audit it wrote at `.eval-author/audit.md`. It records the digests of `.eval-author/audit.md`, ETHOS, the items file, and the argv. It reuses that audit only when the receipt matches and those bytes are unchanged. Otherwise it fails with `metric-setup changed; use a new work root`.
+The command copies those inputs. It does not generate items from ETHOS. Its items file is the case setting `settings.items` in `cases.yml`. Every item has `kind: tool`. `sources[0].path` is `../ETHOS.md`. The command checks the audit it wrote at `.eval-author/audit.md`. It records the digests of `.eval-author/audit.md`, ETHOS, the items file, and the argv. It reuses that audit only when the receipt matches and those bytes are unchanged. Otherwise it fails with `metric-setup changed; use a new work root`. This `D` holds the agent's tool items and the audit generated from them, so it carries nothing about `B`. That meets the [no-leak contract](architecture.md#invariants) for `metric-setup/`.
 
 ## Metric command
 
@@ -144,14 +144,11 @@ The launcher runs on the host.
    writes `adapter_failed` and exits 2.
 3. Run the container. Mount the staged workspace read-only at `/input` and
    the output directory read-write at `/output`. Mount `request.json`
-   read-only at `/request.json`, outside the workspace. Mount these read-only
-   at fixed paths: the subset's `metric-setup/` audit at `/metric-setup` when
-   setup is declared, the `Bᵢ` baseline trials `H(Bᵢ)` at `/baseline-trials`,
-   and the stage 2 gap report at `/gap-report.json`. The launcher takes the gap
-   report from the stage 2 metric output that the request names. The container
-   reads all three from these fixed locations. Pass the sidecar URL, the token,
-   and the provider variables named in
-   `generation.settings`. Mount nothing else: no repository and no Docker socket.
+   read-only at `/request.json`, outside the workspace. Mount the stage 2 gap
+   report read-only at `/gap-report.json`. The launcher takes it from the stage 2
+   metric output that the request names. Pass the sidecar URL, the token, and
+   the provider variables named in `generation.settings`. Mount nothing else:
+   no repository and no Docker socket.
 4. On SIGTERM, stop the container within 30 seconds, stop the sidecar, and
    exit 143.
 
@@ -162,8 +159,10 @@ The launcher runs on the host.
 /request.json                             # read-only; not under /workspace
 /workspace/                               # entrypoint copy of /input
   ETHOS.md
-  .eval-author/audit.md                   # D; sources[0].path == ../ETHOS.md
-  .eval-author/jobs/baseline/<task_id>/   # H(Bᵢ) trial directory
+  .eval-author/audit.md                   # copied from metric-setup/.eval-author/audit.md; sources[0].path == ../ETHOS.md
+  .eval-author/jobs/baseline/<task_id>/   # H(Bᵢ), copied from trials/<task_id>/
+  metric-setup/                           # D, from the staged workspace
+  trials/<task_id>/                       # H(Bᵢ), from the staged workspace
   tasks/<task_id>/                        # Bᵢ
   agent/                                  # A's source, after excludes; absent if A has none
   .eval-author/.working/environments/<agent-slug>/
@@ -173,11 +172,14 @@ The launcher runs on the host.
 /logs/                                    # attempt logs, under /output/logs
 ```
 
-The mounts at `/metric-setup`, `/baseline-trials`, and `/gap-report.json` are
-the only host measurement files the container sees, and they are listed in
-launcher step 3. Those files are not part of the staged workspace. The entrypoint
-copies `/input` to `/workspace`, adds the mounted trials and audit, and reads the
-mounted gap report. `measure.py` and `report.py` remeasure `Bᵢ` for task-create. The host
+The gap report mount in launcher step 3 is the only host measurement file the
+container sees besides the staged workspace. The staged workspace already holds
+`Bᵢ` under `tasks/`, `H(Bᵢ)` under `trials/`, and `D` under `metric-setup/`.
+The entrypoint copies `/input` to `/workspace`, copies each
+`trials/<task_id>/` to `.eval-author/jobs/baseline/<task_id>/`, copies the audit
+from `metric-setup/.eval-author/audit.md` to `.eval-author/audit.md`, and reads
+the mounted gap report. `measure.py` and `report.py`
+remeasure `Bᵢ` for task-create. The host
 score stays the stage 2 score. Before authoring, this implementation checks
 `baseline-report.json` against the gap report's covered set.
 
@@ -299,7 +301,7 @@ The entrypoint runs inside the container, in this order.
    `--journey expand`. `operator-answers.yaml` supplies the ETHOS confirmation
    and the `journey_update` payload. The payload's `authorizations` match the
    file's top-level `authorizations`. The prompt quotes the top-level copy.
-3. Run `measure.py` and `report.py` on the copied `Bᵢ` trials. Write
+3. Run `measure.py` and `report.py` on the copied `H(Bᵢ)` trials. Write
    `.eval-author/audit-coverage-report.json` and copy it to
    `/output/baseline-report.json`. When the covered set differs from
    `/request.json`, write `baseline_measurement_mismatch` and exit 3.
