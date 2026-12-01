@@ -22,6 +22,7 @@ from generation_benchmark.models import (
     GenerationInputs,
     GenerationRequest,
     GenerationResponse,
+    Stage1Results,
     Stage3GenerationReceipt,
     Task,
     load_experiment,
@@ -44,8 +45,14 @@ def _configure(
     *,
     generation: dict[str, object] | None = None,
     excludes: list[str] | None = None,
+    agent_source: str | None = None,
 ) -> Path:
-    """Edit the generation block and agent_source_excludes of a test experiment, then re-sign."""
+    """Edit the generation block, agent source, and agent_source_excludes of a test experiment, then re-sign."""
+    if agent_source is not None:
+        agent_path = exp.parent / "agents" / "smoke_case" / "agent.yml"
+        agent = yaml.safe_load(agent_path.read_text(encoding="utf-8"))
+        agent["source"] = agent_source
+        agent_path.write_text(yaml.safe_dump(agent, sort_keys=False), encoding="utf-8")
     if generation is not None:
         raw = yaml.safe_load(exp.read_text(encoding="utf-8"))
         raw["generation"] = {**raw["generation"], **generation}
@@ -58,6 +65,13 @@ def _configure(
         cases_path.write_text(yaml.safe_dump(cases, sort_keys=False), encoding="utf-8")
     sign_experiment(exp, resign=True)
     return exp
+
+
+def _task_and_trial_files(workspace: Path) -> list[Path]:
+    """Files the orchestrator stages from Bᵢ and H(Bᵢ). `metric-*` directories are the user's metric contract."""
+    return [
+        p for p in _all_files(workspace) if p.relative_to(workspace).parts[0] not in {"metric-output", "metric-setup"}
+    ]
 
 
 def _add_skipped_and_private_entries(directory: Path) -> None:
@@ -81,6 +95,22 @@ def _assert_no_held_out_text(paths: list[Path], extra: list[bytes], held_out: li
             assert encoded not in path.read_bytes(), f"{needle} in {path}"
         for blob in extra:
             assert encoded not in blob
+
+
+def _staging_inputs(root: Path, task_ids: list[str]) -> dict[str, Any]:
+    """Trial directories and metric directories for stage_workspace; contents are placeholders."""
+    trial_dirs = {}
+    for tid in task_ids:
+        trial_dirs[tid] = root / "execution" / tid
+        (trial_dirs[tid] / "agent").mkdir(parents=True)
+        (trial_dirs[tid] / "agent" / "trajectory.json").write_text("{}\n", encoding="utf-8")
+    metric_output = root / "metric-output"
+    metric_output.mkdir(parents=True)
+    (metric_output / "audit-coverage-report.json").write_text('{"uncovered": []}\n', encoding="utf-8")
+    metric_setup = root / "metric-setup"
+    (metric_setup / ".eval-author").mkdir(parents=True)
+    (metric_setup / ".eval-author" / "audit.md").write_text("# audit\n", encoding="utf-8")
+    return {"trial_dirs": trial_dirs, "metric_output_dir": metric_output, "metric_setup_dir": metric_setup}
 
 
 def _write_valid_output(output_dir: Path) -> None:
@@ -120,13 +150,19 @@ def test_generation_request_and_response_schemas_round_trip() -> None:
         case_id="smoke_case",
         eval_subset_id="s1",
         tasks=[Task(task_id="alpha", revision=1)],
-        metric_output_dir="/work/cases/case-0000/metric-subsets/subset-000000/output",
         agent=GenerationAgentRef(agent_bundle_id="a", revision="1", harbor={"import_path": "{input:source}"}),
         settings={"mode": None},
     )
     payload = request.to_payload()
     assert payload["schema"] == "nemo.eval_author.generation_request.v1"
-    assert payload["workspace"] == {"ethos": "ETHOS.md", "agent": "agent", "tasks": "tasks"}
+    assert payload["workspace"] == {
+        "ethos": "ETHOS.md",
+        "agent": "agent",
+        "tasks": "tasks",
+        "trials": "trials",
+        "metric_output": "metric-output",
+        "metric_setup": "metric-setup",
+    }
     assert payload["agent"]["harbor"] == {"import_path": "{input:source}"}
     assert GenerationRequest.model_validate(payload) == request
 
@@ -201,7 +237,11 @@ def test_validate_generation_output_rejects_symlinks(tmp_path: Path) -> None:
 
 
 def test_stage_workspace_holds_only_agent_ethos_and_subset_tasks(tmp_path: Path) -> None:
-    exp = _configure(_write_pipeline_experiment(tmp_path / "exp"), excludes=["items.yaml", "private/"])
+    exp = _configure(
+        _write_pipeline_experiment(tmp_path / "exp"),
+        excludes=["items.yaml", "private/"],
+        agent_source="agents/smoke_case",
+    )
     agent_dir = exp.parent / "agents" / "smoke_case"
     _add_skipped_and_private_entries(agent_dir)
     (agent_dir / "private").mkdir()
@@ -212,30 +252,39 @@ def test_stage_workspace_holds_only_agent_ethos_and_subset_tasks(tmp_path: Path)
     lc = loaded.cases["smoke_case"]
     subset = next(s for s in lc.subsets.eval_subsets if s.eval_subset_id == "s1")
     workspace = tmp_path / "work" / "workspace"
-    stage_workspace(lc, subset, workspace, work_root=tmp_path / "work")
+    stage_workspace(
+        lc,
+        subset,
+        workspace,
+        **_staging_inputs(tmp_path / "inputs", subset.task_ids),
+        work_root=tmp_path / "work",
+    )
 
-    assert sorted(p.name for p in workspace.iterdir()) == ["ETHOS.md", "agent", "tasks"]
+    assert sorted(p.name for p in workspace.iterdir()) == [
+        "ETHOS.md",
+        "agent",
+        "metric-output",
+        "metric-setup",
+        "tasks",
+        "trials",
+    ]
     assert (workspace / "ETHOS.md").read_bytes() == (agent_dir / "ethos.md").read_bytes()
     assert sorted(p.name for p in (workspace / "agent").iterdir()) == ["agent.yml", "ethos.md", "smoke_agent.py"]
     assert sorted(p.name for p in (workspace / "tasks").iterdir()) == ["alpha", "beta"]
+    assert sorted(p.name for p in (workspace / "trials").iterdir()) == ["alpha", "beta"]
+    assert (workspace / "trials" / "alpha" / "agent" / "trajectory.json").is_file()
+    assert (workspace / "metric-output" / "audit-coverage-report.json").is_file()
+    assert (workspace / "metric-setup" / ".eval-author" / "audit.md").is_file()
     names = {part for p in workspace.rglob("*") for part in p.relative_to(workspace).parts}
     for skipped in (*SKIPPED_ENTRIES, "private", "items.yaml", "mod.cpython-312.pyc"):
         assert skipped not in names
-    for forbidden in ("trials", "audit-coverage-report.json", "score.json", ".eval-author", "audit.md"):
-        assert forbidden not in names
 
-    request = build_generation_request(
-        loaded,
-        lc,
-        subset,
-        metric_output_dir=tmp_path / "work" / "cases" / "case-0000" / "metric-subsets" / "subset-000000" / "output",
-        max_gaps=None,
-    )
+    request = build_generation_request(loaded, lc, subset, max_gaps=None)
     request_bytes = json.dumps(request.to_payload()).encode("utf-8")
     held_out = held_out_task_ids(lc, subset)
     assert held_out == ["delta", "gamma"]
     held_out_dirs = [lc.task_paths[tid].name for tid in held_out]
-    _assert_no_held_out_text(_all_files(workspace), [request_bytes], [*held_out, *held_out_dirs])
+    _assert_no_held_out_text(_task_and_trial_files(workspace), [request_bytes], [*held_out, *held_out_dirs])
     assert [t.task_id for t in request.tasks] == ["alpha", "beta"]
     assert request.agent.harbor == lc.agent.harbor
 
@@ -248,21 +297,24 @@ def test_stage_workspace_refuses_held_out_task_inside_agent_tree(tmp_path: Path)
     shutil.copyfile(exp.parent / "agents" / "smoke_case" / "agent.yml", exp.parent / "agent.yml")
     raw_agent = yaml.safe_load((exp.parent / "agent.yml").read_text(encoding="utf-8"))
     raw_agent["inputs"]["source"]["path"] = "agents/smoke_case/smoke_agent.py"
+    raw_agent["source"] = "tasks"
     (exp.parent / "agent.yml").write_text(yaml.safe_dump(raw_agent), encoding="utf-8")
     cases_path.write_text(yaml.safe_dump(cases, sort_keys=False), encoding="utf-8")
     sign_experiment(exp, resign=True)
 
     lc = load_experiment(exp).cases["smoke_case"]
     subset = next(s for s in lc.subsets.eval_subsets if s.eval_subset_id == "s1")
+    inputs = _staging_inputs(tmp_path / "inputs", subset.task_ids)
     with pytest.raises(ValueError, match="held-out task delta .* agent_source_excludes"):
-        stage_workspace(lc, subset, tmp_path / "ws-1")
+        stage_workspace(lc, subset, tmp_path / "ws-1", **inputs)
 
-    _configure(exp, excludes=["tasks", "agents/smoke_case/items.yaml", "gen_prompt.txt", "cases.yml"])
+    _configure(exp, excludes=["smoke_case/gamma", "smoke_case/delta"])
     lc = load_experiment(exp).cases["smoke_case"]
     with pytest.raises(ValueError, match="work root .* inside the agent source tree"):
-        stage_workspace(lc, subset, tmp_path / "ws-2", work_root=exp.parent / "work")
-    stage_workspace(lc, subset, tmp_path / "ws-3", work_root=tmp_path / "work")
-    assert not (tmp_path / "ws-3" / "agent" / "tasks").exists()
+        stage_workspace(lc, subset, tmp_path / "ws-2", work_root=exp.parent / "tasks" / "work", **inputs)
+    stage_workspace(lc, subset, tmp_path / "ws-3", work_root=tmp_path / "work", **inputs)
+    agent_task_dirs = (tmp_path / "ws-3" / "agent" / "smoke_case").iterdir()
+    assert sorted(p.name for p in agent_task_dirs if p.is_dir()) == ["alpha", "beta"]
     assert sorted(p.name for p in (tmp_path / "ws-3" / "tasks").iterdir()) == ["alpha", "beta"]
 
 
@@ -329,7 +381,36 @@ def _stub_experiment(
         exp,
         generation={"command": command or STUB_COMMAND, "timeout_seconds": timeout_seconds, "settings": gen_settings},
         excludes=["items.yaml"],
+        agent_source="agents/smoke_case",
     )
+
+
+def _score_by_scope_experiment(root: Path, scores: dict[str, float | None]) -> Path:
+    """Stub experiment whose metric.score.command reports `scores[scope]` for each `full` or `subset` request."""
+    exp = _stub_experiment(root, subsets=ONLY_S1)
+    script = exp.parent / "score_by_scope.py"
+    script.write_text(
+        "import argparse, json\n"
+        "from pathlib import Path\n"
+        "p = argparse.ArgumentParser()\n"
+        "p.add_argument('--request', required=True)\n"
+        "p.add_argument('--workspace', required=True)\n"
+        "p.add_argument('--output-dir', required=True)\n"
+        "a = p.parse_args()\n"
+        "scope = json.loads(Path(a.request).read_text(encoding='utf-8'))['scope']\n"
+        f"scores = {scores!r}\n"
+        "value = scores[scope]\n"
+        "out = Path(a.output_dir)\n"
+        "out.mkdir(parents=True, exist_ok=True)\n"
+        "(out / 'score.json').write_text(json.dumps({'value': value, 'missing_score_reason': None if value is not None else 'scripted_null'}))\n",
+        encoding="utf-8",
+    )
+    raw = yaml.safe_load(exp.read_text(encoding="utf-8"))
+    raw["metric"]["score"]["command"] = [sys.executable, str(script)]
+    raw["metric"]["score"]["output"] = {"python": sys.executable, "type": "generation_benchmark.models:ScoreOutput"}
+    exp.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    sign_experiment(exp, resign=True)
+    return exp
 
 
 def _runner(exp: Path) -> tuple[dict[str, int], Callable[[JobConfig], None]]:
@@ -380,14 +461,12 @@ def test_stage3_stub_run_publishes_request_workspace_and_cover_task(
         payload = json.loads(request_bytes)
         assert payload["schema"] == "nemo.eval_author.generation_request.v1"
         assert request.eval_subset_id == subset.eval_subset_id
-        assert request.metric_output_dir == str((case_dir / "metric-subsets" / subset_dir / "output").resolve())
         assert [t.task_id for t in request.tasks] == sorted(subset.task_ids)
         assert sorted(payload) == [
             "agent",
             "case_id",
             "eval_subset_id",
             "max_gaps",
-            "metric_output_dir",
             "schema",
             "settings",
             "tasks",
@@ -397,13 +476,22 @@ def test_stage3_stub_run_publishes_request_workspace_and_cover_task(
         assert b"score" not in request_bytes
 
         workspace = published / "workspace"
-        assert sorted(p.name for p in workspace.iterdir()) == ["ETHOS.md", "agent", "tasks"]
+        assert sorted(p.name for p in workspace.iterdir()) == [
+            "ETHOS.md",
+            "agent",
+            "metric-output",
+            "metric-setup",
+            "tasks",
+            "trials",
+        ]
         assert sorted(p.name for p in (workspace / "tasks").iterdir()) == sorted(subset.task_ids)
+        assert sorted(p.name for p in (workspace / "trials").iterdir()) == sorted(subset.task_ids)
+        assert (workspace / "metric-output" / "score.json").is_file()
         names = {part for p in workspace.rglob("*") for part in p.relative_to(workspace).parts}
-        assert not names & {"trials", "audit-coverage-report.json", "score.json", "items.yaml", ".eval-author"}
+        assert not names & {"items.yaml"}
         held_out = held_out_task_ids(lc, subset)
         held_out_dirs = [lc.task_paths[tid].name for tid in held_out]
-        _assert_no_held_out_text(_all_files(workspace), [request_bytes], [*held_out, *held_out_dirs])
+        _assert_no_held_out_text(_task_and_trial_files(workspace), [request_bytes], [*held_out, *held_out_dirs])
 
     s1 = _receipt(work)
     assert s1.generated_tasks == ["cover-gamma"]
@@ -424,6 +512,7 @@ def test_stage3_stub_run_publishes_request_workspace_and_cover_task(
     [
         (None, 60, "complete", None, ["cover-gamma"]),
         ("timeout", 3, "partial", None, ["cover-gamma"]),
+        ("timeout_no_response", 3, "unavailable", ["subset s1", "response.json"], []),
         ("error", 60, "unavailable", ["simulated stub error"], []),
         ("no_response", 60, "unavailable", ["subset s1", "response.json", "missing response.json"], []),
         ("modify_input", 60, "unavailable", ["workspace_modified"], []),
@@ -540,6 +629,32 @@ def test_stage3_reuse_settings_change_deletion_tamper_and_invalidation(
     assert len(launches) == 5
     assert _stage_0_2_digests(work) == upstream
     assert harbor["calls"] == 1
+
+
+@pytest.mark.parametrize(
+    ("scores", "reason"),
+    [
+        ({"full": 0.5, "subset": 1.0}, "negative_gap"),
+        ({"full": 1.0, "subset": None}, "stage 2 M(Bᵢ) unavailable: scripted_null"),
+    ],
+)
+def test_stage3_null_or_negative_gap_is_unavailable_without_launch(
+    tmp_path: Path,
+    launches: list[dict[str, Any]],
+    scores: dict[str, float | None],
+    reason: str,
+) -> None:
+    exp = _score_by_scope_experiment(tmp_path / "exp", scores)
+    work = tmp_path / "work"
+    _, runner = _runner(exp)
+    run_experiment(exp, "run-1", work, runner=runner, kill_grace_seconds=1.0)
+
+    receipt = _receipt(work)
+    assert launches == []
+    assert receipt.status == "unavailable"
+    assert receipt.unavailable_reason is not None
+    assert reason in receipt.unavailable_reason
+    assert receipt.request_sha256 is None
 
 
 def test_stage3_zero_gap_never_launches(tmp_path: Path, launches: list[dict[str, Any]]) -> None:
@@ -686,7 +801,15 @@ def test_stage3_unloadable_stage2_output_is_unavailable_without_launch(
     monkeypatch.setenv("FLAKY_OUTPUT_FAIL", "1")
     computed, actual = check_experiment(exp2)
     verified = verify_lock_entries(actual, computed.lock, list(actual.entries))
-    receipts = generate(computed.loaded, verified, computed.loaded.cases["smoke_case"], case_dir)
+    results = Stage1Results.model_validate(read_json(case_dir / "execution" / "results.json"))
+    receipts = generate(
+        computed.loaded,
+        verified,
+        computed.loaded.cases["smoke_case"],
+        case_dir,
+        results=results,
+        metric_setup_dir=case_dir / "metric-setup" / "output",
+    )
     assert len(launches) == 1
     assert receipts["s1"].status == "unavailable"
     assert receipts["s1"].unavailable_reason is not None

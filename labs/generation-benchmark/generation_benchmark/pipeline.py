@@ -823,6 +823,8 @@ def run_experiment(
             generation_verified,
             lc,
             case_dir,
+            results=results,
+            metric_setup_dir=metric_setup_dir,
             max_gaps=max_gaps,
             kill_grace_seconds=kill_grace_seconds,
             implementation_sha256=implementation_sha256,

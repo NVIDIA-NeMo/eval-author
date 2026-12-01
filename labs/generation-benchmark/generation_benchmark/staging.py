@@ -23,6 +23,7 @@ from generation_benchmark.models import (
     LoadedExperiment,
     LockEntry,
     MetricCommandReceipt,
+    Stage1Results,
     Stage3GenerationReceipt,
     Subset,
     SubsetsStageReceipt,
@@ -148,31 +149,48 @@ def held_out_task_ids(lc: LoadedCase, subset: Subset) -> list[str]:
     return sorted(tid for tid in lc.task_paths if tid not in in_subset)
 
 
-def stage_workspace(lc: LoadedCase, subset: Subset, workspace_dir: Path, *, work_root: Path | None = None) -> None:
-    """Write `ETHOS.md`, `agent/` (after `agent_source_excludes`), and Bᵢ's `tasks/<task_id>/` only."""
+def stage_workspace(
+    lc: LoadedCase,
+    subset: Subset,
+    workspace_dir: Path,
+    *,
+    trial_dirs: dict[str, Path],
+    metric_output_dir: Path,
+    metric_setup_dir: Path | None,
+    work_root: Path | None = None,
+) -> None:
+    """Stage the generator workspace: ETHOS, A's source, Bᵢ, H(Bᵢ), the stage 2 output, and D."""
     excludes = _exclude_prefixes(lc.definition.agent_source_excludes)
-    agent_root = lc.agent_path.parent.resolve()
-    if work_root is not None and work_root.resolve().is_relative_to(agent_root):
-        raise ValueError(f"work root {work_root} is inside the agent source tree {agent_root}")
-    for tid in held_out_task_ids(lc, subset):
-        task_path = lc.task_paths[tid].resolve()
-        if agent_root.is_relative_to(task_path):
-            raise ValueError(f"agent source tree {agent_root} is inside held-out task {tid}")
-        if task_path.is_relative_to(agent_root):
-            rel = PurePosixPath(task_path.relative_to(agent_root).as_posix())
-            if not _is_excluded(rel, excludes) and not is_skipped_path(rel.parts):
-                raise ValueError(
-                    f"held-out task {tid} at {task_path} is inside the agent source tree; "
-                    "add its prefix to agent_source_excludes"
-                )
+    source_root = lc.agent_source_path.resolve() if lc.agent_source_path is not None else None
+    if source_root is not None:
+        if work_root is not None and work_root.resolve().is_relative_to(source_root):
+            raise ValueError(f"work root {work_root} is inside the agent source tree {source_root}")
+        for tid in held_out_task_ids(lc, subset):
+            task_path = lc.task_paths[tid].resolve()
+            if source_root.is_relative_to(task_path):
+                raise ValueError(f"agent source tree {source_root} is inside held-out task {tid}")
+            if task_path.is_relative_to(source_root):
+                rel = PurePosixPath(task_path.relative_to(source_root).as_posix())
+                if not _is_excluded(rel, excludes) and not is_skipped_path(rel.parts):
+                    raise ValueError(
+                        f"held-out task {tid} at {task_path} is inside the agent source tree; "
+                        "add its prefix to agent_source_excludes"
+                    )
 
     workspace_dir.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(lc.ethos_path, workspace_dir / "ETHOS.md")
-    copy_tree_filtered(agent_root, workspace_dir / "agent", exclude_prefixes=excludes)
+    if source_root is not None:
+        copy_tree_filtered(source_root, workspace_dir / "agent", exclude_prefixes=excludes)
     tasks_dir = workspace_dir / "tasks"
     tasks_dir.mkdir()
+    trials_dir = workspace_dir / "trials"
+    trials_dir.mkdir()
     for tid in subset.task_ids:
         copy_tree_filtered(lc.task_paths[tid], tasks_dir / tid)
+        copy_tree_filtered(trial_dirs[tid], trials_dir / tid)
+    copy_tree_filtered(metric_output_dir, workspace_dir / "metric-output")
+    if metric_setup_dir is not None:
+        copy_tree_filtered(metric_setup_dir, workspace_dir / "metric-setup")
 
 
 def build_generation_request(
@@ -180,7 +198,6 @@ def build_generation_request(
     lc: LoadedCase,
     subset: Subset,
     *,
-    metric_output_dir: Path,
     max_gaps: int | None,
 ) -> GenerationRequest:
     in_subset = set(subset.task_ids)
@@ -189,7 +206,6 @@ def build_generation_request(
         case_id=lc.definition.case_id,
         eval_subset_id=subset.eval_subset_id,
         tasks=tasks,
-        metric_output_dir=str(metric_output_dir),
         agent=GenerationAgentRef(
             agent_bundle_id=lc.agent.agent_bundle_id,
             revision=lc.agent.revision,
@@ -246,6 +262,18 @@ def _load_upstream_receipts(
     return full, digest_file(full_path), subsets
 
 
+def _null_score_reason(receipt: MetricCommandReceipt) -> str:
+    if receipt.unavailable_reason is not None:
+        return receipt.unavailable_reason
+    if receipt.score is not None and receipt.score.missing_score_reason is not None:
+        return receipt.score.missing_score_reason
+    return "null score"
+
+
+def _unavailable_precheck(base: dict[str, object], reason: str) -> Stage3GenerationReceipt:
+    return Stage3GenerationReceipt.model_validate({**base, "status": "unavailable", "unavailable_reason": reason})
+
+
 def _check_published(published: Path, existing: Stage3GenerationReceipt, *, case_id: str) -> None:
     output_dir = published / "output"
     try:
@@ -273,6 +301,8 @@ def _run_subset(
     sub: MetricCommandReceipt,
     sub_sha: str,
     metric_output_dir: Path,
+    trial_dirs: dict[str, Path],
+    metric_setup_dir: Path | None,
     configuration_sha256: str,
     case_lock_sha256: dict[str, str],
     max_gaps: int | None,
@@ -294,19 +324,16 @@ def _run_subset(
     }
     m_full = full.score.value if full.score is not None else None
     m_sub = sub.score.value if sub.score is not None else None
-    if sub.status != "complete" or m_sub is None or m_full is None:
-        reason = sub.unavailable_reason or (sub.score.missing_score_reason if sub.score is not None else None)
-        precheck = Stage3GenerationReceipt.model_validate(
-            {
-                **base,
-                "status": "unavailable",
-                "unavailable_reason": f"stage 2 M(Bᵢ) unavailable: {reason or 'null score'}",
-            }
-        )
+    if m_full is None:
+        precheck = _unavailable_precheck(base, f"stage 1 M(B) unavailable: {_null_score_reason(full)}")
+    elif sub.status != "complete" or m_sub is None:
+        precheck = _unavailable_precheck(base, f"stage 2 M(Bᵢ) unavailable: {_null_score_reason(sub)}")
     elif m_full == m_sub:
         precheck = Stage3GenerationReceipt.model_validate({**base, "status": "zero_gap"})
+    elif m_full < m_sub:
+        precheck = _unavailable_precheck(base, "negative_gap")
 
-    request = build_generation_request(loaded, lc, subset, metric_output_dir=metric_output_dir, max_gaps=max_gaps)
+    request = build_generation_request(loaded, lc, subset, max_gaps=max_gaps)
     request_bytes = json_bytes(request.to_payload())
     request_sha256 = None if precheck is not None else digest_bytes(request_bytes)
 
@@ -354,6 +381,8 @@ def _run_subset(
             pending=pending,
             sub=sub,
             metric_output_dir=metric_output_dir,
+            trial_dirs=trial_dirs,
+            metric_setup_dir=metric_setup_dir,
             request_bytes=request_bytes,
             base={**base, "request_sha256": request_sha256},
             kill_grace_seconds=kill_grace_seconds,
@@ -375,6 +404,8 @@ def _stage_and_run(
     pending: Path,
     sub: MetricCommandReceipt,
     metric_output_dir: Path,
+    trial_dirs: dict[str, Path],
+    metric_setup_dir: Path | None,
     request_bytes: bytes,
     base: dict[str, object],
     kill_grace_seconds: float,
@@ -392,7 +423,15 @@ def _stage_and_run(
     atomic_write_bytes(pending / "request.json", request_bytes)
     workspace_dir = pending / "workspace"
     try:
-        stage_workspace(lc, subset, workspace_dir, work_root=case_dir.parent.parent)
+        stage_workspace(
+            lc,
+            subset,
+            workspace_dir,
+            trial_dirs=trial_dirs,
+            metric_output_dir=metric_output_dir,
+            metric_setup_dir=metric_setup_dir,
+            work_root=case_dir.parent.parent,
+        )
     except (OSError, ValueError) as exc:
         return unavailable(f"case {cid}, subset {sid}, path {workspace_dir}: staging failed: {exc}")
 
@@ -463,13 +502,11 @@ def _stage_and_run(
         "output_files": directory_manifest(output_dir),
     }
 
-    if result.timed_out:
-        return Stage3GenerationReceipt.model_validate({**base, **fields, "status": "partial"})
     if response is None:
         return unavailable(response_error or "missing or invalid response.json", **fields)
     if response.error is not None:
         return unavailable(response.error, **fields)
-    if not result.succeeded:
+    if result.timed_out or not result.succeeded:
         return Stage3GenerationReceipt.model_validate({**base, **fields, "status": "partial"})
     return Stage3GenerationReceipt.model_validate({**base, **fields, "status": "complete"})
 
@@ -480,6 +517,8 @@ def generate(
     lc: LoadedCase,
     case_dir: Path,
     *,
+    results: Stage1Results,
+    metric_setup_dir: Path | None,
     max_gaps: int | None = None,
     kill_grace_seconds: float = 60.0,
     implementation_sha256: str | None = None,
@@ -488,6 +527,8 @@ def generate(
     if max_gaps is not None and max_gaps < 1:
         raise ValueError("--max-gaps must be at least 1")
     full, full_sha, upstream = _load_upstream_receipts(lc, case_dir)
+    execution_dir = case_dir / "execution"
+    rows_by_id = {row.task.task_id: row for row in results.execution_results}
     configuration_sha256 = generation_configuration_sha256(
         verified,
         generation_lock_keys(loaded),
@@ -509,6 +550,11 @@ def generate(
             sub=sub,
             sub_sha=sub_sha,
             metric_output_dir=(case_dir / "metric-subsets" / name / "output").resolve(),
+            trial_dirs={
+                tid: (execution_dir / rows_by_id[tid].native_results_path).resolve()
+                for tid in subsets[subset_id].task_ids
+            },
+            metric_setup_dir=metric_setup_dir,
             configuration_sha256=configuration_sha256,
             case_lock_sha256=_case_lock_sha256(lc, subsets[subset_id], verified),
             max_gaps=max_gaps,

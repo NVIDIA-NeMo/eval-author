@@ -3,8 +3,10 @@
 
 """Stub generation command: copies one prepared task for the first uncovered tool in the gap report.
 
-`settings.mode` makes it misbehave on purpose: `timeout`, `error`, `ignore_sigterm`, `modify_input`, or
-`no_response`. It does not run `measure.py` or `report.py` and does not write `baseline-report.json`.
+`settings.mode` makes it misbehave on purpose: `timeout` and `ignore_sigterm` write `response.json` and
+then hang, `timeout_no_response` hangs before it writes one, `error` writes an error response and exits 2,
+`modify_input` edits the workspace, and `no_response` writes nothing. It reads the staged gap report and
+does not write `baseline-report.json`.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from generation_benchmark.models import GenerationAttempt, GenerationRequest, Ge
 from metric_benchmark.io import read_json
 
 STUB_TASKS = Path(__file__).resolve().parent / "stub_tasks"
-MODES = ("normal", "timeout", "error", "ignore_sigterm", "modify_input", "no_response")
+MODES = ("normal", "timeout", "timeout_no_response", "error", "ignore_sigterm", "modify_input", "no_response")
 SIGTERM_MARKER = "logs/sigterm-received"
 
 
@@ -49,8 +51,8 @@ def run(request_path: Path, workspace_dir: Path, output_dir: Path) -> None:
         raise ValueError(f"unknown stub mode {mode!r}; expected one of {', '.join(MODES)}")
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    if mode == "ignore_sigterm":
-        _ignore_sigterm_forever(output_dir)
+    if mode == "timeout_no_response":
+        time.sleep(3600)
     if mode == "no_response":
         return
     if mode == "error":
@@ -60,7 +62,7 @@ def run(request_path: Path, workspace_dir: Path, output_dir: Path) -> None:
         ethos = workspace_dir / request.workspace.ethos
         ethos.write_text(ethos.read_text(encoding="utf-8") + "\nmodified by stub\n", encoding="utf-8")
 
-    uncovered = _uncovered(Path(request.metric_output_dir))
+    uncovered = _uncovered(workspace_dir / request.workspace.metric_output)
     budget = uncovered[: request.max_gaps] if request.max_gaps is not None else uncovered
     attempts: list[GenerationAttempt] = []
     if budget:
@@ -73,14 +75,15 @@ def run(request_path: Path, workspace_dir: Path, output_dir: Path) -> None:
         else:
             attempts.append(GenerationAttempt(slug=slug, tool=tool, status="failed", reason="no prepared stub task"))
 
-    if mode == "timeout":
-        time.sleep(3600)
-
     attempted = {attempt.tool for attempt in attempts}
     write_model(
         output_dir / "response.json",
         GenerationResponse(attempts=attempts, unattempted=[name for name in uncovered if name not in attempted]),
     )
+    if mode == "timeout":
+        time.sleep(3600)
+    if mode == "ignore_sigterm":
+        _ignore_sigterm_forever(output_dir)
 
 
 def main(argv: list[str] | None = None) -> None:

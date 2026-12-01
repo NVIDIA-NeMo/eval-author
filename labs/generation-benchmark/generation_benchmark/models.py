@@ -513,6 +513,9 @@ class GenerationWorkspacePaths(Model):
     ethos: Text = "ETHOS.md"
     agent: Text = "agent"
     tasks: Text = "tasks"
+    trials: Text = "trials"
+    metric_output: Text = "metric-output"
+    metric_setup: Text = "metric-setup"
 
 
 class GenerationAgentRef(Model):
@@ -532,7 +535,6 @@ class GenerationRequest(SchemaModel):
     eval_subset_id: Text
     tasks: list[Task] = Field(min_length=1)
     workspace: GenerationWorkspacePaths = Field(default_factory=GenerationWorkspacePaths)
-    metric_output_dir: Text
     agent: GenerationAgentRef
     settings: dict[Text, JsonValue] = Field(default_factory=dict)
     max_gaps: int | None = Field(default=None, ge=1)
