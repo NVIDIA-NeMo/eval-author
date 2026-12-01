@@ -39,7 +39,7 @@ Stage 4 runs a structural check, `oracle`, `nop`, and `A` on `Gᵢ`. The check a
 2. **Subset baseline.** Measure each subset `M(Bᵢ)` from those trials.
 3. **Generate.** When `M(B) = M(Bᵢ)`, record `zero_gap` and do not run `G`. Otherwise stage the workspace, which includes the stage 2 metric output, and run `G`. The directories under `output/tasks/` are `Gᵢ`.
 4. **Run and measure.** Run the structural check, `oracle`, `nop`, and `A` on `Gᵢ`. Record the outcomes. Measure `M(Bᵢ⁺)`.
-5. **Analysis.** Write `generation-analysis.json`.
+5. **Analysis.** Write each case's `generation-analysis.json`.
 
 ![Generation benchmark stages. Artifacts sit on the boundary between the stages that write them and the stages that read them.](assets/stages.svg)
 
@@ -149,7 +149,7 @@ Run `run_generation_experiment.py --benchmark generation-experiment.yml --run-id
     generation/<subset-dir>/        # request.json, workspace/, output/, receipt.json
     execution-gen/<subset-dir>/     # H(Gᵢ), oracle, nop, and the structural check
     metric-plus/<subset-dir>/       # M(Bᵢ⁺): request.json, output/, receipt.json
-  generation-analysis.json
+    generation-analysis.json        # stage 5: the case's headline and counts
 ```
 
 `NNNN` is the case's position in `cases.yml`. See [Cases](#cases). `<subset-dir>` is the `subset-NNNNNN` directory written for that subset under `metric-subsets/`. `generation-inputs.json` records the run id, the implementation digest, and the lock entries the run read. The [lock file](benchmark-format.md#lock-file) sits beside the experiment file. A different `--run-id` needs a new work root. A changed pin invalidates the stages that recorded it, as described in the [stage contract](stages.md#stage-contract). The case directory is outside the work root and is never written.

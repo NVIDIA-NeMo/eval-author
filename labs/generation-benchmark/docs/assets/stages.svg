@@ -170,6 +170,6 @@
   <text x="56" y="1598" class="seam">STAGE 5 WRITES</text>
   <rect x="56" y="1610" width="1168" height="68" rx="12" fill="#e2e8f0" stroke="#94a3b8"/>
   <text x="72" y="1630" class="eyebrow" fill="#334155">stage 5</text>
-  <text x="72" y="1652" class="label">generation-analysis.json</text>
-  <text x="72" y="1670" class="detail">Median of defined Rᵢ, and the status and quality counts.</text>
+  <text x="72" y="1652" class="label">cases/case-NNNN/generation-analysis.json</text>
+  <text x="72" y="1670" class="detail">Per case: median of defined Rᵢ, and the status and quality counts.</text>
 </svg>

@@ -32,9 +32,9 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
 | 2. Subset baseline | `subsets` | `cases/case-NNNN/metric-subsets/` |
 | 3. Generate | `generate` | `cases/case-NNNN/generation/` |
 | 4. Run and measure | `measure` | `cases/case-NNNN/execution-gen/`, `metric-plus/` |
-| 5. Analysis | `analysis` | `generation-analysis.json` |
+| 5. Analysis | `analysis` | `cases/case-NNNN/generation-analysis.json` |
 
-`--case CASE_ID` runs stages 0 to 4 for that case and leaves other cases untouched. An unknown id is an error before any stage runs. Stage 5 does not run, because its headline is the median across all cases. `--invalidate-stage` with `--case` removes only that case's directories. `--invalidate-stage analysis` with `--case` is an error.
+`--case CASE_ID` runs stages 0 to 5 for that case and leaves other cases untouched. An unknown id is an error before any stage runs. `--invalidate-stage` with `--case` removes only that case's directories.
 
 ## Stage 0: metric setup
 
@@ -132,7 +132,7 @@ When no `Gᵢ` directory is measured, because `Gᵢ` is empty or every directory
 
 ## Stage 5: analysis
 
-**Purpose.** Compute `ΔMᵢ` and `Rᵢ`, and write `generation-analysis.json`. `ΔMᵢ` is `M(Bᵢ⁺) − M(Bᵢ)`. `Rᵢ = ΔMᵢ / (M(B) − M(Bᵢ))`.
+**Purpose.** Compute `ΔMᵢ` and `Rᵢ` for each subset in the case, and write the case's `generation-analysis.json`. `ΔMᵢ` is `M(Bᵢ⁺) − M(Bᵢ)`. `Rᵢ = ΔMᵢ / (M(B) − M(Bᵢ))`.
 
 **Inputs.**
 
@@ -142,13 +142,13 @@ When no `Gᵢ` directory is measured, because `Gᵢ` is empty or every directory
 - The stage 3 partial-run mark.
 - The metric command identity recorded on each measurement receipt.
 
-**Operation.** Read the saved receipts and scores. Write only `generation-analysis.json`. Compute the headline and the counts below.
+**Operation.** Read the saved receipts and scores for the case. Write only `cases/case-NNNN/generation-analysis.json`. Compute the case's headline and the counts below.
 
-**Outputs.** `generation-analysis.json` contains the following.
+**Outputs.** `cases/case-NNNN/generation-analysis.json` contains the following.
 
 - Per subset: status `included`, `zero_gap`, or `unavailable`; whether the generation run was partial; `M(Bᵢ)`, `M(Bᵢ⁺)`, `ΔMᵢ`, `Rᵢ`; `m_after_source` `measured` or `unchanged`; and the reason for any missing value.
 - `M(B)`. An `Rᵢ` above 1 means `Gᵢ` covered an item that `B` does not cover.
-- The headline: the median of every defined `Rᵢ`, including `Rᵢ > 1`, and the count of defined values. The raw `ΔMᵢ` values sit beside the headline, because `R` is quantized when `D` is small.
+- The case's headline: the median of every defined `Rᵢ` in the case, including `Rᵢ > 1`, and the count of defined values. The raw `ΔMᵢ` values sit beside the headline, because `R` is quantized when `D` is small.
 - Counts of `included`, `partial` (a subset of `included`), `zero_gap`, and `unavailable`.
 - Per subset, the quality counts for `Gᵢ`: `structural_failed`, `oracle_failed`, `nop_passed`, `nop_no_reward`, `agent_error`, and `agent_no_trace`.
 
