@@ -71,7 +71,7 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
 
 **Operation.** For each subset, select the rows whose task id is in `Bᵢ`. Measure `M(Bᵢ)` on those rows and the same `D` when declared, with the same metric command as stage 1. The command writes its output under `metric-subsets/subset-NNNNNN/output/`.
 
-**Outputs.** `metric-subsets/`: one result per subset, in `subset-NNNNNN/` order of sorted subset id. Stage 3 stages that output.
+**Outputs.** `metric-subsets/`: one result per subset, in `subset-NNNNNN/` order of sorted subset id. Stage 3 stages that output into the generator's workspace under `metric-output/`.
 
 **Completion.** Every subset has a score or an explicit unavailable value. A subset whose score is null, or whose output does not load as `metric.score.output`, is `unavailable` in stage 5.
 

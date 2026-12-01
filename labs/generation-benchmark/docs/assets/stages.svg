@@ -112,7 +112,7 @@
   <text x="72" y="926" class="label">metric-subsets/</text>
   <text x="72" y="944" class="detail">One directory per subset</text>
   <text x="664" y="926" class="label">Generator command</text>
-  <text x="664" y="944" class="detail">Staged with the agent, ETHOS, Bᵢ, and the metric output</text>
+  <text x="664" y="944" class="detail">Staged with the agent, ETHOS, Bᵢ, H(Bᵢ), the metric output, and D</text>
 
   <path d="M640 966 V982" class="flow"/>
 
