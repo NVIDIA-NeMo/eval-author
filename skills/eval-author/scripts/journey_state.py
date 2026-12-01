@@ -958,9 +958,23 @@ def update(repo: Path, patch: dict, *, expected_revision: int | None = None, sta
         if simulation_scope is not None and state["journey"] != simulation_scope:
             raise ValueError("Select the authoring journey before changing user simulation")
         create_patch = patch.get("scopes", {}).get("create") if isinstance(patch.get("scopes"), dict) else None
-        if state["journey"] == "audit" and any(
-            isinstance(patch.get(field), dict) and {"create", "expand"} & patch[field].keys()
-            for field in ("scopes", "journey_status")
+        scope_patch = patch.get("scopes", {})
+        expand_patch = scope_patch.get("expand") if isinstance(scope_patch, dict) else None
+        existing_audit_choice = (
+            state_only
+            and set(patch) == {"scopes"}
+            and set(scope_patch) == {"expand"}
+            and isinstance(expand_patch, dict)
+            and set(expand_patch) == {"entry_choice"}
+            and expand_patch["entry_choice"]["kind"] == "existing_audit"
+        )
+        if (
+            state["journey"] == "audit"
+            and not existing_audit_choice
+            and any(
+                isinstance(patch.get(field), dict) and {"create", "expand"} & patch[field].keys()
+                for field in ("scopes", "journey_status")
+            )
         ):
             raise ValueError("Select an authoring journey before updating creation progress or expansion progress")
         prior_create = state["scopes"].get("create", {})
@@ -977,9 +991,7 @@ def update(repo: Path, patch: dict, *, expected_revision: int | None = None, sta
         )
         if typed_create and expected_revision is None:
             raise ValueError("Creation scope updates require --expected-revision from the latest show")
-        scope_patch = patch.get("scopes", {})
         prior_expand = state["scopes"].get("expand", {})
-        expand_patch = scope_patch.get("expand") if isinstance(scope_patch, dict) else None
         if (
             isinstance(prior_expand, dict)
             and "audit_handoff" in prior_expand
@@ -992,7 +1004,7 @@ def update(repo: Path, patch: dict, *, expected_revision: int | None = None, sta
                 raise ValueError("Audit handoff scope updates require --expected-revision from the latest show")
         if isinstance(expand_patch, dict) and "entry_choice" in expand_patch:
             expansion_state.validate_entry_choice(expand_patch["entry_choice"])
-            if state["journey"] != "expand":
+            if state["journey"] != "expand" and not existing_audit_choice:
                 raise ValueError("Expansion entry choices require the expansion journey")
             if expected_revision is None:
                 raise ValueError("Expansion entry choices require --expected-revision from the latest show")
@@ -1002,7 +1014,7 @@ def update(repo: Path, patch: dict, *, expected_revision: int | None = None, sta
         if retained_expansion and isinstance(scope_patch, dict) and "expand" in scope_patch:
             if not isinstance(expand_patch, dict):
                 raise ValueError("Retain structured expansion progress when updating its scope")
-        if (
+        if not existing_audit_choice and (
             typed_expansion
             or retained_expansion
             and (expansion_status or state["journey"] == "expand" and "pending_question" in patch)
@@ -1255,6 +1267,28 @@ def import_legacy(repo: Path) -> dict:
         return state
 
 
+def existing_audit_available(repo: Path, state: dict) -> bool:
+    """Inspect only retained report references, without reconciling upstream audit evidence."""
+    lifecycle = audit_state.record(state)
+    findings = lifecycle.get("findings") if lifecycle else None
+    if not findings or "content" not in findings:
+        return False
+    try:
+        for key in ("report", "content"):
+            ref = findings[key]
+            path = _task_local_path(repo, ref["path"])
+            if _file_digest(path, MAX_BYTES)[0] != ref["digest"]:
+                return False
+        content = read_json(_task_local_path(repo, findings["content"]["path"]))
+        recommendations = content.get("recommendations") if isinstance(content, dict) else None
+        if not isinstance(recommendations, list) or not recommendations:
+            return False
+        audit_state.recommendation_ids([row["id"] for row in recommendations])
+        return True
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
@@ -1269,6 +1303,9 @@ def main() -> int:
     init.add_argument("--journey", choices=JOURNEYS)
     init.add_argument("--setup", choices=("gym", "harbor"))
     commands.add_parser("show", help="Read state and derive checklist without writing")
+    commands.add_parser(
+        "improvement-entry", help="Detect usable saved audit findings without writes or other evidence reads"
+    )
     relocation = commands.add_parser(
         "rebind", help="Recover relocated state and reopen approvals; preserve prior context"
     )
@@ -1294,6 +1331,15 @@ def main() -> int:
         if args.state_only and args.command not in {"init", "show", "update"}:
             raise ValueError("--state-only supports prerequisite init, show, and update only")
         repo = repository_root(args.repo)
+        if args.command == "improvement-entry":
+            try:
+                state_path(repo).stat()
+            except FileNotFoundError:
+                available = False
+            else:
+                available = existing_audit_available(repo, load_state(repo, state_only=True))
+            print(json.dumps({"existing_audit": available}))
+            return 0
         if args.command == "init":
             state = initialize(
                 repo, agent=args.agent, journey=args.journey, setup=args.setup, state_only=args.state_only

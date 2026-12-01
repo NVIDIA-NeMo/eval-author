@@ -59,7 +59,7 @@ if Path(sys.argv[0]).name == "apt-get":
     if "--print-uris" in args:
         print(os.environ["APT_TEST_PLAN"], end="")
         sys.exit(int(os.environ.get("APT_TEST_PLAN_EXIT", "0")))
-    assert "--no-download" in args
+    assert ("--no-download" in args) != ("'file:" in os.environ["APT_TEST_PLAN"])
     assert not json.loads(state.read_text())["active"]
     archive = Path(next(arg.split("=", 1)[1] for arg in args if arg.startswith("Dir::Cache::archives=")))
     for destination in json.loads(state.read_text())["finished"]:
@@ -115,6 +115,10 @@ def plan_entry(index):
     )
 
 
+def local_entry(index):
+    return plan_entry(index).replace("https://snapshot.ubuntu.com/ubuntu/", "file:/srv/apt-snapshot/")
+
+
 @pytest.mark.parametrize("version,query_exit", [("2.8.3", "0"), ("", "0"), ("", "1")])
 def test_unpatched_or_missing_apt_rejects_before_acquisition(apt_commands, version, query_exit):
     run, archive = apt_commands
@@ -143,9 +147,9 @@ def test_patched_apt_allows_acquisition(apt_commands, version):
 
 def test_recipe_bootstraps_patched_apt_without_retries_before_helper():
     recipe = (ROOT / "tools/live_shard.Dockerfile").read_text().replace("\\\n", " ")
-    update = "apt-get update -o Acquire::Retries=0"
+    update = "attempt apt-get update -o Acquire::Retries=0"
     bootstrap = (
-        "apt-get install -y --no-install-recommends -o Acquire::Retries=0 "
+        "attempt apt-get install -y --no-install-recommends -o Acquire::Retries=0 "
         "apt=2.8.4ubuntu0.1 libapt-pkg6.0t64=2.8.4ubuntu0.1"
     )
     helper = 'bash /opt/live_shard_apt.sh /var/cache/apt/archives "$APT_SNAPSHOT"'
@@ -173,10 +177,20 @@ calls = json.loads(state.read_text())
 source = Path(os.environ["APT_TEST_SOURCES"]).read_text()
 calls.append([name, args, source])
 state.write_text(json.dumps(calls))
+if name == "sleep":
+    assert args in (["5"], ["10"])
+    sys.exit(0)
 if name == "apt-get":
     phase = "index" if args[0] == "update" else "bootstrap"
     if phase == "index" and "Suites: noble noble-updates noble-security" in source:
         phase = "full"
+    debris = [Path(os.environ["APT_TEST_LISTS"], "partial/InRelease"), Path(os.environ["APT_TEST_ARCHIVES"], "partial/x.deb")]
+    assert not any(path.exists() for path in debris), "partial state survived into a rerun"
+    if os.environ.get("APT_TEST_FLAKY") == phase and sum(c[1] == args for c in calls) < 3:
+        for path in debris:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"truncated")
+        sys.exit(100)
     sys.exit(7 if os.environ.get("APT_TEST_FAIL") == phase else 0)
 if name == "dpkg-query":
     if args == ["-W"]:
@@ -194,12 +208,15 @@ assert name == "dependency-helper"
 """
     )
     fake.chmod(0o755)
-    for name in ("dpkg", "dpkg-query", "dependency-helper"):
+    for name in ("dpkg", "dpkg-query", "dependency-helper", "sleep"):
         (binary / name).symlink_to(fake)
     helper = tmp_path / "helper.sh"
     helper.write_text('exec dependency-helper "$@"\n')
     recipe = (ROOT / "tools/live_shard.Dockerfile").read_text().replace("\\\n", " ")
     script = recipe.split("\nRUN ", 1)[1].split("\nRUN ", 1)[0]
+    mount = "--mount=type=bind,source=apt-snapshot,target=/srv/apt-snapshot "
+    assert script.startswith(mount)
+    script = script.removeprefix(mount).replace("/srv/apt-snapshot", str(tmp_path / "copy"))
     script = script.replace("/etc/apt/sources.list.d/ubuntu.sources", str(sources))
     script = script.replace("/opt/live_shard_apt.sh", str(helper))
     script = script.replace("/opt/execution-image-packages.txt", str(tmp_path / "packages.txt"))
@@ -212,6 +229,8 @@ assert name == "dependency-helper"
         "APT_SNAPSHOT": "20261105T000000Z",
         "APT_TEST_STATE": str(state),
         "APT_TEST_SOURCES": str(sources),
+        "APT_TEST_LISTS": str(tmp_path / "lists"),
+        "APT_TEST_ARCHIVES": str(tmp_path / "archives"),
     }
 
     def run(**changes):
@@ -227,8 +246,16 @@ assert name == "dependency-helper"
     return run, tmp_path
 
 
-def test_generated_recipe_bootstraps_security_only_before_full_update(bootstrap_commands):
+@pytest.mark.parametrize("copy", [False, True])
+def test_generated_recipe_bootstraps_security_only_before_full_update(bootstrap_commands, copy):
     run, tmp_path = bootstrap_commands
+    public = "https://snapshot.ubuntu.com/ubuntu/20261105T000000Z/"
+    uri = public
+    if copy:
+        release = tmp_path / "copy/20261105T000000Z/dists/noble-security/InRelease"
+        release.parent.mkdir(parents=True)
+        release.write_bytes(b"signed")
+        uri = f"file:{tmp_path}/copy/20261105T000000Z/"
     result, calls = run()
     assert result.returncode == 0, result.stderr
     assert [name for name, _, _ in calls] == [
@@ -243,13 +270,15 @@ def test_generated_recipe_bootstraps_security_only_before_full_update(bootstrap_
         "dpkg-query",
     ]
     security = (
-        "Types: deb\nURIs: https://snapshot.ubuntu.com/ubuntu/20261105T000000Z/\n"
+        f"Types: deb\nURIs: {uri}\n"
         "Suites: noble-security\nComponents: main\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n"
     )
     full = security.replace("Suites: noble-security", "Suites: noble noble-updates noble-security").replace(
         "Components: main", "Components: main universe"
     )
     assert [source for _, _, source in calls] == [security] * 6 + [full] * 3
+    # The image keeps the public snapshot source whichever source the build used.
+    assert (tmp_path / "ubuntu.sources").read_text() == full.replace(uri, public)
     update = [
         "update",
         "-o",
@@ -280,8 +309,8 @@ def test_generated_recipe_bootstraps_security_only_before_full_update(bootstrap_
     ]
 
 
-@pytest.mark.parametrize("failure,expected", [("index", 1), ("bootstrap", 2), ("full", 7)])
-def test_generated_recipe_failed_apt_command_aborts_transaction(bootstrap_commands, failure, expected):
+@pytest.mark.parametrize("failure,expected,attempts", [("index", 5, 3), ("bootstrap", 6, 3), ("full", 7, 1)])
+def test_generated_recipe_failed_apt_command_aborts_transaction(bootstrap_commands, failure, expected, attempts):
     run, tmp_path = bootstrap_commands
     result, calls = run(APT_TEST_FAIL=failure)
     assert result.returncode == 7
@@ -290,11 +319,28 @@ def test_generated_recipe_failed_apt_command_aborts_transaction(bootstrap_comman
     assert (tmp_path / "helper.sh").is_file()
     assert not (tmp_path / "packages.txt").exists()
     assert not any(name == "dependency-helper" for name, _, _ in calls)
-    assert [args for name, args, _ in calls if name == "apt-get"].count(calls[-1][1]) == 1
+    assert [args for name, args, _ in calls if name == "apt-get"].count(calls[-1][1]) == attempts
     if failure != "full":
         assert all("Suites: noble-security\nComponents: main\n" in source for _, _, source in calls)
         assert all("Acquire::Retries=1" not in args for _, args, _ in calls)
         assert "EA_TOOLING_STAGE=apt_full_index" not in result.stdout
+
+
+@pytest.mark.parametrize("phase", ["index", "bootstrap"])
+def test_generated_recipe_reruns_only_the_failed_snapshot_command(bootstrap_commands, phase):
+    run, _ = bootstrap_commands
+    result, calls = run(APT_TEST_FLAKY=phase)
+    assert result.returncode == 0, result.stderr
+    apt_calls = [args[0] for name, args, _ in calls if name == "apt-get"]
+    rerun = "update" if phase == "index" else "install"
+    assert apt_calls == (
+        ["update"] * 3 + ["install", "update"] if rerun == "update" else ["update"] + ["install"] * 3 + ["update"]
+    )
+    assert [args for name, args, _ in calls if name == "sleep"] == [["5"], ["10"]]
+    retried = [args for name, args, _ in calls if name == "apt-get"][:4]
+    assert all("Acquire::Retries=0" in args for args in retried)
+    assert result.stderr.count("retrying") == 2
+    assert any(name == "dependency-helper" for name, _, _ in calls)
 
 
 @pytest.mark.parametrize("package", ["apt", "libapt-pkg6.0t64"])
@@ -360,6 +406,8 @@ calls.append([name, args])
 state.write_text(json.dumps(calls))
 if name == "curl":
     sys.exit(28)
+elif name == "sleep":
+    assert args in (["5"], ["10"])
 elif name == "timeout":
     assert args[:3] == ["--kill-after=1s", "25s", "bash"]
     if os.environ.get("APT_TEST_DIAGNOSTIC_FAIL"):
@@ -374,9 +422,22 @@ elif name == "apt-get":
     phase = "update" if "update" in args else "download"
     if os.environ.get("APT_TEST_FAIL") == phase:
         sys.exit(7)
+    root = Path(next(a for a in args if a.startswith("Dir::State::lists=")).split("=", 1)[1]).parent
+    debris = [root / "lists/partial/InRelease", root / "archives/partial/x.deb"]
+    assert not any(path.exists() for path in debris), "partial state survived into a rerun"
+    flaky = os.environ.get("APT_TEST_FLAKY", "")
+    if flaky and flaky in args and sum(flaky in c[1] for c in calls) < 3:
+        for path in debris:
+            path.write_bytes(b"truncated")
+        if phase == "download":
+            Path(f"{flaky.split('=')[0]}_2.8.4ubuntu0.1_amd64.deb").write_bytes(b"truncated")
+        sys.exit(100)
     if phase == "download":
-        for package in ("apt", "libapt-pkg6.0t64"):
-            Path(f"{package}_2.8.4ubuntu0.1_amd64.deb").write_bytes(b"synthetic archive")
+        for spec in args[args.index("download") + 1 :]:
+            assert not Path(f"{spec.split('=')[0]}_2.8.4ubuntu0.1_amd64.deb").exists()
+    if phase == "download":
+        for spec in args[args.index("download") + 1 :]:
+            Path(f"{spec.split('=')[0]}_2.8.4ubuntu0.1_amd64.deb").write_bytes(b"synthetic archive")
 elif name == "dpkg-deb":
     if args[0] == "--show":
         package = Path(args[2]).name.split("_")[0]
@@ -397,7 +458,7 @@ else:
 """
     )
     fake.chmod(0o755)
-    for name in ("dpkg", "dpkg-query", "dpkg-deb", "curl", "timeout"):
+    for name in ("dpkg", "dpkg-query", "dpkg-deb", "curl", "timeout", "sleep"):
         (binary / name).symlink_to(fake)
     root = tmp_path / "private-apt"
 
@@ -429,7 +490,7 @@ def test_native_diagnostic_is_bounded_prebootstrap_and_preserves_status(
         assert not any(name == "dpkg-deb" for name, _ in calls)
         assert not (root / "usr").exists()
         if bootstrap_failure == "update":
-            assert sum(name == "apt-get" for name, _ in calls) == 1
+            assert sum(name == "apt-get" for name, _ in calls) == 3
 
 
 def test_native_bootstrap_isolates_fixed_apt_from_vulnerable_host(native_bootstrap_commands):
@@ -437,9 +498,12 @@ def test_native_bootstrap_isolates_fixed_apt_from_vulnerable_host(native_bootstr
     assert result.returncode == 0, result.stderr
     assert not any(name == "dpkg-query" for name, _ in calls)
     apt_calls = [args for name, args in calls if name == "apt-get"]
-    assert len(apt_calls) == 2
+    assert len(apt_calls) == 3
     assert all("Acquire::Retries=0" in args for args in apt_calls)
-    assert apt_calls[1][-3:] == ["download", "apt=2.8.4ubuntu0.1", "libapt-pkg6.0t64=2.8.4ubuntu0.1"]
+    assert [args[-2:] for args in apt_calls[1:]] == [
+        ["download", "apt=2.8.4ubuntu0.1"],
+        ["download", "libapt-pkg6.0t64=2.8.4ubuntu0.1"],
+    ]
     assert all("install" not in args and "upgrade" not in args for args in apt_calls)
     assert all(f"Dir::Etc::sourcelist={root}/ubuntu.sources" in args for args in apt_calls)
     assert all("Dir::Etc::sourceparts=-" in args for args in apt_calls)
@@ -448,12 +512,59 @@ def test_native_bootstrap_isolates_fixed_apt_from_vulnerable_host(native_bootstr
     assert (root / "usr/lib/apt/apt-helper").is_file()
 
 
+def test_native_bootstrap_reads_only_the_snapshot_copy(native_bootstrap_commands, tmp_path):
+    copy = tmp_path / "copy"
+    release = copy / "20261105T000000Z/dists/noble-security/InRelease"
+    release.parent.mkdir(parents=True)
+    release.write_bytes(b"signed")
+    result, calls, root = native_bootstrap_commands(EA_APT_SNAPSHOT_COPY=str(copy))
+    assert result.returncode == 0, result.stderr
+    assert not any(name in ("timeout", "curl") for name, _ in calls)
+    sources = (root / "ubuntu.sources").read_text()
+    assert f"URIs: file:{copy.resolve()}/20261105T000000Z/\n" in sources
+    assert "snapshot.ubuntu.com" not in sources
+    apt_calls = [args for name, args in calls if name == "apt-get"]
+    assert len(apt_calls) == 3
+    assert all("APT::Architectures=amd64" in args and "Acquire::Languages=none" in args for args in apt_calls)
+    assert (root / "usr/lib/apt/apt-helper").is_file()
+
+
+@pytest.mark.parametrize("problem", ["missing", "empty"])
+def test_native_bootstrap_rejects_unusable_copy_before_acquisition(native_bootstrap_commands, tmp_path, problem):
+    copy = tmp_path / "copy"
+    if problem == "empty":
+        copy.mkdir()
+    result, calls, root = native_bootstrap_commands(EA_APT_SNAPSHOT_COPY=str(copy))
+    assert result.returncode != 0
+    assert not any(name == "apt-get" for name, _ in calls)
+    assert not root.exists()
+
+
 @pytest.mark.parametrize("failure", ["update", "download"])
 def test_native_bootstrap_failed_acquisition_never_extracts(native_bootstrap_commands, failure):
     result, calls, root = native_bootstrap_commands(APT_TEST_FAIL=failure)
     assert result.returncode == 7
     assert not any(name == "dpkg-deb" for name, _ in calls)
     assert not (root / "usr").exists()
+
+
+@pytest.mark.parametrize(
+    "flaky,expected",
+    [
+        ("update", ["update"] * 3 + ["apt=2.8.4ubuntu0.1", "libapt-pkg6.0t64=2.8.4ubuntu0.1"]),
+        ("apt=2.8.4ubuntu0.1", ["update"] + ["apt=2.8.4ubuntu0.1"] * 3 + ["libapt-pkg6.0t64=2.8.4ubuntu0.1"]),
+        ("libapt-pkg6.0t64=2.8.4ubuntu0.1", ["update", "apt=2.8.4ubuntu0.1"] + ["libapt-pkg6.0t64=2.8.4ubuntu0.1"] * 3),
+    ],
+)
+def test_native_bootstrap_reruns_only_failed_acquisition(native_bootstrap_commands, flaky, expected):
+    result, calls, root = native_bootstrap_commands(APT_TEST_FLAKY=flaky)
+    assert result.returncode == 0, result.stderr
+    apt_calls = [args for name, args in calls if name == "apt-get"]
+    assert [args[-1] for args in apt_calls] == expected
+    assert all("Acquire::Retries=0" in args for args in apt_calls)
+    assert result.stderr.count("retrying") == 2
+    assert [args for name, args in calls if name == "sleep"] == [["5"], ["10"]]
+    assert (root / "usr/lib/apt/apt-helper").is_file()
 
 
 @pytest.mark.parametrize("version", ["2.8.3", "", "2.8.4ubuntu0.2"])
@@ -474,7 +585,7 @@ def test_ci_bootstraps_private_apt_before_both_python_test_groups():
     tests = next(step for step in job["steps"] if step.get("name") == "Run tests across runner CPUs")
     assert job["steps"].index(bootstrap) < job["steps"].index(tests)
     assert bootstrap["run"] == 'bash tools/bootstrap_native_apt.sh "$RUNNER_TEMP/native-apt"'
-    assert bootstrap["timeout-minutes"] == 3
+    assert bootstrap["timeout-minutes"] == 6
     assert tests["env"]["EVAL_AUTHOR_NATIVE_APT_ROOT"] == "${{ runner.temp }}/native-apt"
 
 
@@ -775,6 +886,41 @@ def test_entire_plan_validated_before_any_download(apt_commands, bad_line):
     assert result.returncode != 0
     assert len(state["calls"]) == 1
     assert not state["finished"]
+    assert "EA_TOOLING_STAGE=apt_install" not in result.stdout
+
+
+def test_local_copy_plan_installs_directly_without_staging(apt_commands):
+    run, archive = apt_commands
+    result, state = run(APT_TEST_PLAN="".join(local_entry(i) for i in range(9)))
+    assert result.returncode == 0, result.stderr
+    assert [name for name, _ in state["calls"]] == ["apt-get", "apt-get"]
+    install = state["calls"][1][1]
+    assert "--no-download" not in install and "--print-uris" not in install
+    assert install[install.index("install") + 1 :] == PACKAGES
+    assert not list(archive.iterdir())
+    assert [line.split(" uptime=")[0] for line in result.stdout.splitlines()] == [
+        "EA_TOOLING_STAGE=apt_acquire",
+        "EA_TOOLING_STAGE=apt_plan_validate",
+        "EA_TOOLING_STAGE=apt_install",
+        "EA_TOOLING_STAGE=apt_cleanup",
+    ]
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        local_entry(0) + plan_entry(1),
+        plan_entry(0) + local_entry(1),
+        local_entry(0) + local_entry(1).replace("/srv/apt-snapshot/", "/srv/elsewhere/"),
+        local_entry(0) + local_entry(1).replace("20261105T000000Z", "20261104T000000Z"),
+        local_entry(0) + local_entry(1).replace("file:/srv", "file://srv"),
+    ],
+)
+def test_mixed_or_foreign_local_plan_is_rejected_before_install(apt_commands, plan):
+    run, _ = apt_commands
+    result, state = run(APT_TEST_PLAN=plan)
+    assert result.returncode != 0
+    assert len(state["calls"]) == 1
     assert "EA_TOOLING_STAGE=apt_install" not in result.stdout
 
 

@@ -15,6 +15,12 @@ Eval Author normally saves reports and evaluation artifacts in the repository yo
 
 The [rubric base simulation](determinism-checks.md#rubric-base-simulation) writes this table for the refund base and each mutation under `<case>/table/`. Its `summary.html` shows the base table, what each mutation lowered and every score side by side; `summary.md` and `summary.json` hold the same scores. Each case's `simulated-premises.json` lists its simulated inputs.
 
+## Recovery comparisons
+
+The experimental [recovery comparison runner](../labs/metric-benchmark/docs/run-evals.md#recovery-comparisons) compares the same agent on a baseline task and a task with one controlled obstacle. Its `difficulty-matrix.json` lists paired outcomes, scenario severity, and whether the intended failure occurred. Open the linked trial files to inspect tool responses and recovery behavior.
+
+Scripted controls show that the obstacle can cause its intended failure and that a correct strategy still passes. Model trials measure the selected agent. Read failed baseline trials first: a failure in both arms usually has a cause unrelated to the obstacle. Difficulty results do not change rubric scores. All bundled scenarios are synthetic.
+
 ## Case and run catalog
 
 Open `.eval-author/report.html` in a browser. It is a single offline file with
@@ -84,8 +90,8 @@ Translation rejects tasks with `trajectory.json` and target
 their behavior with user simulation.
 
 An interactive runner and checked information boundaries are still required
-before execution. The generated prompt requests the exact opening message, but
-the conversation evidence must confirm that the simulator sent it. Valid files
+before execution. In each trial, your agent's trajectory is in `agent/` and the
+simulated user's messages are in `user-agent/`. Valid files
 and passing synthetic controls do not establish an actual-agent run or measured
 coverage. Native NeMo Gym User-sim authoring is not supported yet.
 

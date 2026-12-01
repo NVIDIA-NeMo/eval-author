@@ -38,10 +38,12 @@ def interaction_type_label(value: object) -> str:
     return INTERACTION_TYPE_LABELS[value]
 
 
+INTERACTION_DETAIL_FIELDS: Final = ("state_requirements", "prerequisite_checks", "conversation_scenario")
+
+
 def validate_interaction_plan(task: Mapping[str, object]) -> None:
-    fields = ("state_requirements", "prerequisite_checks", "conversation_scenario")
     if "interaction_type" not in task:
-        if any(field in task for field in fields):
+        if any(field in task for field in INTERACTION_DETAIL_FIELDS):
             raise ValueError("Interaction planning fields require interaction_type")
         return
     kind = task["interaction_type"]

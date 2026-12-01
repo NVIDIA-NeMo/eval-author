@@ -19,7 +19,10 @@ audit approach choice below before checks, without authoring runtime probes.
 Do not load repository context or save state in preparation for either
 orientation turn. The [onboarding renderer](conversations/onboarding.md#orientation-and-prerequisite-entry) has a
 narrow no-input command exception for those turns; other helpers remain deferred,
-apart from the audit opening and entry lookup below.
+apart from the audit opening and entry lookup below and the core's bounded
+[improvement-entry lookup](../SKILL.md#expansion-handoff). Selecting existing
+audit findings reuses that audit's findings selection before authoring checks;
+it does not select a new audit approach.
 
 ## Model calls for requested work
 

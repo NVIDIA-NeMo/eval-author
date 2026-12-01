@@ -22,9 +22,9 @@ def ethos_ready(state, repo):
     )
 
 
-def expansion_start(modules, repo, *, handoff=False):
+def expansion_start(modules, repo, *, handoff=False, setup="gym"):
     state, expansion, _ = modules
-    setup_ready(state, repo, journey="expand")
+    setup_ready(state, repo, journey="expand", setup=setup)
     saved = ethos_ready(state, repo)
     legacy = "Earlier requested additions"
     scope = {"legacy_context": legacy, "priorities": ["refunds"]}

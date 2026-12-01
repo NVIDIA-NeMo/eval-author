@@ -109,6 +109,94 @@ trials; its default resume behavior removes and reruns cancelled trials. Do not
 resume a completed job that this runner has already sealed with a receipt, since
 changing its evidence makes reuse fail.
 
+## Recovery comparisons
+
+Compare an agent on a baseline task and on the same task with one controlled
+obstacle. Scenario definitions and qualification steps are in the
+[shared scenario procedure](../../../skills/eval-author/references/recovery-perturbations.md).
+
+Run the scripted control panel from the repository root:
+
+```bash
+uv run --locked python labs/metric-benchmark/recovery_trials.py \
+  --target naive --repetitions 3 --output .eval-author/recovery-controls
+uv run --locked python labs/metric-benchmark/recovery_trials.py \
+  --verify --output .eval-author/recovery-controls
+```
+
+The runner first runs the reference strategy on both arms of each comparison.
+It stops if the reference fails. It then runs the deliberately incomplete
+`naive` strategy. Use `--target reference` to repeat the reference strategy
+instead. Both targets are scripted controls. They are not model runs or
+Harbor-native evidence.
+
+The output directory keeps every trial record and `difficulty-matrix.json`.
+The matrix lists paired outcomes, whether each perturbation reached the target,
+and whether the intended failure occurred. The runner does not change rubric
+scores. `--verify` replays each retained trial and rejects edited records or
+totals.
+
+Select the panel with `--scenario ID` and `--task invoice-total` or
+`--task stock-total`. Repeat either option to select several values.
+`--catalog FILE` loads a reviewed scenario catalog, for example one with higher
+severities. Use a new output directory for every run. The runner does not
+support scenario combinations.
+
+### External agents
+
+Select an approved decision adapter with `--target external`,
+`--target-identity NAME`, and `--command '["python", "/path/to/adapter.py"]'`.
+The runner starts a new adapter process for each decision. It sends one JSON
+object on stdin with the task instruction, tool schemas, full tool history, and
+remaining tool allowance. The adapter returns
+`{"tool":"search_records","arguments":{"page":1}}` or `{"finish":true}`.
+
+The runner owns the environment and grading. The adapter must use only the
+supplied information and keep its own model identity and usage receipts.
+Process separation on the host is not a security sandbox.
+
+Set `--max-tool-calls`, `--max-turns`, and `--wall-seconds` for every study.
+Each tool action or explicit finish uses one decision turn, for scripted
+controls too. A tool call beyond `--max-tool-calls` ends the trial as budget
+exhaustion, not as an agent decision to stop.
+
+`--max-response-bytes` limits each adapter response, stdout and stderr
+together, and defaults to 4 MiB. On timeout, the runner ends the adapter's
+process group. It cannot end a process that detached on purpose. The runner
+has no provider-token cap.
+
+An adapter or provider error is an execution error, not an agent failure. The
+runner keeps that trial, records the adapter's error category when it reports
+one, and stops the remaining queue. It then writes `interrupted.json`, which
+names the failed trial, and does not write `difficulty-matrix.json`. `--verify`
+on an interrupted run checks the failed trial and then exits nonzero with the
+trial path. Fix the cause and collect a new run in a new output directory.
+
+### NVIDIA adapter
+
+`labs/metric-benchmark/nvidia_recovery_adapter.py` calls only
+`https://inference-api.nvidia.com/v1`. Set `NVIDIA_RECOVERY_API_KEY` in the
+shell that runs the panel. The adapter offers the model only the scenario tools.
+The model has no shell or filesystem access. Each receipt keeps the request,
+model identity, token usage, and assistant response. The adapter refuses to run
+when `OPENAI_BASE_URL`, `OPENAI_CUSTOM_HEADERS`, or `OPENAI_LOG` is set, because
+the OpenAI SDK would apply them to NVIDIA requests.
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 \
+uv run --locked python labs/metric-benchmark/recovery_trials.py \
+  --target external --target-identity nvidia-gpt-6.1-sol \
+  --command '["python", "labs/metric-benchmark/nvidia_recovery_adapter.py", "--model", "azure/openai/gpt-6.1-sol"]' \
+  --task invoice-total --repetitions 3 --max-tool-calls 24 \
+  --max-turns 25 --wall-seconds 300 --output .eval-author/recovery-nvidia
+```
+
+The adapter caps each completion at 2,048 tokens. It reports actual usage but
+has no total token cap. Each request has a 60-second deadline inside the trial
+deadline. The adapter makes no automatic retries and does not follow redirects.
+Tool arguments must match their schema types exactly. For example, `1.0` is
+rejected where the schema requires an integer.
+
 ## Python library
 
 `execute_benchmark(loaded_execution, run_id, output)` runs the same stage as the

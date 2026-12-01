@@ -175,6 +175,92 @@ def test_supplied_plan_prose_stays_inside_its_paragraph_or_table_cell(modules, t
     assert "\\[click\\](https://example.com) &lt;tag&gt;" in text
 
 
+CONVERSATION_RUNNER = {
+    "target_action": "create",
+    "transport": "cli",
+    "capability": "conversation",
+    "reason": "`ura chat send` keeps history per project.",
+    "source": "src/cli.py:88",
+}
+
+
+USER_SIM_DETAILS = {
+    "interaction_type": "user_sim",
+    "state_requirements": "The order and refund persist across turns",
+    "conversation_scenario": "The customer asks for part of the price back, then confirms the amount",
+}
+
+
+@pytest.mark.parametrize(
+    ("runner", "change", "error"),
+    [
+        (None, None, "Assess the conversational target runner"),
+        ({**CONVERSATION_RUNNER, "capability": "single_turn"}, None, "requires a conversational target runner"),
+        (CONVERSATION_RUNNER, "conversation_scenario", "conversation_scenario must describe"),
+        (CONVERSATION_RUNNER, "state_requirements", "state_requirements must describe"),
+        (CONVERSATION_RUNNER, None, None),
+        (CONVERSATION_RUNNER, "gym", "Harbor-only"),
+    ],
+)
+def test_user_sim_scope_explains_the_interaction_and_runner_plan_before_agreement(
+    modules, tmp_path, runner, change, error
+):
+    _, expansion, renderer = modules
+    saved = start(modules, tmp_path, setup="gym" if change == "gym" else "harbor")
+    value = copy.deepcopy(expansion.record(saved))
+    value["plan"]["tasks"][0].update(USER_SIM_DETAILS)
+    if change in USER_SIM_DETAILS:
+        del value["plan"]["tasks"][0][change]
+    if runner is not None:
+        value["plan"]["runner"] = runner
+    if error:
+        before = modules[0].state_path(tmp_path).read_bytes()
+        with pytest.raises(ValueError, match=error):
+            save_scope(modules, tmp_path, saved, value)
+        assert modules[0].state_path(tmp_path).read_bytes() == before
+        return
+    text = renderer.render(payload(modules, save_scope(modules, tmp_path, saved, value)))
+    assert "| **User Simulation:** Partial refund |" in text
+    assert "**Partial refund: interaction details**" in text
+    assert "- **Conversation scenario:** The customer asks for part of the price back" in text
+    assert "I’ll build a small conversational runner here. It saves your agent’s trajectory for review. " in text
+    assert "\\`ura chat send\\` keeps history per project." in text
+    assert "**User simulation:** I’ll add a customer runner alongside your agent’s runner." in text
+    assert text.index("**User simulation:**") < text.index("**Limits:**")
+
+
+HANDOFF = {"reason": "No turn completion signal", "source": "src/chat.py:40"}
+
+
+@pytest.mark.parametrize(
+    ("action", "handoff", "error"),
+    [
+        ("create", HANDOFF, None),
+        ("handoff", HANDOFF, "Only a planned in-chat runner build"),
+        ("create", {**HANDOFF, "reason": " "}, "requires the unmet check"),
+    ],
+)
+def test_approved_scope_records_a_build_time_runner_handoff_without_reapproval(
+    modules, tmp_path, action, handoff, error
+):
+    _, expansion, _ = modules
+    saved = start(modules, tmp_path, setup="harbor")
+    value = copy.deepcopy(expansion.record(saved))
+    value["plan"]["tasks"][0].update(USER_SIM_DETAILS)
+    value["plan"]["runner"] = {**CONVERSATION_RUNNER, "target_action": action}
+    saved = decide(modules, tmp_path, save_scope(modules, tmp_path, saved, value), "approved")
+    approved = copy.deepcopy(expansion.record(saved))
+    value = {**copy.deepcopy(approved), "runner_handoff": handoff}
+    if error:
+        with pytest.raises(ValueError, match=error):
+            save_scope(modules, tmp_path, saved, value)
+        return
+    recorded = expansion.record(save_scope(modules, tmp_path, saved, value))
+    assert recorded["runner_handoff"] == HANDOFF
+    assert (recorded["plan"], recorded["decision"]) == (approved["plan"], approved["decision"])
+    assert recorded["decision"]["kind"] == "approved"
+
+
 @pytest.mark.parametrize(("count", "all_unsupported"), [(1, True), (2, False), (2, True), (3, False)])
 def test_audit_selection_opening_precedes_planning_without_changing_saved_decisions(
     modules, tmp_path, count, all_unsupported

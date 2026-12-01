@@ -21,6 +21,7 @@ PLAN = {
             "scenario": "A customer requests part of an eligible order's price",
             "outcome": "Refund the requested amount and retain the remaining balance",
             "verification": "Check the saved refund amount and order balance",
+            "interaction_type": "single_turn",
         }
     ],
     "breadth": "One task using the existing task-creation workflow",
@@ -53,12 +54,12 @@ def approve_scope(modules, repo, saved):
     return save_scope(modules, repo, saved, value)
 
 
-def start(modules, repo, path="starter_suite", *, existing_ethos=False):
+def start(modules, repo, path="starter_suite", *, existing_ethos=False, setup="gym"):
     state, expansion, _ = modules
     saved = (
         setup_ready(state, repo, journey="expand")
         if path == "recorded_interaction"
-        else expansion_start(modules, repo, handoff=path == "audit_tool_gap")
+        else expansion_start(modules, repo, handoff=path == "audit_tool_gap", setup=setup)
     )
     if existing_ethos and path == "recorded_interaction":
         saved = ethos_ready(state, repo)

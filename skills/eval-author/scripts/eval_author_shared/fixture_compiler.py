@@ -165,7 +165,7 @@ def _distinct(definitions: list[ToolDefinition]) -> list[ToolDefinition]:
     return list(distinct.values())
 
 
-def _matching(definitions: list[ToolDefinition], server: str | None, name: str) -> list[ToolDefinition]:
+def matching_tool_definitions(definitions: list[ToolDefinition], server: str | None, name: str) -> list[ToolDefinition]:
     return _distinct(
         [item for item in definitions if (item.name or "").strip() == name and (item.server or None) == server]
     )
@@ -201,8 +201,8 @@ def derive_tool_call_inventory(trace: Trace, *, safe_trace_sha256: str) -> dict[
                 "calls": [],
             }
             in_scope[tool_id], beyond[tool_id] = [], []
-        in_scope[tool_id].append(_matching(scoped.get(span.id) or [], server, name))
-        beyond[tool_id].extend(_matching(suggested.get(span.id, []), server, name))
+        in_scope[tool_id].append(matching_tool_definitions(scoped.get(span.id) or [], server, name))
+        beyond[tool_id].extend(matching_tool_definitions(suggested.get(span.id, []), server, name))
         arguments = None if span.input is UNSET else span.input
         tools[tool_id]["calls"].append(
             {
