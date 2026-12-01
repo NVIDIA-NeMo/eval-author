@@ -250,7 +250,7 @@ sha256. It does not import the class.
 - a prebuilt `docker_image`
 - the session token
 
-Stage 4 repeats the first four checks and records a failure. Refer to
+Stage 4 repeats these bundle checks and records a failure. Refer to
 [stage 4](stages.md#stage-4-run-and-measure). The sidecar does not accept a host
 path or a shell command as a job field. Validation may reject a bundle. It
 does not rewrite or strip files.

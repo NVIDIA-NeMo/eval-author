@@ -109,7 +109,7 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
    - The directory name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`.
    - The directory name equals the last `/`-separated component of `[task].name`.
    - The directory name is not a task id in `Bᵢ`. The recorded rule is `id_collision`. A colliding directory stays in `Gᵢ` as generator output, but steps 2 and 4 do not run or measure it, so task ids stay unique.
-   - The bundle has no compose file, no `${…}` template, no `mcp_servers`, and no prebuilt `docker_image`.
+   - The bundle has no compose file, no `${…}` template in `[environment].env`, `[verifier]`, or `[solution]` of `task.toml`, no `mcp_servers`, and no prebuilt `docker_image`. A `${…}` in a shell script or other bundle file is not a failure.
 2. Run three host Harbor jobs on the `Gᵢ` directories not recorded `id_collision`. `A` writes `agents/agent/`, `oracle` writes `agents/oracle/`, and `nop` writes `agents/nop/`, under `execution-gen/<subset-dir>/execution/`.
 3. Record each task's outcomes. A failed check stays in `Gᵢ`.
 
