@@ -26,8 +26,7 @@ These authorship requirements apply to contributors outside ASE:
 
 The ASE team reviews contributions and may use AI tools to help.
 AI feedback is advisory. Before merging, maintainers must confirm that an ASE
-team member other than the author approved the change. GitHub requires one
-approval on `main` and does not check whether the reviewer belongs to ASE.
+team member other than the author approved the change.
 
 ## Additional requirements for contributors outside ASE
 
