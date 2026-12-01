@@ -9,9 +9,9 @@ What a refund task can tell us about the evaluations we build for agents.
 
 ## What should a refund task test?
 
-A customer wants a refund on an order we've already partly refunded. An agent might calculate the amount correctly and still send the money to the wrong payment method. If every task in our suite asks only for the amount, we'll never learn whether the agent can issue a refund.
-
 We're building Eval Author to help developers create varied tasks that cover the work their agents do. That includes catching shortcuts a coding agent might introduce when it writes both the task and its verifier. Our [first dev note](https://github.com/NVIDIA-NeMo/eval-author/blob/main/docs/dev-notes/posts/2026-10-08-introducing-eval-author.md) described that broader goal. Here we look at three decisions an author makes along the way: what counts as success, what the solver gets to see, and where the task starts.
+
+A customer wants a refund on an order we've already partly refunded. An agent might calculate the amount correctly and still send the money to the wrong payment method. If every task in our suite asks only for the amount, we'll never learn whether the agent can issue a refund.
 
 In our demo, the agent uses the order and refund policy to calculate discounted merchandise plus eligible tax. It must exclude shipping and subtract earlier refunds. If the remaining amount reaches the approval threshold, it must record approval before refunding anything. The money must go back to the original payment method, and every new refund needs a matching ledger entry.
 
