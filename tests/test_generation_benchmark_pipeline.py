@@ -321,13 +321,15 @@ def test_stages_0_to_2_receipts_reuse_generation_settings_and_setup_change(tmp_p
     with pytest.raises(ValueError, match="run-1"):
         run_experiment(exp, "run-2", work, runner=runner)
 
-    # Changing ETHOS after render and resigning fails with "metric-setup changed; use a new work root"
+    # Changing ETHOS after render and resigning reruns setup in place and reruns the metric stages
     (exp.parent / "agents/smoke_case/ethos.md").write_text(
         "---\nname: smoke-agent\n---\n# Changed ETHOS\n", encoding="utf-8"
     )
     sign_experiment(exp, resign=True)
-    with pytest.raises(ValueError, match="metric-setup changed; use a new work root"):
-        run_experiment(exp, "run-1", work, runner=runner)
+    run_experiment(exp, "run-1", work, runner=runner)
+    assert "# Changed ETHOS" in (case_dir / "metric-setup" / "ETHOS.md").read_text(encoding="utf-8")
+    full_rec_after = MetricCommandReceipt.model_validate(read_json(case_dir / "metric-full" / "receipt.json"))
+    assert full_rec_after.metric_setup_sha256 != full_rec.metric_setup_sha256
 
 
 def test_invalidation_and_case_selection_and_tamper_checks(

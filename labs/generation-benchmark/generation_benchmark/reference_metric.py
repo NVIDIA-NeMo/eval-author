@@ -22,7 +22,7 @@ from generation_benchmark.models import DirectoryModel, Score, ScoreOutput, Scor
 
 SETUP_STATE_SCHEMA = "nemo.eval_author.reference_metric_setup_state.v1"
 REPORT_SCHEMA = "nemo.eval_author.audit_coverage_report.v2"
-SETUP_CHANGED_ERROR = "metric-setup changed; use a new work root"
+SETUP_CHANGED_ERROR = "metric-setup audit changed; invalidate setup"
 
 
 def _repo_root() -> Path:
@@ -163,16 +163,19 @@ def run_setup(*, request_path: Path, output_dir: Path, argv: list[str]) -> ToolC
             raise ValueError(SETUP_CHANGED_ERROR)
         if ethos_dest.is_symlink() or not ethos_dest.is_file() or audit_out.is_symlink() or not audit_out.is_file():
             raise ValueError(SETUP_CHANGED_ERROR)
-        matches = (
-            state.get("audit_sha256") == digest_file(audit_out)
-            and state.get("ethos_dest_sha256") == digest_file(ethos_dest)
-            and state.get("ethos_src_sha256") == ethos_src_sha
+        inputs_match = (
+            state.get("ethos_src_sha256") == ethos_src_sha
             and state.get("items_sha256") == items_sha
             and state.get("argv") == argv
         )
-        if not matches:
-            raise ValueError(SETUP_CHANGED_ERROR)
-        return ToolCallsSetupOutput.load(output_dir)
+        if inputs_match:
+            outputs_match = state.get("audit_sha256") == digest_file(audit_out) and state.get(
+                "ethos_dest_sha256"
+            ) == digest_file(ethos_dest)
+            if not outputs_match:
+                raise ValueError(SETUP_CHANGED_ERROR)
+            return ToolCallsSetupOutput.load(output_dir)
+        # The ETHOS, items, or argv changed: regenerate the audit in place below.
 
     output_dir.mkdir(parents=True, exist_ok=True)
     ethos_dest.write_bytes(ethos_src.read_bytes())

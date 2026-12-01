@@ -141,7 +141,9 @@ def test_reference_setup_renders_tool_audit_and_detects_changes(tmp_path: Path) 
     assert res_reuse.returncode == 0, res_reuse.stderr
     assert audit_path.read_bytes() == audit_before
 
-    # Changing ETHOS after render and rerunning fails with "metric-setup changed; use a new work root"
+    # Changing ETHOS after render reruns setup in place and records the new ETHOS digest
+    state_path = metric_setup / ".eval-author" / "setup-state.json"
+    state_before = json.loads(state_path.read_text(encoding="utf-8"))
     ethos.write_text("---\nname: smoke-agent\n---\n# Updated ETHOS\n", encoding="utf-8")
     res_changed = subprocess.run(
         [sys.executable, str(REF_METRIC_CLI), "--setup", "--request", "request.json", "--output-dir", "."],
@@ -150,8 +152,22 @@ def test_reference_setup_renders_tool_audit_and_detects_changes(tmp_path: Path) 
         text=True,
         check=False,
     )
-    assert res_changed.returncode != 0
-    assert SETUP_CHANGED_ERROR in res_changed.stderr
+    assert res_changed.returncode == 0, res_changed.stderr
+    assert (metric_setup / "ETHOS.md").read_text(encoding="utf-8") == "---\nname: smoke-agent\n---\n# Updated ETHOS\n"
+    state_after = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state_after["ethos_src_sha256"] != state_before["ethos_src_sha256"]
+
+    # Editing the audit bytes with unchanged inputs is a tamper: fail and name the stage to invalidate
+    audit_path.write_text(audit_path.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
+    res_tampered = subprocess.run(
+        [sys.executable, str(REF_METRIC_CLI), "--setup", "--request", "request.json", "--output-dir", "."],
+        cwd=metric_setup,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_tampered.returncode != 0
+    assert SETUP_CHANGED_ERROR in res_tampered.stderr
 
 
 def test_reference_score_reads_setup_in_place_and_computes_fractions(tmp_path: Path) -> None:
