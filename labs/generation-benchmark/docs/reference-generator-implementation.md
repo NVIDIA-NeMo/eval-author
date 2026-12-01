@@ -311,8 +311,10 @@ The entrypoint runs inside the container, in this order.
    `codex exec --json --skip-git-repo-check -s danger-full-access -C /workspace -`.
    `workspace-write` would block the shim's calls to the sidecar. The
    container is already the sandbox.
-6. Copy a task to `/output/tasks/<slug>/` when task-create records it
-   accepted. This copy rule is this implementation's. Stage 4 receives every
+6. Copy a task to `/output/tasks/<slug>/` when task-create's technical
+   acceptance recheck passes. Headless runs never record **Accepted**, because
+   `expand` requires a user decision after the run. The copied task therefore
+   stays **Draft**. This copy rule is this implementation's. Stage 4 receives every
    directory under `output/tasks/`. Each attempt line in `logs/attempts.jsonl` includes
    the journey's `pending_question`.
 7. Write `/output/response.json` and exit 0.
