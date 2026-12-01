@@ -78,11 +78,11 @@ settings:
   network: default                    # or internal
 ```
 
-`prompt` and `operator_answers` are file references, so the lock pins them and a changed file reruns generation. `entrypoint` is the container entrypoint. `agent_argv` is the coding agent's argv. `provider_env` names the host variables passed into the container. `network` is `default` or `internal`.
+`prompt` and `operator_answers` are file references, so the lock pins them and a changed file reruns generation. The launcher reads both paths on the host and mounts them read-only in the container at `/mounts/prompt.md` and `/mounts/operator-answers.yaml`. `entrypoint` is the container entrypoint. `agent_argv` is the coding agent's argv. `provider_env` names the host variables passed into the container. `network` is `default` or `internal`.
 
 ## Operator answers
 
-`operator-answers.yaml` has schema `nemo.eval_author.generation_operator_answers.v1`:
+`operator-answers.yaml` has schema `nemo.eval_author.generation_operator_answers.v1`. It is the headless stand-in for the operator's answers to the `expand` journey's prerequisite and scope questions. The reference implementation does not verify its values, and it cannot supply the user's post-run acceptance decision, which `expand` still requires. Task-create's procedure depends on journey state, and this file is the only documented route to seed it without an operator. The skill has no headless mode yet.
 
 ```yaml
 schema: nemo.eval_author.generation_operator_answers.v1
@@ -144,9 +144,11 @@ The launcher runs on the host.
    writes `adapter_failed` and exits 2.
 3. Run the container. Mount the staged workspace read-only at `/input` and
    the output directory read-write at `/output`. Mount `request.json`
-   read-only at `/request.json`, outside the workspace. Pass the sidecar URL, the
-   token, and the provider variables named in `generation.settings`. Mount
-   nothing else: no repository and no Docker socket.
+   read-only at `/request.json`, outside the workspace. Mount the prompt and
+   operator answers named in `generation.settings` read-only at
+   `/mounts/prompt.md` and `/mounts/operator-answers.yaml`. Pass the sidecar
+   URL, the token, and the provider variables named in `generation.settings`.
+   Mount nothing else: no repository and no Docker socket.
 4. On SIGTERM, stop the container within 30 seconds, stop the sidecar, and
    exit 143.
 
@@ -165,8 +167,8 @@ The launcher runs on the host.
   tasks/<task_id>/                        # Bᵢ
   agent/                                  # A's source, after excludes; absent if A has none
   .eval-author/.working/environments/<agent-slug>/
-  .generation/prompt.md
-  .generation/operator-answers.yaml
+/mounts/prompt.md                         # read-only; the reference prompt named in settings
+/mounts/operator-answers.yaml             # read-only; the operator answers named in settings
 /output/                                  # the container writes here
 /logs/                                    # attempt logs, under /output/logs
 ```
@@ -297,7 +299,7 @@ The entrypoint runs inside the container, in this order.
    path, so a host copy makes `init` fail.
 2. Seed journey state with `journey_state.py` inside the container. Run
    `locate_runtime.py` so `python` and `runtime` are `verified`. Apply
-   `--journey expand`. `operator-answers.yaml` supplies the ETHOS confirmation
+   `--journey expand`. `/mounts/operator-answers.yaml` supplies the ETHOS confirmation
    and the `journey_update` payload. The payload's `authorizations` match the
    file's top-level `authorizations`. The prompt quotes the top-level copy.
 3. Run `measure.py` and `report.py` on the copied `H(Bᵢ)` trials. Write
@@ -307,8 +309,8 @@ The entrypoint runs inside the container, in this order.
 4. Run `task_pipeline.py select` on that report. Actionable tools are sorted
    by name and truncated to `max_gaps` when that field is set. Snapshot
    `.eval-author/`.
-5. For each tool, fill the prompt and run the coding agent with the prompt on
-   stdin and cwd `/workspace`. The prompt names `generation_controls:ScriptControl` and tells the agent to
+5. For each tool, fill the prompt from `/mounts/prompt.md` and run the coding
+   agent with it on stdin and cwd `/workspace`. The prompt names `generation_controls:ScriptControl` and tells the agent to
    write the wrong answer at `private/incorrect.sh`, pass
    `generation_controls:ScriptControl` as `-a` (and `--control-agent`), and pass
    `private/incorrect.sh` as `--control-source`. The agent's argv is `generation.settings.agent_argv`.
