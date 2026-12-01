@@ -69,7 +69,7 @@ uv run scripts/task_pipeline.py scaffold --provider gym \
 The wrapper uses NeMo Gym's native `scaffold_environment`, puts the proposed
 instruction into its example dataset, and records `draft.json`. Hyphenated task
 slugs map to underscored NeMo Gym module names. **This is a draft, not a verified task.**
-The generated example grader, rewards, and verifier cases are placeholders for
+The generated example verifier, rewards, and verifier cases are placeholders for
 the proposed scenario. Replace them; passing template tests does not prove the
 proposal works or exercises its selected tool.
 

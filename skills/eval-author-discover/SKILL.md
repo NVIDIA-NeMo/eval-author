@@ -117,7 +117,7 @@ one silently.
 This entry is file-only Explore: it establishes what material exists, not whether
 it runs. Do not require Ethos, install tools, probe Harbor or Docker, execute
 repository code, or invoke `discover.py`: that script also runs Probe, Judge,
-and Solve. Inspect only enough case or grader source to identify what a suite
+and Solve. Inspect only enough case or verifier source to identify what a suite
 tests and how its runner works; assessing grading quality or coverage against
 Ethos belongs to a requested audit. Save paths, suite purposes, run instructions
 and their sources, inspected scope, and remaining uncertainty in

@@ -37,12 +37,12 @@ not come from the imported corpus.
 | First evaluations | Direct shared entry for NeMo Gym and Harbor; no existing suite or traces |
 | Core expansion | Shared entry for NeMo Gym and Harbor; user-created suite, no prior audit or traces |
 | Audit | Shared entry, existing-spec validation, report content validation and rendering from the skill's worked example, read-only verifier inspection that finds an unstated scored requirement |
-| Discovery | Inventory, Oracle/grader limitations, blocked-readiness interpretation |
+| Discovery | Inventory, Oracle/verifier limitations, blocked-readiness interpretation |
 | Intake inspection | Missing selection, rejected URI, unavailable CLI boundaries |
 | Trace environment | Harbor and NeMo Gym proposals, blocked-validation handoff |
 
 Inputs are synthetic. Trace provenance explicitly records no native task or
-model execution. The discovery fixture retains its weak grader and Oracle-only
+model execution. The discovery fixture retains its weak verifier and Oracle-only
 configuration. No real Intake source is supplied, so these cases cannot prove
 successful service access or trace inspection. Supplied error receipts are
 constructed checkpoint inputs, not observed runtime results.

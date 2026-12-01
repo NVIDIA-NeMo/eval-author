@@ -12,7 +12,7 @@ and practical ways to work with them; it is not an exhaustive bug tracker.
 Generated cases may let an agent pass without exercising the behavior you
 intended to evaluate. A high pass rate on a small starter suite does not
 establish that the agent handles realistic variations or harder cases.
-Task validation checks whether the environment and grader work; it does not
+Task validation checks whether the environment and verifier work; it does not
 calibrate difficulty for your agent.
 
 **What to do:** Review the proposed inputs, variations, and success criteria

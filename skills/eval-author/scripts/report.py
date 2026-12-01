@@ -536,7 +536,7 @@ def readme_grading_sections(source: str) -> dict[str, list[list[str]]]:
             current = None
             if token.tag == "h2":
                 heading = re.sub(r"\s*\(.*\)\s*$", "", plain(tokens[index + 1])).casefold()
-                if heading in {"grader summary", "grading summary"}:
+                if heading in {"verifier summary", "grader summary", "grading summary"}:
                     key = "summary"
                 elif heading in {"verifier", "grading", "grader", "expected outcome and grading"}:
                     key = "grading"
@@ -679,7 +679,7 @@ def collect_tasks(repo: Path, metadata: dict, max_depth: int, max_entries: int) 
                     readme_html = render_readme(readme_source)
                     imported_summary = overrides.get("grading_summary")
                     if imported_summary is not None and readme_path not in overrides.get("source_refs", []):
-                        raise ReportError("Imported grader descriptions require the task README in source_refs.")
+                        raise ReportError("Imported verifier descriptions require the task README in source_refs.")
                     grading_summary = readme_grading_summary(readme_source, imported_summary)
                     grading_kind = readme_grading_kind(readme_source)
             native_name = directory.name

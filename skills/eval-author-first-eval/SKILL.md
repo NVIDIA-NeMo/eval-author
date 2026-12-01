@@ -163,7 +163,7 @@ Incorporate feedback until the design is approved. At that approval, collect the
 build-only or build-and-run choice using the [build/run decision](../eval-author/references/conversations/first-eval.md#buildrun-decision).
 A bare approval without a choice needs a focused follow-up; do not infer execution
 scope. Save actual design approval and the choice for the current plan digest
-before any scaffolding, fixtures, instructions, graders, or delegated authoring.
+before any scaffolding, fixtures, instructions, verifiers, or delegated authoring.
 Do not create a separate user-facing planning document.
 Follow the shared [model-call policy](../eval-author/references/shared-prerequisites.md#model-calls-for-requested-work)
 throughout authoring and execution. Expansion preserves
@@ -196,7 +196,7 @@ Do not generate remaining tasks or Gym rows before first-task approval, includin
 through delegation. A reviewed native Gym task may contain several agreed rows.
 
 Complete and prove the [environment kit](../eval-author-environment/SKILL.md)
-before writing the task's grader or reference solution. Its realistic starting
+before writing the task's verifier or reference solution. Its realistic starting
 data, observable state, isolation, and smoke evidence establish environment
 readiness; task controls never prove the kit. Build on that proven kit and keep reference
 answers and verifier-only information outside the agent's initial environment.
@@ -217,7 +217,7 @@ including input, behavior, expected result, verifier, a meaningful limitation,
 and setup/rerun instructions. Finalize it before revision-bound execution evidence;
 put later run results and evidence links in the outer suite README.
 
-Satisfy [grader validation before authored-task review](../eval-author/references/conversations/first-eval.md#grader-validation-before-authored-task-review)
+Satisfy [verifier validation before authored-task review](../eval-author/references/conversations/first-eval.md#verifier-validation-before-authored-task-review)
 for this task, including its actual model-based judge when used. Generate the
 report and Markdown reports using [Report generation](../eval-author/references/suite-readme.md#report-generation)
 before `first_eval_review_first`. Link the actual Tasks view and task README,
@@ -260,7 +260,7 @@ Follow [task validation](../eval-author/references/task-validation.md) and
 task files and README instructions before preparing immutable evidence. Use
 provider-native checks with known correct results and relevant incorrect-result controls, including
 valid alternatives and state preservation where applicable. Keep controls separate
-from target-agent attempts. Confirming that graders accept the correct results
+from target-agent attempts. Confirming that verifiers accept the correct results
 and reject the incorrect results tested validates grading; it does not measure
 the agent's quality. Do not import audit gap closure or two successful agent attempts.
 
@@ -271,7 +271,7 @@ reopen affected approval and validation; configuration changes reopen affected
 execution claims. Unknown or missing evidence never establishes completion.
 
 Once all agreed tasks are authored, their environments are proven, and every
-task satisfies the [pre-review validation gate](../eval-author/references/conversations/first-eval.md#grader-validation-before-authored-task-review),
+task satisfies the [pre-review validation gate](../eval-author/references/conversations/first-eval.md#verifier-validation-before-authored-task-review),
 refresh the report and Markdown reports and use the [suite review checkpoint](../eval-author/references/conversations/first-eval.md#review-the-authored-suite-before-execution).
 Render `first_eval_review_suite` as the final reply and end the turn. Wait for
 approval of the whole suite before any target-agent execution. Build-and-run
@@ -280,7 +280,7 @@ First-task approval does not approve the remaining authored tasks. Revisions reo
 
 Do not offer review while required model-based grading or calibration is
 pending. If a previously ready validation dependency changes, resolve only that
-dependency before more authoring or validation work. Successful grader controls
+dependency before more authoring or validation work. Successful verifier controls
 do not establish agent performance.
 
 ## 5. Agree on and execute concrete runs

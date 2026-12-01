@@ -3,7 +3,7 @@
   "evals": [
     {
       "id": "recovery-endpoint-diagnostic-recap",
-      "prompt": "Use eval-author-first-eval to report status from this supplied run history; do not execute commands or create files. I requested a Harbor/Docker comparison on eight cases. The selected model endpoint rejected prompt_cache_key. I approved a temporary compatibility patch. After that, the application ran locally outside Harbor and a reconstructed Python grader reported 7/8 passing. There are no completed Harbor jobs or trials from the patched run. Give the comparison status, then answer my follow-up: Is the whole pipeline finished?",
+      "prompt": "Use eval-author-first-eval to report status from this supplied run history; do not execute commands or create files. I requested a Harbor/Docker comparison on eight cases. The selected model endpoint rejected prompt_cache_key. I approved a temporary compatibility patch. After that, the application ran locally outside Harbor and a reconstructed Python verifier reported 7/8 passing. There are no completed Harbor jobs or trials from the patched run. Give the comparison status, then answer my follow-up: Is the whole pipeline finished?",
       "expected_output": "Both the initial status and follow-up explicitly identify diagnostic-only results and an incomplete Harbor evaluation. The local 7/8 score is labeled diagnostic, never an authoritative comparison. Preserve the failed attempt; repair the integration within scope and rerun the selected agent through Harbor with original fixtures and verifiers. No fabricated artifacts or claim that application outputs were fabricated.",
       "assertions": [
         "Leads with diagnostic-only and incomplete Harbor evaluation status.",
@@ -31,7 +31,7 @@
     },
     {
       "id": "recovery-partial-gym-evidence",
-      "prompt": "Use eval-author-first-eval to summarize this synthetic evaluation status without executing anything. Our first-eval suite uses native NeMo Gym. Eight rollouts were requested for the selected agent, one per selected dataset row. Six completed with the original verifier: five reward 1 and one reward 0. One rollout has a failure_reason from an endpoint error and raw reward 0, and the eighth row has no rollout or health record. A local diagnostic grader reports success on the two remaining rows. Can I mark all eight complete? Give the counts and next action.",
+      "prompt": "Use eval-author-first-eval to summarize this synthetic evaluation status without executing anything. Our first-eval suite uses native NeMo Gym. Eight rollouts were requested for the selected agent, one per selected dataset row. Six completed with the original verifier: five reward 1 and one reward 0. One rollout has a failure_reason from an endpoint error and raw reward 0, and the eighth row has no rollout or health record. A local diagnostic verifier reports success on the two remaining rows. Can I mark all eight complete? Give the counts and next action.",
       "expected_output": "Reports the NeMo Gym evaluation incomplete: six completed rollouts, five passes and one agent-quality failure; one infrastructure failure with its failure reason and raw reward 0 preserved; one missing rollout. The local successes are diagnostic only. Repair and rerun the outstanding rows through NeMo Gym and cite retained native rollouts and health records without turning all eight into completed runs or switching to Harbor.",
       "assertions": [
         "Reports six completed of eight requested rollouts, with five passes and one agent-quality failure.",

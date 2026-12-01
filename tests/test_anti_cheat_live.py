@@ -205,6 +205,8 @@ def test_live_metrics_do_not_claim_independent_truth(tmp_path):
     )
     text = (tmp_path / "anti-cheat-live-summary.md").read_text()
     assert "not measured" in text and "finite-case reference" in text
+    assert "| Arm | Verifier |" in text and "grader" not in text
+    assert all("grader" in row for row in measured)
 
 
 def test_live_budget_rejects_context_before_request(tmp_path, monkeypatch):

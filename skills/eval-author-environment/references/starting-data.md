@@ -97,7 +97,7 @@ field-level assertions. Keep it verifier-only.
 When Ethos does not settle what the correct end state is, for example whether a
 partial refund is acceptable, do not choose. Mark the item unresolved and raise
 it in the calling flow's check-in; a guessed rule becomes an unapproved policy
-inside the grader.
+inside the verifier.
 
 ## Reset
 

@@ -4,7 +4,7 @@
 """Find private benchmark content in the agent's prompts, skills, or harness code.
 
 The agent's prompts and skills exist before an evaluation starts, so any task's
-expected value, hidden test name, or grader line in them reaches the agent
+expected value, hidden test name, or verifier line in them reaches the agent
 whatever the task hides. This reads the current contents of every selected file.
 """
 

@@ -410,15 +410,15 @@ def validate(value: dict) -> None:
                 "source",
             }:
                 raise ValueError(
-                    "Grader validation setup requires its design, mode, requirements, questions, and provenance"
+                    "Verifier validation setup requires its design, mode, requirements, questions, and provenance"
                 )
             _digest(setup["plan_digest"])
             _text(setup["source"])
             if setup["mode"] not in {"deterministic", "model"}:
-                raise ValueError("Declare deterministic or model-based grader validation setup")
+                raise ValueError("Declare deterministic or model-based verifier validation setup")
             _strings(setup["requirements"])
             if not isinstance(setup["open_questions"], list):
-                raise ValueError("Grader validation setup requires explicit open questions")
+                raise ValueError("Verifier validation setup requires explicit open questions")
             if setup["open_questions"]:
                 _strings(setup["open_questions"])
         saved_review = value.get("saved_design_review")
@@ -1264,7 +1264,7 @@ def transition(repo, previous: dict, updated: dict) -> None:
     build_setup_needed = bool(now["execution_build_setup_needed"] or (old and old["execution_build_setup_needed"]))
     setup = after.get("validation_setup")
     if setup and setup != (before or {}).get("validation_setup") and not now["validation_setup_current"]:
-        raise ValueError("Bind grader validation setup to the current approved task design")
+        raise ValueError("Bind verifier validation setup to the current approved task design")
     setup_saved_ready = bool(
         old
         and old["validation_setup_ready"]
@@ -1344,7 +1344,7 @@ def transition(repo, previous: dict, updated: dict) -> None:
         if build_setup_needed and not reporting_only:
             raise ValueError("Resolve build-and-run settings before task construction")
         if not (setup_saved_ready or reporting_only):
-            raise ValueError("Resolve and save grader validation setup before recording first-task build progress")
+            raise ValueError("Resolve and save verifier validation setup before recording first-task build progress")
         if not now["first_task_build"]["current"]:
             raise ValueError("Bind first-task build progress to the current design and first task")
         if (
@@ -1381,7 +1381,7 @@ def transition(repo, previous: dict, updated: dict) -> None:
             raise ValueError("Save first-task approval before recording remaining-task build progress")
         reporting_only = construction_complete and remaining["active_step"] in {None, "artifacts"}
         if not (setup_saved_ready or reporting_only):
-            raise ValueError("Resolve and save grader validation setup before continuing task construction")
+            raise ValueError("Resolve and save verifier validation setup before continuing task construction")
         if not now["remaining_build"]["current"]:
             raise ValueError("Bind remaining-task progress to the current design and approved first task")
         artifacts = remaining["artifacts"]
@@ -1433,13 +1433,13 @@ def transition(repo, previous: dict, updated: dict) -> None:
             and now["tasks"][first]["validated"]
         ):
             raise ValueError(
-                "Save the first task, proven environment, and current grader validation before recording its review approval"
+                "Save the first task, proven environment, and current verifier validation before recording its review approval"
             )
     presentation = after.get("suite_review_presented")
     if presentation and presentation != (before or {}).get("suite_review_presented"):
         if not (old and old["suite_review_ready"] and now["suite_review_ready"] and now["suite_review_presented"]):
             raise ValueError(
-                "Save current suite files, environment proof, grader validation, and review artifacts before recording review"
+                "Save current suite files, environment proof, verifier validation, and review artifacts before recording review"
             )
     suite_approval = after.get("suite_approval")
     if suite_approval and suite_approval != (before or {}).get("suite_approval"):
@@ -1546,7 +1546,7 @@ def transition(repo, previous: dict, updated: dict) -> None:
     ):
         raise ValueError("User simulation is disabled for this suite. Enable it before simulation authoring.")
     if changed_tasks and not setup_saved_ready:
-        raise ValueError("Resolve and save grader validation setup before task creation or new grading checks")
+        raise ValueError("Resolve and save verifier validation setup before task creation or new grading checks")
     if (
         after["audit_invitation"] != (before or {}).get("audit_invitation")
         and not now["complete"]

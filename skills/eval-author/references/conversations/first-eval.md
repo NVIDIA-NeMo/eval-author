@@ -224,8 +224,8 @@ Reuse answers already established during design review without another pause.
 ## Validation setup before task creation
 
 After saving design approval and before any task scaffolding, fixtures,
-instructions, reference solutions, graders, or delegated authoring, inspect what
-the agreed graders need for validation. Resolve missing judge configuration,
+instructions, reference solutions, verifiers, or delegated authoring, inspect what
+the agreed verifiers need for validation. Resolve missing judge configuration,
 compatible runtime, and access for the concrete control work now.
 Ask for the missing inputs before starting task creation. Do not leave
 a foreseeable setup question until authored-task review. Resolve target-agent settings before building
@@ -244,7 +244,7 @@ Save the optional `validation_setup` sibling of `plan` under
 }
 ```
 
-Use `mode: "deterministic"` when no grader needs a model judge. Record all known
+Use `mode: "deterministic"` when no verifier needs a model judge. Record all known
 requirements as nonempty plain-text items. For model grading, identify the
 supported judge configuration and required controls. Follow the shared
 [model-call policy](../shared-prerequisites.md#model-calls-for-requested-work). `source` records actual inspected
@@ -281,9 +281,9 @@ does not authorize new task bytes, authoring receipts, or grading checks. Change
 grading requirements reopen affected setup questions before further authoring.
 A completed suite does not receive another pre-authoring setup prompt.
 
-## Grader validation before authored-task review
+## Verifier validation before authored-task review
 
-Before `first_eval_review_first`, validate the first task's complete grader. Before
+Before `first_eval_review_first`, validate the first task's complete verifier. Before
 `first_eval_review_suite`, every agreed task must have current grading-validation
 evidence. Follow [task validation](../task-validation.md): known-correct results
 and permitted valid alternatives must pass, while relevant incorrect results
@@ -303,7 +303,7 @@ dependency stops working, show **Blockers** with the specific needed action and
 hold dependent work and authored-task review. Preserve completed work and allow
 draft report refreshes with validation clearly incomplete; do not use review-ready wording
 or an approval question. The initial task proposal remains a design review
-before building and does not require grader execution.
+before building and does not require verifier execution.
 
 ## First-task build progress
 
@@ -364,9 +364,9 @@ receipt under `receipts.<step>` only after that checkpoint succeeds, with
 `{source, evidence: [{path, digest}]}` identifying inspected artifacts or command
 results. Preparation retains the actual environment files and starting data;
 environment checking retains successful smoke/reset evidence; grading retains
-the authored reference and grader files; artifacts retains the finalized task
+the authored reference and verifier files; artifacts retains the finalized task
 README, HTML report, and Markdown task report. Use scoped file digests, so adding a
-grader does not invalidate environment preparation. Failed or merely started
+verifier does not invalidate environment preparation. Failed or merely started
 checks never receive a completion receipt. Preserve their logs and keep the
 step in progress or explain its blocker.
 
@@ -381,9 +381,9 @@ in `facts.blockers`; the active row shows Blocked and the usual **Blockers**
 section explains the needed action. Missing agent credentials or later run
 integration do not block independent authoring.
 
-Authored reference and grader files establish construction, not successful
+Authored reference and verifier files establish construction, not successful
 grading validation. Checklist receipts never replace the
-[pre-review validation gate](#grader-validation-before-authored-task-review),
+[pre-review validation gate](#verifier-validation-before-authored-task-review),
 agent-performance evidence, or human approval. Keep those claims separate in
 `first_eval_review_first`. After the first task is approved, later report
 refreshes do not restart this build.
@@ -420,7 +420,7 @@ sequence. An empty remaining set creates no new tasks. Reuse compatible
 environment proof; only changed or additional environment work needs rebuilding.
 
 After authoring all tasks, proving their environments, and satisfying the
-[pre-review validation gate](#grader-validation-before-authored-task-review),
+[pre-review validation gate](#verifier-validation-before-authored-task-review),
 refresh both report artifacts and save `artifacts` as
 `{digest, source, evidence}`. Its `digest` is the current derived
 `remaining_build_digest`; its evidence names the actual `.eval-author/report.html`
@@ -439,7 +439,7 @@ The checklist never supplies validation evidence or agent performance claims.
 ## Review the authored suite before execution
 
 When every agreed task is authored, its environment is proven, the
-[pre-review validation gate](#grader-validation-before-authored-task-review)
+[pre-review validation gate](#verifier-validation-before-authored-task-review)
 passes, and the refreshed HTML report and Markdown reports are current, render
 `first_eval_review_suite`.
 Use its grounding in the approved design and `ETHOS.md`, leading review links,
@@ -730,15 +730,15 @@ that reply's source. The existing handoff state controls entering the audit.
 | `first_eval_traces` | Confirmed `ETHOS.md`; fixed optional-source question and choices unless the source decision is already saved in the creation scope or plan. Inspect only selected traces after resolving their location, runs, and exclusions. |
 | `first_eval_proposal` | Saved proposed task designs, the shared three-column task table, concise coverage and limitations, first-task choice, and fixed design feedback question. The question is the last content. The build/run choice is offered here; detailed run settings follow approval only for build-and-run. Run-only blockers remain deferred. |
 | `first_eval_validation_setup` | Saved design approval and inspected grading requirements. Show known validation setup and ask only missing judge configuration or access before any task creation. Ready setup continues without an extra approval pause. |
-| `first_eval_prepare_first` | Previously saved design approval, ready validation setup, and resolved early settings for build-and-run; initial provider explanation and compact build checklist. Author exactly one task in its permanent directory, prove its environment before writing its grader, and satisfy the pre-review validation gate before returning for review. Build-only needs no target-agent execution settings. |
+| `first_eval_prepare_first` | Previously saved design approval, ready validation setup, and resolved early settings for build-and-run; initial provider explanation and compact build checklist. Author exactly one task in its permanent directory, prove its environment before writing its verifier, and satisfy the pre-review validation gate before returning for review. Build-only needs no target-agent execution settings. |
 | `first_eval_build_progress` | Saved approved first-task build activity and fresh observations; the same fixed checklist with short completed, active, pending, or blocked statuses. Use commentary during work, without adding narration or requesting approval. |
 | `first_eval_review_first` | Current first-task files, saved environment proof, complete current verifier validation, and refreshed HTML and Markdown artifacts. Lead with the approved task's stable ID and grounding in `ETHOS.md`, then link the HTML report's Tasks view or the Markdown task report (`report_markdown/tasks.md`). Follow with one authored task row from the saved report, a verifier limitation, and separate environment, verifier-validation, and execution status. Link the task README and end with the first-task approval question. |
-| `first_eval_prepare_remaining` | Saved approval of the current first-task revision and environment proof. Initial explanation and skill-labeled checklist for building the remainder, checking environments, validating all graders, and refreshing artifacts. |
+| `first_eval_prepare_remaining` | Saved approval of the current first-task revision and environment proof. Initial explanation and skill-labeled checklist for building the remainder, checking environments, validating all verifiers, and refreshing artifacts. |
 | `first_eval_remaining_progress` | Current remaining-build activity after first-task approval; compact checklist with evidence-derived task counts, responsible skills, short statuses, and current build blockers. |
 | `first_eval_review_suite` | Every authored task's current environment and complete verifier-validation evidence plus current report artifacts. Ground the summary in the approved design and `ETHOS.md`, link the HTML Tasks view or the Markdown task report, show one authored row per saved task in proposal order, summarize current validation/execution evidence, and end with the explicit suite-approval question. No run settings or run-only blockers. |
 | `first_eval_execution_settings` | Current approved build-and-run choice before construction, or retained authored-suite approval for saved records without `build_choice`. Display the early target/model and per-case attempt plan, validation work, user-specified limits, and open questions. For records without `build_choice`, avoid repeating the task inventory. This display records settings rather than granting execution scope. |
 | `first_eval_build_complete` | Current approved and validated build-only suite with report artifacts. Link the artifacts and stop without target-agent execution or a missing-run blocker. |
-| `first_eval_ready_to_run` | Current suite approval, validation of every selected task, and a saved applicable settings display. Explain that graders accepted the known correct results and rejected the incorrect results tested; this validates grading rather than measuring agent performance. Announce execution only with applicable explicit authorization, access, and no blocking dependency; otherwise ask one focused question about the missing setting or authorization. |
+| `first_eval_ready_to_run` | Current suite approval, validation of every selected task, and a saved applicable settings display. Explain that verifiers accepted the known correct results and rejected the incorrect results tested; this validates grading rather than measuring agent performance. Announce execution only with applicable explicit authorization, access, and no blocking dependency; otherwise ask one focused question about the missing setting or authorization. |
 | `first_eval_run_progress` | Observed native launch or queued status with current authorized selection and digest-bound current status evidence. Render the standard checklist without skill labels, evidence-derived completed/planned attempts, recorded execution errors, and only actually observed activity. No run-only approval pause or inferred activity. |
 | `first_eval_results` | Review an exact retained current actual-agent attempt when its evidence is available; otherwise present the incomplete inventory and missing-evidence blocker. Separate completed, quality-failing, infrastructure-failing, missing, and unavailable-evidence outcomes. Link verified evidence and rerun instructions, reconcile delivered work, and show completion only when justified. |
 | `first_eval_resume` | Derive the pending creation stage from saved decisions and fresh artifact observations, including an unresolved saved-design choice. Reuse applicable answers and authorization after that choice. It emits no welcome or initial readiness question. |
@@ -874,7 +874,7 @@ building fails an eligibility check, leave `plan.runner` unchanged and save
 `runner_handoff: {reason, source}` beside `plan` through a revision-checked
 update, naming the unmet check and the inspected source. The renderer then uses
 the external handoff, and existing approvals stay current. Keep task authoring,
-grader validation, and review moving; they neither need nor prove the agent connection.
+verifier validation, and review moving; they neither need nor prove the agent connection.
 
 Save the missing integration through the existing state helper as a blocker
 with `id: "agent-integration"`, `phase: "create"`, and a concrete `message`
@@ -902,7 +902,7 @@ current plan. Either path retains the requirements for opening-message fidelity,
 continuing sessions, information visibility, termination, reset, target ATIF
 export, and separate target/simulator evidence. Include the actual retained paths for already created selected
 tasks; planned tasks have no invented paths. Unrelated task directories are not
-selected by membership. Keep existing tasks, graders, source selections,
+selected by membership. Keep existing tasks, verifiers, source selections,
 construction declarations, and evidence intact. For a handoff, the user can copy
 the prompt into a separate chat in their chosen coding harness; displaying it does
 not authorize dispatching that chat, changing the agent, or starting a model run.

@@ -1208,7 +1208,7 @@ def test_follow_through_rejects_unsupported_claims(audit_report, change: str) ->
 @pytest.mark.parametrize("origin", ["user", "eval_author"])
 @pytest.mark.parametrize("action", ["no_action", "finish", "improve", "collect_evidence", "fix_agent"])
 def test_audit_handoff_demo(audit_report, monkeypatch: pytest.MonkeyPatch, origin: str, action: str) -> None:
-    """Scripted report/decision/resume demo; no live assistant or grader execution."""
+    """Scripted report/decision/resume demo; no live assistant or verifier execution."""
     from test_audit_journey_state import ready
 
     content, renderer, root = audit_report
@@ -1343,7 +1343,7 @@ def test_audit_handoff_demo(audit_report, monkeypatch: pytest.MonkeyPatch, origi
                 "new_agent_runs": False,
                 "limitations": [
                     "Synthetic suite and scripted user decisions do not establish live assistant behavior.",
-                    "No grader or actual-agent execution occurred.",
+                    "No verifier or actual-agent execution occurred.",
                 ],
             },
             indent=2,
