@@ -53,7 +53,7 @@ The orchestrator runs `metric.setup.command`, `metric.score.command`, and `gener
 
 `--workspace` is optional. Setup omits it. Score and generation pass it.
 
-Each invocation directory holds `request.json`, `workspace/` when the command receives one, `output/`, and `receipt.json`. `<output>` is `output`. Setup's invocation directory is `<work_root>/cases/case-NNNN/metric-setup/`, and its `output/` is `D`. The setup type names the files in `D`. `request.json` and `receipt.json` stay outside `D`.
+Each invocation directory holds `request.json`, `workspace/` when the command receives one, `output/`, and `receipt.json`. `<output>` is `output`. Setup's invocation directory is `<work_root>/cases/case-NNNN/metric-setup/`, and its `output/` is `D`. The setup type names the files in `D`. `request.json` and `receipt.json` stay outside `D`. `receipt.json` is the orchestrator's record of the invocation. A later run compares its digests to decide whether the published output can be reused. A generation receipt also records the invocation's status, which is output data rather than a reuse key.
 
 `request.json` names the invocation's inputs. `workspace/` holds staged inputs. The orchestrator hashes `workspace/` before the command starts and again after it exits, including after a timeout or a failure. A difference records the invocation as `unavailable` with the reason `workspace_modified`, and the output is not published. The output directory is the only directory the command writes. The orchestrator checks it against the declared type. At `timeout_seconds` it signals the process group, waits 60 seconds, then kills it. A setup failure is a stage error at stage 0. A score failure is a stage error at stage 1 and marks the subset `unavailable` at stages 2 and 4.
 
@@ -168,6 +168,7 @@ Run `run_generation_experiment.py --benchmark generation-experiment.yml --run-id
 - **MCP server whitelist.** The structural check records every `mcp_servers` entry. A later config names the servers a task may declare, including a sidecar the user supplies. The check then allows those entries and records any other.
 - **Granular retries.** `--invalidate-stage` works per stage, and with `--case` per case. A later flag could retry one subset, or one task in stage 4, without deleting directories by hand. A later filter could retry by status, such as `agent_error`.
 - **Unsigned iteration.** The metric benchmark's `--allow-unsigned` runs without SHA pins while iterating, and still verifies any supplied pins. The generation benchmark has no equivalent. `sign-generation` writes the lock, and stage 0 fails on a missing lock or entry. A later `--allow-unsigned` would run without the lock and still verify the entries that exist.
+- **Per-generator settings.** `generation.settings` is freeform for every generator. The reference implementation's Eval Author checks live in its own launcher and entrypoint. When a second generator is supported, each generator should declare its settings schema and checks, so the shared contract stays freeform.
 - **Default Eval Author plugins.** The reference implementation is the only metric and generator that works with Eval Author. A later change adapts it into default plugins that an experiment can name, instead of carrying the reference settings.
 
 ## Notation
