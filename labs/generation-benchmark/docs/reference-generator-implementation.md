@@ -144,9 +144,14 @@ The launcher runs on the host.
    writes `adapter_failed` and exits 2.
 3. Run the container. Mount the staged workspace read-only at `/input` and
    the output directory read-write at `/output`. Mount `request.json`
-   read-only at `/request.json`, outside the workspace. Pass the sidecar URL,
-   the token, and the provider variables named in `generation.settings`.
-   Mount nothing else: no repository and no Docker socket.
+   read-only at `/request.json`, outside the workspace. Mount these read-only
+   at fixed paths: the subset's `metric-setup/` audit at `/metric-setup` when
+   setup is declared, the `Bᵢ` baseline trials `H(Bᵢ)` at `/baseline-trials`,
+   and the stage 2 gap report at `/gap-report.json`. The launcher takes the gap
+   report from the stage 2 metric output that the request names. The container
+   reads all three from these fixed locations. Pass the sidecar URL, the token,
+   and the provider variables named in
+   `generation.settings`. Mount nothing else: no repository and no Docker socket.
 4. On SIGTERM, stop the container within 30 seconds, stop the sidecar, and
    exit 143.
 
@@ -168,11 +173,11 @@ The launcher runs on the host.
 /logs/                                    # attempt logs, under /output/logs
 ```
 
-The launcher also mounts `H(Bᵢ)`, the audit in `metric-setup/`, and the subset's
-stage 2 gap report read-only, and nothing else from the host measurement tree.
-Those files are not part of the staged workspace. The entrypoint copies `/input`
-to `/workspace`, adds the mounted trials and audit, and reads the mounted gap
-report. `measure.py` and `report.py` remeasure `Bᵢ` for task-create. The host
+The mounts at `/metric-setup`, `/baseline-trials`, and `/gap-report.json` are
+the only host measurement files the container sees, and they are listed in
+launcher step 3. Those files are not part of the staged workspace. The entrypoint
+copies `/input` to `/workspace`, adds the mounted trials and audit, and reads the
+mounted gap report. `measure.py` and `report.py` remeasure `Bᵢ` for task-create. The host
 score stays the stage 2 score. Before authoring, this implementation checks
 `baseline-report.json` against the gap report's covered set.
 
