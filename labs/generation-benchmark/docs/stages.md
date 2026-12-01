@@ -13,13 +13,13 @@ Each stage writes a stage receipt: the digests of the lock entries and upstream 
 
 A Harbor job receipt is the job's request digest. The job is reused when it matches, and a finished job whose files have changed fails.
 
-A metric-command receipt records the command, the block's `digest` entry when declared, the `metric-setup/` digest when setup is declared, the trial set, and the score. The command reuses its result when those match.
+A metric-command receipt records the command, the block's `digest` entry when declared, the `D` digest when setup is declared, the trial set, and the score. The command reuses its result when those match.
 
 The generation receipt is defined in the [generator contract](architecture.md#generator-contract).
 
 A stage checks the digest of each published output it reads. A published output that no longer matches its receipt is a stage error that names the directory. The stage does not rerun it, and the user invalidates that stage. A mismatch in a lock entry or an upstream receipt reruns that stage in the same work root and replaces its output. Later stages see a new upstream digest and rerun. Earlier stages with matching receipts are skipped. A different `--run-id` needs a new work root. A stage's output is immutable while its receipt matches, and a later stage reads it and writes only its own directory. A rerun reuses an unavailable result whose receipt matches.
 
-Stages that write user-command output also check it against the declared type: `metric-setup/` after stage 0 when setup is declared, the metric output after stages 1, 2, and 4, and the stage 2 metric output before `G` runs. See [metric contracts](architecture.md#metric-contracts).
+Stages that write user-command output also check it against the declared type: `D` after stage 0 when setup is declared, the metric output after stages 1, 2, and 4, and the stage 2 metric output before `G` runs. See [metric contracts](architecture.md#metric-contracts).
 
 A change to Python under `labs/generation-benchmark/` changes the generation receipt through the implementation digest, so stage 3 and later rerun. It does not change the receipts of stages 0 to 2. A change to a command's own code changes its stage's receipt only when that command declares a `digest`. Otherwise, invalidate the stage by hand.
 
@@ -38,26 +38,26 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
 
 ## Stage 0: metric setup
 
-**Purpose.** Prepare `D` in `metric-setup/` when `metric.setup` is declared.
+**Purpose.** Prepare `D` in `metric-setup/output/` when `metric.setup` is declared.
 
 **Inputs.** The experiment config, the lock, and `metric.setup.command` when declared.
 
 **Operation.** Check config schemas, and that the locked files exist and match the lock. A failed check is a stage error. Then run `metric.setup.command` if declared. See [metric setup](architecture.md#metric-setup).
 
-**Outputs.** `metric-setup/`, if declared. That directory is `D`. The score command and `G` both read it, so it must not leak anything about `B`. See [invariant 3](architecture.md#invariants).
+**Outputs.** `metric-setup/`, if declared. Its `output/` is `D`. The score command and `G` both read it, so it must not leak anything about `B`. See [invariant 3](architecture.md#invariants).
 
-**Completion.** The input check passes. If setup is declared, `metric.setup.command` exits 0 and `metric-setup/` loads as `metric.setup.output`.
+**Completion.** The input check passes. If setup is declared, `metric.setup.command` exits 0 and `D` loads as `metric.setup.output`.
 
 ## Stage 1: baseline
 
 **Purpose.** Run `H(B)` and measure `M(B)`.
 
-**Inputs.** The locked case, the `execution` block, and `metric-setup/` when declared.
+**Inputs.** The locked case, the `execution` block, and `D` when declared.
 
 **Operation.**
 
 1. Run `H(B)`. Write the trials under `execution/agents/agent/`. `results.json` is at `execution/results.json`.
-2. Measure `M(B)` from those trials and `metric-setup/`, when declared. Write the score and the metric output to `metric-full/output/`.
+2. Measure `M(B)` from those trials and `D`, when declared. Write the score and the metric output to `metric-full/output/`.
 
 **Outputs.** `execution/` and `metric-full/`.
 
@@ -67,9 +67,9 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
 
 **Purpose.** Measure `M(Bᵢ)` for each subset from the stage 1 trials.
 
-**Inputs.** The case's subset manifest, `execution/`, and `metric-setup/` when declared.
+**Inputs.** The case's subset manifest, `execution/`, and `D` when declared.
 
-**Operation.** For each subset, select the rows whose task id is in `Bᵢ`. Measure `M(Bᵢ)` on those rows and the same `metric-setup/` when declared, with the same metric command as stage 1. The command writes its output under `metric-subsets/subset-NNNNNN/output/`.
+**Operation.** For each subset, select the rows whose task id is in `Bᵢ`. Measure `M(Bᵢ)` on those rows and the same `D` when declared, with the same metric command as stage 1. The command writes its output under `metric-subsets/subset-NNNNNN/output/`.
 
 **Outputs.** `metric-subsets/`: one result per subset, in `subset-NNNNNN/` order of sorted subset id. Stage 3 stages that output.
 
@@ -79,12 +79,12 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
 
 **Purpose.** Run `G` on one subset in isolation.
 
-**Inputs.** `M(B)` from `metric-full/` and `M(Bᵢ)` from `metric-subsets/`. `Bᵢ`'s task directories and `A`'s source from the locked case. The stage 1 trial directories for `Bᵢ` from `execution/`, staged under `trials/`. `metric-setup/` when declared. ETHOS from the case's `ethos` reference. The `generation` settings.
+**Inputs.** `M(B)` from `metric-full/` and `M(Bᵢ)` from `metric-subsets/`. `Bᵢ`'s task directories and `A`'s source from the locked case. The stage 1 trial directories for `Bᵢ` from `execution/`, staged under `trials/`. `D` when declared, staged under `metric-setup/`. ETHOS from the case's `ethos` reference. The `generation` settings.
 
 **Operation.** For each subset, in `subset-NNNNNN` order:
 
 1. When `M(B) = M(Bᵢ)`, record `zero_gap` and do not launch `G`.
-2. Stage the workspace with the agent, ETHOS, `Bᵢ`, the stage 1 trials `H(Bᵢ)`, and `metric-setup/` when declared. The request names the subset's metric output directory. Check that it loads as `metric.score.output`. Write `request.json` and run the [generator command](architecture.md#generator-contract).
+2. Check that the subset's stage 2 metric output loads as `metric.score.output`. Stage the workspace with the agent, ETHOS, `Bᵢ`, the stage 1 trials `H(Bᵢ)`, that metric output under `metric-output/`, and `D` under `metric-setup/` when declared. Write `request.json` and run the [generator command](architecture.md#generator-contract).
 
 **Outputs.** `generation/<subset-dir>/`. The directories under `output/tasks/` are `Gᵢ`. The generation receipt is defined under the [generator contract](architecture.md#generator-contract).
 
@@ -100,7 +100,7 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
 
 **Purpose.** Run `Gᵢ` for the first time, record the outcomes, then measure `M(Bᵢ⁺)`.
 
-**Inputs.** The directories under `output/tasks/`, `agent.yml`, the `execution` block, `execution/`, and `metric-setup/` when declared.
+**Inputs.** The directories under `output/tasks/`, `agent.yml`, the `execution` block, `execution/`, and `D` when declared.
 
 **Operation.** For each subset whose `Gᵢ` is not empty:
 
@@ -122,7 +122,7 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
    | `agent_error` | `A`'s trial did not succeed |
    | `agent_no_trace` | `A`'s trial directory has no `agent/trajectory.json` |
 
-4. Measure `M(Bᵢ⁺)`. The task list is `Bᵢ` plus `Gᵢ`. The trials are the stage 1 rows for `Bᵢ` and the stage 4 rows for `Gᵢ`. The metric inputs are `metric-setup/`, when declared. The command reads that directory in place. Write the score under `metric-plus/<subset-dir>/output/`.
+4. Measure `M(Bᵢ⁺)`. The task list is `Bᵢ` plus `Gᵢ`. The trials are the stage 1 rows for `Bᵢ` and the stage 4 rows for `Gᵢ`. The metric inputs are `D`, when declared. The command reads that directory in place. Write the score under `metric-plus/<subset-dir>/output/`.
 
 When `Gᵢ` is empty, do not measure `M(Bᵢ⁺)`. Record `M(Bᵢ⁺)` = `M(Bᵢ)` and `m_after_source: "unchanged"`.
 
@@ -154,6 +154,6 @@ When `Gᵢ` is empty, do not measure `M(Bᵢ⁺)`. Record `M(Bᵢ⁺)` = `M(Bᵢ
 
 `zero_gap` means `M(B) = M(Bᵢ)`, so `Rᵢ` is null. `zero_gap` and `unavailable` stay out of the headline.
 
-**Check.** Stage 5 fails when the measurements in a case did not all use the same metric. Every measurement receipt must name the same metric scoring command, and the same `metric-setup/` when setup is declared.
+**Check.** Stage 5 fails when the measurements in a case did not all use the same metric. Every measurement receipt must name the same metric scoring command, and the same `D` when setup is declared.
 
 **Completion.** Every subset appears exactly once.

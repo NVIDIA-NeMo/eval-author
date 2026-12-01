@@ -9,7 +9,7 @@ v0 points `metric.setup.command` and `metric.score.command` at one executable. T
 
 ## Metric setup
 
-`--setup` renders `D` for `tool_calls` into `cases/case-NNNN/metric-setup/`. `request.json` names the case's ETHOS and items files. The command copies the ETHOS to `ETHOS.md` in that directory, then runs:
+`--setup` renders `D` for `tool_calls` into `cases/case-NNNN/metric-setup/output/`. `request.json` names the case's ETHOS and items files. The command copies the ETHOS to `ETHOS.md` in `D`, then runs:
 
 ```text
 uv run --with pyyaml --with jsonschema skills/eval-author-audit/scripts/audit_spec/generate.py \
@@ -17,11 +17,11 @@ uv run --with pyyaml --with jsonschema skills/eval-author-audit/scripts/audit_sp
   --out .eval-author/audit.md --mode replace --items-mode full
 ```
 
-The command copies those inputs. It does not generate items from ETHOS. Its items file is the case setting `settings.items` in `cases.yml`. Every item has `kind: tool`. `sources[0].path` is `../ETHOS.md`. The command checks the audit it wrote at `.eval-author/audit.md`. It records the digests of `.eval-author/audit.md`, ETHOS, the items file, and the argv. It reuses that audit only when the receipt matches and those bytes are unchanged. Otherwise it fails with `metric-setup changed; use a new work root`. This `D` holds the agent's tool items and the audit generated from them, so it carries nothing about `B`. That meets the [no-leak contract](architecture.md#invariants) for `metric-setup/`.
+The command copies those inputs. It does not generate items from ETHOS. Its items file is the case setting `settings.items` in `cases.yml`. Every item has `kind: tool`. `sources[0].path` is `../ETHOS.md`. The command checks the audit it wrote at `.eval-author/audit.md`. It records the digests of `.eval-author/audit.md`, ETHOS, the items file, and the argv. It reuses that audit only when the receipt matches and those bytes are unchanged. Otherwise it fails with `metric-setup changed; use a new work root`. This `D` holds the agent's tool items and the audit generated from them, so it carries nothing about `B`. That meets the [no-leak contract](architecture.md#invariants) for `D`.
 
 ## Metric command
 
-Without `--setup`, the executable reads the `metric-setup/` path named in the request, when setup is declared, and `workspace/trials/`. It writes `output/score.json` and its other output, including the gap report. [Host measurement](architecture.md#host-measurement) passes that output's path to the generator. It does not write a new audit.
+Without `--setup`, the executable reads the `D` path named in the request, when setup is declared, and `workspace/trials/`. It writes `output/score.json` and its other output, including the gap report. Stage 3 stages that output into the generator's workspace. It does not write a new audit.
 
 ## Generator
 
@@ -144,11 +144,9 @@ The launcher runs on the host.
    writes `adapter_failed` and exits 2.
 3. Run the container. Mount the staged workspace read-only at `/input` and
    the output directory read-write at `/output`. Mount `request.json`
-   read-only at `/request.json`, outside the workspace. Mount the stage 2 gap
-   report read-only at `/gap-report.json`. The launcher takes it from the stage 2
-   metric output that the request names. Pass the sidecar URL, the token, and
-   the provider variables named in `generation.settings`. Mount nothing else:
-   no repository and no Docker socket.
+   read-only at `/request.json`, outside the workspace. Pass the sidecar URL, the
+   token, and the provider variables named in `generation.settings`. Mount
+   nothing else: no repository and no Docker socket.
 4. On SIGTERM, stop the container within 30 seconds, stop the sidecar, and
    exit 143.
 
@@ -162,6 +160,7 @@ The launcher runs on the host.
   .eval-author/audit.md                   # copied from metric-setup/.eval-author/audit.md; sources[0].path == ../ETHOS.md
   .eval-author/jobs/baseline/<task_id>/   # H(Bᵢ), copied from trials/<task_id>/
   metric-setup/                           # D, from the staged workspace
+  metric-output/                          # M(Bᵢ) output, from the staged workspace
   trials/<task_id>/                       # H(Bᵢ), from the staged workspace
   tasks/<task_id>/                        # Bᵢ
   agent/                                  # A's source, after excludes; absent if A has none
@@ -172,14 +171,14 @@ The launcher runs on the host.
 /logs/                                    # attempt logs, under /output/logs
 ```
 
-The gap report mount in launcher step 3 is the only host measurement file the
-container sees besides the staged workspace. The staged workspace already holds
-`Bᵢ` under `tasks/`, `H(Bᵢ)` under `trials/`, and `D` under `metric-setup/`.
-The entrypoint copies `/input` to `/workspace`, copies each
-`trials/<task_id>/` to `.eval-author/jobs/baseline/<task_id>/`, copies the audit
-from `metric-setup/.eval-author/audit.md` to `.eval-author/audit.md`, and reads
-the mounted gap report. `measure.py` and `report.py`
-remeasure `Bᵢ` for task-create. The host
+The launcher mounts nothing from the host measurement tree. The staged
+workspace already holds `Bᵢ` under `tasks/`, `H(Bᵢ)` under `trials/`, `D` under
+`metric-setup/`, and the stage 2 metric output under `metric-output/`. The
+entrypoint copies `/input` to `/workspace`, copies each `trials/<task_id>/` to
+`.eval-author/jobs/baseline/<task_id>/`, copies the audit from
+`metric-setup/.eval-author/audit.md` to `.eval-author/audit.md`, and reads the
+gap report from `metric-output/`. `measure.py` and `report.py` remeasure `Bᵢ`
+for task-create. The host
 score stays the stage 2 score. Before authoring, this implementation checks
 `baseline-report.json` against the gap report's covered set.
 
