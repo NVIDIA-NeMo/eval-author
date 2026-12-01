@@ -1347,13 +1347,13 @@ def test_native_error_events_survive_nonzero_exit_safely(live, repo, tmp_path, m
 
 @pytest.mark.parametrize(
     "ci_budget,policy,chunks,scalars",
-    [(True, "full-pairwise-640chunks-450m-v1", 640, 450_000_000), (False, "upstream", 512, 25_000_000)],
+    [(True, "full-pairwise-660chunks-450m-v1", 660, 450_000_000), (False, "upstream", 512, 25_000_000)],
 )
 def test_context_guard_metadata_survives_collection(
     live, repo, tmp_path, monkeypatch, capsys, ci_budget, policy, chunks, scalars
 ):
     monkeypatch.setenv("INFERENCE_HUB_API_KEY", "fixture-only")
-    metadata = {"pair_count": 204480, "vector_dimension": 2201, "scalar_work": 450060480, "limit": 450000000}
+    metadata = {"pair_count": 217470, "vector_dimension": 2070, "scalar_work": 217470 * 2070, "limit": 450000000}
     if not ci_budget:
         metadata = {"pair_count": 130816, "vector_dimension": 2048, "scalar_work": 267911168, "limit": 25000000}
 
@@ -1423,21 +1423,21 @@ def test_ci_runs_native_context_policy_regressions_without_models():
             {"pair_count": 0, "vector_dimension": 65536, "scalar_work": 0, "limit": 1},
         ),
         ("chunk_count_limit", {"actual": 513, "limit": 512, "source": "PRIVATE"}, {"actual": 513, "limit": 512}),
-        ("chunk_count_limit", {"actual": 641, "limit": 640, "source": "PRIVATE"}, {"actual": 641, "limit": 640}),
-        ("chunk_count_limit", {"actual": 65537, "limit": 641}, {}),
+        ("chunk_count_limit", {"actual": 661, "limit": 660, "source": "PRIVATE"}, {"actual": 661, "limit": 660}),
+        ("chunk_count_limit", {"actual": 65537, "limit": 661}, {}),
         ("scalar_comparison_limit", {"vector_dimension": 0, "limit": 0}, {}),
         ("scalar_comparison_limit", {"vector_dimension": 2048, "scalar_work": "PRIVATE"}, {"vector_dimension": 2048}),
         (
             "scalar_comparison_limit",
-            {"pair_count": 204480, "scalar_work": 204480 * 65536, "limit": 450000000},
-            {"pair_count": 204480, "scalar_work": 204480 * 65536, "limit": 450000000},
+            {"pair_count": 217470, "scalar_work": 217470 * 65536, "limit": 450000000},
+            {"pair_count": 217470, "scalar_work": 217470 * 65536, "limit": 450000000},
         ),
         ("duplicate", {"pair_count": 1, "limit": 1}, {}),
         ("scalar_comparison_limit", None, {}),
         ("scalar_comparison_limit", [1, 2], {}),
         (
             "scalar_comparison_limit",
-            {"pair_count": 204481, "vector_dimension": 65537, "scalar_work": 204480 * 65536 + 1, "limit": 450000001},
+            {"pair_count": 217471, "vector_dimension": 65537, "scalar_work": 217470 * 65536 + 1, "limit": 450000001},
             {},
         ),
     ],

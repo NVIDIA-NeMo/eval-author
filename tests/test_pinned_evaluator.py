@@ -78,7 +78,7 @@ def test_real_chunker_preserves_content_and_lines(wrapper, upstream, monkeypatch
 @pytest.mark.parametrize(
     "constant,value",
     [(SCALAR_CONSTANT, value) for value in (24_000_000, 100_000_000, 25_000_000.0, None)]
-    + [(CHUNK_CONSTANT, value) for value in (511, 640, 512.0, None)],
+    + [(CHUNK_CONSTANT, value) for value in (511, 660, 512.0, None)],
 )
 def test_upstream_contract_drift_fails_without_partial_mutation(wrapper, upstream, module_name, constant, value):
     target = upstream[MODULE_PREFIX + module_name]
@@ -100,13 +100,13 @@ def test_both_allowances_are_applied_before_cli_dispatch(wrapper, upstream):
 
     def cli():
         assert wrapper.CONTEXT_SCALAR_LIMIT == 450_000_000
-        assert wrapper.CONTEXT_CHUNK_LIMIT == 640
-        assert wrapper.CONTEXT_POLICY == "full-pairwise-640chunks-450m-v1"
+        assert wrapper.CONTEXT_CHUNK_LIMIT == 660
+        assert wrapper.CONTEXT_POLICY == "full-pairwise-660chunks-450m-v1"
         for name in ("intra_skill_validator", "semantic_clustering"):
             assert vars(upstream[MODULE_PREFIX + name]) == {
                 **before[MODULE_PREFIX + name],
                 SCALAR_CONSTANT: 450_000_000,
-                CHUNK_CONSTANT: 640,
+                CHUNK_CONSTANT: 660,
             }
         assert vars(upstream["skillevaluator.spdx"]) == before["skillevaluator.spdx"]
 
@@ -185,7 +185,7 @@ def native(wrapper, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "count,dimension", [(200, 1536), (417, 2048), (512, 2048), (640, 2048), (640, 2200), (640, 2201)]
+    "count,dimension", [(200, 1536), (417, 2048), (512, 2048), (660, 2048), (660, 2069), (660, 2070)]
 )
 def test_native_pairwise_budget_reaches_clustering_and_stays_bounded(native, tmp_path, monkeypatch, count, dimension):
     validator, clustering = native
@@ -262,7 +262,7 @@ def test_native_chunk_limit_is_not_bypassed(native, tmp_path, monkeypatch):
     skill = tmp_path / "skill"
     skill.mkdir()
     count = validator.CONTENT_DEDUP_MAX_CHUNKS + 1
-    assert count == 641
+    assert count == 661
     (skill / "SKILL.md").write_text("\n\n".join(f"## Section {i}\n" + "Content. " * 12 for i in range(count)))
     embed = Mock(side_effect=AssertionError("chunk limit must precede provider construction"))
     monkeypatch.setattr(validator, "EmbeddingClient", embed)
@@ -280,7 +280,7 @@ def test_native_current_tree_admits_every_chunk_and_compares_every_pair(native, 
     skill = ROOT / "skills/eval-author"
     chunks = [chunk for file in validator.collect_files(skill) for chunk in validator.chunk_file(file)]
     count = len(chunks)
-    assert 2 <= count <= 640
+    assert 2 <= count <= 660
     assert count * (count - 1) // 2 * 2048 <= 450_000_000
     vectors = iter([[float(i == j) for j in range(2048)] for i in range(count)])
     embed = Mock(side_effect=lambda texts: [next(vectors) for _ in texts])
