@@ -203,11 +203,10 @@ partial or blocked tasks. Reuse the current report's Tasks view and each task's
 [Input, Behavior under test, Expected result, and Verifier sections](../suite-readme.md#task-documentation);
 do not create another review report or change their formats. Refresh the existing
 HTML and Markdown reports before review and bind the refresh to the current
-derived `review.digest`. Link the Markdown task report first and the HTML report
-second, without a fragment; Tasks is the default report view. Passing controls
-establish verifier validity, not agent performance. Missing artifacts or required
-validation prevent approval, not an
-honest display of unfinished work. Never substitute a ready subset for the
+derived `review.digest`. Link the HTML report first and the Markdown task report
+second. Passing controls establish verifier validity, not agent performance.
+Missing artifacts or required validation prevent approval, not an honest display
+of unfinished work. Never substitute a ready subset for the
 agreed set without an explicit scope revision.
 
 Save optional `review` in the lifecycle through the revision-checked state
@@ -297,6 +296,7 @@ inspected results, not another saved lifecycle or report. Each row contains:
 | `error` | Actual execution error, or `null` when none is recorded |
 | `output`, `trace`, `verification` | Verified absolute paths to this attempt's retained output/actions, full trace, and verifier explanation; `null` when unavailable |
 
+Present the refreshed HTML report before the attempt evidence table.
 Resolve links to real files under this repository's `.eval-author/`; do not guess
 provider filenames. For Harbor, these can be `artifacts/output/interaction.json`,
 `agent/trajectory.json`, and `verifier/checks.json` when actually retained. For Gym,

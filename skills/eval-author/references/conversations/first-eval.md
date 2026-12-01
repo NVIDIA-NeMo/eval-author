@@ -703,9 +703,11 @@ in the separate field. The renderer formats these verified values without
 reading files or proving that navigation exists.
 
 Both task reviews require `readme` and `tasks_view` with its actual `cases`
-fragment; first-task review also requires `task_readme`. Results require
-`report`, `readme`, and `rerun` with a verified
-fragment. Optional `task_rerun` also requires a verified fragment. Do not hard-code
+fragment; first-task review also requires `task_readme`. Results require `report`,
+`rerun` with a verified fragment, and
+`runs_markdown` for Harbor or `readme` for native Gym. These provider-specific
+links are required for incomplete, failed, and unreviewed results as well.
+Optional `task_rerun` also requires a verified fragment. Do not hard-code
 a heading slug without checking the generated README.
 
 Results additionally require `links.run_evidence` and `links.attempt_evidence`.
@@ -718,22 +720,24 @@ alone does not establish the observed backend model or model health.
 First-task and full-suite review put their HTML report and Markdown task report links in the leading
 review action, before the item summaries. Do not append the generic report footer
 or routine skill-pause explanation to that rendering; separately required host
-attribution still applies. Incomplete results use the single canonical closing
-sentence in [conversation_templates.py](../../scripts/conversation_templates.py).
+attribution still applies. Incomplete results use the same leading report navigation as completed results.
 Follow [suite review guidance](../suite-readme.md); do not duplicate artifact links.
 
 ## Completed run review
 
 Completed creation results use the flow template's linked run-review guidance
-after the substantive results and completed checklist, immediately before any
-pending audit invitation. Link the verified HTML report once, and for Harbor the
+before substantive results, supporting evidence, and any pending audit invitation.
+Link the verified HTML report once, and for Harbor the
 Markdown runs report (`report_markdown/runs.md`) once, or for native NeMo Gym the
 suite README once; do not append the generic report footer. Keep this
 guidance when an accepted or declined invitation is no longer shown.
 
 Explain how to inspect the saved run's tasks, attempts, grades, and available
 evidence using the provider's supported navigation. For Harbor, direct the user
-to the report's Runs tab and the selected saved run. Native NeMo Gym run evidence
+to the report's Runs tab and the selected saved run, preserving the direct links
+to that run’s retained native results. Failed or unreviewed runs link only current
+retained evidence; unavailable evidence does not produce a run link. Native NeMo
+Gym run evidence
 is linked from the authored run guidance in the suite README, outside its
 generated section; do not imply that its attempts appear in the report's
 Harbor-only Runs table. Preserve verified evidence links and limitations, and

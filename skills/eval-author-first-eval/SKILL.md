@@ -340,9 +340,9 @@ changes results, or advances workflow state.
 Only after all agreed work and required artifacts are complete, render
 `first_eval_results` with its completed checklist and saved pending audit invitation.
 Follow [completed run review](../eval-author/references/conversations/first-eval.md#completed-run-review)
-for artifact navigation and invitation order. When creation is incomplete, lead
-with unfinished work and actual **Blockers**, preserving progress, and retain
-the shared report closing sentence.
+for artifact navigation and invitation order, including incomplete creation.
+Lead with the rendered HTML report navigation, then preserve unfinished work,
+progress, and actual **Blockers**. Do not append a shared report closing sentence.
 
 Wait for the user's audit decision. Acceptance enters the existing audit flow
 with confirmed `ETHOS.md`, task paths, provider, exact reviewed run/attempt,

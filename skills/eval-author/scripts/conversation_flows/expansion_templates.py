@@ -78,7 +78,7 @@ CREATION_READY = (
 
 REVIEW_HEADING = "### Review the created tasks"
 REVIEW_READY = "The agreed tasks have been created and passed their task and verifier checks."
-REVIEW_ACTION = "Review the complete task set in the {markdown}. You can also use the {report}."
+REVIEW_ACTION = "Review the complete task set in the {report}. You can also use the {markdown}."
 REVIEW_DETAILS = "Each task README describes its input, behavior, expected result, verifier, and limitations."
 REVIEW_ARTIFACTS_PENDING = "The task review reports need to be refreshed."
 REVIEW_TABLE = "| Task | Validation | Evidence |\n|---|---|---|"
@@ -154,6 +154,8 @@ def options_prompt(*, existing_audit: bool = False) -> str:
     return "\n\n".join((OPTIONS_INTRO, choices, OPTIONS_QUESTION))
 
 
+RESULTS_REPORT = "Review the {report} first. The attempt links below open the actual run’s retained evidence."
+RESULTS_REPORT_LABEL = "HTML report"
 RESULTS_HEADING = "### Agent run results"
 RESULTS_TABLE = "| Attempt | Result | Output and actions | Full trace | Verification |\n|---|---|---|---|---|"
 RESULT_TASK_PATH = "{task} ({path})"

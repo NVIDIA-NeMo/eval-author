@@ -246,7 +246,8 @@ ATTEMPT_REVIEW = (
     "- **Grade:** {rewards}. {grade_explanation}\n"
     "- **Agent/model:** Configured identity: {agent}; {model}. {identity_limitations}"
 )
-RUN_EVIDENCE = "Run evidence: {links}"
+RUN_EVIDENCE = "Open the actual run’s saved results: {links}"
+RUN_LINK_UNAVAILABLE = "No current retained run evidence is available."
 ATTEMPT_EVIDENCE = "Attempt evidence: {links}"
 LIMITATIONS = "Limitations: {limitations}"
 RERUN = "You can rerun the full suite or just this task using the **{instructions}**."
@@ -257,9 +258,9 @@ RESULTS_REVIEW = (
     "Follow the linked evidence to inspect each attempt’s recorded responses or actions and grade."
 )
 GYM_RESULTS_REVIEW = (
+    "Review your suite in the {report}; its **Runs** view currently supports Harbor runs only. "
     "Review your native Gym runs in the {readme}, following its evidence links for attempts, "
-    "recorded responses or actions, and grades. "
-    "The {report} summarizes your suite; its **Runs** view currently supports Harbor runs only."
+    "recorded responses or actions, and grades."
 )
 AUDIT_QUESTION = (
     "Would you like to see how you could improve your suite further? We can audit its coverage "

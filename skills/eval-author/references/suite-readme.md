@@ -154,14 +154,14 @@ Refresh after cases are authored, after additions or edits, and after validation
 or actual-agent runs, including failed runs. Refresh again at the final handoff
 and link the report. For [first-task and full-suite review](conversations/first-eval.md#stages-and-review-boundaries),
 use the renderer's leading review action and artifact links before its summaries,
-without a repeated report footer. Completed creation results follow
+without a repeated report footer. Creation results, including incomplete results, follow
 [completed run review](conversations/first-eval.md#completed-run-review) instead.
-For other report handoffs, including incomplete creation results, end the response with the
+For other report handoffs, lead report and supporting-artifact presentation with the
 canonical `REPORTS` sentence in [conversation_templates.py](../scripts/conversation_templates.py),
 containing each artifact link once. Supply the actual paths to
 `.eval-author/report.html` and `.eval-author/README.md`, using the report and suite
 README link labels from the selected conversation flow. Keep both links in
-that closing sentence; the README links the Markdown reports.
+that sentence, HTML first; the README links the Markdown reports.
 
 Present evaluation findings and report links to the user; describe generation internals
 only when asked. Reuse the settled scope and authorization: a missing report is not
@@ -342,6 +342,13 @@ failure must say the viewer could not be reached, not that it is definitely
 stopped, and offer retry and direct navigation. The report itself works offline;
 only viewer clicks make these read-only requests. Verify options and routes against
 the installed version; the report routes match Harbor 0.24.0.
+
+After execution, link the exact retained native run results or a verified viewer
+route for that run, including failed and partial runs. If a direct viewer link
+cannot be verified, give the exact viewer launch command, its printed address,
+and the native job identity to select. Never invent a hosted run URL, viewer
+port, or report anchor. Native Gym results remain in the suite README's run
+guidance and retained rollout files; the HTML Runs table supports Harbor only.
 
 Keep the existing walkthrough below: explain the relevant task, run, and saved
 evidence and give the exact verified viewer launch command. Link the HTML as the
