@@ -30,7 +30,7 @@ from first_eval_state import (
 
 
 class EntryChoice(TypedDict):
-    kind: Literal["starter", "trace"]
+    kind: Literal["starter", "trace", "existing_audit"]
     source: str
 
 
@@ -38,7 +38,7 @@ def validate_entry_choice(value: object) -> EntryChoice:
     if (
         not isinstance(value, dict)
         or set(value) != {"kind", "source"}
-        or value["kind"] not in ("starter", "trace")
+        or value["kind"] not in ("starter", "trace", "existing_audit")
         or not isinstance(value["source"], str)
         or not value["source"].strip()
         or len(value["source"]) > 4000

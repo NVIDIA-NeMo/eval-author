@@ -13,6 +13,10 @@ Rendering does not construct tasks, validate verifiers, or authorize execution.
 For an unselected improvement path, use the core's
 [expansion entry](../../SKILL.md#expansion-handoff) before shared checks;
 continuation retains an already-selected path and its unresolved decision.
+For a selected existing-audit entry, follow the core's
+[bounded lookup and findings selection](../../SKILL.md#expansion-handoff) before
+the selected-improvement continuation below. Reuse the existing audit renderer
+and handoff rather than introducing another recommendation list or proposal pass.
 
 ## Selected audit improvements
 

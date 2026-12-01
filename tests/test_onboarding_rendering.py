@@ -73,6 +73,55 @@ def presentation(onboarding, stage):
     return {"stage": stage, "state": state, "revision": state["revision"], "facts": facts}
 
 
+@pytest.mark.parametrize("stage", ["orientation", "goal_selected"])
+@pytest.mark.parametrize("available", [None, False, True])
+def test_expansion_entry_offers_existing_findings_only_when_detected(onboarding, monkeypatch, stage, available):
+    state, renderer, _, _, _ = onboarding
+    request = {"stage": stage, "journey": "expand"}
+    if available is not None:
+        request["facts"] = {"existing_audit": available}
+    before = deepcopy(request)
+
+    def no_io(*_args, **_kwargs):
+        pytest.fail("Expansion menu rendering must use the supplied detection without I/O")
+
+    monkeypatch.setattr(Path, "open", no_io)
+    monkeypatch.setattr(state, "load_state", no_io)
+    monkeypatch.setattr(state, "save", no_io)
+    output = renderer.render(request)
+    assert ("Address findings from an existing audit" in output) is (available is True)
+    assert "Audit your suite to identify improvements" in output
+    assert output.endswith("What would you like to work on?\n")
+    assert renderer.render(request) == output and request == before
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, "true", [], {}])
+def test_expansion_entry_rejects_nonboolean_audit_detection(onboarding, value):
+    with pytest.raises(ValueError, match="observed boolean"):
+        onboarding[1].render({"stage": "orientation", "journey": "expand", "facts": {"existing_audit": value}})
+
+
+@pytest.mark.parametrize("journey", [None, "create", "audit"])
+def test_existing_audit_fact_is_scoped_to_expansion_entry(onboarding, journey):
+    with pytest.raises(ValueError, match="previews never accept saved state"):
+        onboarding[1].render({"stage": "orientation", "journey": journey, "facts": {"existing_audit": True}})
+
+
+@pytest.mark.parametrize("stage", ["orientation", "goal_selected"])
+def test_expansion_entry_cli_accepts_complete_stdin_payload(onboarding, stage):
+    request = {"stage": stage, "journey": "expand", "facts": {"existing_audit": True}}
+    script = Path(__file__).resolve().parents[1] / "skills/eval-author/scripts/conversation_renderer.py"
+    completed = subprocess.run(
+        [sys.executable, "-B", str(script), "--input", "-"],
+        input=json.dumps(request),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert completed.stdout == onboarding[1].render(request)
+    assert "Address findings from an existing audit" in completed.stdout
+
+
 @pytest.mark.parametrize("stage", ["orientation", "goal_selected", "audit_mode"])
 def test_new_audit_collects_approach_without_readiness_or_repository_access(onboarding, monkeypatch, stage):
     state_helper, renderer, _, _, _ = onboarding

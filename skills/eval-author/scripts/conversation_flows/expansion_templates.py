@@ -10,6 +10,7 @@ OPTIONS = (
     "Audit your suite to identify improvements",
 )
 OPTIONS_QUESTION = "What would you like to work on?"
+EXISTING_AUDIT_OPTION = "Address findings from an existing audit"
 UNSUPPORTED_GRADER_REPAIR = (
     "This verifier change isn’t supported inside Eval Author yet. "
     "You can make the repair in a coding-agent chat using the audit recommendation."
@@ -147,8 +148,9 @@ COMPLETION_WITH_IMPROVEMENTS = (
 )
 
 
-def options_prompt() -> str:
-    choices = "\n".join(f"- {option}" for option in OPTIONS)
+def options_prompt(*, existing_audit: bool = False) -> str:
+    options = (*OPTIONS[:2], *((EXISTING_AUDIT_OPTION,) if existing_audit else ()), *OPTIONS[2:])
+    choices = "\n".join(f"- {option}" for option in options)
     return "\n\n".join((OPTIONS_INTRO, choices, OPTIONS_QUESTION))
 
 

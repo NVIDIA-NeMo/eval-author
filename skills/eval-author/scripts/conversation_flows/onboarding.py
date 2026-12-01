@@ -393,9 +393,12 @@ def render(payload: dict) -> str:
     if stage == "prerequisite_failure":
         return prerequisite_failure(payload)
     if stage in PREVIEWS:
-        allowed = {"stage", "journey", "ready"} | ({"facts"} if stage == "prerequisites" else set())
+        expansion_entry = stage in {"orientation", "goal_selected"} and payload.get("journey") == "expand"
+        allowed = {"stage", "journey", "ready"} | ({"facts"} if stage == "prerequisites" or expansion_entry else set())
         if set(payload) - allowed:
-            raise ValueError("Only prerequisite previews accept row facts; previews never accept saved state")
+            raise ValueError(
+                "Only prerequisite and expansion entry previews accept facts; previews never accept saved state"
+            )
         journey = payload.get("journey")
         if stage in {"audit_opening", "audit_mode"}:
             if journey != "audit":
@@ -418,7 +421,11 @@ def render(payload: dict) -> str:
         elif journey is None:
             paragraphs = [copy.WELCOME, copy.GOAL_QUESTION, "\n".join(f"- {choice}" for choice in copy.GOAL_CHOICES)]
         elif journey == "expand":
-            paragraphs = [expansion_templates.options_prompt()]
+            facts = mapping(payload.get("facts", {}), "expansion entry facts", {"existing_audit"})
+            existing_audit = facts.get("existing_audit", False)
+            if type(existing_audit) is not bool:
+                raise ValueError("existing_audit must be an observed boolean")
+            paragraphs = [expansion_templates.options_prompt(existing_audit=existing_audit)]
         else:
             paragraphs = [
                 copy.WELCOME_WITH_CHECKLIST if stage == "orientation" else copy.GOAL_INTROS[journey],
