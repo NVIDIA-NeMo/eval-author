@@ -244,6 +244,7 @@ def compile_replay(root: Path, destination: Path) -> dict:
     """Read manifest-listed development sessions only. Ambiguous input keys have no replay case."""
     from jsonschema import Draft202012Validator
 
+    root = root.resolve()
     schemas = load(root / "schemas.json")
     indexed: dict[str, dict[str, list[dict]]] = {name: defaultdict(list) for name in TOOLS}
     sources = []

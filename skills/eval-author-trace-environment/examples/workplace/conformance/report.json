@@ -17206,7 +17206,7 @@
       "tie_justification": "Original contract excludes equal matching timestamps because upstream sort order is unspecified. Predicate applies to pre-state, not case labels or actual responses."
     },
     "sha256": "1ac568ccb192792cdbe818f4da3cac3607bac75fdf93c8a6042c08cca4115e7d",
-    "predicate_runner_sha256": "b202352d69d0086ce290bd17507d230838c1494c145ada6bd44d3a427cc2f26c"
+    "predicate_runner_sha256": "8a2a895794043451521ccf3bca939ee48b7eda60256e1a065315119a5989ff2b"
   },
   "split_scope": "Identity-heldout templates with disjoint seeds and session IDs, not independent novel scenarios",
   "required_support_results": {

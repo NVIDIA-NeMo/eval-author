@@ -70,6 +70,20 @@ def test_replay_builder_never_reads_heldout(corpus, tmp_path, monkeypatch):
     assert reads
 
 
+@pytest.mark.parametrize("root_kind", ["relative", "symlink"])
+def test_replay_records_corpus_relative_sources(corpus, tmp_path, monkeypatch, root_kind):
+    if root_kind == "relative":
+        monkeypatch.chdir(corpus.parent)
+        root = Path(corpus.name)
+    else:
+        root = tmp_path / "linked-corpus"
+        root.symlink_to(corpus, target_is_directory=True)
+
+    receipt = runner.compile_replay(root, tmp_path / "scenario.json")
+    expected = runner.load(CONFORMANCE / "report.json")["before_build"]["training_sources"]
+    assert receipt["training_sources"] == expected
+
+
 def test_replay_ignores_unlisted_development_observations(corpus, tmp_path):
     path = corpus / "development/development-read-v1.observations.json"
     data = runner.load(path)
