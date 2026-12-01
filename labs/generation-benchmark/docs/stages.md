@@ -9,9 +9,9 @@
 
 Stages follow the metric benchmark's [stage contract](../../metric-benchmark/docs/stages.md#stage-contract): declared inputs and outputs, completion checks, and reuse only when the saved inputs match. A subset failure becomes an `unavailable` value with a reason. A failed generator run or Harbor trial is an outcome, not a stage error.
 
-Each stage writes a stage receipt: the digests of the lock entries and upstream receipts it read. A stage records only the entries it reads, so a change to the `generation` block reruns stage 3 and later but not stages 0 to 2. A matching stage receipt skips the stage. The check reads receipt files and hashes the pinned inputs. It does not rehash Harbor trial trees.
+Each stage writes a stage receipt: the digests of the lock entries and upstream receipts it read. A stage records only the entries it reads, so a change to the `generation` block reruns stage 3 and later but not stages 0 to 2. A matching stage receipt skips the stage. The check reads receipt files and hashes the pinned inputs. It does not rehash whole Harbor trial trees.
 
-A Harbor job receipt is the job's request digest. The job is reused when it matches, and a finished job whose files have changed fails.
+A Harbor job receipt holds the job's request digest and the digests of the files stages read: `result.json`, `agent/trajectory.json`, and the verifier result. The job is reused when the request digest matches and those files still match. A finished job whose recorded files have changed fails. Other files in the trial tree are not hashed.
 
 A metric-command receipt records the command, the block's `digest` entry when declared, the `D` digest when setup is declared, the trial set, and the score. The command reuses its result when those match.
 
