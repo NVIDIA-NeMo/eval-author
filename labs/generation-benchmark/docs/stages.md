@@ -108,9 +108,9 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
    - It contains `instruction.md`, `task.toml`, `environment/Dockerfile`, `tests/test.sh`, `solution/solve.sh`, and `README.md`.
    - The directory name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`.
    - The directory name equals the last `/`-separated component of `[task].name`.
-   - The directory name is not a task id in `Bᵢ`. The recorded rule is `id_collision`.
+   - The directory name is not a task id in `Bᵢ`. The recorded rule is `id_collision`. A colliding directory stays in `Gᵢ` as generator output, but steps 2 and 4 do not run or measure it, so task ids stay unique.
    - The bundle has no compose file, no `${…}` template, no `mcp_servers`, and no prebuilt `docker_image`.
-2. Run three host Harbor jobs on `Gᵢ`. `A` writes `agents/agent/`, `oracle` writes `agents/oracle/`, and `nop` writes `agents/nop/`, under `execution-gen/<subset-dir>/execution/`.
+2. Run three host Harbor jobs on the `Gᵢ` directories not recorded `id_collision`. `A` writes `agents/agent/`, `oracle` writes `agents/oracle/`, and `nop` writes `agents/nop/`, under `execution-gen/<subset-dir>/execution/`.
 3. Record each task's outcomes. A failed check stays in `Gᵢ`.
 
    | Recorded outcome | When |
@@ -122,9 +122,9 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
    | `agent_error` | `A`'s trial did not succeed |
    | `agent_no_trace` | `A`'s trial directory has no `agent/trajectory.json` |
 
-4. Measure `M(Bᵢ⁺)`. The task list is `Bᵢ` plus `Gᵢ`. The trials are the stage 1 rows for `Bᵢ` and the stage 4 rows for `Gᵢ`. The metric inputs are `D`, when declared. The command reads that directory in place. Write the score under `metric-plus/<subset-dir>/output/`.
+4. Measure `M(Bᵢ⁺)`. The task list is `Bᵢ` plus the `Gᵢ` directories not recorded `id_collision`. The trials are the stage 1 rows for `Bᵢ` and the stage 4 rows for those directories. The metric inputs are `D`, when declared. The command reads that directory in place. Write the score under `metric-plus/<subset-dir>/output/`.
 
-When `Gᵢ` is empty, do not measure `M(Bᵢ⁺)`. Record `M(Bᵢ⁺)` = `M(Bᵢ)` and `m_after_source: "unchanged"`.
+When no `Gᵢ` directory is measured, because `Gᵢ` is empty or every directory was recorded `id_collision`, do not measure `M(Bᵢ⁺)`. Record `M(Bᵢ⁺)` = `M(Bᵢ)` and `m_after_source: "unchanged"`.
 
 **Outputs.** `execution-gen/<subset-dir>/`, including the per-task outcomes, and `metric-plus/<subset-dir>/`.
 
