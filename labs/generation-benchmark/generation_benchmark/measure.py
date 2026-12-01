@@ -17,7 +17,6 @@ from harbor.models.trial.config import AgentConfig
 from harbor.models.trial.result import TrialResult
 from metric_benchmark.io import digest_bytes, digest_file, json_bytes, read_json
 
-from generation_benchmark.digests import directory_manifest
 from generation_benchmark.models import (
     STAGE4_AGENTS,
     STAGE4_OUTCOMES,
@@ -48,6 +47,8 @@ from generation_benchmark.validation import (
 )
 
 JOB_NAME = "run-0001"
+# Per trial, the files stage 4 reads. Harbor writes the verifier reward as reward.txt or reward.json.
+JOB_RECEIPT_TRIAL_FILES = ("result.json", "agent/trajectory.json", "verifier/reward.txt", "verifier/reward.json")
 _UNRUN_OUTCOMES: tuple[Stage4Outcome, ...] = ("oracle_failed", "nop_no_reward", "agent_error", "agent_no_trace")
 
 
@@ -375,6 +376,24 @@ def _measure_plus(
     return receipt_sha256
 
 
+def _job_receipt(job_dir: Path) -> dict[str, str]:
+    """Digests of the files stage 4 reads from a finished Harbor job, keyed by path under *job_dir*."""
+    run_dir = job_dir / JOB_NAME
+    paths = [job_dir / "request.json", job_dir / "native-request.json", run_dir / "result.json"]
+    for result_path in sorted(run_dir.glob("*/result.json")):
+        trial_dir = result_path.parent
+        paths.extend(trial_dir / rel for rel in JOB_RECEIPT_TRIAL_FILES if (trial_dir / rel).is_file())
+    return {path.relative_to(job_dir).as_posix(): digest_file(path) for path in paths}
+
+
+def _job_receipt_changed(job_dir: Path, receipt: dict[str, str]) -> bool:
+    for rel, digest in receipt.items():
+        path = job_dir / rel
+        if path.is_symlink() or not path.is_file() or digest_file(path) != digest:
+            return True
+    return False
+
+
 def _reuse_measured(
     inputs: _CaseInputs,
     *,
@@ -385,14 +404,10 @@ def _reuse_measured(
     case_id = inputs.lc.definition.case_id
     agents_dir = paths.execution / "agents"
     present = sorted(e.name for e in agents_dir.iterdir()) if agents_dir.is_dir() else []
-    if present != sorted(existing.job_manifests):
+    if present != sorted(existing.job_receipts):
         raise _changed(case_id, agents_dir)
-    for agent, manifest in existing.job_manifests.items():
-        try:
-            current: dict[str, str] | None = directory_manifest(agents_dir / agent)
-        except (OSError, ValueError):
-            current = None
-        if current != manifest:
+    for agent, receipt in existing.job_receipts.items():
+        if _job_receipt_changed(agents_dir / agent, receipt):
             raise _changed(case_id, agents_dir / agent)
     results_path = paths.execution / "results.json"
     if results_path.is_symlink() or not results_path.is_file() or digest_file(results_path) != existing.results_sha256:
@@ -438,7 +453,7 @@ def _run_measured(
     harbor_tasks, load_errors = _load_harbor_tasks(paths.tasks_root, _measured_ids(rules))
 
     configs = _agent_configs(lc)
-    job_manifests: dict[Stage4Agent, dict[str, str]] = {}
+    job_receipts: dict[Stage4Agent, dict[str, str]] = {}
     if harbor_tasks:
         task_paths = [harbor_tasks[task_id].paths.task_dir for task_id in sorted(harbor_tasks)]
         for agent in STAGE4_AGENTS:
@@ -475,7 +490,7 @@ def _run_measured(
     )
     if harbor_tasks:
         for agent in STAGE4_AGENTS:
-            job_manifests[agent] = directory_manifest(paths.execution / "agents" / agent)
+            job_receipts[agent] = _job_receipt(paths.execution / "agents" / agent)
     results_sha256 = digest_file(results_path)
     plus_sha256 = _measure_plus(inputs, paths=paths, subset=subset, results=results, results_sha256=results_sha256)
     return Stage4SubsetReceipt(
@@ -483,7 +498,7 @@ def _run_measured(
         m_after_source="measured",
         task_outcomes=_task_outcomes(rows, load_errors, rules),
         structural_rules={task_id: found for task_id, found in rules.items() if found},
-        job_manifests=job_manifests,
+        job_receipts=job_receipts,
         results_sha256=results_sha256,
         metric_plus_receipt_sha256=plus_sha256,
     )

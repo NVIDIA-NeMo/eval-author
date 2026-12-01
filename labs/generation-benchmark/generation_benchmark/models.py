@@ -693,7 +693,7 @@ class Stage4SubsetReceipt(SchemaModel):
     m_after_source: Literal["measured", "unchanged"]
     task_outcomes: dict[Text, list[Stage4Outcome]] = Field(default_factory=dict)
     structural_rules: dict[Text, list[Text]] = Field(default_factory=dict)
-    job_manifests: dict[Stage4Agent, dict[Text, Digest]] = Field(default_factory=dict)
+    job_receipts: dict[Stage4Agent, dict[Text, Digest]] = Field(default_factory=dict)
     results_sha256: Digest | None = None
     metric_plus_receipt_sha256: Digest | None = None
 
@@ -701,7 +701,7 @@ class Stage4SubsetReceipt(SchemaModel):
     def source_matches_tasks(self) -> Self:
         unique(self.generated_tasks, "generated task IDs")
         if self.m_after_source == "unchanged":
-            if self.job_manifests:
+            if self.job_receipts:
                 raise ValueError("an unchanged M(Bᵢ⁺) runs no Harbor jobs")
             if self.results_sha256 is not None or self.metric_plus_receipt_sha256 is not None:
                 raise ValueError("an unchanged M(Bᵢ⁺) has no results or metric-plus receipt")

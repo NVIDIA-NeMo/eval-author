@@ -374,7 +374,7 @@ def test_stage4_writes_three_jobs_with_run_ids_and_measures_the_plus_set(
     assert receipt.m_after_source == "measured"
     assert receipt.generated_tasks == ["cover-gamma"]
     assert receipt.task_outcomes == {"cover-gamma": []}
-    assert sorted(receipt.job_manifests) == ["agent", "nop", "oracle"]
+    assert sorted(receipt.job_receipts) == ["agent", "nop", "oracle"]
     assert plus_runs(metric_runs) == 1
     assert plus_score(fx) == pytest.approx(0.75)
     assert summary["cases"]["smoke_case"]["analysis"]["subsets"][0]["r"] == pytest.approx(0.5)
@@ -601,14 +601,21 @@ def test_every_measurement_receipt_in_a_case_names_the_same_metric_and_setup(tmp
     assert receipts[2]["metric_setup_sha256"] is not None
 
 
+def _trial_file(fx: Fixture, agent: str, rel: str) -> Path:
+    run_dir = fx.stage4_dir() / "execution" / "agents" / agent / "run-0001"
+    return next(run_dir.glob(f"*/{rel}"))
+
+
+def _append_newline(path: Path) -> None:
+    path.write_bytes(path.read_bytes() + b"\n")
+
+
 @pytest.mark.parametrize(
     "tamper",
     [
         pytest.param(lambda fx: (fx.stage4_dir() / "execution" / "results.json").write_text("{}"), id="results"),
-        pytest.param(
-            lambda fx: (fx.stage4_dir() / "execution" / "agents" / "oracle" / "run-0001" / "extra.txt").write_text("x"),
-            id="job-directory",
-        ),
+        pytest.param(lambda fx: _append_newline(_trial_file(fx, "oracle", "result.json")), id="job-result"),
+        pytest.param(lambda fx: _append_newline(_trial_file(fx, "agent", "agent/trajectory.json")), id="trajectory"),
         pytest.param(
             lambda fx: (fx.plus_dir() / "output" / "extra.txt").write_text("x"),
             id="metric-plus-output",
@@ -625,6 +632,16 @@ def test_changed_published_output_is_a_stage_error_naming_invalidate_measure(
         fx.run()
     assert "--invalidate-stage measure" in str(raised.value)
     assert str(fx.case_dir) in str(raised.value)
+
+
+def test_file_outside_the_recorded_job_files_does_not_fail_reuse(tmp_path: Path) -> None:
+    fx = make_fixture(tmp_path, {"default": {"tasks": {"cover-gamma": _task("gamma")}}})
+    fx.run()
+    calls = dict(fx.counter)
+    (fx.stage4_dir() / "execution" / "agents" / "oracle" / "run-0001" / "oracle-note.txt").write_text("x")
+
+    fx.run()
+    assert fx.counter == calls
 
 
 def test_deleting_metric_plus_by_hand_reruns_only_the_metric(tmp_path: Path, metric_runs: list[str]) -> None:
