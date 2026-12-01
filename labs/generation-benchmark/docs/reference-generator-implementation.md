@@ -166,7 +166,7 @@ The launcher runs on the host.
   trials/<task_id>/                       # H(Bᵢ), from the staged workspace
   tasks/<task_id>/                        # Bᵢ
   agent/                                  # A's source, after excludes; absent if A has none
-  .eval-author/.working/environments/<agent-slug>/
+  .eval-author/.working/environments/<agent-slug>/   # built by the first tool's task-create; kept across restores
 /mounts/prompt.md                         # read-only; the reference prompt named in settings
 /mounts/operator-answers.yaml             # read-only; the operator answers named in settings
 /output/                                  # the container writes here
@@ -322,7 +322,7 @@ The entrypoint runs inside the container, in this order.
    `/output/tasks/<slug>/` when task-create's technical acceptance recheck
    passes, and append the tool's attempt line to `logs/attempts.jsonl`. Each
    attempt line includes the journey's `pending_question`. The restore deletes
-   the task directory and its acceptance record, so no later step can copy them. Headless runs never record
+   the task directory and its acceptance record, so no later step can copy them. The restore keeps the environment kit at `.eval-author/.working/environments/<agent-slug>/`. The first tool's task-create builds that kit with `eval-author-environment`, and later tools reuse it, so each tool does not rebuild it. Headless runs never record
    **Accepted**, because `expand` requires a user decision after the run. A copied
    task therefore stays **Draft**. This copy rule is this implementation's. Stage 4
    receives every directory under `output/tasks/`.
