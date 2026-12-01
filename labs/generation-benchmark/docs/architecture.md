@@ -114,7 +114,7 @@ metric-output/          # the subset's stage 2 metric output
 metric-setup/           # D, when setup is declared
 ```
 
-Copies skip the [skipped names](benchmark-format.md#skipped-names). Prefixes in `agent_source_excludes` are left out of `agent/`.
+Copies skip the [skipped names](benchmark-format.md#skipped-names). Prefixes in `agent_source_excludes` are left out of `agent/`. `agent/` is the directory named by the agent's `source` in `agent.yml`, and it is absent when `source` is not declared.
 
 `output/` contains `tasks/<slug>/`, `logs/attempts.jsonl`, `logs/<slug>/`, and `response.json` (schema `nemo.eval_author.generation_response.v1`). The response lists each attempt, the gaps left unattempted, and an error string or null.
 

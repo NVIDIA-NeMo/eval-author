@@ -117,9 +117,9 @@ The document is a nonempty list, with unique case ids. A case selects an agent m
 
 ## Agent and task files
 
-`agent.yml` names `A`, the eval agent. Harbor for `A`, `oracle`, and `nop` on the host loads the agent class in the stage process. `path` on an agent input is relative to the directory that contains `cases.yml`. A Harbor value that is exactly `{input:NAME}` is replaced with the absolute path of that input when the host builds the job. The copy of the `harbor` block in `request.json` leaves those templates unresolved.
+`agent.yml` names `A`, the eval agent. Harbor for `A`, `oracle`, and `nop` on the host loads the agent class in the stage process. `agent.yml` may declare `source`, a directory path relative to the directory that contains `cases.yml`, which holds `A`'s source tree. Stage 3 copies it into the generator's workspace as `agent/`, skipping `agent_source_excludes`. Without `source`, the workspace has no `agent/` directory. `path` on an agent input is relative to the directory that contains `cases.yml`. A Harbor value that is exactly `{input:NAME}` is replaced with the absolute path of that input when the host builds the job. The copy of the `harbor` block in `request.json` leaves those templates unresolved.
 
-`agent.yml` may declare `digest`, the same block as a command `digest`. When it is declared, the lock has `cases[<case_id>].agent.digest`. Without it, the lock pins `agent.yml` and each agent input, and not a separate fingerprint of the agent's code.
+`agent.yml` may declare `digest`, the same block as a command `digest`. When it is declared, the lock has `cases[<case_id>].agent.digest`. Without it, the lock pins `agent.yml` and each agent input, and not a separate fingerprint of the agent's code. When `source` is declared, the lock also pins it as a directory hash, under the same case entry.
 
 The lock records the digest of each agent input and each task. `agent.yml` and `tasks.yml` take no `sha256` fields; the generation loader rejects them, and the lock is the only place digests live.
 
