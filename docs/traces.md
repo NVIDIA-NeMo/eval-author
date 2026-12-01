@@ -117,8 +117,8 @@ readiness, batch reporting, and publication/export do not cover NeMo Gym product
 Give Eval Author a set of traces and an outcome for each one:
 
 ```text
-Use Eval Author to find recurring failures in /absolute/path/traces.normalized.jsonl.
-Outcome labels are in /absolute/path/labels.json. Turn the most frequent agent
+Use Eval Author to find recurring failures in .eval-author/.working/trace-inputs/cohort/traces.normalized.jsonl.
+Outcome labels are in .eval-author/.working/failure-families/labels.json. Turn the most frequent agent
 failures into regression tasks and measure how often a fresh agent repeats them.
 ```
 
@@ -138,11 +138,9 @@ failure for the intended reason and passes a corrected or alternative solution.
 It then reports two results:
 
 - Recorded replay: whether the task fails when the recorded actions run again.
-- Fresh-agent recurrence: how many repeated runs of your agent hit the same
-  failure, with a 95% interval. A run counts only when it shows the family's
-  behavior and fails for the intended reason.
+- Fresh-agent recurrence: the share of graded fresh runs that repeat the failure, with a 95% interval. A run must fail for the intended verifier reason and match the family's behavior. For families with no behavioral signature, count reason matches only within the same task. Report ungraded infrastructure errors separately.
 
-A family is `reproduced` only from fresh-agent runs. Families that lack state,
+A reason match alone cannot establish `reproduced`. Families that lack state,
 controls or runs stay in the report as `missing_evidence` or `not_reproduced`
 with their reasons. Clustering cannot see environment state that the traces do
 not record. Read the representative traces before you trust a family.

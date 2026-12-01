@@ -7,11 +7,10 @@ This lab runs the [failure-family workflow](../../docs/traces.md#find-recurring-
 end to end without a model, so you can check every step and its numbers.
 
 ```bash
-uv run --locked python labs/failure-families/run_simulation.py --out <new-directory>
+uv run --locked python labs/failure-families/run_simulation.py --out .eval-author/.working/failure-families/simulation
 ```
 
-The run takes a few seconds and is deterministic. `<new-directory>/report.md`
-holds the result.
+The run takes a few seconds and is deterministic. Use a new output directory for each run. Read the result in `.eval-author/.working/failure-families/simulation/report.md`.
 
 ## What is simulated
 
@@ -64,11 +63,11 @@ A host-side agent reaches the world only through bounded tools that run in
 the container, and records an ATIF trajectory for every run.
 
 ```bash
-uv run --locked python labs/failure-families/pilot/run_pilot.py smoke --out <dir>
+uv run --locked python labs/failure-families/pilot/run_pilot.py smoke --out .eval-author/.working/failure-families/pilot
 PILOT_MODEL=<model> PILOT_API_KEY_ENV=<key variable> \
-  uv run --locked python labs/failure-families/pilot/run_pilot.py cohort --out <dir> [--tasks a,b] [--runs N]
+  uv run --locked python labs/failure-families/pilot/run_pilot.py cohort --out .eval-author/.working/failure-families/pilot [--tasks a,b] [--runs N]
 PILOT_MODEL=<model> PILOT_API_KEY_ENV=<key variable> \
-  uv run --locked python labs/failure-families/pilot/run_pilot.py reproduce --out <dir> --family <id> [--fault <f>] [--trials N]
+  uv run --locked python labs/failure-families/pilot/run_pilot.py reproduce --out .eval-author/.working/failure-families/pilot --family <id> [--fault <f>] [--trials N]
 ```
 
 `smoke` needs no model. It checks that every corrected and alternative
@@ -100,7 +99,4 @@ fresh runs failed with the same reason (95% CI 0.76 to 1.00). The record
 reports this recurrence and stays `not_reproduced`, because the family is not
 an agent error and has no behavioral signature to match.
 
-The pilot did not find a reproducible agent failure for this model. The first
-reproduction record in the results counts 0 recurrences, because it predates
-counting signatureless families by verifier reason. The second record replaces
-it, and both are kept.
+The pilot did not find a reproducible agent failure for this model. The [current report](pilot/results-2026-11-30/current/report.md) groups the same eight cohort failures under `ff-7bf2b145be`. The [historical records](pilot/results-2026-11-30/reproduction-ff-ff8805667c/) keep the original ID `ff-ff8805667c` and the recorded command. The first record counted no recurrences. The second counted matches by verifier reason, as the current report does. All three use the same trials.

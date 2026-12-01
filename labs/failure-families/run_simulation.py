@@ -174,7 +174,8 @@ def reproduce(out: Path, record: dict[str, Any], episodes: dict[str, Episode]) -
     family_id = record["family_id"]
     directory = out / "reproductions" / family_id
     directory.mkdir(parents=True)
-    task_id = record["tasks"][0]
+    representative = episodes[record["representative"]["trace_id"]]
+    task_id = representative.task.task_id
     manifest: dict[str, Any] = {"family_id": family_id, "task": task_id}
     study = STUDY.get(task_id) if record["cause"] == "agent_error" else None
     if study is None:
@@ -185,7 +186,7 @@ def reproduce(out: Path, record: dict[str, Any], episodes: dict[str, Episode]) -
             "missing_state": [MISSING_STATE.get(record["cause"], "No reproduction study is defined for this task.")],
         }
     else:
-        recorded = episodes[record["representative"]["trace_id"]].atif
+        recorded = representative.atif
         task, minimization = minimize(TASKS[task_id], recorded, record, study)
         _write_json(
             directory / "task.json",

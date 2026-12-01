@@ -11,13 +11,15 @@ only fresh-trial evidence recorded by ``record_reproduction`` can mark it reprod
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
+import os
 import re
 import sys
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -57,7 +59,7 @@ _SERVICE = re.compile(
 )
 _QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
 _HEX = re.compile(r"\b0x[0-9a-f]+\b|\b[0-9a-f]{12,}\b", re.IGNORECASE)
-_NUMBER = re.compile(r"\d+")
+_NUMBER = re.compile(r"(?P<status>(?:^|\b(?:http(?:/\d+(?:\.\d+)?)?|status(?:[ _-]code)?)\s*[:=]?\s*)[45]\d\d\b)|\d+")
 _SPACE = re.compile(r"\s+")
 _ERROR_CLASS_CHARS = 80
 
@@ -83,12 +85,12 @@ def load_labels(document: Mapping[str, Any]) -> dict[str, TraceLabel]:
     labels: dict[str, TraceLabel] = {}
     for trace_id, value in traces.items():
         if not isinstance(value, dict) or set(value) - {"outcome", "evaluation", "task"}:
-            raise FamilyError(f"label {trace_id!r} must hold only outcome, evaluation and task")
+            raise FamilyError("label must hold only outcome, evaluation and task")
         label = TraceLabel(value.get("outcome"), value.get("evaluation", "valid"), value.get("task"))
         if label.outcome not in OUTCOMES or label.evaluation not in EVALUATIONS:
-            raise FamilyError(f"label {trace_id!r} has an unsupported outcome or evaluation")
+            raise FamilyError("label has an unsupported outcome or evaluation")
         if label.task is not None and not (isinstance(label.task, str) and label.task):
-            raise FamilyError(f"label {trace_id!r} task must be a non-empty string")
+            raise FamilyError("label task must be a non-empty string")
         labels[trace_id] = label
     return labels
 
@@ -97,7 +99,7 @@ def error_class(text: str) -> str:
     """A wording-stable template of an error's first line; HTTP-like 4xx/5xx codes survive."""
     line = next((part for part in text.splitlines() if part.strip()), "")
     line = _HEX.sub("#", _QUOTED.sub("#", line.lower()))
-    line = _NUMBER.sub(lambda match: match[0] if re.fullmatch(r"[45]\d\d", match[0]) else "#", line)
+    line = _NUMBER.sub(lambda match: match["status"] or "#", line.strip())
     return _SPACE.sub(" ", line).strip()[:_ERROR_CLASS_CHARS] or "unrecorded"
 
 
@@ -113,9 +115,15 @@ def _result_text(result: ToolResult) -> str:
         except json.JSONDecodeError:
             return content
         content = parsed
-    if isinstance(content, dict) and isinstance(content.get("error"), str):
-        return str(content["error"])
-    return content if isinstance(content, str) else json.dumps(content, sort_keys=True)
+    if isinstance(content, dict):
+        content = content.get("error", content)
+        if isinstance(content, dict):
+            content = content.get("message", content.get("text"))
+    if isinstance(content, list):
+        return "\n".join(
+            text for part in content if isinstance(part, dict) and isinstance(text := part.get("text"), str)
+        )
+    return content if isinstance(content, str) else ""
 
 
 def _is_service(error: str) -> bool:
@@ -169,18 +177,25 @@ def trace_signals(trace: Trace, label: TraceLabel, baseline: ToolBaseline | None
     tools = sorted({span.tool_name for span in calls if span.tool_name})
     counts = dict(Counter(span.tool_name for span in calls if span.tool_name))
     last_error: dict[str, str | None] = {}
+    service_errors: set[str] = set()
     recovered: set[str] = set()
     unrecorded = 0
+    last_success: dict[str, int] = {}
+    positions = {span.id: index for index, span in enumerate(calls)}
     for span in calls:
         tool = span.tool_name or "unnamed"
         results = tool_results(span)
         statuses = [error_status(result) for result in results]
         unrecorded += sum(status in ("unrecorded", "invalid", "conflicting") for status in statuses)
         if "error" in statuses:
-            last_error[tool] = error_class(_result_text(results[statuses.index("error")]))
+            error = error_class(_result_text(results[statuses.index("error")]))
+            last_error[tool] = error
+            if _is_service(error):
+                service_errors.add(span.id)
         elif statuses and all(status == "not_error" for status in statuses):
             if last_error.get(tool) is not None:
                 recovered.add(f"recovered_error:{tool}:{last_error[tool]}")
+            last_success[tool] = positions[span.id]
             last_error[tool] = None
     key: set[str] = set()
     service: list[str] = []
@@ -191,9 +206,17 @@ def trace_signals(trace: Trace, label: TraceLabel, baseline: ToolBaseline | None
             if _is_service(error):
                 service.append(signal)
     spans = spans_by_id(trace)
+    retry_spans: dict[str, set[str]] = {}
     for finding in audit_retries(trace, safe_trace_sha256="unscrubbed")["findings"]:
         if finding["code"] == "repeat_after_error":
-            key.add(f"repeat_after_error:{spans[finding['span_ids'][0]].tool_name}")
+            span_ids = finding["span_ids"]
+            tool = spans[span_ids[0]].tool_name or "unnamed"
+            if tool in last_success and positions[span_ids[-1]] < last_success[tool]:
+                continue
+            signal = f"repeat_after_error:{tool}"
+            retry_spans.setdefault(signal, set()).update(span_ids)
+    key.update(retry_spans)
+    service.extend(signal for signal, ids in retry_spans.items() if ids <= service_errors)
     if baseline is not None:
         key.update(f"omitted_tool:{tool}" for tool in set(baseline.every) - set(tools))
         key.update(f"unexpected_tool:{tool}" for tool in set(tools) - set(baseline.any))
@@ -235,8 +258,9 @@ def _confidence(cause: str, members: list[TraceSignals]) -> str:
     return "medium"
 
 
-def _family_id(cause: str, signature: list[str]) -> str:
-    digest = hashlib.sha256(json.dumps([cause, signature]).encode()).hexdigest()[:10]
+def _family_id(cause: str, signature: tuple[str, ...], task: str | None) -> str:
+    identity = [cause, signature] if task is None else [cause, signature, task]
+    digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:10]
     return f"ff-{digest}"
 
 
@@ -249,7 +273,7 @@ def cluster(traces: Iterable[Trace], labels: Mapping[str, TraceLabel]) -> dict[s
     missing = sorted(set(ids) - set(labels))
     extra = sorted(set(labels) - set(ids))
     if missing or extra:
-        raise FamilyError(f"labels must cover the cohort exactly; missing {missing[:5]}, unknown {extra[:5]}")
+        raise FamilyError(f"labels must cover the cohort exactly; missing {len(missing)}, unknown {len(extra)}")
     base = {trace.id: trace_signals(trace, labels[trace.id]) for trace in traces}
     successes: dict[str, list[TraceSignals]] = {}
     for trace_id, signals in base.items():
@@ -270,22 +294,23 @@ def cluster(traces: Iterable[Trace], labels: Mapping[str, TraceLabel]) -> dict[s
         )
         for task, members in successes.items()
     }
-    grouped: dict[tuple[str, tuple[str, ...]], list[tuple[TraceSignals, list[str]]]] = {}
+    grouped: dict[tuple[str, tuple[str, ...], str | None], list[tuple[TraceSignals, list[str]]]] = {}
     for trace in traces:
         label = labels[trace.id]
         if label.outcome != "failure" and label.evaluation != "invalid":
             continue
         signals = trace_signals(trace, label, baselines.get(base[trace.id].task))
         cause, competing = _cause(signals, label)
-        grouped.setdefault((cause, tuple(signals.key)), []).append((signals, competing))
+        task_scope = None if signals.key else signals.task
+        grouped.setdefault((cause, tuple(signals.key), task_scope), []).append((signals, competing))
     families: list[dict[str, Any]] = []
-    for (cause, signature), entries in grouped.items():
+    for (cause, signature, task_scope), entries in grouped.items():
         members = [signals for signals, _ in entries]
         tasks = sorted({member.task for member in members})
         representative = min(members, key=lambda m: (len(m.context), m.tool_calls, m.trace_id))
         families.append(
             {
-                "family_id": _family_id(cause, list(signature)),
+                "family_id": _family_id(cause, signature, task_scope),
                 "cause": cause,
                 "competing_causes": sorted({cause for _, competing in entries for cause in competing}),
                 "signature": list(signature),
@@ -326,7 +351,7 @@ def family(inventory: Mapping[str, Any], family_id: str) -> dict[str, Any]:
     for candidate in inventory["families"]:
         if candidate["family_id"] == family_id:
             return candidate
-    raise FamilyError(f"family {family_id!r} is not in the inventory")
+    raise FamilyError("family_id is not in the inventory")
 
 
 def matches_family(trace: Trace, record: Mapping[str, Any], task: str) -> bool:
@@ -346,11 +371,24 @@ def wilson_interval(successes: int, trials: int, z: float = 1.96) -> list[float]
     return [round(max(0.0, centre - margin), 4), round(min(1.0, centre + margin), 4)]
 
 
+def _validate_reward(value: object) -> None:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or (isinstance(value, float) and not math.isfinite(value))
+    ):
+        raise FamilyError("reward must be a finite number")
+
+
 @dataclass(frozen=True)
 class TrialResult:
     trace_id: str
     reward: float
     reason: str | None
+    task: str | None = None
+
+    def __post_init__(self) -> None:
+        _validate_reward(self.reward)
 
 
 @dataclass(frozen=True)
@@ -359,6 +397,29 @@ class ControlResult:
     expected: str
     reward: float
     reason: str | None
+
+    def __post_init__(self) -> None:
+        _validate_reward(self.reward)
+
+
+def _trial_task_match(trace: Trace, result: TrialResult, task: str) -> str:
+    from trace_ingest import RunInfo
+
+    metadata = [trace.attributes, *(root.run.extra for root in trace.root_spans if isinstance(root.run, RunInfo))]
+    explicit = [m[key] for m in metadata for key in ("task", "task_id") if m.get(key) is not None]
+    if result.task is not None:
+        explicit.append(result.task)
+    if any(not isinstance(label, str) or not label.strip() for label in explicit):
+        raise FamilyError("trial task must be a nonblank string")
+    if any(label != task for label in explicit):
+        raise FamilyError("trial task contradicts the reproduction task")
+    if re.fullmatch(r"instruction:[0-9a-f]{16}", task):
+        observed = _task_key(trace, TraceLabel("unknown"))
+        if observed != "instruction:unrecorded":
+            if observed != task:
+                raise FamilyError("trial instruction contradicts the reproduction task")
+            return "instruction_matched"
+    return "label_matched" if explicit else "unverified"
 
 
 def _trial_summary(
@@ -369,12 +430,16 @@ def _trial_summary(
     by_signature = bool(record["signature"])
     for result, trace in trials:
         if result.trace_id != trace.id:
-            raise FamilyError(f"trial result {result.trace_id!r} does not name its trace {trace.id!r}")
+            raise FamilyError("trial result trace_id does not match its trace")
+        task_match = _trial_task_match(trace, result, task)
         matched = matches_family(trace, record, task) if by_signature else None
         failed = result.reward < 1
         rows.append(
             {
-                **asdict(result),
+                "trace_id": result.trace_id,
+                "reward": result.reward,
+                "reason": result.reason,
+                **({"task_match": task_match} if not by_signature else {}),
                 "signature_matched": matched,
                 "recurred": matched is not False and failed and result.reason == intended_reason,
             }
@@ -402,7 +467,7 @@ def _check_controls(controls: list[ControlResult], intended_reason: str) -> list
     checked = []
     for control in controls:
         if control.expected not in ("reject", "pass"):
-            raise FamilyError(f"control {control.name!r} must expect reject or pass")
+            raise FamilyError("control expected must be reject or pass")
         if control.expected == "reject":
             ok = control.reward < 1 and control.reason == intended_reason
         else:
@@ -425,17 +490,29 @@ def record_reproduction(
     reconstructed_state: list[str],
     commands: list[str],
     minimization: Mapping[str, Any] | None = None,
+    infrastructure_errors: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Bind a reproduction attempt to its family; replay never counts toward recurrence."""
+    if not isinstance(intended_reason, str) or not intended_reason.strip():
+        raise FamilyError("intended_reason must be a nonblank string")
+    if not isinstance(infrastructure_errors, (list, tuple)) or not all(
+        isinstance(value, str) and value.strip() for value in infrastructure_errors
+    ):
+        raise FamilyError("infrastructure_errors must list nonblank attempt IDs")
+    ungraded = set(infrastructure_errors)
+    if len(ungraded) != len(infrastructure_errors) or any(
+        result.trace_id in ungraded for result, _ in (*fresh, *replay)
+    ):
+        raise FamilyError("infrastructure_errors must name distinct ungraded attempts")
     record = family(inventory, family_id)
     if task not in record["tasks"]:
-        raise FamilyError(f"task {task!r} is not one of the family's tasks")
+        raise FamilyError("task is not one of the family's tasks")
     checked = _check_controls(controls, intended_reason) if controls else []
     controls_ok = bool(checked) and all(control["as_intended"] for control in checked)
     recorded_ids = set(record["trace_ids"]) | {result.trace_id for result, _ in replay}
     for result, _ in fresh:
         if result.trace_id in recorded_ids:
-            raise FamilyError(f"fresh trial {result.trace_id!r} reuses a source or replay trace ID")
+            raise FamilyError("fresh trial trace_id reuses a source or replay trace ID")
     fresh_summary = _trial_summary(fresh, record, task, intended_reason)
     replay_summary = _trial_summary(replay, record, task, intended_reason)
     reasons = []
@@ -448,7 +525,7 @@ def record_reproduction(
     elif not controls_ok:
         reasons.append("verifier controls did not behave as intended")
     if not fresh:
-        reasons.append("no fresh-agent trials were run")
+        reasons.append("no fresh-agent trials were graded" if ungraded else "no fresh-agent trials were run")
     elif fresh_summary["recurred"] == 0:
         reasons.append("the failure did not recur in fresh-agent trials")
     if not record["signature"]:
@@ -469,6 +546,9 @@ def record_reproduction(
         "controls": checked,
         "fresh_agent": fresh_summary,
         "recorded_replay": replay_summary,
+        "infrastructure_error_id_sha256": [
+            hashlib.sha256(value.encode()).hexdigest() for value in infrastructure_errors
+        ],
         "minimization": dict(minimization) if minimization else None,
         "commands": commands,
     }
@@ -499,13 +579,21 @@ def render_markdown(inventory: Mapping[str, Any], reproductions: Iterable[Mappin
             fresh = (
                 f"{f['recurred']}/{f['trials']} (95% CI {f['recurrence_95ci'][0]:.2f}–{f['recurrence_95ci'][1]:.2f})"
                 if f["trials"]
-                else "not run"
+                else "none graded"
             )
-            replay = f"{r['recurred']}/{r['trials']}" if r["trials"] else "not run"
+            replay = f"{r['recurred']}/{r['trials']}" if r["trials"] else "none graded"
         lines.append(
             f"| `{record['family_id']}` | {record['cause']} | {signature} | {record['frequency']} | "
             f"{record['confidence']} | {status} | {fresh} | {replay} |"
         )
+    for reproduction in by_family.values():
+        if "infrastructure_error_id_sha256" not in reproduction:
+            lines.append(f"\n`{reproduction['family_id']}`: infrastructure errors not recorded.")
+            continue
+        count = len(reproduction["infrastructure_error_id_sha256"])
+        if count:
+            label = "error" if count == 1 else "errors"
+            lines.append(f"\n`{reproduction['family_id']}`: {count} infrastructure {label}, excluded from recurrence.")
     unresolved = [r for r in by_family.values() if r["status"] != "reproduced"]
     if unresolved:
         lines += ["", "## Not reproduced", ""]
@@ -514,28 +602,49 @@ def render_markdown(inventory: Mapping[str, Any], reproductions: Iterable[Mappin
     return "\n".join(lines) + "\n"
 
 
-def _read_json(path: Path) -> Any:
+def _read_json(path: Path) -> dict[str, Any]:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise FamilyError(f"cannot read JSON from {path}: {error}") from error
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise FamilyError("cannot read JSON input") from error
+    if not isinstance(document, dict):
+        raise FamilyError("expected a JSON object")
+    return document
 
 
 def _load(source: Path, source_kind: str) -> list[Trace]:
-    import trace_loading
+    # Compass diagnostics can contain excerpts of unreviewed trace content.
+    try:
+        with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+            import trace_loading
 
-    return trace_loading.load_traces(source, source_kind, max_traces=trace_loading.DEFAULT_MAX_TRACES)
+            return trace_loading.load_traces(source, source_kind, max_traces=trace_loading.DEFAULT_MAX_TRACES)
+    except Exception:
+        raise FamilyError("trace loading failed") from None
+
+
+def _required_field(row: Mapping[str, Any], field: str) -> Any:
+    if not isinstance(row, dict) or field not in row:
+        raise FamilyError(f"missing required field: {field}")
+    return row[field]
 
 
 def _trials(section: Mapping[str, Any] | None, base: Path) -> list[tuple[TrialResult, Trace]]:
     if not section:
         return []
-    traces = {trace.id: trace for trace in _load(base / section["traces"], section.get("source_kind", "atif"))}
-    results = [TrialResult(row["trace_id"], float(row["reward"]), row.get("reason")) for row in section["results"]]
+    traces = {
+        trace.id: trace
+        for trace in _load(base / _required_field(section, "traces"), section.get("source_kind", "atif"))
+    }
+    results = [
+        TrialResult(
+            _required_field(row, "trace_id"), _required_field(row, "reward"), row.get("reason"), row.get("task")
+        )
+        for row in _required_field(section, "results")
+    ]
     named = [result.trace_id for result in results]
     if len(set(named)) != len(named) or set(named) != set(traces):
-        unmatched = sorted(set(named) ^ set(traces))
-        raise FamilyError(f"trial results and traces must match one-to-one; unmatched {unmatched[:5]}")
+        raise FamilyError("trial results and traces must match one-to-one by trace_id")
     return [(result, traces[result.trace_id]) for result in results]
 
 
@@ -543,14 +652,17 @@ def _reproduction_from_manifest(inventory: Mapping[str, Any], manifest_path: Pat
     manifest = _read_json(manifest_path)
     base = manifest_path.parent
     controls = [
-        ControlResult(c["name"], c["expected"], float(c["reward"]), c.get("reason")) for c in manifest["controls"]
+        ControlResult(
+            _required_field(c, "name"), _required_field(c, "expected"), _required_field(c, "reward"), c.get("reason")
+        )
+        for c in _required_field(manifest, "controls")
     ]
     return record_reproduction(
         inventory,
-        manifest["family_id"],
-        task=manifest["task"],
-        task_version=manifest["task_version"],
-        intended_reason=manifest["intended_reason"],
+        _required_field(manifest, "family_id"),
+        task=_required_field(manifest, "task"),
+        task_version=_required_field(manifest, "task_version"),
+        intended_reason=_required_field(manifest, "intended_reason"),
         controls=controls,
         fresh=_trials(manifest.get("fresh"), base),
         replay=_trials(manifest.get("replay"), base),
@@ -558,6 +670,7 @@ def _reproduction_from_manifest(inventory: Mapping[str, Any], manifest_path: Pat
         reconstructed_state=list(manifest.get("reconstructed_state", [])),
         commands=list(manifest.get("commands", [])),
         minimization=manifest.get("minimization"),
+        infrastructure_errors=manifest.get("infrastructure_errors", []),
     )
 
 
@@ -602,8 +715,11 @@ def main(argv: list[str] | None = None) -> int:
             records = [_read_json(path) for path in args.reproduction]
             _write(args.out, render_markdown(_read_json(args.inventory), records))
             summary = {"report": str(args.out), "reproductions": len(records)}
-    except (FamilyError, KeyError, TypeError, ValueError, FileExistsError) as error:
+    except FamilyError as error:
         print(json.dumps({"ok": False, "error": str(error)}))
+        return 1
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, OSError):
+        print(json.dumps({"ok": False, "error": "invalid input or output"}))
         return 1
     print(json.dumps({"ok": True, "command": args.command, **summary}, sort_keys=True))
     return 0

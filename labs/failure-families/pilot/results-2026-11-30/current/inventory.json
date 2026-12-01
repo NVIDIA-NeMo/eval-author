@@ -1,0 +1,53 @@
+{
+  "cohort": {
+    "clustered": 8,
+    "invalid_evaluations": 0,
+    "outcomes": {
+      "failure": 8,
+      "success": 16,
+      "unknown": 0
+    },
+    "traces": 24
+  },
+  "families": [
+    {
+      "cause": "unknown",
+      "comparable_success_trace_ids": [],
+      "competing_causes": [
+        "agent_error",
+        "invalid_evaluation",
+        "tool_service_failure"
+      ],
+      "confidence": "low",
+      "context_signals": {},
+      "family_id": "ff-7bf2b145be",
+      "frequency": 8,
+      "representative": {
+        "reason": "fewest incidental error signals, then fewest tool calls",
+        "trace_id": "cohort-count-screws-00"
+      },
+      "signature": [],
+      "tasks": [
+        "count-screws"
+      ],
+      "tool_baselines": {},
+      "trace_ids": [
+        "cohort-count-screws-00",
+        "cohort-count-screws-01",
+        "cohort-count-screws-02",
+        "cohort-count-screws-03",
+        "cohort-count-screws-04",
+        "cohort-count-screws-05",
+        "cohort-count-screws-06",
+        "cohort-count-screws-07"
+      ],
+      "unrecorded_tool_results": 0
+    }
+  ],
+  "limitations": [
+    "Signals use recorded tool error flags, call order and comparable successes; result text is never an error flag.",
+    "Environment state the trace does not record cannot separate families that differ only in that state.",
+    "A family is a recurring-behavior hypothesis. Clustering and replay do not establish a reproduced agent failure."
+  ],
+  "schema": "nemo.eval_author.failure_families.v1"
+}

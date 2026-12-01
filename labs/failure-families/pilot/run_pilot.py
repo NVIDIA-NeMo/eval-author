@@ -21,6 +21,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -189,11 +190,22 @@ def smoke(out: Path, concurrency: int, tasks: list[str]) -> dict[str, Any]:
     rows = run_many(out, cells, concurrency)
     by_id = {row["trace_id"]: row for row in rows}
     replayed = next(t for t in tasks if t in REJECTED)
-    replay_source = Path(by_id[f"smoke-{replayed}-known_failing"]["trajectory"])
-    rows += run_many(out, [(out / "tasks" / replayed, "replay", f"smoke-{replayed}-replay", replay_source)], 1)
+    source = by_id[f"smoke-{replayed}-known_failing"]
+    replay_id = f"smoke-{replayed}-replay"
+    if source["status"] == "graded":
+        rows += run_many(out, [(out / "tasks" / replayed, "replay", replay_id, Path(source["trajectory"]))], 1)
+    else:
+        rows.append(
+            {
+                "trace_id": replay_id,
+                "arm": "replay",
+                "status": "skipped",
+                "detail": f"{source['trace_id']} was not graded",
+            }
+        )
     expected = {cell[2]: (1.0, None) for cell in cells if not cell[2].endswith("known_failing")}
     expected |= {f"smoke-{t}-known_failing": (0.0, reason) for t, (_, reason) in REJECTED.items()}
-    expected[f"smoke-{replayed}-replay"] = (0.0, REJECTED[replayed][1])
+    expected[replay_id] = (0.0, REJECTED[replayed][1])
     checks = {row["trace_id"]: (row.get("reward"), row.get("reason")) == expected[row["trace_id"]] for row in rows}
     save(out / "smoke.json", {"rows": rows, "as_expected": checks})
     return {
@@ -286,9 +298,11 @@ def minimize(
 def reproduce(out: Path, family_id: str, trials: int, concurrency: int, faults: list[str]) -> dict[str, Any]:
     inventory_path = out / "cohort" / "inventory.json"
     record = family(json.loads(inventory_path.read_text()), family_id)
-    task_id = record["tasks"][0]
+    trace_id = record["representative"]["trace_id"]
+    labels = json.loads((out / "cohort" / "labels.json").read_text())
+    task_id = labels["traces"][trace_id]["task"]
     runs = {row["trace_id"]: row for row in json.loads((out / "cohort" / "runs.json").read_text())}
-    representative = runs[record["representative"]["trace_id"]]
+    representative = runs[trace_id]
     recorded_path = Path(representative["trajectory"])
     intended = representative["reason"]
     minimization = minimize(task_id, json.loads(recorded_path.read_text()), intended, frozenset(faults))
@@ -333,6 +347,7 @@ def reproduce(out: Path, family_id: str, trials: int, concurrency: int, faults: 
         "minimization": minimization,
         "commands": [
             f"python labs/failure-families/pilot/run_pilot.py reproduce --out <dir> --family {family_id} --trials {trials}"
+            + "".join(f" --fault {shlex.quote(fault)}" for fault in faults)
         ],
         "infrastructure_errors": [row["trace_id"] for row in rows if row["status"] != "graded"],
     }

@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import hashlib
 import importlib
 import json
 import subprocess
@@ -133,6 +134,82 @@ def test_service_outage_is_a_tool_failure_with_agent_error_competing(tmp_path):
     assert family["competing_causes"] == ["agent_error"]
 
 
+def _order_attempts(tmp_path, results):
+    def policy(world, call):
+        for _ in results:
+            call("place_order", {"sku": "PIN-2", "quantity": 2})
+        return {}
+
+    episode = order_world.run_episode("orders", order_world.TASKS["order-pins"], policy)
+    for step, (content, failed) in zip(episode.atif["steps"][1:-1], results, strict=True):
+        if isinstance(content, dict):
+            content = json.dumps(content)
+        step["observation"]["results"][0].update(content=content, is_error=failed)
+    (family,) = ff.cluster(_load(tmp_path, [episode]), {"orders": ff.TraceLabel("failure")})["families"]
+    return family
+
+
+@pytest.mark.parametrize(
+    "first_error, cause", [("503 service unavailable", "tool_service_failure"), ("400 invalid sku", "unknown")]
+)
+def test_retried_outage_uses_the_errors_of_the_repeated_calls(tmp_path, first_error, cause):
+    outage = ({"error": "503 service unavailable"}, True)
+    family = _order_attempts(tmp_path, [({"error": first_error}, True), outage, outage])
+    assert family["cause"] == cause
+    assert family["signature"] == [
+        "repeat_after_error:place_order",
+        "unrecovered_error:place_order:503 service unavailable",
+    ]
+
+
+def test_recovered_retry_is_context_even_before_a_new_failure(tmp_path):
+    outage = ({"error": "503 service unavailable"}, True)
+    family = _order_attempts(tmp_path, [outage, outage, ("ok", False), ("400 invalid sku", True)])
+    assert family["signature"] == ["unrecovered_error:place_order:400 invalid sku"]
+    assert family["context_signals"] == {"recovered_error:place_order:503 service unavailable": 1}
+
+
+def test_signatureless_families_are_task_specific(tmp_path):
+    runs = [
+        ("a", "count-bolts", "bolts-spelled-out"),
+        ("b", "count-bolts", "bolts-spelled-out"),
+        ("c", "count-screws", "screws-multiply"),
+    ]
+    traces = _traces(tmp_path, runs)
+    families = ff.cluster(traces, {i: ff.TraceLabel("failure", task=task) for i, task, _ in runs})["families"]
+    assert [(f["tasks"], f["trace_ids"], f["signature"]) for f in families] == [
+        (["count-bolts"], ["a", "b"], []),
+        (["count-screws"], ["c"], []),
+    ]
+    assert len({f["family_id"] for f in families}) == 2
+
+
+@pytest.mark.parametrize(
+    "message, cause", [("503 service unavailable", "tool_service_failure"), ("400 invalid sku", "agent_error")]
+)
+@pytest.mark.parametrize("shape", ["parts", "nested"])
+def test_structured_error_preserves_the_reported_message(tmp_path, message, cause, shape):
+    content = [{"type": "text", "text": message}] if shape == "parts" else {"error": {"message": message}}
+    family = _order_attempts(tmp_path, [(content, True)])
+    assert family["signature"] == [f"unrecovered_error:place_order:{message}"]
+    assert family["cause"] == cause
+
+
+@pytest.mark.parametrize(
+    "message, expected_class, cause",
+    [
+        ("quantity exceeds max order size 500", "quantity exceeds max order size #", "agent_error"),
+        ("item 429 is invalid", "item # is invalid", "agent_error"),
+        ("HTTP 502", "http 502", "tool_service_failure"),
+        ("upstream status code: 429", "upstream status code: 429", "tool_service_failure"),
+    ],
+)
+def test_only_status_code_positions_preserve_http_codes(tmp_path, message, expected_class, cause):
+    family = _order_attempts(tmp_path, [({"error": message}, True)])
+    assert family["cause"] == cause
+    assert family["signature"] == [f"unrecovered_error:place_order:{expected_class}"]
+
+
 def test_labels_must_cover_the_cohort_exactly(cohort):
     traces, labels = cohort
     with pytest.raises(ff.FamilyError, match="missing"):
@@ -180,6 +257,23 @@ def _record(inventory, family_id, **overrides):
         commands=[],
     )
     return ff.record_reproduction(inventory, family_id, **(values | overrides))
+
+
+@pytest.mark.parametrize("reward", [float("nan"), float("inf"), float("-inf"), True, "1", None])
+def test_invalid_rewards_rejected_for_trials_and_controls(tmp_path, blind_inventory, reward):
+    inventory, family_id = blind_inventory
+    with pytest.raises(ff.FamilyError, match="reward"):
+        _record(inventory, family_id, controls=[CONTROLS[0], ff.ControlResult("corrected", "pass", reward, None)])
+    _, trace = _trial(tmp_path, "trial", "order-blindly")
+    with pytest.raises(ff.FamilyError, match="reward"):
+        _record(inventory, family_id, fresh=[(ff.TrialResult(trace.id, reward, "backorder_created"), trace)])
+
+
+def test_manifest_does_not_coerce_reward(tmp_path, monkeypatch):
+    _, trace = _trial(tmp_path, "trial", "order-blindly")
+    monkeypatch.setattr(ff, "_load", lambda *_: [trace])
+    with pytest.raises(ff.FamilyError, match="reward"):
+        ff._trials({"traces": "input", "results": [{"trace_id": trace.id, "reward": "0"}]}, tmp_path)
 
 
 def test_fresh_recurrence_counts_only_matching_failures_with_the_intended_reason(tmp_path, blind_inventory):
@@ -346,6 +440,50 @@ def test_cli_refuses_to_overwrite_and_reports_contract_errors(simulation):
     assert (simulation / "inventory.json").stat().st_mode & 0o777 == 0o600
 
 
+@pytest.mark.parametrize(
+    ("document", "diagnostic"),
+    [
+        ({"controls": [], "family_id": "private-id", "task": "private-task", "task_version": "1"}, "intended_reason"),
+        ({"controls": [{"name": "private-name", "expected": "pass", "reward": "private-value"}]}, "reward"),
+    ],
+)
+def test_cli_reports_manifest_field_without_values(document, diagnostic, tmp_path, capsys):
+    inventory = tmp_path / "inventory.json"
+    inventory.write_text("{}")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps(document))
+    args = ["record-reproduction", "--manifest", str(manifest), "--inventory", str(inventory)]
+    assert ff.main([*args, "--out", str(tmp_path / "out")]) == 1
+    captured = capsys.readouterr()
+    assert not captured.err and "private-" not in captured.out
+    assert diagnostic in json.loads(captured.out)["error"]
+
+
+@pytest.mark.parametrize("error", [KeyError("private-key"), ValueError("private-value")])
+def test_cli_does_not_publish_unclassified_exception_text(error, tmp_path, capsys, monkeypatch):
+    def fail(*args):
+        raise error
+
+    monkeypatch.setattr(ff, "render_markdown", fail)
+    inventory = tmp_path / "inventory.json"
+    inventory.write_text("{}")
+    assert ff.main(["report", "--inventory", str(inventory), "--out", str(tmp_path / "out")]) == 1
+    captured = capsys.readouterr()
+    assert not captured.err
+    assert json.loads(captured.out) == {"ok": False, "error": "invalid input or output"}
+
+
+@pytest.mark.parametrize("outcome", ["private-outcome", "failure"])
+def test_cli_label_errors_do_not_echo_source_ids(outcome, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(ff, "_load", lambda *_: [])
+    labels = tmp_path / "labels.json"
+    labels.write_text(json.dumps({"schema": ff.OUTCOMES_SCHEMA, "traces": {"private-id": {"outcome": outcome}}}))
+    assert ff.main(["cluster", "--traces", "input", "--labels", str(labels), "--out", str(tmp_path / "out")]) == 1
+    captured = capsys.readouterr()
+    assert not captured.err and "private-" not in captured.out
+    assert ("outcome" if outcome != "failure" else "cohort") in json.loads(captured.out)["error"]
+
+
 def test_manifest_trials_must_match_traces_one_to_one(simulation, tmp_path):
     directory = next((simulation / "reproductions").glob("*/fresh.atif.jsonl")).parent
     manifest = json.loads((directory / "manifest.json").read_text())
@@ -358,6 +496,92 @@ def test_manifest_trials_must_match_traces_one_to_one(simulation, tmp_path):
         ff._reproduction_from_manifest(
             json.loads((simulation / "inventory.json").read_text()), tmp_path / "manifest.json"
         )
+
+
+@pytest.mark.parametrize("reason", [None, "", " \t", 1])
+def test_manifest_requires_nonblank_intended_reason(tmp_path, blind_inventory, reason):
+    inventory, family_id = blind_inventory
+    path = tmp_path / "manifest.json"
+    manifest = dict(family_id=family_id, task="order-nuts", task_version="1", controls=[], intended_reason=reason)
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ff.FamilyError, match="intended_reason"):
+        ff._reproduction_from_manifest(inventory, path)
+
+
+def test_cli_suppresses_loader_output_and_diagnostic(tmp_path, capsys, monkeypatch):
+    def noisy_loader(*args, **kwargs):
+        print("private content")
+        print("private content", file=sys.stderr)
+        raise ValueError("invalid ATIF: input_value=private content")
+
+    monkeypatch.setattr(trace_loading, "load_traces", noisy_loader)
+    assert ff.main(["cluster", "--traces", "input", "--labels", "labels", "--out", str(tmp_path / "out")]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert json.loads(captured.out) == {"ok": False, "error": "trace loading failed"}
+
+
+@pytest.mark.parametrize("case", ["missing-traces", "missing-fresh", "labels", "inventory", "manifest"])
+def test_cli_input_failures_are_structured(case, tmp_path, capsys, simulation):
+    out = tmp_path / "out"
+    doc = tmp_path / "input.json"
+    doc.write_text("[]")
+    if case in ("labels", "missing-traces"):
+        source = tmp_path / "missing" if case == "missing-traces" else simulation / "corpus.atif.jsonl"
+        args = ["cluster", "--traces", str(source), "--source-kind", "atif", "--labels", str(doc)]
+    else:
+        inventory = tmp_path / "inventory.json"
+        inventory.write_text("[]" if case == "inventory" else "{}")
+        if case == "missing-fresh":
+            manifest = dict(family_id="f", task="t", task_version="1", intended_reason="reason", controls=[])
+            doc.write_text(json.dumps(manifest | {"fresh": {"traces": "missing"}}))
+        args = ["record-reproduction", "--inventory", str(inventory), "--manifest", str(doc)]
+    assert ff.main([*args, "--out", str(out)]) == 1
+    captured = capsys.readouterr()
+    assert not captured.err and not out.exists()
+    expected = "trace loading failed" if case.startswith("missing") else "expected a JSON object"
+    assert json.loads(captured.out) == {"ok": False, "error": expected}
+
+
+def test_report_distinguishes_unrecorded_infrastructure_errors_from_empty_list(simulation):
+    inventory = json.loads((simulation / "inventory.json").read_text())
+    path = next((simulation / "reproductions").glob("*/reproduction.json"))
+    record = json.loads(path.read_text())
+    del record["infrastructure_error_id_sha256"]
+    note = f"`{record['family_id']}`: infrastructure errors not recorded."
+    assert note in ff.render_markdown(inventory, [record])
+    record["infrastructure_error_id_sha256"] = []
+    assert note not in ff.render_markdown(inventory, [record])
+
+
+def test_manifest_keeps_ungraded_attempts_out_of_recurrence(simulation, tmp_path):
+    directory = next((simulation / "reproductions").glob("*/fresh.atif.jsonl")).parent
+    manifest = json.loads((directory / "manifest.json").read_text())
+    for section in ("fresh", "replay"):
+        manifest[section]["traces"] = str(directory / manifest[section]["traces"])
+    inventory = json.loads((simulation / "inventory.json").read_text())
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    baseline = ff._reproduction_from_manifest(inventory, path)
+    manifest["infrastructure_errors"] = ["private attempt one", "private attempt two"]
+    path.write_text(json.dumps(manifest))
+    record = ff._reproduction_from_manifest(inventory, path)
+    assert record["fresh_agent"] == baseline["fresh_agent"] and record["status"] == baseline["status"]
+    assert record["infrastructure_error_id_sha256"] == [
+        hashlib.sha256(value.encode()).hexdigest() for value in manifest["infrastructure_errors"]
+    ]
+    report = ff.render_markdown(inventory, [record])
+    assert "2 infrastructure errors" in report
+    assert "private attempt" not in json.dumps(record) + report
+    for invalid in (None, [""], ["duplicate"] * 2, [manifest["fresh"]["results"][0]["trace_id"]]):
+        path.write_text(json.dumps(manifest | {"infrastructure_errors": invalid}))
+        with pytest.raises(ff.FamilyError, match="infrastructure_errors"):
+            ff._reproduction_from_manifest(inventory, path)
+    del manifest["fresh"]
+    path.write_text(json.dumps(manifest))
+    record = ff._reproduction_from_manifest(inventory, path)
+    assert record["status"] == "missing_evidence" and record["fresh_agent"]["recurrence_rate"] is None
+    assert "2 infrastructure errors" in ff.render_markdown(inventory, [record])
 
 
 def test_pilot_minimization_keeps_the_failure_and_the_passing_controls():
@@ -393,6 +617,27 @@ def test_stopping_pagination_early_is_a_fewer_calls_signature(tmp_path):
     assert family["tool_baselines"]["open-orders"]["min_calls"] == {"list_orders": 3}
 
 
+@pytest.mark.parametrize("evidence", ["result", "atif_extra", "atif_task_id", "instruction_key"])
+def test_signatureless_trial_rejects_contradictory_task(tmp_path, evidence):
+    (source,) = _traces(tmp_path, [("source", "count-bolts", "bolts-spelled-out")])
+    label = ff.TraceLabel("failure", task=None if evidence == "instruction_key" else "count-bolts")
+    inventory = ff.cluster([source], {source.id: label})
+    (family,) = inventory["families"]
+    episode = order_world.run_episode(
+        "trial", order_world.TASKS["count-screws"], order_world.POLICIES["screws-multiply"]
+    )
+    if evidence in ("atif_extra", "atif_task_id"):
+        episode.atif["extra"] = {"task" if evidence == "atif_extra" else "task_id": "count-screws"}
+    path = tmp_path / "trial.jsonl"
+    path.write_text(json.dumps(episode.atif) + "\n")
+    row = {"trace_id": "trial", "reward": 0, "reason": "wrong_quantity"}
+    if evidence == "result":
+        row["task"] = "count-screws"
+    trials = ff._trials({"traces": path.name, "results": [row]}, tmp_path)
+    with pytest.raises(ff.FamilyError, match="task"):
+        _record(inventory, family["family_id"], task=family["tasks"][0], intended_reason="wrong_quantity", fresh=trials)
+
+
 def test_signatureless_family_counts_verifier_reason_but_never_reproduces(tmp_path):
     runs = [("words-1", "count-bolts", "bolts-spelled-out"), ("words-2", "count-bolts", "bolts-spelled-out")]
     labels = {trace_id: ("failure", "valid", "count-bolts") for trace_id, _, _ in runs}
@@ -421,6 +666,7 @@ def test_signatureless_family_counts_verifier_reason_but_never_reproduces(tmp_pa
         commands=[],
     )
     assert result["fresh_agent"]["matching"] == "verifier_reason_only"
+    assert all(r["task_match"] == "unverified" for r in result["fresh_agent"]["results"])
     assert [(r["signature_matched"], r["recurred"]) for r in result["fresh_agent"]["results"]] == [
         (None, True),
         (None, False),
