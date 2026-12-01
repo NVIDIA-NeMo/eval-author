@@ -200,6 +200,35 @@ def test_fresh_recurrence_counts_only_matching_failures_with_the_intended_reason
     assert record["recorded_replay"]["recurred"] == 1
 
 
+@pytest.mark.parametrize("overlap", ["source", "replay"])
+def test_manifest_cannot_count_a_recorded_trace_as_fresh(simulation, tmp_path, overlap):
+    directory = next((simulation / "reproductions").glob("*/replay.atif.jsonl")).parent
+    inventory = json.loads((simulation / "inventory.json").read_text())
+    manifest = json.loads((directory / "manifest.json").read_text())
+    replay = manifest["replay"]
+    replay["traces"] = str(directory / replay["traces"])
+    if overlap == "replay":
+        manifest["fresh"] = replay
+    else:
+        family = next(f for f in inventory["families"] if f["family_id"] == manifest["family_id"])
+        trace_id = family["trace_ids"][0]
+        source = next(
+            row
+            for row in (simulation / "corpus.atif.jsonl").read_text().splitlines()
+            if json.loads(row)["trajectory_id"] == trace_id
+        )
+        (tmp_path / "source.atif.jsonl").write_text(source + "\n")
+        manifest["fresh"] = {
+            **replay,
+            "traces": "source.atif.jsonl",
+            "results": [replay["results"][0] | {"trace_id": trace_id}],
+        }
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ff.FamilyError, match="reuses a source or replay trace ID"):
+        ff._reproduction_from_manifest(inventory, path)
+
+
 def test_replay_alone_never_reproduces(tmp_path, blind_inventory):
     inventory, family_id = blind_inventory
     record = _record(inventory, family_id, replay=[_trial(tmp_path, "r", "order-blindly")])
@@ -225,10 +254,29 @@ def test_failed_controls_or_no_recurrence_is_not_reproduced(tmp_path, blind_inve
     assert record["reasons"] == [reason]
 
 
-def test_controls_need_a_rejected_failure_and_a_pass(blind_inventory):
+@pytest.mark.parametrize(
+    "controls",
+    [
+        [CONTROLS[1]],
+        [ff.ControlResult("known_failing", "pass", 1.0, None)],
+        [ff.ControlResult("known_failing", "pass", 1.0, None), CONTROLS[1]],
+        [CONTROLS[0], ff.ControlResult("unrelated", "pass", 1.0, None)],
+    ],
+    ids=["no-known-failure", "single-passing-known-failure", "known-failure-expects-pass", "unrelated-pass"],
+)
+def test_controls_need_a_rejected_failure_and_a_named_pass(blind_inventory, controls):
     inventory, family_id = blind_inventory
-    with pytest.raises(ff.FamilyError, match="known_failing"):
-        _record(inventory, family_id, controls=[CONTROLS[1]])
+    with pytest.raises(ff.FamilyError, match="known_failing|corrected"):
+        _record(inventory, family_id, controls=controls)
+
+
+def test_valid_alternative_pass_qualifies_without_corrected(tmp_path, blind_inventory):
+    record = _record(
+        *blind_inventory,
+        controls=[CONTROLS[0], ff.ControlResult("valid_alternative", "pass", 1.0, None)],
+        fresh=[_trial(tmp_path, "f", "order-blindly")],
+    )
+    assert record["status"] == "reproduced"
 
 
 @pytest.fixture(scope="module")

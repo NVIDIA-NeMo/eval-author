@@ -80,6 +80,7 @@ Run these against the same task version:
 - **Fresh-agent trials**: run the user's agent repeatedly with fixed settings and
   a reset environment, through `task_evidence.py run` so each run is retained.
   Keep every trial, including passes, other failures and infrastructure errors.
+  Use each new run's trace ID. The recorder rejects fresh IDs that also appear in the source family or the replay.
 
 ## 5. Record the result
 

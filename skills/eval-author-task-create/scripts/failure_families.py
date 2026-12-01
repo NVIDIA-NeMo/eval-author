@@ -393,10 +393,12 @@ def _trial_summary(
 
 
 def _check_controls(controls: list[ControlResult], intended_reason: str) -> list[dict[str, Any]]:
-    names = {control.name for control in controls}
-    expected = {control.expected for control in controls}
-    if "known_failing" not in names or "pass" not in expected:
-        raise FamilyError("controls need known_failing and at least one corrected or valid-alternative pass")
+    failing = [control for control in controls if control.name == "known_failing"]
+    passing = [control for control in controls if control.name in ("corrected", "valid_alternative")]
+    if not failing or any(control.expected != "reject" for control in failing):
+        raise FamilyError("controls need a known_failing control that expects reject")
+    if not passing or any(control.expected != "pass" for control in passing):
+        raise FamilyError("controls need a corrected or valid_alternative control that expects pass")
     checked = []
     for control in controls:
         if control.expected not in ("reject", "pass"):
@@ -430,6 +432,10 @@ def record_reproduction(
         raise FamilyError(f"task {task!r} is not one of the family's tasks")
     checked = _check_controls(controls, intended_reason) if controls else []
     controls_ok = bool(checked) and all(control["as_intended"] for control in checked)
+    recorded_ids = set(record["trace_ids"]) | {result.trace_id for result, _ in replay}
+    for result, _ in fresh:
+        if result.trace_id in recorded_ids:
+            raise FamilyError(f"fresh trial {result.trace_id!r} reuses a source or replay trace ID")
     fresh_summary = _trial_summary(fresh, record, task, intended_reason)
     replay_summary = _trial_summary(replay, record, task, intended_reason)
     reasons = []
