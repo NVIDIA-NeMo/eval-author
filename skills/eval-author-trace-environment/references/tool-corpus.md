@@ -58,8 +58,8 @@ The corpus directory has mode `0700`, and every file has mode `0600`. There is n
 | `imports/import-NNNN.json` | Cohort copy and digest, per-source receipts (`loaded`, `excluded` with reason, `already_imported`), accounting summary | new file |
 | `traces.jsonl` | One row per imported trace: content digest, safe ids, family, group, partition, loss and redaction counts | appended |
 | `calls.jsonl` | One `nemo.eval_author.tool_corpus_call.v1` row per selected call | appended |
-| `accounting.jsonl` | One row per excluded source or trace, unpaired result, unsupported call or call outside the tool set | appended |
-| `split.json` | Fixed partition assignment for each hashed link key | grows |
+| `accounting.jsonl` | One row per excluded source or trace, redacted link value, unpaired result, unsupported call or call outside the tool set | appended |
+| `split.json` | Fixed group and partition for each hashed link key | grows |
 | `observations.jsonl` | One observation per set of equivalent calls within a partition, with frequency, record IDs, families and traces | regenerated |
 | `coverage.json`, `coverage.md` | Coverage by tool, outcome, input shape, family and case. Also reports missing fields, loader losses, redactions and accounting. | regenerated |
 | `reviews/*.json` | Recorded review sheets | added by `record-review` |
@@ -78,7 +78,7 @@ The `missing` field lists what the source did not record. The row distinguishes 
 - Observed fields include `pairing` and `error_status`. The latter comes from the result's `is_error`, or from `span.error` if results appear only in span output. The `observed_state` field captures version keys such as `version` and `expected_version` in arguments and results. The `schema_status` and `schema_digest` fields follow `trace_view.tool_definitions_in_scope`.
 - For `execution_order`, `order_basis` identifies the ordering rule. When every call has a distinct `ToolCall.index`, the corpus uses that Compass index. Otherwise it uses turn order across agents, then span-tree order as a fallback. The `ordinal` field always keeps span-tree order.
 - The `inferred` fields include `reported_failure` and `failure_class` from the result's own error fields. They also include `empty_result`, `pagination_request`, `pagination_response` and `boundary` flags. When the same agent calls the same tool with the same arguments, `retry_of` identifies a retry after failure. After a non-failure, `repeat_of` identifies the repeat.
-- The `outcome` is `success`, `failure`, `empty`, `unknown` or `unpaired`. The `outcome_basis` field says whether the outcome was `observed`, `inferred` or neither.
+- The `outcome` is `success`, `failure`, `empty`, `unknown` or `unpaired`. The `outcome_basis` field says whether the outcome was `observed`, `inferred` or neither. An explicit non-error result counts as success even when its content describes a failed operation. For `page=1`, the extractor uses the page minimum from the scoped schema. If the minimum does not establish the numbering convention, the request classification stays unknown.
 
 ## Accounting
 
@@ -95,6 +95,8 @@ Accounting reasons:
 | trace | `duplicate_trace` | The same trace content (ignoring source links) is already in the corpus or this import |
 | trace | `trace_id_imported_with_different_content` | The trace ID already exists with different content. The import keeps the earlier record and excludes the new version. |
 | trace | `links_groups_frozen_on_both_sides_of_split` | The trace links groups already on different sides of the split |
+| trace | `links_distinct_frozen_groups` | The trace links separate frozen groups in the same partition |
+| link | `redacted_link_value` | The scrubber removed part or all of a link value. The importer skips that link. |
 | call | `not_in_tool_set` | The tool is outside the cohort's `tool_set` |
 | call | `tool_name_unrecorded` | The span names no tool |
 | call | `subagent_not_loaded` | Compass could not load a subagent the call ran, so its work is unknown |
@@ -104,7 +106,7 @@ Accounting reasons:
 
 Each trace has link keys for its session (or trace ID) and for every value of `link_argument_keys` in its call arguments. If `group_by_family` is set, the trace family is also a link key.
 
-Traces that share any key form one group. A salted hash of the group's first key assigns the entire group to a partition. Later imports inherit the partition of any key they share. The import freezes the split before anyone uses the corpus to fit mocks or select failures. Filter observations by `partition` for development and held-out work.
+Traces that share any key form one group. A salted hash of the group's first key assigns the entire group to a partition. Later imports inherit the group and partition of any key they share. If a new trace connects two frozen groups, the importer excludes it to preserve earlier records. The import freezes the split before anyone uses the corpus to fit mocks or select failures. Filter observations by `partition` for development and held-out work.
 
 ## Privacy and replay limits
 
@@ -118,4 +120,4 @@ The safe copy drops source-specific span attributes. If only those attributes co
 
 ## Rebuild rules
 
-If the extractor, Compass pin, split, `ignore_result_keys` or `access` differs, the importer refuses the existing corpus. Build a new corpus instead. Repeating the same imports in a new directory produces byte-identical files.
+If the extractor, Compass pin, split, `ignore_result_keys` or `access` differs, the importer refuses the existing corpus. Build a new corpus instead. If your `split.json` records only partitions, rebuild from the original cohorts before you validate or sample. Repeating the same imports in a new directory produces byte-identical files.

@@ -22,12 +22,12 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, field_validator, model_validator
 
 _shared = Path(__file__).resolve().parents[2] / "eval-author" / "scripts"
 if str(_shared) not in sys.path:
     sys.path.insert(0, str(_shared))
-from eval_author_shared import safe_trace, trace_view  # noqa: E402
+from eval_author_shared import fixture_compiler, safe_trace, trace_view  # noqa: E402
 
 if TYPE_CHECKING:
     from trace_ingest import Span, ToolDefinition, Trace, Turn
@@ -85,6 +85,18 @@ class SplitPolicy(_Strict):
     group_by_family: bool = False
 
 
+class FrozenSplit(_Strict):
+    schema_: Literal["nemo.eval_author.tool_corpus_split.v1"] = Field(default=SPLIT_SCHEMA, alias="schema")
+    assignments: dict[str, Literal["development", "heldout"]] = Field(default_factory=dict)
+    groups: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def matching_keys(self) -> "FrozenSplit":
+        if self.assignments.keys() != self.groups.keys():
+            raise ValueError("frozen group and partition keys differ")
+        return self
+
+
 class DeclaredTool(_Strict):
     name: str = Field(min_length=1)
     server: str | None = None
@@ -122,6 +134,31 @@ class SourceReceipt(_Strict):
     status: Literal["loaded", "excluded", "already_imported"]
     reason: str | None = None
     trace_count: int = 0
+
+
+class ImportAccounting(_Strict):
+    model_config = ConfigDict(strict=True)
+
+    traces_imported: int
+    tool_spans: int
+    selected_calls: int
+    paired_calls: int
+    unpaired_calls: int
+    not_selected_calls: int
+    balanced: bool
+    reasons: dict[str, int]
+
+
+class ImportReceipt(_Strict):
+    schema_: Literal["nemo.eval_author.tool_corpus_import.v1"] = Field(alias="schema")
+    import_id: str
+    cohort: Cohort
+    cohort_sha256: str
+    loader: dict[str, str]
+    trace_schema_version: str
+    extractor_sha256: str
+    sources: list[SourceReceipt]
+    accounting: ImportAccounting
 
 
 class ResultRecord(_Strict):
@@ -214,7 +251,7 @@ class TraceRecord(_Strict):
 class AccountRecord(_Strict):
     schema_: Literal["nemo.eval_author.tool_corpus_account.v1"] = Field(alias="schema")
     import_id: str
-    level: Literal["source", "trace", "call", "result"]
+    level: Literal["source", "trace", "call", "result", "link"]
     status: Literal["excluded", "unsupported", "unpaired"]
     reason: str
     source_index: int
@@ -242,10 +279,10 @@ class Manifest(_Strict):
     extractor_sha256: str
     split: SplitPolicy
     ignore_result_keys: list[str]
-    imports: list[ImportEntry]
+    imports: list[ImportEntry] = Field(min_length=1)
     tool_definitions: dict[str, dict[str, Any]]
     files: dict[str, str]
-    counts: dict[str, int]
+    counts: dict[str, StrictInt]
     reviews: list[dict[str, Any]]
 
     @model_validator(mode="after")
@@ -370,7 +407,7 @@ def content_digest(trace: Trace) -> str:
 
 def extractor_sha256() -> str:
     digest = hashlib.sha256()
-    for path in map(Path, (__file__, trace_view.__file__, safe_trace.__file__)):
+    for path in map(Path, (__file__, trace_view.__file__, safe_trace.__file__, fixture_compiler.__file__)):
         digest.update(path.name.encode() + b"\0" + path.read_bytes())
     return "sha256:" + digest.hexdigest()
 
@@ -413,21 +450,41 @@ def empty_result(content: Any) -> bool | None:
         return True
     if isinstance(value, dict):
         # A nonempty map of per-item reasons counts as content.
-        collections = [item for key, item in value.items() if isinstance(item, (list, dict)) and key != "error"]
+        collections = [
+            item for key, item in value.items() if isinstance(item, (list, dict)) and key not in ("error", "warnings")
+        ]
         if collections:
             return all(not item for item in collections)
         return False
     return False if isinstance(value, (str, list)) else None
 
 
-def pagination(arguments: Any, contents: list[Any]) -> tuple[str | None, str | None]:
+def _page_one_request(definition: dict[str, Any] | None) -> str | None:
+    schema = (definition or {}).get("input_schema")
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    page = properties.get("page") if isinstance(properties, dict) else None
+    minimum = page.get("minimum") if isinstance(page, dict) else None
+    if isinstance(minimum, bool):
+        return None
+    if minimum == 1:
+        return "first_page"
+    return "continuation" if minimum == 0 else None
+
+
+def pagination(
+    arguments: Any, contents: list[Any], definition: dict[str, Any] | None = None
+) -> tuple[str | None, str | None]:
     request = None
     if isinstance(arguments, dict):
-        present = [key for key in arguments if key in PAGINATION_REQUEST_KEYS]
+        present = PAGINATION_REQUEST_KEYS.intersection(arguments)
         if present:
-            request = (
-                "continuation" if any(arguments[key] not in (None, 0, "", "0") for key in present) else "first_page"
-            )
+            request = "first_page"
+            page = arguments.get("page")
+            if page in (1, "1") and not isinstance(page, bool):
+                request = _page_one_request(definition)
+                present = present - {"page"}
+            if any(arguments[key] not in (None, 0, "", "0") for key in present):
+                request = "continuation"
     response = None
     for content in contents:
         value = _parsed(content)
@@ -518,18 +575,15 @@ class _Extraction:
 def _schema_for(
     span: Span, scoped: list[ToolDefinition] | None, declared: dict[str, list[dict[str, Any]]]
 ) -> tuple[str, dict[str, Any] | None]:
-    server = span.tool_call.server if span.tool_call is not None else None
+    server = span.tool_call.server if span.tool_call is not None and span.tool_call.server else None
+    name = (span.tool_name or "").strip()
     if scoped is not None:
-        matches = {
-            _short(item, "tool"): item
-            for item in (_definition(definition) for definition in scoped)
-            if item["name"] == span.tool_name and (server is None or item["server"] in (None, server))
-        }
+        matches = fixture_compiler.matching_tool_definitions(scoped, server, name)
         if len(matches) == 1:
-            return "declared", next(iter(matches.values()))
+            return "declared", _definition(matches[0])
         if len(matches) > 1:
             return "ambiguous", None
-    candidates = declared.get(span.tool_name or "", [])
+    candidates = [item for item in declared.get(name, []) if (item.get("server") or None) == server]
     if len(candidates) == 1:
         return "cohort_declared", candidates[0]
     return ("undeclared" if scoped is not None else "unscoped"), None
@@ -681,17 +735,17 @@ def extract(
             outcome, basis = "unpaired", "none"
         elif error_status in ("error", "conflicting", "invalid"):
             outcome, basis = "failure", "observed"
+        elif error_status == "not_error":
+            outcome, basis = "success", "observed"
         elif failure:
             outcome, basis = "failure", "inferred"
         elif empty:
             outcome, basis = "empty", "inferred"
-        elif error_status == "not_error":
-            outcome, basis = "success", "observed"
         elif failure is False:
             outcome, basis = "success", "inferred"
         else:
             outcome, basis = "unknown", "none"
-        request, response = pagination(arguments, contents)
+        request, response = pagination(arguments, contents, definition)
         turn = issuing.get(span.id)
         parallel = len(turn.tool_call_span_ids) if turn is not None else None
         key = (owner, span.tool_name + "\0" + _canonical(arguments).decode())
@@ -775,7 +829,9 @@ def extract(
         if isinstance(arguments, dict):
             for name in link_keys:
                 value = arguments.get(name)
-                if isinstance(value, (str, int)) and not isinstance(value, bool) and value != "":
+                if isinstance(value, str) and safe_trace.lost_source_content(value, include_pseudonyms=False):
+                    out.accounts.append({"level": "link", "status": "excluded", "reason": "redacted_link_value"})
+                elif isinstance(value, (str, int)) and not isinstance(value, bool) and value != "":
                     out.link_values.append((name, str(value)))
     return out
 
@@ -799,7 +855,7 @@ class _Groups:
             self.parent[root] = roots[0]
 
 
-def _partition(salt: str, anchor: str, fraction: float) -> str:
+def _partition(salt: str, anchor: str, fraction: float) -> Literal["development", "heldout"]:
     value = int.from_bytes(hashlib.sha256(f"{salt}\0{anchor}".encode()).digest()[:8], "big") / 2**64
     return "heldout" if value < fraction else "development"
 
@@ -809,39 +865,38 @@ def _hashed(key: str) -> str:
 
 
 def assign_split(
-    traces: list[dict[str, Any]], policy: SplitPolicy, frozen: dict[str, str]
-) -> tuple[dict[str, str], dict[str, tuple[str, str]], list[str]]:
-    """Group and partition new traces without changing frozen assignments.
-
-    Return new key assignments and each trace digest's group and partition.
-    List conflicting digests separately. A trace stays unassigned if its links
-    connect groups frozen in different partitions.
-    """
+    traces: list[dict[str, Any]], policy: SplitPolicy, frozen: FrozenSplit
+) -> tuple[FrozenSplit, dict[str, tuple[str, str]], dict[str, str]]:
+    """Extend the split without merging or relabeling already published groups."""
     groups = _Groups()
     for trace in traces:
         groups.union(trace["link_keys"])
     members: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for trace in traces:
         members[groups.find(trace["link_keys"][0])].append(trace)
-    added: dict[str, str] = {}
+    split = frozen.model_copy(deep=True)
     placed: dict[str, tuple[str, str]] = {}
-    conflicts: list[str] = []
+    conflicts: dict[str, str] = {}
     for root in sorted(members):
         component = members[root]
         keys = sorted({key for trace in component for key in trace["link_keys"]})
-        sides = {frozen[key] for key in keys if key in frozen}
-        if len(sides) > 1:
-            conflicts.extend(trace["trace_digest"] for trace in component)
+        sides: set[Literal["development", "heldout"]] = {
+            frozen.assignments[key] for key in keys if key in frozen.assignments
+        }
+        labels = {frozen.groups[key] for key in keys if key in frozen.groups}
+        if len(sides) > 1 or len(labels) > 1:
+            reason = "links_groups_frozen_on_both_sides_of_split" if len(sides) > 1 else "links_distinct_frozen_groups"
+            conflicts.update((trace["trace_digest"], reason) for trace in component)
             continue
         anchor = keys[0]
         partition = sides.pop() if sides else _partition(policy.salt, anchor, policy.heldout_fraction)
-        group = _short(anchor, "group")
+        group = labels.pop() if labels else _short(anchor, "group")
         for key in keys:
-            if key not in frozen:
-                added[key] = partition
+            split.assignments[key] = partition
+            split.groups[key] = group
         for trace in component:
             placed[trace["trace_digest"]] = (group, partition)
-    return added, placed, conflicts
+    return split, placed, conflicts
 
 
 class _State:
@@ -852,7 +907,7 @@ class _State:
         manifest_bytes = (directory / "manifest.json").read_bytes()
         self.manifest = Manifest.model_validate_json(manifest_bytes)
         self.manifest_sha256 = _sha256(manifest_bytes)
-        self.split = json.loads((directory / "split.json").read_bytes())
+        self.split = FrozenSplit.model_validate_json((directory / "split.json").read_bytes())
         self.lines: dict[str, list[str]] = {}
         for name in APPEND_ONLY:
             raw = (directory / name).read_bytes()
@@ -916,7 +971,7 @@ def _import(cohort_path: Path, corpus: Path) -> dict[str, Any]:
     )
     known_traces = {} if previous is None else {trace.trace_digest: trace for trace in previous.traces()}
     known_ids = {trace.trace_id: trace.trace_digest for trace in known_traces.values()}
-    frozen: dict[str, str] = {} if previous is None else dict(previous.split["assignments"])
+    frozen = FrozenSplit() if previous is None else previous.split
     declared: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for tool in cohort.declared_tools:
         declared[tool.name].append(tool.model_dump(mode="json"))
@@ -1020,26 +1075,28 @@ def _import(cohort_path: Path, corpus: Path) -> dict[str, Any]:
                     "extraction": extraction,
                 }
             )
-    added, placed, conflicts = assign_split(pending, cohort.split, frozen)
-    trace_lines: list[str] = []
-    call_lines: list[str] = []
+    split, placed, conflicts = assign_split(pending, cohort.split, frozen)
+    trace_rows: list[TraceRecord] = []
+    call_rows: list[CallRecord] = []
     for trace in pending:
         extraction: _Extraction = trace["extraction"]
         common = {"source_index": trace["source_index"]}
-        if trace["trace_digest"] in conflicts:
+        conflict = trace["trace_digest"] in conflicts
+        for account in extraction.accounts:
+            if not conflict or account["level"] == "link":
+                accounts.append({**account, **common, "trace_digest": trace["trace_digest"]})
+        if conflict:
             accounts.append(
                 {
                     **common,
                     "level": "trace",
                     "status": "excluded",
-                    "reason": "links_groups_frozen_on_both_sides_of_split",
+                    "reason": conflicts[trace["trace_digest"]],
                     "trace_digest": trace["trace_digest"],
                 }
             )
             continue
         group, partition = placed[trace["trace_digest"]]
-        for account in extraction.accounts:
-            accounts.append({**account, "source_index": trace["source_index"], "trace_digest": trace["trace_digest"]})
         span_records = {
             record["span_id"]: _short([trace["trace_digest"], record["span_id"]], "call") for record in extraction.calls
         }
@@ -1060,24 +1117,20 @@ def _import(cohort_path: Path, corpus: Path) -> dict[str, Any]:
                     **{key: trace[key] for key in _TRACE_FIELDS},
                 }
             )
-            call_lines.append(_json_line(call))
-        trace_lines.append(
-            _json_line(
-                TraceRecord.model_validate(
-                    {
-                        **{key: value for key, value in trace.items() if key != "extraction"},
-                        "schema": TRACE_SCHEMA,
-                        "import_id": import_id,
-                        "group": group,
-                        "partition": partition,
-                        "selected_calls": len(extraction.calls),
-                    }
-                )
+            call_rows.append(call)
+        trace_rows.append(
+            TraceRecord.model_validate(
+                {
+                    **{key: value for key, value in trace.items() if key != "extraction"},
+                    "schema": TRACE_SCHEMA,
+                    "import_id": import_id,
+                    "group": group,
+                    "partition": partition,
+                    "selected_calls": len(extraction.calls),
+                }
             )
         )
-    account_lines = [
-        _json_line(AccountRecord(schema=ACCOUNT_SCHEMA, import_id=import_id, **account)) for account in accounts
-    ]
+    account_rows = [AccountRecord(schema=ACCOUNT_SCHEMA, import_id=import_id, **account) for account in accounts]
     receipt = {
         "schema": IMPORT_SCHEMA,
         "import_id": import_id,
@@ -1087,36 +1140,46 @@ def _import(cohort_path: Path, corpus: Path) -> dict[str, Any]:
         "trace_schema_version": trace_loading.TRACE_SCHEMA_VERSION,
         "extractor_sha256": extractor,
         "sources": [item.model_dump(mode="json") for item in receipts],
-        "accounting": _import_accounting(pending, conflicts, call_lines, accounts),
+        "accounting": _import_accounting(trace_rows, call_rows, account_rows).model_dump(),
     }
     return _commit(
-        corpus, previous, cohort, import_id, receipt, trace_lines, call_lines, account_lines, added, definitions
+        corpus,
+        previous,
+        cohort,
+        import_id,
+        receipt,
+        list(map(_json_line, trace_rows)),
+        list(map(_json_line, call_rows)),
+        list(map(_json_line, account_rows)),
+        split,
+        definitions,
     )
 
 
 def _import_accounting(
-    pending: list[dict[str, Any]], conflicts: list[str], call_lines: list[str], accounts: list[dict[str, Any]]
-) -> dict[str, Any]:
-    reasons = Counter(f"{item['level']}:{item['status']}:{item['reason']}" for item in accounts)
-    pairing = Counter(json.loads(line)["pairing"] for line in call_lines)
-    kept = [trace for trace in pending if trace["trace_digest"] not in conflicts]
-    tool_spans = sum(trace["tool_spans"] for trace in kept)
-    selected = len(call_lines)
+    traces: list[TraceRecord], calls: list[CallRecord], accounts: list[AccountRecord]
+) -> ImportAccounting:
+    reasons = Counter(f"{item.level}:{item.status}:{item.reason}" for item in accounts)
+    paired = sum(call.pairing == "paired" for call in calls)
+    unpaired = sum(call.pairing == "unpaired_call" for call in calls)
+    tool_spans = sum(trace.tool_spans for trace in traces)
     not_selected = sum(
-        1
-        for item in accounts
-        if item["level"] == "call" and item["reason"] in ("not_in_tool_set", "tool_name_unrecorded")
+        item.level == "call" and item.reason in ("not_in_tool_set", "tool_name_unrecorded") for item in accounts
     )
-    return {
-        "traces_imported": len(kept),
-        "tool_spans": tool_spans,
-        "selected_calls": selected,
-        "paired_calls": pairing.get("paired", 0),
-        "unpaired_calls": pairing.get("unpaired_call", 0),
-        "not_selected_calls": not_selected,
-        "balanced": tool_spans == selected + not_selected and selected == sum(pairing.values()),
-        "reasons": dict(sorted(reasons.items())),
-    }
+    return ImportAccounting(
+        traces_imported=len(traces),
+        tool_spans=tool_spans,
+        selected_calls=len(calls),
+        paired_calls=paired,
+        unpaired_calls=unpaired,
+        not_selected_calls=not_selected,
+        balanced=tool_spans == len(calls) + not_selected and len(calls) == paired + unpaired,
+        reasons=dict(reasons),
+    )
+
+
+def _inventory(imports: list[ImportEntry], reviews: list[dict[str, Any]]) -> set[str]:
+    return {*APPEND_ONLY, *DERIVED, "split.json", *(entry.receipt for entry in imports), *(r["file"] for r in reviews)}
 
 
 def _commit(
@@ -1128,7 +1191,7 @@ def _commit(
     trace_lines: list[str],
     call_lines: list[str],
     account_lines: list[str],
-    added: dict[str, str],
+    split: FrozenSplit,
     definitions: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     """Write the next corpus state to a staging directory, then swap it into place."""
@@ -1151,12 +1214,7 @@ def _commit(
             for review in previous.manifest.reviews:
                 _write(staging / review["file"], (corpus / review["file"]).read_bytes())
         _write(staging / receipt_name, _json_file(receipt))
-        frozen = {} if previous is None else dict(previous.split["assignments"])
-        frozen.update(added)
-        _write(
-            staging / "split.json",
-            _json_file({"schema": SPLIT_SCHEMA, "assignments": dict(sorted(frozen.items()))}),
-        )
+        _write(staging / "split.json", _json_file(split.model_dump(by_alias=True)))
         receipts.append(
             ImportEntry(
                 import_id=import_id,
@@ -1180,16 +1238,8 @@ def _commit(
         coverage = build_coverage(state_calls, state_traces, state_accounts, observations)
         _write(staging / "coverage.json", _json_file(coverage))
         _write(staging / "coverage.md", coverage_markdown(coverage).encode())
-        files = {
-            name: _sha256((staging / name).read_bytes())
-            for name in (
-                *APPEND_ONLY,
-                *DERIVED,
-                "split.json",
-                *(entry.receipt for entry in receipts),
-                *(review["file"] for review in ([] if previous is None else previous.manifest.reviews)),
-            )
-        }
+        reviews = [] if previous is None else previous.manifest.reviews
+        files = {name: _sha256((staging / name).read_bytes()) for name in _inventory(receipts, reviews)}
         manifest = Manifest(
             schema=MANIFEST_SCHEMA,
             corpus_id=cohort.cohort_id if previous is None else previous.manifest.corpus_id,
@@ -1208,7 +1258,7 @@ def _commit(
                 "observations": len(observations),
                 "accounting": len(state_accounts),
             },
-            reviews=[] if previous is None else previous.manifest.reviews,
+            reviews=reviews,
         )
         _write(staging / "manifest.json", _json_file(manifest.model_dump(mode="json", by_alias=True)))
         _swap(staging, corpus)
@@ -1223,14 +1273,18 @@ def _commit(
 
 
 def _swap(staging: Path, corpus: Path) -> None:
-    if not corpus.exists():
-        staging.rename(corpus)
-        return
     retired = corpus.with_name(corpus.name + ".previous")
     if retired.exists():
         raise CorpusError("a previous swap did not finish. Inspect the .previous directory")
+    if not corpus.exists():
+        staging.rename(corpus)
+        return
     corpus.rename(retired)
-    staging.rename(corpus)
+    try:
+        staging.rename(corpus)
+    except OSError:
+        retired.rename(corpus)
+        raise
     shutil.rmtree(retired)
 
 
@@ -1417,25 +1471,61 @@ def coverage_markdown(coverage: dict[str, Any]) -> str:
 
 def validate(corpus: Path) -> dict[str, Any]:
     """Check schemas, digests, append-only prefixes, accounting balance and split isolation."""
-    problems: list[str] = []
     try:
-        state = _State(corpus)
-        traces, calls, accounts = state.traces(), state.calls(), state.accounts()
+        return _validate_state(corpus, _State(corpus))
     except (OSError, ValueError) as error:
         return {"status": "invalid", "problems": [f"corpus files could not be read: {type(error).__name__}"]}
+
+
+def _validate_state(corpus: Path, state: _State) -> dict[str, Any]:
+    problems: list[str] = []
+    traces, calls, accounts = state.traces(), state.calls(), state.accounts()
     manifest = state.manifest
+    receipt_files = {f"imports/{entry.import_id}.json" for entry in manifest.imports}
+    review_files = {path.relative_to(corpus).as_posix() for path in (corpus / "reviews").glob("*.json")}
+    if (
+        any(entry.receipt != f"imports/{entry.import_id}.json" for entry in manifest.imports)
+        or receipt_files != {path.relative_to(corpus).as_posix() for path in (corpus / "imports").glob("*.json")}
+        or any(not isinstance(r.get("file"), str) for r in manifest.reviews)
+        or review_files != {r["file"] for r in manifest.reviews}
+        or set(manifest.files) != _inventory(manifest.imports, manifest.reviews)
+    ):
+        return {"status": "invalid", "problems": ["manifest file inventory does not match the corpus"]}
     for name, digest in manifest.files.items():
         path = corpus / name
         if not path.is_file() or _sha256(path.read_bytes()) != digest:
             problems.append(f"{name} does not match its manifest digest")
+    start = dict.fromkeys(APPEND_ONLY, 0)
     for entry in manifest.imports:
+        if set(entry.lines) != set(APPEND_ONLY) or set(entry.prefix_sha256) != set(APPEND_ONLY):
+            return {"status": "invalid", "problems": [f"{entry.import_id} prefix inventory is incomplete"]}
         for name in APPEND_ONLY:
             prefix = "".join(state.lines[name][: entry.lines[name]]).encode()
             if _sha256(prefix) != entry.prefix_sha256[name]:
                 problems.append(f"{name} lines from {entry.import_id} changed after import")
-        receipt = json.loads((corpus / entry.receipt).read_bytes())
-        if receipt.get("schema") != IMPORT_SCHEMA or not receipt["accounting"]["balanced"]:
-            problems.append(f"{entry.import_id} accounting does not balance")
+        trace_rows = traces[start["traces.jsonl"] : entry.lines["traces.jsonl"]]
+        call_rows = calls[start["calls.jsonl"] : entry.lines["calls.jsonl"]]
+        account_rows = accounts[start["accounting.jsonl"] : entry.lines["accounting.jsonl"]]
+        if any(not start[name] <= entry.lines[name] <= len(state.lines[name]) for name in APPEND_ONLY) or any(
+            row.import_id != entry.import_id for rows in (trace_rows, call_rows, account_rows) for row in rows
+        ):
+            problems.append(f"{entry.import_id} row range does not match the records")
+        start = entry.lines
+        try:
+            receipt = ImportReceipt.model_validate_json((corpus / entry.receipt).read_bytes())
+        except (ValueError, OSError):
+            problems.append(f"{entry.receipt} is unreadable or malformed")
+            continue
+        if (receipt.import_id, receipt.cohort.cohort_id, receipt.cohort_sha256) != (
+            entry.import_id,
+            entry.cohort_id,
+            entry.cohort_sha256,
+        ):
+            problems.append(f"{entry.receipt} does not match its import entry")
+        if not receipt.accounting.balanced or receipt.accounting != _import_accounting(
+            trace_rows, call_rows, account_rows
+        ):
+            problems.append(f"{entry.import_id} accounting does not balance or match its records")
     for name in APPEND_ONLY:
         if manifest.imports and len(state.lines[name]) != manifest.imports[-1].lines[name]:
             problems.append(f"{name} has lines no import recorded")
@@ -1456,8 +1546,12 @@ def validate(corpus: Path) -> dict[str, Any]:
     for trace in traces:
         for key in trace.link_keys:
             sides[key].add(trace.partition)
-        if any(state.split["assignments"].get(key) != trace.partition for key in trace.link_keys):
+        if any(state.split.assignments.get(key) != trace.partition for key in trace.link_keys):
             problems.append(f"trace {trace.trace_digest} disagrees with the frozen split")
+        if any(state.split.groups.get(key) != trace.group for key in trace.link_keys):
+            problems.append(f"trace {trace.trace_digest} disagrees with the frozen group")
+    if state.split.groups.keys() != sides.keys():
+        problems.append("frozen group keys do not match the trace records")
     leaked = sum(1 for partitions in sides.values() if len(partitions) > 1)
     if leaked:
         problems.append(f"{leaked} link keys occur on both sides of the split")
@@ -1476,7 +1570,15 @@ def validate(corpus: Path) -> dict[str, Any]:
         problems.append("coverage.json does not match the call records")
     if (corpus.stat().st_mode & 0o077) != 0:
         problems.append("corpus directory is readable by other users")
-    return {"status": "valid" if not problems else "invalid", "problems": problems, **manifest.counts}
+    counts = {
+        "traces": len(traces),
+        "calls": len(calls),
+        "accounting": len(accounts),
+        "observations": len(observations),
+    }
+    if counts != manifest.counts:
+        problems.append("manifest counts do not match the records")
+    return {"status": "valid" if not problems else "invalid", "problems": problems, **counts}
 
 
 REVIEW_CASES: dict[str, Any] = {
@@ -1486,7 +1588,7 @@ REVIEW_CASES: dict[str, Any] = {
     "unpaired_call": lambda call: call.pairing == "unpaired_call",
     "failure_observed": lambda call: call.outcome == "failure" and call.outcome_basis == "observed",
     "failure_inferred": lambda call: call.outcome == "failure" and call.outcome_basis == "inferred",
-    "empty": lambda call: call.outcome == "empty",
+    "empty": lambda call: call.outcome in ("empty", "success") and call.inferred.empty_result is True,
     "pagination": lambda call: call.inferred.pagination_request is not None,
     "boundary": lambda call: bool(call.inferred.boundary),
     "undeclared_schema": lambda call: call.schema_status in ("undeclared", "unscoped"),

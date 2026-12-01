@@ -122,7 +122,7 @@ uv run --with-requirements skills/eval-author/requirements.txt \
 
 Each call record keeps its arguments, results, errors, order, timing and source digests when available. The import accounts for every selected call and notes gaps such as a missing result or an unloaded subagent.
 
-Traces that share a session or a linked argument value, such as a customer ID, stay in the same partition. To add sources, import them into the same directory. Later imports keep the split fixed, skip sources and traces already in the corpus, and leave earlier records unchanged.
+Traces that share a session or a linked argument value, such as a customer ID, stay in the same partition. To add sources, import them into the same directory. Later imports keep each group in its original partition and leave earlier records unchanged. The importer skips known sources and traces. It ignores redacted link values and excludes traces that would join two frozen groups.
 
 Use `coverage.md` to review outcomes, input shapes, pagination, retries and gaps by tool and trace family. Run `validate` to check the whole corpus.
 

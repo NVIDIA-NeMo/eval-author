@@ -495,6 +495,13 @@ def test_image_only_user_turn_is_reported_by_its_safe_id():
     [
         ("call +1 (303) 555-0119.", "call <redacted:phone>."),
         ("555-0119", "<redacted:phone>"),
+        ("call-303-555-0119", "call-<redacted:phone>"),
+        ("303-555-0119-ext", "<redacted:phone>-ext"),
+        (
+            "555-0119-12345678-1234-4ABC-8DEF-012345678901-555-0120",
+            "<redacted:phone>-12345678-1234-4ABC-8DEF-012345678901-<redacted:phone>",
+        ),
+        ("12345678-1234-4abc-8def-0123456789ab_done", "12345678-1234-4abc-8def-0123456789ab_done"),
         ("id 12345678-1234-4abc-8def-0123456789ab", "id 12345678-1234-4abc-8def-0123456789ab"),
         ("ref 01234567-89ab-4cde-8f01-23456789abcd", "ref 01234567-89ab-4cde-8f01-23456789abcd"),
     ],
