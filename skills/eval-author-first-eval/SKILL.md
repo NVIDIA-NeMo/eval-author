@@ -147,7 +147,7 @@ unresolved execution details do not prevent this design review. Consult
 [environment preparation](../eval-author-environment/SKILL.md) when that work is due.
 Retain an untestable requirement as blocked; only the user can change its scope.
 
-Save the proposed design, refresh its [report projection](../eval-author/references/suite-readme.md#saved-first-evaluation-plan),
+Save the proposed design, refresh its [report projection](../eval-author/references/suite-readme.md#saved-task-plans),
 and render `first_eval_proposal`. The initial review
 starts with the overall progress checklist, then the task table, scope explanation,
 chosen first task, and final feedback question defined by the template. It contains

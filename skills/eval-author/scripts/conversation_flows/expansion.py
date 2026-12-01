@@ -3,7 +3,6 @@
 
 """Render the existing expansion entry and task-planning checkpoints."""
 
-from collections import Counter
 from typing import Literal, NamedTuple, TypedDict, cast
 
 import audit_state
@@ -12,6 +11,7 @@ import expansion_state
 import journey_state
 from conversation_formatting import link, literal, mapping, text
 from interaction_types import interaction_type_label
+from task_plan import TASK_PLAN_TEXT_FIELDS
 
 from . import expansion_templates as copy
 from . import onboarding
@@ -104,11 +104,11 @@ def _scope(state: dict, progress: expansion_state.ExpansionProgress) -> str:
     parts.append(copy.SCOPE_FIELDS["summary"].format(value=literal(plan["summary"], "scope summary")))
     rows = [copy.SCOPE_TABLE]
     for task in plan["tasks"]:
-        cells = [literal(task[key], f"scope {key}", table=True) for key in expansion_state.SCOPE_TEXT_FIELDS]
+        cells = [literal(task[key], f"scope {key}", table=True) for key in TASK_PLAN_TEXT_FIELDS]
         cells[0] = INTERACTION_TYPE.format(label=interaction_type_label(task["interaction_type"])) + cells[0]
         rows.append("| " + " | ".join(cells) + " |")
     parts.append("\n".join(rows) if plan["tasks"] else copy.SCOPE_EMPTY)
-    parts.extend(details for task in plan["tasks"] if (details := interaction_details(task["task"], cast(dict, task))))
+    parts.extend(details for task in plan["tasks"] if (details := interaction_details(task["id"], cast(dict, task))))
     parts.extend(runner_connection(cast(dict, plan)))
     parts.append(copy.SCOPE_FIELDS["limits"].format(value=literal(plan["limits"], "scope limits")))
     if plan["deferred"]:
@@ -181,12 +181,12 @@ def _review(state: dict, progress: expansion_state.ExpansionProgress, observed: 
     rows = [copy.REVIEW_TABLE]
     for planned, status in zip(value["plan"]["tasks"], statuses, strict=True):
         task = value.get("creation", {}).get("tasks", {}).get(expansion_state.task_key(planned))
-        title = literal(planned["task"], "task title", table=True)
+        title = literal(planned["id"], "task title", table=True)
         evidence = []
         if task:
             readme = task["path"] + "/README.md"
             if files.get(readme) is not None:
-                title = _artifact(state, readme, planned["task"])
+                title = _artifact(state, readme, planned["id"])
             for index, ref in enumerate((task["validation"] or {}).get("evidence", []), 1):
                 if files.get(ref["path"]) == ref["digest"]:
                     evidence.append(_artifact(state, ref["path"], copy.REVIEW_EVIDENCE_LABEL.format(index=index)))
@@ -252,9 +252,9 @@ def _execution(
                 else copy.EXECUTION_NO_ROWS
             )
             rows.append(
-                f"| {literal(planned['task'], 'selected task', table=True)} "
-                f"| {literal(planned['scenario'], 'selected scenario', table=True)} "
-                f"| {literal(planned['outcome'], 'expected result', table=True)} "
+                f"| {literal(planned['id'], 'selected task', table=True)} "
+                f"| {literal(planned['behavior'], 'selected scenario', table=True)} "
+                f"| {literal(planned['expected_result'], 'expected result', table=True)} "
                 f"| {examples} | {attempts} | {dataset_rows} |"
             )
         parts.append("\n".join(rows))
@@ -307,7 +307,7 @@ def _results(state: dict, progress: expansion_state.ExpansionProgress, facts: di
         raise ValueError("Save the post-run results review question before presenting results")
     selection = value["execution"]["selection"]
     assert selection is not None
-    titles = {expansion_state.task_key(task): task["task"] for task in value["plan"]["tasks"]}
+    titles = {expansion_state.task_key(task): task["id"] for task in value["plan"]["tasks"]}
     expected = [
         AttemptKey(case["task_id"], example, attempt)
         for case in selection["cases"]
@@ -346,12 +346,9 @@ def _results(state: dict, progress: expansion_state.ExpansionProgress, facts: di
         if item["status"] == "completed" and item["error"] is not None:
             raise ValueError("An execution error cannot be reported as completed")
         attempts[key] = cast(AttemptResult, item)
-    title_counts = Counter(titles.values())
     rows = [copy.RESULTS_TABLE]
     for key in expected:
         label = titles[key.task_id]
-        if title_counts[label] > 1:
-            label = copy.RESULT_TASK_PATH.format(task=label, path=value["creation"]["tasks"][key.task_id]["path"])
         if key.example_id is not None:
             label += f" / {key.example_id}"
         label = literal(copy.RESULT_ATTEMPT.format(task=label, number=key.attempt), "attempt", table=True)

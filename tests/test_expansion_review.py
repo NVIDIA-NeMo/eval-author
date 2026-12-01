@@ -42,9 +42,9 @@ def ready(modules, repo, statuses=("passed", "passed"), *, setup="gym", same_tit
         saved = save(modules, repo, saved, value)
     if same_title:
         value["plan"]["tasks"][1].update(
-            task=value["plan"]["tasks"][0]["task"],
-            scenario="Repeat the same refund request",
-            outcome="Keep the remaining balance unchanged",
+            title=value["plan"]["tasks"][0]["id"],
+            behavior="Repeat the same refund request",
+            expected_result="Keep the remaining balance unchanged",
         )
         value["decision"]["source"] = "User approves distinct same-title cases"
         saved = save(modules, repo, saved, value)
@@ -156,7 +156,7 @@ def test_review_and_distinct_run_decision_resume_deterministically(modules, tmp_
     plan = render(modules, saved)
     assert plan.count(RUN_QUESTION) == 1
     for task in value["plan"]["tasks"]:
-        assert task["scenario"] in plan and task["outcome"] in plan
+        assert task["behavior"] in plan and task["expected_result"] in plan
     assert "Running your agent will test its performance" in plan
     assert plan.index("**Run limits:**") < plan.index("**Run configuration:**") < plan.index(RUN_QUESTION)
     target = value["execution"]["selection"] if decision == "authorize" else value["execution"]
@@ -194,7 +194,7 @@ def test_incomplete_review_shows_all_tasks_but_cannot_approve(modules, tmp_path,
         shutil.rmtree(target.parent) if status == "missing" else target.write_text("Changed instruction")
         saved = modules[0].initialize(tmp_path, journey="expand")
     output = render(modules, saved)
-    assert all(task["task"] in output for task in value["plan"]["tasks"])
+    assert all(task["id"] in output for task in value["plan"]["tasks"])
     assert not progress(modules, tmp_path, saved)["review"]["ready"]
     saved = present_review(modules, tmp_path, saved, value)
     value["review"]["decision"] = {**bound(modules, tmp_path, saved, "review", "User approves"), "decision": "approved"}
@@ -881,13 +881,13 @@ def test_execution_blocker_keeps_partial_results_visible_without_permitting_adva
     assert not progress(modules, tmp_path, recovered)["execution"]["results_reviewed"]
 
 
-def test_same_title_harbor_tasks_have_distinct_labels_even_without_results(modules, tmp_path):
+def test_same_title_harbor_tasks_keep_planned_ids_in_results(modules, tmp_path):
     saved, value, data = result_payload(modules, tmp_path, setup="harbor", same_title=True)
     data["facts"]["attempts"] = []
     output = modules[2].render(data)
     assert len({case["task_id"] for case in value["execution"]["selection"]["cases"]}) == 2
-    for task in value["creation"]["tasks"].values():
-        assert output.count("Partial refund (" + task["path"] + ") — attempt") == 2
+    for task in value["plan"]["tasks"]:
+        assert output.count(task["id"] + " — attempt") == 2
     assert output.count("Missing result") == 4
     assert output.endswith(saved["pending_question"] + "\n")
 

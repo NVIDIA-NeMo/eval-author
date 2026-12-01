@@ -12,8 +12,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 
-from interaction_types import INTERACTION_DETAIL_FIELDS, InteractionType, validate_interaction_plan
 from runner_plan import RunnerHandoff, RunnerPlan, require_supported_build, runner_plan, validate_runner_handoff
+from task_plan import TaskPlan, validate_task_plan
 
 if TYPE_CHECKING:
     from journey_state import ArtifactObservations
@@ -60,27 +60,15 @@ class EntryRecord(TypedDict):
     pending: PendingDecision
 
 
-class ScopeTask(TypedDict):
-    task: str
-    scenario: str
-    outcome: str
-    verification: str
-    interaction_type: InteractionType
-    state_requirements: NotRequired[str]
-    prerequisite_checks: NotRequired[list[str]]
-    conversation_scenario: NotRequired[str]
-
-
 class ScopePlan(TypedDict):
     summary: str
-    tasks: list[ScopeTask]
+    tasks: list[TaskPlan]
     breadth: str
     limits: str
     deferred: list[str]
     runner: NotRequired[RunnerPlan]
 
 
-SCOPE_TEXT_FIELDS = ("task", "scenario", "outcome", "verification")
 SCOPE_PLAN_FIELDS = {"summary", "tasks", "breadth", "limits", "deferred"}
 
 
@@ -254,7 +242,7 @@ class ExpansionProgress(TypedDict):
     complete: bool
 
 
-def task_key(task: ScopeTask) -> str:
+def task_key(task: TaskPlan) -> str:
     return hashlib.sha256(json.dumps(task, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -486,18 +474,13 @@ def _validate_plan(value: dict) -> None:
     if not all(_text(item) for item in plan["deferred"]):
         raise ValueError("Retain deferred work as bounded nonempty text")
     for task in plan["tasks"]:
-        required = {*SCOPE_TEXT_FIELDS, "interaction_type"}
-        if not isinstance(task, dict) or not required <= set(task) <= required | set(INTERACTION_DETAIL_FIELDS):
-            raise ValueError("Scope task rows require the task, scenario, outcome, verification and interaction_type")
-        if not all(_text(task[key]) for key in SCOPE_TEXT_FIELDS):
-            raise ValueError("Scope task cells require bounded nonempty text")
-        validate_interaction_plan(task)
+        validate_task_plan(task)
+    if len({task["id"] for task in plan["tasks"]}) != len(plan["tasks"]):
+        raise ValueError("Distinguish agreed task identities before recording creation progress")
     assessment = runner_plan(plan)
     require_supported_build(assessment, value["setup"])
     if "runner_handoff" in value:
         validate_runner_handoff(value["runner_handoff"], assessment)
-    if "creation" in value and len({task_key(task) for task in plan["tasks"]}) != len(plan["tasks"]):
-        raise ValueError("Distinguish agreed task scenarios before recording creation progress")
     decision = value["decision"]
     if decision is not None:
         if (
@@ -639,10 +622,10 @@ def _creation(value: ScopeRecord, observed: object) -> CreationProgress:
             else:
                 status = check["status"]
                 if status in ("failed", "blocked"):
-                    failures.append(f"{planned['task']}: {check['source']}")
+                    failures.append(f"{planned['id']}: {check['source']}")
         if active and active["task"] == key:
             status = active["status"]
-        rows.append({"task": planned["task"], "status": status})
+        rows.append({"task": planned["id"], "status": status})
     return {
         "rows": rows,
         "detail": active["detail"] if active else " ".join(failures) or None,

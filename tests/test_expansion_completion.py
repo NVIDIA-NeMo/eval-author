@@ -146,7 +146,7 @@ def test_incomplete_or_changed_work_cannot_offer_completion_or_mark_complete(mod
         saved = save(modules, tmp_path, saved, value)
     else:
         value["execution"]["results_review"] = None
-        value["plan"]["tasks"].append(copy.deepcopy(value["plan"]["tasks"][0]) | {"task": "Another task"})
+        value["plan"]["tasks"].append(copy.deepcopy(value["plan"]["tasks"][0]) | {"id": "Another task"})
         value["decision"] = None
         saved = save(modules, tmp_path, saved, value)
     saved = modules[0].initialize(tmp_path, journey="expand")

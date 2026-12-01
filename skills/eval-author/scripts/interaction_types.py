@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Final, Literal, TypedDict, cast
+from typing import Final, Literal, Required, TypedDict, cast
 
 USER_SIM_SCENARIO_FILENAME: Final = "user-sim.yaml"
 
@@ -24,7 +24,7 @@ INTERACTION_TYPE_LABELS = {
 
 
 class InteractionPlan(TypedDict, total=False):
-    interaction_type: InteractionType
+    interaction_type: Required[InteractionType]
     state_requirements: str
     prerequisite_checks: list[str]
     conversation_scenario: str

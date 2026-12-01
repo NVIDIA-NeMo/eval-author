@@ -781,7 +781,7 @@ def test_harbor_and_gym_workloads_share_reports_without_harbor_links_for_gym(tmp
 
 
 @pytest.mark.parametrize("grading_kind", ["Custom code", "LLM-as-judge", "Custom code + LLM-as-judge"])
-@pytest.mark.parametrize("with_proposals", [False, True])
+@pytest.mark.parametrize("with_proposals", [False, True, "mixed"])
 def test_browser_task_titles_graders_and_gym_actions(tmp_path, grading_kind, with_proposals):
     node = shutil.which("node")
     if not node:
@@ -806,12 +806,38 @@ def test_browser_task_titles_graders_and_gym_actions(tmp_path, grading_kind, wit
             conversation_scenario="Choose an offered option and confirm it.",
         )
         record["plan"]["runner"] = CONVERSATION_RUNNER.copy()
+        record["plan"]["runner"] = {**CONVERSATION_RUNNER, "target_action": "reuse"}
         save((journey_state, first_eval_state), tmp_path, record)
+        if with_proposals == "mixed":
+            import expansion_state
+            from test_expansion_scope import PLAN
+
+            saved = journey_state.initialize(tmp_path, journey="expand")
+            plan = {
+                **PLAN,
+                "tasks": [
+                    {
+                        **PLAN["tasks"][0],
+                        "id": "scripted",
+                        "interaction_type": "scripted_multi_step",
+                        "state_requirements": "Keep the cart",
+                        "prerequisite_checks": ["Check the added item"],
+                    }
+                ],
+            }
+            scope = expansion_state.new_scope(
+                saved, path="starter_suite", plan=plan, question="Build this task?", source="User request"
+            )
+            journey_state.update(
+                tmp_path,
+                {"scopes": {"expand": {"lifecycle": scope}}, "pending_question": "Build this task?"},
+                expected_revision=saved["revision"],
+            )
     data = report.refresh(
         tmp_path,
         patch={"tasks": {harbor_path: {"grading_kind": grading_kind, "grading_rule": "All state checks pass."}}},
     )
-    proposal_count = 2 if with_proposals else 0
+    proposal_count = 3 if with_proposals == "mixed" else 2 if with_proposals else 0
     assert all(item["status"] == "proposed" for item in data["tasks"][:proposal_count])
     assert [item["path"] for item in data["tasks"][proposal_count:]] == [harbor_path, source_path]
     source = (SCRIPTS / "report-template.html").read_text()
@@ -870,7 +896,7 @@ for(const row of taskRows()){
   }
 }
 if(input.data.plan_counts){
-  assert(descendants(ids['case-tables']).some(node=>node.textContent==='Saved plan: 2 proposed · 0 authored · 0 validated · 0 executed.'));
+  assert(descendants(ids['case-tables']).some(node=>node.textContent===`Saved plan: ${input.proposal_count} proposed · 0 authored · 0 validated · 0 executed.`));
 }
 assert(!descendants(ids['case-tables']).some(node=>String(node.textContent).includes('All state checks pass.')));
 const links=descendants(ids['case-tables']).filter(node=>node.tag==='a');
@@ -903,13 +929,13 @@ vm.runInContext('drawCases();',context);
 assert.equal(taskRows()[0].children[0].children[0].textContent,'org/refund');
 if(input.data.plan_counts){
   ids.search.value='proposed';vm.runInContext('drawCases();',context);
-  assert.equal(taskRows().length,2);
+  assert.equal(taskRows().length,input.proposal_count);
   assert(taskRows().every(row=>row.children[1].children[0].textContent==='Proposed'));
 }
 """
     result = subprocess.run(
         [node, "-e", program],
-        input=json.dumps({"helper": helper, "data": data}),
+        input=json.dumps({"helper": helper, "data": data, "proposal_count": proposal_count}),
         text=True,
         capture_output=True,
         timeout=10,
@@ -1177,6 +1203,7 @@ def test_copied_script_and_template_installation(tmp_path):
         "journey_state.py",
         "first_eval_state.py",
         "interaction_types.py",
+        "task_plan.py",
         "runner_plan.py",
         "expansion_state.py",
         "audit_state.py",
@@ -1376,6 +1403,10 @@ def test_invalid_or_missing_workflow_state_cannot_reuse_report_acceptance(tmp_pa
         assert not state_path.exists()
     else:
         assert "workflow state" in " ".join(refreshed["warnings"])
+        html = (tmp_path / ".eval-author/report.html").read_text()
+        notices = html.split('<div id="warnings" role="status">', 1)[1].split("</div>", 1)[0]
+        assert "Shared workflow state is unavailable or invalid" in notices
+        assert '<p class="notice">' in notices
         assert state_path.read_text() == '{"invalid": true}'
 
 

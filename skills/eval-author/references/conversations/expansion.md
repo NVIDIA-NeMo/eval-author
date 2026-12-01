@@ -70,60 +70,49 @@ update its question and the top-level `pending_question` together.
 
 ## Existing scope checkpoint
 
-Use `expansion_scope` for the selected workflow's existing
-[coverage-planning checkpoint](../coverage-planning.md), not a separate proposal
-or approval step. Starter expansion keeps its
-[existing owner](../../../eval-author-first-eval/SKILL.md#starter-expansion);
+Use `expansion_scope` for the selected workflow's
+[coverage-planning checkpoint](../coverage-planning.md), not another approval
+step. Starter expansion keeps its [existing owner](../../../eval-author-first-eval/SKILL.md#starter-expansion);
 recorded interactions keep the [trace handoff](../trace-input.md), including
-privacy review and admission before planning that depends on those inputs.
+privacy review and admission before planning from those inputs.
 
 Save `expansion_state.new_scope(state, path=..., plan=..., question=..., source=...)`
-as `scopes.expand.lifecycle` through the latest revision-checked update. Use
-`starter_suite`, `audit_tool_gap`, or `recorded_interaction` for `path`. The plan
-contains `summary`, `tasks` (`task`, `scenario`, `outcome`, `verification`,
-`interaction_type`, and the
-[interaction fields](../coverage-planning.md#choose-the-interaction-type) that type requires), `breadth`,
-`limits`, `deferred`, and the
-[runner assessment](../runner-creation.md#assess-during-planning) as `runner`
-when the plan needs a new or changed runner; the
-[validator](../../scripts/expansion_state.py) owns its shape. If building an
-approved `create` or `extend` runner fails an eligibility check, save
-`runner_handoff: {reason, source}` in the lifecycle beside `plan`, keep `plan` and
-`decision` unchanged, and record the missing connection as an `expand` blocker. Retain corpus/example selection and counts in `breadth` as saved
-planning context. Present material counts and source/scenario choices in
-`summary` or the task rows, and exclusions, attempt settings, and cost constraints
-in `limits`; do not add a separate breadth section. Preserve unaffected scope fields.
-Save the actual unanswered scope question in both lifecycle
-`pending` and top-level `pending_question`; use no question when it is settled.
+as `scopes.expand.lifecycle` through a current revision-checked update. Save the
+same unanswered question as top-level `pending_question` (`null` when settled).
+Supported paths are `starter_suite`, `audit_tool_gap`, and `recorded_interaction`. The
+[validator](../../scripts/expansion_state.py) owns the plan: `summary`, `tasks`
+(the shared [`TaskPlan`](../../scripts/task_plan.py) with applicable
+[interaction fields](../coverage-planning.md#choose-the-interaction-type)),
+`breadth`, `limits`, `deferred`, and the [runner assessment](../runner-creation.md#assess-during-planning)
+as `runner` for User-sim tasks or a new or changed runner. If an approved `create` or
+`extend` runner fails eligibility, save `runner_handoff: {reason, source}` beside
+`plan`, preserve `plan` and `decision`, and record the missing connection as an
+`expand` blocker.
 
-Populate `deferred` only with work the user explicitly selected or postponed
-that remains outside this plan, including selected unsupported audit improvements.
-Otherwise save `[]` so the section is omitted. Do not add speculative cases or
-routine later authoring, validation, or execution steps. Keep relevant coverage
-limits and exclusions in `limits`.
+Keep corpus/example selection and counts in `breadth`; present material counts
+and source/scenario choices in `summary` or task rows. Put exclusions, attempt
+settings, and cost constraints in `limits`, without a separate breadth section.
+Preserve unaffected fields. Use `deferred` only for work the user selected or
+postponed beyond this plan, including selected unsupported audit improvements;
+otherwise `[]`. Exclude speculative cases and routine later workflow steps.
 
-Reload normal state and render `expansion_scope` with its exact revision and
-`facts.expansion_observations`. Record the user's actual answer as lifecycle
+Reload normal state and render `expansion_scope` with its revision and
+`facts.expansion_observations`. Save the actual answer as lifecycle
 `decision: {kind, source}`: `approved`, `declined`, or `revise`. Approval or decline
-clears lifecycle `pending`; revision retains the actual next scope question.
-Set top-level `pending_question` to the question from derived progress. Re-approval
-restores any unresolved `creation.pending` question to top-level `pending_question`;
-after a decline, leave `creation.pending` saved and set `pending_question` to null.
-Reuse a prior applicable answer rather than asking again to populate this record.
-Changes to the plan require the user's decision on those changes.
+clears lifecycle `pending`; revision saves the actual unresolved question.
+Set top-level `pending_question` from derived progress. Re-approval restores
+unresolved `creation.pending` there; decline retains it but clears the top-level
+question. Reuse applicable prior answers. Plan changes need a decision on those
+changes.
 
 After agreement, use the [expansion templates](../../scripts/conversation_flows/expansion_templates.py)
-to explain the remaining work before task review and agent execution. Preserve
-completed work and current evidence on resume, retain unresolved inputs, and
-honor explicit pauses. Describe planned work as future work; run approval does
-not mean a run has started.
-
-Resume an unanswered scope question through `expansion_scope`. After an answer,
-continue the existing authoring workflow and leave its later questions with that
-owner. Shared prerequisite and Ethos recovery take precedence. Task-create keeps
-gap selection, eligibility, authoring, native validation, acceptance, and
-execution-authorization rules; this checkpoint adds no construction approval,
-command, or evidence-validation layer.
+to explain remaining work before task review and execution. Honor pauses and
+retain completed work and current evidence on resume; run approval isn't a launch.
+Resume unanswered scope questions here, then continue the owning authoring flow.
+Shared prerequisite and Ethos recovery take precedence. Task-create retains gap
+selection, eligibility, authoring, native validation, acceptance, and execution
+authorization. This checkpoint adds no construction approval, command, or
+evidence-validation layer.
 
 ## Creation and validation progress
 
@@ -309,8 +298,8 @@ and show them with bound results; the derived `execution.results_inspectable`
 flag permits this read-only display while `execution.authorized` remains false. Do not accept tasks,
 record final results review, or execute another run until those blockers are
 resolved. Stale task, validation, configuration, input, or settings bindings still
-prevent results display. Duplicate task titles include their draft paths,
-including missing attempts.
+prevent results display. Results use the unique planned task IDs, including
+missing attempts and tasks that share a title.
 
 Save the actual post-run decision question in `execution.pending` and top-level
 `pending_question`. Use `RESULTS_QUESTION` from

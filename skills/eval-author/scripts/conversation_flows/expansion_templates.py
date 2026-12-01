@@ -158,7 +158,6 @@ RESULTS_REPORT = "Review the {report} first. The attempt links below open the ac
 RESULTS_REPORT_LABEL = "HTML report"
 RESULTS_HEADING = "### Agent run results"
 RESULTS_TABLE = "| Attempt | Result | Output and actions | Full trace | Verification |\n|---|---|---|---|---|"
-RESULT_TASK_PATH = "{task} ({path})"
 RESULT_ATTEMPT = "{task} — attempt {number}"
 RESULT_STATUS = {"completed": "Completed", "error": "Execution error", "incomplete": "Incomplete"}
 RESULT_SCORE = "; score {value}"

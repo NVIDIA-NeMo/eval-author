@@ -70,6 +70,11 @@ preview: workflows, skills, and saved artifacts may change between releases.
 
 ### Changed
 
+- **Breaking: saved task plans.** First-eval and expansion now require the same
+  task design fields, including an interaction type. Regenerate suites with
+  incomplete plans or the former expansion task-row shape. Reports display
+  interaction types for both authoring flows and show a warning when workflow
+  state cannot be loaded. See [first evaluations](docs/results.md#first-evaluations).
 - **Harbor minimum is now 0.24.0.** All Harbor-backed skills use the shared
   runtime policy. Discovery and authoring reject older releases before loading
   native validators. Translation accepts newer stable releases and rejects

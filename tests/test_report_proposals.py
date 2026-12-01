@@ -3,6 +3,8 @@
 
 """Saved creation designs appear before artifacts without supplying readiness evidence."""
 
+import copy
+import importlib
 import json
 import shutil
 
@@ -11,6 +13,176 @@ import test_first_eval_state as creation
 from test_html_report import report, task, write
 
 modules = creation.modules
+
+
+@pytest.fixture
+def expansion_modules(modules):
+    return modules[0], importlib.import_module("expansion_state"), importlib.import_module("conversation_renderer")
+
+
+@pytest.mark.parametrize("decision", [None, "approved", "declined", "revise"])
+def test_expansion_scope_decision_is_reported_before_creation(expansion_modules, tmp_path, decision):
+    from test_expansion_scope import decide, start
+
+    saved = start(expansion_modules, tmp_path)
+    if decision:
+        decide(expansion_modules, tmp_path, saved, decision)
+    data = report.refresh(tmp_path)
+    if decision == "declined":
+        assert data["tasks"] == []
+        assert "plan_counts" not in data
+    else:
+        assert len(data["tasks"]) == 1
+        row = data["tasks"][0]
+        assert row["status"] == "proposed"
+        assert row["readiness_reason"] == (
+            "Design approved; task has not been authored."
+            if decision == "approved"
+            else "Awaiting design approval; task has not been authored."
+        )
+
+
+@pytest.mark.parametrize("status", ["authorized", "accepted", "stale_acceptance", "unreviewed"])
+def test_expansion_execution_totals_require_reviewed_current_acceptance(expansion_modules, tmp_path, status):
+    from test_expansion_completion import accepted
+    from test_expansion_progress import save
+    from test_expansion_review import authorized
+
+    state, _, _ = expansion_modules
+    saved, value = (authorized if status == "authorized" else accepted)(expansion_modules, tmp_path)
+    if status == "stale_acceptance":
+        accepted_task = next(iter(saved["tasks"].values()))
+        write(tmp_path, accepted_task["evidence"][0]["path"], "Changed result evidence")
+    elif status == "unreviewed":
+        value["execution"]["results_review"] = None
+        save(expansion_modules, tmp_path, saved, value)
+    # The lifecycle fixture retains a plain-text report receipt, not generated HTML.
+    (tmp_path / ".eval-author/report.html").unlink()
+    before = state.state_path(tmp_path).read_bytes()
+    data = report.refresh(tmp_path)
+    assert data["plan_counts"] == {
+        "proposed": 0,
+        "authored": 2,
+        "validated": 2,
+        "executed": {"authorized": 0, "accepted": 2, "stale_acceptance": 1, "unreviewed": 0}[status],
+    }
+    assert state.state_path(tmp_path).read_bytes() == before
+
+
+def test_proposals_with_the_same_id_from_different_owners_have_unique_report_ids(modules, tmp_path):
+    from test_expansion_scope import PLAN
+
+    state, _ = modules
+    expansion = importlib.import_module("expansion_state")
+    creation.start(modules, tmp_path)
+    saved = state.initialize(tmp_path, journey="expand")
+    plan = {**PLAN, "tasks": [{**PLAN["tasks"][0], "id": "refund"}]}
+    scope = expansion.new_scope(saved, path="starter_suite", plan=plan, question=None, source="User request")
+    state.update(tmp_path, {"scopes": {"expand": {"lifecycle": scope}}}, expected_revision=saved["revision"])
+    rows = report.refresh(tmp_path)["tasks"]
+    assert len(rows) == len({row["id"] for row in rows}) == 3
+    assert sum(row["plan_task_id"] == "refund" for row in rows) == 2
+
+
+@pytest.mark.parametrize("provider", ["harbor", "gym"])
+@pytest.mark.parametrize("path", ["starter_suite", "audit_tool_gap", "recorded_interaction"])
+@pytest.mark.parametrize("authored", [False, True])
+def test_mixed_first_eval_and_expansion_plans_keep_interactions(modules, tmp_path, provider, path, authored):
+    from test_expansion_scope import PLAN
+
+    state, _ = modules
+    expansion = importlib.import_module("expansion_state")
+    first = creation.start(modules, tmp_path, provider, examples=[{"id": "refund", "example_ids": ["refund-1"]}])
+    if authored:
+        creation.approve(modules, tmp_path, first)
+        if provider == "harbor":
+            task(tmp_path)
+        else:
+            write(tmp_path, ".eval-author/tasks/refund/environments/case/manifest.yaml", "name: case\n")
+        for planned in first["plan"]["tasks"]:
+            creation.author(modules, tmp_path, first, planned["id"])
+    saved = state.initialize(tmp_path, journey="expand")
+    plan = copy.deepcopy(PLAN)
+    plan["runner"] = {**creation.CONVERSATION_RUNNER, "target_action": "reuse"}
+    base = plan["tasks"][0]
+    plan["tasks"] = [
+        {
+            **base,
+            "id": "scripted",
+            "interaction_type": "scripted_multi_step",
+            "state_requirements": "Keep the same cart",
+            "prerequisite_checks": ["Check the added item"],
+        },
+        {
+            **base,
+            "id": "simulated",
+            "interaction_type": "user_sim",
+            "state_requirements": "Keep the same session",
+            "conversation_scenario": "Confirm an offered refund",
+        },
+    ]
+    scope = expansion.new_scope(saved, path=path, plan=plan, question="Build these tasks?", source="User request")
+    if authored:
+        scope["decision"] = {"kind": "approved", "source": "User approves the proposed scope"}
+        scope["pending"] = None
+        scope["creation"] = {"tasks": {}, "active": None, "pending": None}
+        for planned in scope["plan"]["tasks"]:
+            root = ".eval-author/tasks/" + planned["id"]
+            if provider == "harbor":
+                task(tmp_path, name=planned["id"])
+            else:
+                write(tmp_path, root + "/environments/case/manifest.yaml", "name: case\n")
+            if planned["id"] == "simulated":
+                from test_user_sim import minimal
+
+                write(tmp_path, root + "/user-sim.yaml", json.dumps({**minimal(), "task_id": planned["id"]}))
+            scope["creation"]["tasks"][expansion.task_key(planned)] = {
+                "path": root,
+                "sha256": state.task_digest(tmp_path, root),
+                "validation": None,
+            }
+    saved = state.update(
+        tmp_path,
+        {"scopes": {"expand": {"lifecycle": scope}}, "pending_question": None if authored else "Build these tasks?"},
+        expected_revision=saved["revision"],
+    )
+    before = state.state_path(tmp_path).read_bytes()
+    data = report.refresh(tmp_path)
+    rows = {row["plan_task_id"]: row for row in data["tasks"]}
+    assert {key: row["interaction_type"] for key, row in rows.items()} == {
+        "refund": "single_turn",
+        "scripted": "scripted_multi_step",
+        "simulated": "user_sim",
+    }
+    assert all(row["status"] == ("found" if authored else "proposed") for row in rows.values())
+    assert data["plan_counts"]["authored" if authored else "proposed"] == 3
+    if authored:
+        assert rows["simulated"]["user_sim_scenario"]["task_id"] == "simulated"
+    markdown = (tmp_path / ".eval-author/report_markdown/tasks.md").read_text()
+    for row in rows.values():
+        assert f"**{row['planned_interaction']}:**" in markdown
+    assert state.state_path(tmp_path).read_bytes() == before
+    assert report.refresh(tmp_path) == data
+
+
+@pytest.mark.parametrize("field", ["id", "behavior", "expected_result", "grading", "interaction_type"])
+@pytest.mark.parametrize("invalid", [None, "", 42, "omitted"])
+def test_both_flows_validate_the_same_required_task_fields(modules, tmp_path, field, invalid):
+    from test_expansion_scope import PLAN
+
+    state, first_eval = modules
+    expansion = importlib.import_module("expansion_state")
+    first = creation.start(modules, tmp_path)
+    saved = state.load_state(tmp_path)
+    plan = {**PLAN, "tasks": copy.deepcopy(first["plan"]["tasks"])}
+    scope = expansion.new_scope(saved, path="starter_suite", plan=plan, question=None, source="User request")
+    for owner, record in ((first_eval, first), (expansion, scope)):
+        if invalid == "omitted":
+            record["plan"]["tasks"][0].pop(field)
+        else:
+            record["plan"]["tasks"][0][field] = invalid
+        with pytest.raises(ValueError):
+            owner.validate(record)
 
 
 def test_proposed_interaction_is_visible_without_claiming_execution(modules, tmp_path):
@@ -261,7 +433,12 @@ def test_revised_plan_replaces_old_proposals_even_with_incomplete_inventory(modu
     value = creation.start(modules, tmp_path, examples=design)
     report.refresh(tmp_path)
     value["plan"]["tasks"][0]["behavior"] = "Require two approval records."
-    value["plan"]["tasks"][1] = {"id": "shipping", "example_ids": ["shipping-1"], "behavior": "Explain shipping."}
+    value["plan"]["tasks"][1] = {
+        **design[1],
+        "id": "shipping",
+        "example_ids": ["shipping-1"],
+        "behavior": "Explain shipping.",
+    }
     creation.save(modules, tmp_path, value)
     before = modules[0].state_path(tmp_path).read_bytes()
 
@@ -358,10 +535,12 @@ def test_saved_plan_summaries_are_literal_in_reports(modules, tmp_path, design):
 def test_optional_design_text_cannot_break_report_schema(modules, tmp_path, design, invalid):
     for field in ("title", "behavior", "expected_result", "grading"):
         design[0][field] = invalid
+    if not isinstance(invalid, str):
+        with pytest.raises(ValueError, match="Task plan"):
+            creation.start(modules, tmp_path, examples=design)
+        return
     creation.start(modules, tmp_path, examples=design)
-
     data = report.refresh(tmp_path)
-
     row = next(row for row in data["tasks"] if row["plan_task_id"] == "refund")
     for field in ("title", "behavior", "expected_outcome", "proposed_grading"):
         assert row[field] is None or isinstance(row[field], str) and len(row[field]) <= 2000

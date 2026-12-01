@@ -119,8 +119,8 @@ When improving an existing suite, the post-run chat shows one row per authorized
 attempt, with its score or execution error and links to the available output and
 actions, full trace, and verifier explanation. Missing attempts and unavailable
 evidence remain visible. Execution blockers appear with retained results and must
-be resolved before acceptance or another run. Tasks with the same title include
-their draft paths so you can distinguish them. Review those outputs, request changes, or explicitly
+be resolved before acceptance or another run. Results use the unique planned task
+IDs, including when tasks share a title. Review those outputs, request changes, or explicitly
 approve the tasks. Task-design approval, permission to run, and passing checks
 do not move new tasks out of **Draft**. Only your post-run approval together with
 the workflow's current technical checks makes them **Accepted**; approving a
@@ -169,8 +169,12 @@ The HTML report and `report_markdown/tasks.md` show proposed, authored, validate
 executed task totals for your full saved plan. Use the
 [generated case review guide](#review-generated-cases) to inspect cases and their
 available evidence.
+Expansion tasks count as executed after the current run results are reviewed and
+their task acceptance evidence remains current. Run authorization alone does not
+establish execution.
 
-Each proposed task identifies its **interaction type**:
+Each task in a saved first-eval or expansion plan shows its **interaction type**
+in the Tasks list and task catalog, including tasks added through task-create:
 
 - **Single Turn** uses one user request. The agent can make several tool calls
   to complete it.
@@ -182,8 +186,9 @@ Each proposed task identifies its **interaction type**:
   offers, then confirms the selected item.
 
 The interaction type describes the task's design. Runtime readiness and actual
-execution are tracked separately. Older saved plans can remain without a
-documented type until reviewed.
+execution are tracked separately. Regenerate saved plans that lack the current
+task design fields. If saved workflow state cannot be loaded, the HTML report and
+Markdown view show a warning; saved proposals and readiness remain unavailable.
 
 Task controls check the task and its verifier: NeMo Gym's known-correct and negative
 verifier fixtures, or Harbor's no-op baseline and reference solution. Results

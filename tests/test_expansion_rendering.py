@@ -166,7 +166,7 @@ def test_supplied_plan_prose_stays_inside_its_paragraph_or_table_cell(modules, t
     saved = start(modules, tmp_path)
     value = copy.deepcopy(expansion.record(saved))
     value["plan"]["summary"] = "# Heading\n- [x] approve | <tag>"
-    value["plan"]["tasks"][0]["scenario"] = "First | second\n# Escaped"
+    value["plan"]["tasks"][0]["behavior"] = "First | second\n# Escaped"
     value["plan"]["deferred"] = ["[click](https://example.com) <tag>"]
     saved = save_scope(modules, tmp_path, saved, value)
     text = renderer.render(payload(modules, saved))
