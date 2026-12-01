@@ -90,9 +90,11 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
 
 **Budget.** `--max-gaps` is a run flag recorded on the request. It is not part of the benchmark definition. The command decides how many gaps to attempt.
 
-**Partial runs.** The stage completes on a timeout or a non-zero exit. The directories already under `output/tasks/` go to stage 4, and the receipt marks the run `partial`. Partial subsets stay in the headline. Stage 5 reports how many there were.
+**Partial runs.** The stage completes on a timeout or a non-zero exit when `response.json` is present and valid with a null error. The directories already under `output/tasks/` go to stage 4, and the receipt marks the run `partial`. Partial subsets stay in the headline. Stage 5 reports how many there were.
 
-**Completion.** Each subset is `zero_gap`, has a task list (possibly empty), or is `unavailable` with a reason. Unavailable means staging or the launch failed. An empty list is valid. Stage 4 then sets `M(Bᵢ⁺)` from unchanged evidence.
+**Unavailable runs.** A run without a valid `response.json`, with a non-null error, or with a changed workspace is `unavailable`. Its `output/tasks/` do not go to stage 4, and it is excluded from the headline. A generator that died before writing its response cannot show it finished correctly, so its outputs are not evaluated.
+
+**Completion.** Each subset is `zero_gap`, has a task list (possibly empty), or is `unavailable` with a reason. Unavailable means the staging or launch failed, or the run did not produce a valid response. An empty list is valid. Stage 4 then sets `M(Bᵢ⁺)` from unchanged evidence.
 
 ## Stage 4: run and measure
 
