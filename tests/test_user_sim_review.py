@@ -28,6 +28,9 @@ def design() -> list[dict]:
     return [
         {
             "id": "refund",
+            "behavior": "Require confirmation before returning the headphones",
+            "expected_result": "Only the confirmed return is saved",
+            "grading": "Check saved return state and confirmation ordering",
             "example_ids": ["refund-1"],
             "interaction_type": "user_sim",
             "state_requirements": "Keep the same customer session.",

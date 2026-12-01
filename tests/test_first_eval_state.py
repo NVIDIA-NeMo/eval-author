@@ -83,6 +83,11 @@ def start(modules, repo, provider="harbor", examples=None):
         "run_review": None,
         "audit_invitation": None,
     }
+    for task in value["plan"]["tasks"]:
+        task.setdefault("behavior", "Respect refund policy")
+        task.setdefault("expected_result", "Policy-compliant refund state")
+        task.setdefault("grading", "Check persisted refund state")
+        task.setdefault("interaction_type", "single_turn")
     if any(task.get("interaction_type") == "user_sim" for task in value["plan"]["tasks"]):
         value["plan"]["runner"] = CONVERSATION_RUNNER.copy()
     save(modules, repo, value)

@@ -26,7 +26,7 @@ def save(modules, repo, saved, value):
 def begin(modules, repo, path="starter_suite"):
     saved = start(modules, repo, path)
     value = copy.deepcopy(modules[1].record(saved))
-    value["plan"]["tasks"].append({**value["plan"]["tasks"][0], "task": "Duplicate refund request"})
+    value["plan"]["tasks"].append({**value["plan"]["tasks"][0], "id": "Duplicate refund request"})
     value.update(decision={"kind": "approved", "source": "User agrees to both tasks"}, pending=None)
     saved = save(modules, repo, saved, value)
     value["creation"] = {"tasks": {}, "active": None, "pending": None}
@@ -195,7 +195,7 @@ def test_scope_revision_retains_artifacts_and_unchanged_validation(modules, tmp_
     }
     saved = save(modules, tmp_path, saved, value)
     plan = copy.deepcopy(value["plan"])
-    plan["tasks"][1]["scenario"] = "Duplicate refund request after the refund window closes"
+    plan["tasks"][1]["behavior"] = "Duplicate refund request after the refund window closes"
     revised = expansion.new_scope(
         saved,
         path=value["path"],
@@ -326,7 +326,8 @@ def test_shared_historical_draft_path_has_a_recoverable_scope_revision(modules, 
     saved = save(modules, tmp_path, saved, value)
     original = copy.deepcopy(value["plan"]["tasks"][1])
     plan = copy.deepcopy(value["plan"])
-    plan["tasks"][1]["scenario"] = "Duplicate request after the refund window closes"
+    plan["tasks"][1]["behavior"] = "Duplicate request after the refund window closes"
+    plan["tasks"][1]["id"] = "Late duplicate refund request"
     value = expansion.new_scope(saved, path=value["path"], plan=plan, question=None, source="User revises scenario")
     value["decision"] = {"kind": "approved", "source": "User agrees to revision"}
     saved = save(modules, tmp_path, saved, value)

@@ -45,7 +45,7 @@ tr.highlight td{background:#f6fbe9;transition:background .6s}tr.highlight td:fir
 <body>
 <header><div><h1>NeMo Eval Author Report</h1><p class="muted">Eval suite documentation, run results, test case directory, and audit coverage.</p></div>
 <nav role="tablist" aria-label="Evaluation report"><button role="tab" id="tab-cases" aria-controls="cases" aria-selected="true" tabindex="0">Tasks</button><button role="tab" id="tab-runs" aria-controls="runs" aria-selected="false" tabindex="-1">Runs</button><button role="tab" id="tab-audit" aria-controls="audit" aria-selected="false" tabindex="-1">Audit</button><button role="tab" id="tab-settings" aria-controls="settings" aria-selected="false" tabindex="-1">Settings</button></nav></header>
-<main><div id="warnings" role="status"></div>
+<main><div id="warnings" role="status"><!--REPORT_WARNINGS--></div>
 <section id="cases" role="tabpanel" aria-labelledby="tab-cases"><div class="section-header"><h2>Tasks</h2><input id="search" type="search" aria-label="Search tasks" placeholder="Search tasks…"></div><div class="panel-intro"><p class="muted">Every task in the suite, grouped by status, with its behavior and verifier.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/tasks.md">tasks.md</a></span></div><div id="case-tables"></div><p id="no-cases" class="empty muted" hidden>No tasks match.</p></section>
 <section id="runs" role="tabpanel" aria-labelledby="tab-runs" hidden><h2>Runs</h2><div class="panel-intro"><p class="muted">One row per evaluation job. Rewards combine the scored trials within that job.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/runs.md">runs.md</a></span></div>
 <div class="card table-card"><table class="run-table"><thead><tr><th>Date / time</th><th>Job</th><th>Reward</th><th>Actions</th></tr></thead><tbody id="run-rows"></tbody></table></div><p id="no-runs" class="empty muted" hidden>No recorded evaluation jobs.</p>
@@ -75,7 +75,6 @@ function fromURL(){
 }
 addEventListener('hashchange',fromURL);
 tabs.forEach((tab,index)=>{tab.addEventListener('click',()=>activate(tab));tab.addEventListener('keydown',event=>{const choices={ArrowRight:(index+1)%tabs.length,ArrowLeft:(index+tabs.length-1)%tabs.length,Home:0,End:tabs.length-1};if(event.key in choices){event.preventDefault();activate(tabs[choices[event.key]],true);}});});
-for(const warning of data.warnings)byId('warnings').append(element('p',warning,'notice'));
 const parent=path=>path.includes('/')?path.slice(0,path.lastIndexOf('/')):'.';
 const displayTaskPath=path=>path.replace(/^\.eval-author\//,'');
 const settingsKey='eval-author.report.viewers:'+location.pathname;

@@ -109,6 +109,22 @@ Clear the saved choice when starting a different suite in the same scope.
   length, tool-call count, and a conversational interface alone don't justify
   User Simulation.
 
+- When selected traces are available, identify turns where the next user input
+  depends on an earlier response. Cite the selected trace and turn identifiers
+  in the proposal's evidence. Distinguish choices among offered options from
+  wording differences or incidental chatter.
+- Treat traces as evidence of observed paths. Use Ethos and policy to establish
+  intended behavior. Without enough trace evidence, label the scenario synthetic
+  or uncertain. Don't invent observed exchanges.
+- Keep interaction type separate from execution stages and runner capabilities.
+  Missing runtime support leaves execution blocked. It doesn't change the
+  intended interaction type or establish that simulation ran.
+- Preserve task-create's existing source-mode and automatic tool-gap eligibility.
+- Regenerate suites whose saved plans lack the required design fields. Choose
+  each interaction type from the agreed behavior; don't infer Single Turn from
+  missing metadata. A change to the interaction type or scenario changes the proposed
+  design and requires review of the affected agreement.
+
 ### Single Turn
 
 - Use `single_turn` when one user request can exercise the behavior. The agent
@@ -150,23 +166,6 @@ Clear the saved choice when starting a different suite in the same scope.
   defaults. Add disclosure or stopping rules only when the target behavior needs
   them. Persona generation is outside this stage.
 
-### Ground the design in available evidence
-
-- When selected traces are available, identify turns where the next user input
-  depends on an earlier response. Cite the selected trace and turn identifiers
-  in the proposal's evidence. Distinguish choices among offered options from
-  wording differences or incidental chatter.
-- Treat traces as evidence of observed paths. Use Ethos and policy to establish
-  intended behavior. Without enough trace evidence, label the scenario synthetic
-  or uncertain. Don't invent observed exchanges.
-- Keep interaction type separate from execution stages and runner capabilities.
-  Missing runtime support leaves execution blocked. It doesn't change the
-  intended interaction type or establish that simulation ran.
-- Preserve task-create's existing source-mode and automatic tool-gap eligibility.
-- Leave legacy plans without a type unspecified until reviewed. Don't infer
-  Single Turn. A change to the interaction type or scenario changes the proposed
-  design and requires review of the affected agreement.
-
 ## Plan breadth per behavior
 
 For controlled recovery and information-quality comparisons, use
@@ -181,8 +180,7 @@ Explain the counting units before discussing scope:
   transformation that makes a new example meaningfully different.
 - A **task** packages instructions, environment, and grading. A Harbor task can
   exercise one example or several; a NeMo Gym draft can contain several dataset rows.
-  Map examples to the selected runner's tasks or rows; a draft count alone says
-  little about breadth. An example reused across behaviors can appear in each
+  Map examples to the selected runner's tasks or rows. An example reused across behaviors can appear in each
   behavior's mapping but counts once in the suite's unique total.
 - An **attempt** repeats an execution unit to observe variability: a Harbor task
   or a selected NeMo Gym dataset row. Repeats and verifier controls do not add
@@ -195,7 +193,7 @@ For each behavior, save a compact table or list containing:
 - The proposed and then agreed number of distinct examples; their meaningful
   variations, difficulty, positive scenarios, negative scenarios, and relevant
   difficult negatives. Explain why this breadth fits the purpose and which
-  kinds of mistakes it could expose. There is no universal example quota.
+  kinds of mistakes it could expose.
 - Expected outcomes or labels, the evidence supporting them, and grading rules
   that distinguish correct and incorrect behavior. Mark unresolved semantics
   for review instead of treating an existing model prediction as ground truth.
@@ -207,8 +205,7 @@ When recommending a **pilot**, explain the term in the plan-review reply itself:
 a limited first set of evaluation examples to check the test setup and get an
 initial measure of performance on selected behaviors. Explain what this pilot
 will help the user learn, why its proposed breadth fits that purpose, and what
-would remain untested even if every example passed. For example, a check of one
-model decision does not establish that its chosen action actually happened.
+would remain untested even if every example passed. One model decision doesn't prove its action happened.
 Calling a set "small" or linking the plan does not supply this explanation.
 
 Offer a minimal pilot when useful, and explain what broader coverage would add

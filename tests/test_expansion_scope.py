@@ -13,15 +13,15 @@ from journey_state_support import expansion_scope_save as save_scope
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills/eval-author/scripts"
 QUESTION = "Create this partial-refund task?"
-PLAN = {
+PLAN: dict = {
     "summary": "Add a partial-refund case",
     "tasks": [
         {
-            "task": "Partial refund",
-            "scenario": "A customer requests part of an eligible order's price",
-            "outcome": "Refund the requested amount and retain the remaining balance",
-            "verification": "Check the saved refund amount and order balance",
+            "id": "Partial refund",
             "interaction_type": "single_turn",
+            "behavior": "A customer requests part of an eligible order's price",
+            "expected_result": "Refund the requested amount and retain the remaining balance",
+            "grading": "Check the saved refund amount and order balance",
         }
     ],
     "breadth": "One task using the existing task-creation workflow",
@@ -536,14 +536,30 @@ def test_all_ready_onboarding_stages_accept_fresh_scope_observations(modules, tm
     assert (QUESTION in output) == (stage != "confirmed")
 
 
-def test_plan_revision_requires_a_new_decision(modules, tmp_path):
+@pytest.mark.parametrize(
+    "field", ["behavior", "interaction_type", "state_requirements", "prerequisite_checks", "conversation_scenario"]
+)
+def test_plan_revision_requires_a_new_decision(modules, tmp_path, field):
     state, expansion, _ = modules
     saved = start(modules, tmp_path)
     value = copy.deepcopy(expansion.record(saved))
     value["decision"] = {"kind": "approved", "source": "User approves the partial-refund plan"}
     value["pending"] = None
     saved = save_scope(modules, tmp_path, saved, value)
-    value["plan"]["tasks"][0]["scenario"] = "A customer requests a full refund"
+    value["plan"]["tasks"][0][field] = (
+        "user_sim"
+        if field == "interaction_type"
+        else ["Check the order"]
+        if field == "prerequisite_checks"
+        else "Revised refund interaction"
+    )
+    if field == "interaction_type":
+        from test_first_eval_state import CONVERSATION_RUNNER
+
+        value["plan"]["runner"] = {**CONVERSATION_RUNNER, "target_action": "reuse"}
+        value["plan"]["tasks"][0].update(
+            state_requirements="Keep the order", conversation_scenario="Confirm the offered refund"
+        )
     before = state.state_path(tmp_path).read_bytes()
     with pytest.raises(ValueError):
         save_scope(modules, tmp_path, saved, value)

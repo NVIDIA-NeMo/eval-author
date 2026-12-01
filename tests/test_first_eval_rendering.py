@@ -51,6 +51,7 @@ def creation(monkeypatch, tmp_path):
                     "title": "Allow eligible refund" if task_id == "refund" else "Reject ineligible request",
                     "input": "Request | with newline\ncontinued",
                     "behavior": "Respect policy",
+                    "interaction_type": "single_turn",
                     "expected_result": "Correct disposition",
                     "verifier_type": "Custom code + LLMaJ" if task_id == "refund" else "Custom code",
                     "scoring_rule": (
@@ -151,7 +152,7 @@ def test_proposal_without_a_runner_assessment_omits_connection_copy(creation):
     assert "**Agent connection:**" not in renderer.render(payload(creation, "proposal"))
 
 
-def test_proposal_displays_selected_interaction_without_inferring_legacy_type(creation):
+def test_proposal_displays_each_selected_interaction(creation):
     state, record, _, renderer, _ = creation
     state["scopes"]["create"]["user_simulation"] = {"enabled": True, "source": "enable user simulation"}
     record["plan"]["tasks"][0].update(
@@ -164,7 +165,7 @@ def test_proposal_displays_selected_interaction_without_inferring_legacy_type(cr
     assert "| **User Simulation:** **refund** - Respect policy |" in output
     assert "**State carried between requests:** Keep the same customer session." in output
     assert "**Conversation scenario:** Ask for a return &#124; then answer &lt;confirm&gt;." in output
-    assert "**Single Turn:** " not in output
+    assert "| **Single Turn:** **reject** - Respect policy |" in output
     assert "**Scripted Multi-step:** " not in output
 
 
@@ -191,6 +192,7 @@ def payload(creation, stage, **facts):
                         "expected_outcome": tasks[task_id]["expected_result"],
                         "verifier_type": tasks[task_id]["verifier_type"],
                         "scoring_rule": tasks[task_id]["scoring_rule"],
+                        "interaction_type": tasks[task_id]["interaction_type"],
                     }
                     for task_id in ids
                 ],
@@ -427,8 +429,8 @@ def test_proposal_is_concise_deterministic_and_read_only(creation):
     assert output == PLANNING_PROGRESS + "\n\n" + (
         "Here are the proposed evaluation tasks.\n\n"
         "| Task | Expected outcome | Verifier |\n|---|---|---|\n"
-        "| **refund** - Respect policy | Correct disposition | **Custom code + LLMaJ** Pass at 1 when the refund state and reply both match policy, otherwise score 0. |\n"
-        "| **reject** - Respect policy | Correct disposition | **Custom code** Pass at 1 when the request is rejected and state stays unchanged, otherwise score 0. |\n\n"
+        "| **Single Turn:** **refund** - Respect policy | Correct disposition | **Custom code + LLMaJ** Pass at 1 when the refund state and reply both match policy, otherwise score 0. |\n"
+        "| **Single Turn:** **reject** - Respect policy | Correct disposition | **Custom code** Pass at 1 when the request is rejected and state stays unchanged, otherwise score 0. |\n\n"
         "These check refunds and rejection. Other regions remain untested.\n\n"
         "I’ll build **refund** first.\n\n"
         "Proposed tasks: 2; distinct input examples: 2. After you approve the proposal, "
@@ -531,9 +533,9 @@ def test_authored_table_comes_from_saved_report_and_renders_full_review(creation
         )
     )
     assert first.count("| Task | Expected outcome | Verifier |\n|---|---|---|") == 1
-    assert first.count("\n| **INV-01-exact-sku-lookup** -") == 1
+    assert first.count("\n| **Single Turn:** **INV-01-exact-sku-lookup** -") == 1
     assert (
-        "| **INV-01-exact-sku-lookup** - Ask for the exact BOLT-17 count with nearby SKU decoys. | Return only BOLT-17's count and cite its record. | **LLMaJ** Pass at 1 when BOLT-17's exact count is cited without decoy counts, otherwise score 0. |"
+        "| **Single Turn:** **INV-01-exact-sku-lookup** - Ask for the exact BOLT-17 count with nearby SKU decoys. | Return only BOLT-17's count and cite its record. | **LLMaJ** Pass at 1 when BOLT-17's exact count is cited without decoy counts, otherwise score 0. |"
         in first
     )
     assert "different counts" not in first
@@ -561,13 +563,15 @@ def test_authored_table_comes_from_saved_report_and_renders_full_review(creation
     reordered = list(reversed(suite_rows))
     with pytest.raises(ValueError, match="saved task order"):
         renderer.render(payload(creation, "review_suite", links=links(creation), task_rows=reordered))
-    assert suite.count("| **INV-01-exact-sku-lookup** -") == 1
-    assert suite.count("| **INV-02-zero-is-not-missing** -") == 1
+    assert suite.count("| **Single Turn:** **INV-01-exact-sku-lookup** -") == 1
+    assert suite.count("| **Single Turn:** **INV-02-zero-is-not-missing** -") == 1
     assert (
-        "| **INV-02-zero-is-not-missing** - Audit LABEL-0, a recorded zero-stock SKU beside a stocked lookalike. | State that LABEL-0 has zero units, not that it is missing. | **Custom code** "
+        "| **Single Turn:** **INV-02-zero-is-not-missing** - Audit LABEL-0, a recorded zero-stock SKU beside a stocked lookalike. | State that LABEL-0 has zero units, not that it is missing. | **Custom code** "
         in suite
     )
-    assert suite.index("| **INV-01-exact-sku-lookup** -") < suite.index("| **INV-02-zero-is-not-missing** -")
+    assert suite.index("| **Single Turn:** **INV-01-exact-sku-lookup** -") < suite.index(
+        "| **Single Turn:** **INV-02-zero-is-not-missing** -"
+    )
     (tmp_path / "proposal-conversation.md").write_text(proposal_message, encoding="utf-8")
     (tmp_path / "first-review-conversation.md").write_text(first, encoding="utf-8")
     (tmp_path / "suite-review-conversation.md").write_text(suite, encoding="utf-8")
@@ -671,6 +675,7 @@ def test_gym_report_workload_uses_saved_task_id_and_root_metadata(
             "expected_outcome": "Report the correct total.",
             "verifier_type": "LLMaJ",
             "scoring_rule": "Pass at 1 when the saved stock total is correct, otherwise score 0.",
+            "interaction_type": "single_turn",
         }
     ]
     without_workload = state_helper.load_state(tmp_path, state_only=True)
@@ -709,7 +714,7 @@ def test_task_ids_are_literal_in_tables_and_build_labels(creation, stage):
     output = renderer.render(payload(creation, stage))
     escaped = r"refund\_\*\[choice\]&#124;&lt;b&gt;"
     if stage == "proposal":
-        assert f"| **{escaped} next** - Respect policy |" in output
+        assert f"| **Single Turn:** **{escaped} next** - Respect policy |" in output
     elif stage == "saved_design":
         assert f"| {escaped} next |" in output
     if stage == "proposal":
@@ -1285,8 +1290,8 @@ def test_suite_review_is_a_linked_deterministic_checkpoint_before_execution_choi
         f"Review your tasks in the [HTML report’s Tasks view](<{root}/.eval-author/report.html#cases>) "
         f"or the [Markdown task report](<{root}/.eval-author/report_markdown/tasks.md>).\n\n"
         "| Task | Expected outcome | Verifier |\n|---|---|---|\n"
-        "| **refund** - Respect policy | Correct disposition | **Custom code + LLMaJ** Pass at 1 when the refund state and reply both match policy, otherwise score 0. |\n"
-        "| **reject** - Respect policy | Correct disposition | **Custom code** Pass at 1 when the request is rejected and state stays unchanged, otherwise score 0. |\n\n"
+        "| **Single Turn:** **refund** - Respect policy | Correct disposition | **Custom code + LLMaJ** Pass at 1 when the refund state and reply both match policy, otherwise score 0. |\n"
+        "| **Single Turn:** **reject** - Respect policy | Correct disposition | **Custom code** Pass at 1 when the request is rejected and state stays unchanged, otherwise score 0. |\n\n"
         "**Status:** Environment proof: 2/2 passed. Verifier validation: 2/2 passed. "
         "Agent execution: 0/2 tasks complete.\n\n"
         "Limitations: Other regions untested\n\n"
@@ -1516,6 +1521,9 @@ def test_saved_design_accepts_a_legacy_broad_plan_and_unknown_approval(creation)
             "example_ids": [f"example-{number}-{example}" for example in range(number % 4 + 1)],
             "title": f"Task {number}",
             "behavior": "Keep the saved behavior",
+            "expected_result": "Correct disposition",
+            "grading": "Verify saved state",
+            "interaction_type": "single_turn",
         }
         for number in range(7)
     ]
@@ -1533,14 +1541,13 @@ def test_saved_design_accepts_a_legacy_broad_plan_and_unknown_approval(creation)
     assert "| task-6 | Keep the saved behavior |" in output
 
 
-def test_saved_design_missing_source_and_fields_remain_unknown(creation):
+def test_saved_design_missing_source_and_optional_title_remain_unknown(creation):
     _, record, _, renderer, _ = creation
     record["plan"].pop("trace_choice")
     record["plan"]["tasks"][0].pop("title")
-    record["plan"]["tasks"][0].pop("behavior")
     saved_design_pending(creation)
     output = renderer.render(payload(creation, "resume"))
-    assert "| refund | Not recorded |" in output
+    assert "| refund | Respect policy |" in output
     assert "Not recorded; the source choice still needs confirmation." in output
     assert "Would you like to include existing traces" not in output
 
@@ -1640,7 +1647,8 @@ def test_review_leads_with_grounding_and_action_before_item_summaries(creation, 
         f"or the [Markdown task report](<{root}/.eval-author/report_markdown/tasks.md>).\n\n"
     )
     positions = [
-        output.index(label) for label in ("| Task |", "| **refund** -", "**Status:**", "**Verifier limitation:**")
+        output.index(label)
+        for label in ("| Task |", "| **Single Turn:** **refund** -", "**Status:**", "**Verifier limitation:**")
     ]
     assert positions == sorted(positions)
     assert "Environment proof: passed. Verifier validation: passed" in output
@@ -2015,8 +2023,13 @@ def test_adapter_handoff_uses_saved_agent_provider_ethos_and_only_agreed_task_pa
         "provider": provider,
         "design_approved": True,
         "tasks": [
-            {"id": "refund", "example_ids": ["refund-example"], "path": ".eval-author/tasks/refund"},
-            {"id": "reject", "example_ids": ["reject-example"], "path": None},
+            {
+                "id": "refund",
+                "example_ids": ["refund-example"],
+                "interaction_type": "single_turn",
+                "path": ".eval-author/tasks/refund",
+            },
+            {"id": "reject", "example_ids": ["reject-example"], "interaction_type": "single_turn", "path": None},
         ],
         "missing_connection": "Agent entry point missing",
     }
@@ -2748,7 +2761,7 @@ def test_proposal_shows_each_verifier_type_and_scoring_rule_before_setup_questio
     output = renderer.render(payload(creation, "proposal"))
     assert copy.PROPOSAL_TABLE in output
     for index, method in enumerate(methods):
-        row = next(line for line in output.splitlines() if line.startswith(f"| **task-{index}** -"))
+        row = next(line for line in output.splitlines() if line.startswith(f"| **Single Turn:** **task-{index}** -"))
         assert row.endswith(
             f" | **{('Custom code', 'LLMaJ', 'Custom code + LLMaJ')[index]}** Pass at 1 when task {index} succeeds, otherwise score 0. |"
         )

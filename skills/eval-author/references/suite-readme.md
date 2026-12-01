@@ -76,26 +76,31 @@ Keep inventory findings such as `found` or `unverified` separate from acceptance
 Refresh after status changes without editing task-local READMEs, which belong
 to the revision checked by execution receipts.
 
-### Saved first-evaluation plan
+### Saved task plans
 
-Project the current `scopes.create.first_eval.plan.tasks` from shared journey
-state into both outputs. Show an unbuilt task as **Proposed** while design
-approval is pending and after approval; keep the design decision separate from
+Project both `scopes.create.first_eval.plan.tasks` and
+`scopes.expand.lifecycle.plan.tasks` through
+[`planned_tasks`](../scripts/task_plan.py), which owns their approval,
+validation, and execution projections. Show an unbuilt task as **Proposed** while design
+approval is pending and after approval; omit unauthored tasks from a declined
+expansion scope. Keep the design decision separate from
 task acceptance, validation, and execution. Use the saved task ID, behavior,
 `expected_result`, and `grading` text without inferring missing descriptions.
 Do not invent artifact paths, create task files, or offer README, source, or
 viewer actions for unbuilt tasks.
 
 Reconcile a proposal with authored inventory through its stable `plan_task_id`
-and the recorded task root in `first_eval.tasks`, including native Gym definitions
-below that root. Use one canonical native definition per bound root and preserve
+and the owning authoring record: `first_eval.tasks` or expansion's
+`lifecycle.creation.tasks[task_key(agreed_row)]`. Include native Gym definitions
+below the recorded root. Use one canonical native definition per bound root and preserve
 the authored task's README content and existing readiness rules. Show separate
-proposed, authored, validated, and executed task counts for the full current plan,
+proposed, authored, validated, and executed task counts for both current plans,
 independent of selected artifact roots; authored rows still respect those roots.
 Authored counts use saved authoring records, including missing or unverified
 tasks. Validation and execution require current bound evidence, not design
 approval or files alone.
-Unrelated discovered tasks remain in the catalog without inflating plan counts.
+Discovered tasks outside either plan remain in the catalog without an inferred
+interaction type or contribution to plan counts.
 
 Refresh after saving or revising a proposal, including task removals, and before
 the first authored-task review. Rebuild proposed rows from the current plan on

@@ -744,7 +744,10 @@ def apply_task_readiness(repo: Path, tasks: list[dict], metadata: dict) -> tuple
         if path.exists():
             state = load_state(repo)
     except (OSError, ValueError, TypeError, KeyError):
-        reason = "Shared workflow state is unavailable or invalid; task readiness and saved proposals are unavailable."
+        reason = (
+            "Shared workflow state is unavailable or invalid; "
+            "task readiness, saved proposals, and interaction types are unavailable."
+        )
         warnings.append(reason)
     counts = None
     if state is not None:
@@ -790,25 +793,26 @@ def user_sim_identity(repo: Path, task_id: str, task_path: str) -> first_eval_st
 
 
 def project_plan(repo: Path, state: dict, tasks: list[dict], metadata: dict) -> dict | None:
-    value = first_eval_state.record(state)
-    if value is None:
+    from task_plan import planned_tasks
+
+    entries = list(planned_tasks(repo, state))
+    if not entries:
         return None
-    progress = first_eval_state.progress(repo, state)
-    assert progress is not None
     counts = dict.fromkeys(PLAN_COUNT_FIELDS, 0)
-    for planned in value["plan"]["tasks"]:
+    for entry in entries:
+        planned = entry["design"]
         task_id = planned["id"]
-        authored = value["tasks"].get(task_id)
+        authored = entry["authored"]
         counts["authored" if authored else "proposed"] += 1
         for field in ("validated", "executed"):
-            counts[field] += int(progress["tasks"][task_id][field])
+            counts[field] += int(entry[field])
         matches: list[dict] = []
         if authored:
             root = Path(authored["path"])
             matches = [
                 task
                 for task in tasks
-                if task["path"] and task["provider"] == value["provider"] and Path(task["path"]).is_relative_to(root)
+                if task["path"] and task["provider"] == entry["provider"] and Path(task["path"]).is_relative_to(root)
             ]
             if not matches and not any(within_task_scope(root, Path(scope)) for scope in metadata["task_roots"]):
                 continue
@@ -829,8 +833,10 @@ def project_plan(repo: Path, state: dict, tasks: list[dict], metadata: dict) -> 
             proposed = not authored
             matches = [
                 {
-                    "id": value["provider"] + ":" + (authored["path"] if authored else "proposal:" + task_id),
-                    "provider": value["provider"],
+                    "id": entry["provider"]
+                    + ":"
+                    + (authored["path"] if authored else "proposal:" + entry["owner"] + ":" + task_id),
+                    "provider": entry["provider"],
                     "path": authored["path"] if authored else None,
                     "display_id": task_id,
                     "name": task_id,
@@ -849,7 +855,7 @@ def project_plan(repo: Path, state: dict, tasks: list[dict], metadata: dict) -> 
                     "readiness": "proposed" if proposed else "unknown",
                     "readiness_reason": (
                         "Design approved; task has not been authored."
-                        if progress["plan_approved"]
+                        if entry["approved"]
                         else "Awaiting design approval; task has not been authored."
                     )
                     if proposed
@@ -862,9 +868,8 @@ def project_plan(repo: Path, state: dict, tasks: list[dict], metadata: dict) -> 
             task["plan_task_id"] = task_id
             for field in ("interaction_type", "planned_interaction", "user_sim_scenario"):
                 task.pop(field, None)
-            if planned.get("interaction_type") is not None:
-                task["interaction_type"] = planned["interaction_type"]
-                task["planned_interaction"] = interaction_type_label(planned["interaction_type"])
+            task["interaction_type"] = planned["interaction_type"]
+            task["planned_interaction"] = interaction_type_label(planned["interaction_type"])
             if planned.get("interaction_type") == "user_sim" and authored and task["status"] == "found":
                 try:
                     task["user_sim_scenario"] = user_sim_identity(repo, task_id, authored["path"])
@@ -1796,7 +1801,8 @@ def refresh(
             template = Path(__file__).with_name("report-template.html").read_text(encoding="utf-8")
             if template.count(MARKER) != 1:
                 raise ReportError("The report template must have one data insertion marker.")
-            content = template.replace(MARKER, payload).encode("utf-8")
+            notices = "".join(f'<p class="notice">{escape(warning)}</p>' for warning in warnings)
+            content = template.replace("<!--REPORT_WARNINGS-->", notices).replace(MARKER, payload).encode("utf-8")
             markdown_content = update_markdown(old_markdown, render_readme_section())
             reports = [
                 (TASKS_MARKDOWN, render_tasks_markdown(data).encode()),

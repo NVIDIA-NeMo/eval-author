@@ -494,6 +494,7 @@ Use the existing [stdin update interface](../shared-prerequisites.md#state-helpe
 `journey_state.py --repo <repository> update --input -
 --expected-revision <revision>`. A patch places `first_eval` inside
 `scopes.create`; preserve the rest of the saved record.
+The task rows use the shared [`TaskPlan`](../../scripts/task_plan.py).
 The minimal initial record has this shape (replace descriptions with actual
 values):
 
@@ -510,6 +511,8 @@ values):
       "title": "<task title>",
       "input": "<request and relevant starting state>",
       "behavior": "<behavior under test>",
+      "interaction_type": "single_turn",
+      "grading": "<how the verifier checks the observable outcome>",
       "expected_result": "<concise observable success summary>",
       "verifier_type": "Custom code + LLMaJ",
       "scoring_rule": "Pass at 1 when the exact SKU count is cited and no decoy count is used, otherwise score 0."

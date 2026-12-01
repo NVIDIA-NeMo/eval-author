@@ -14,8 +14,9 @@ from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 
-from interaction_types import USER_SIM_SCENARIO_FILENAME, user_simulation_enabled, validate_interaction_plan
+from interaction_types import USER_SIM_SCENARIO_FILENAME, user_simulation_enabled
 from runner_plan import require_supported_build, runner_plan, validate_runner_handoff
+from task_plan import validate_task_plan
 
 if TYPE_CHECKING:
     from journey_state import ArtifactObservations
@@ -322,13 +323,9 @@ def validate(value: dict) -> None:
         if value.get("runner_handoff") is not None:
             validate_runner_handoff(value["runner_handoff"], assessment)
         for task in planned:
-            _strings(task["example_ids"])
-            validate_interaction_plan(task)
-            for field in ("verifier_type", "scoring_rule"):
-                if field in task:
-                    _text(task[field])
-            if task.get("verifier_type") not in {None, "Custom code", "LLMaJ", "Custom code + LLMaJ"}:
-                raise ValueError("Unknown proposed verifier type")
+            validate_task_plan(task)
+            if "example_ids" not in task:
+                raise ValueError("First-eval tasks require example_ids")
         if value["first_task"] not in {task["id"] for task in planned}:
             raise ValueError("Choose the first task from the agreed design")
         choice = value["plan"].get("trace_choice")
