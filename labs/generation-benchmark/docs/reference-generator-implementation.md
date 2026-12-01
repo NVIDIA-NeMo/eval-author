@@ -60,14 +60,7 @@ The image installs Harbor 0.24.0 at `/opt/harbor-real`, off `PATH`, and the
 shim first on `PATH`. The base already contains the coding agent. This
 implementation does not install it.
 
-`generation.settings.image_id` (`sha256:<64 hex>`) is required. Whenever `generation.settings.image_id` is present, `sign-generation`
-checks that the Docker image exists and that its label equals
-the lock's `generation.digest`. Otherwise it fails with
-`G image <id> missing or built from different skills; rebuild and re-sign`.
-The entry point checks that `docker image inspect` reports that id and that the
-label matches `generation.digest`. A mismatch writes `image_mismatch` to
-`response.json` and exits 2. No container starts. `image_id` is part of
-`generation.settings`, so it is in `configuration_sha256`.
+`generation.settings.image_id` (`sha256:<64 hex>`) is required. The launcher checks it on the host before it starts the container, since the container has no Docker socket. It checks that `docker image inspect` reports that id and that the image's source label equals `generation.digest`. A mismatch writes `image_mismatch` to `response.json` and exits 2. No container starts. `sign-generation` does not inspect images. `image_id` is part of `generation.settings`, so it is in `configuration_sha256`.
 
 ## Settings
 
@@ -140,7 +133,7 @@ authorizations:
   model_calls: true
 ```
 
-`sign-generation` fails when `authorizations` differs from `journey_update.scopes.expand.authorizations`. Both copies are staged for the command.
+The entrypoint rejects a mismatch between the two copies, as step 2 describes. Both copies are mounted in the container.
 
 ## Launcher
 
@@ -312,8 +305,9 @@ The entrypoint runs inside the container, in this order.
 2. Seed journey state with `journey_state.py` inside the container. Run
    `locate_runtime.py` so `python` and `runtime` are `verified`. Apply
    `--journey expand`. `/mounts/operator-answers.yaml` supplies the ETHOS confirmation
-   and the `journey_update` payload. The payload's `authorizations` match the
-   file's top-level `authorizations`. The prompt quotes the top-level copy.
+   and the `journey_update` payload. The payload's `authorizations` must match the
+   file's top-level `authorizations`. A mismatch writes `authorizations_mismatch` to
+   `response.json` and exits 2. The prompt quotes the top-level copy.
 3. Run `measure.py` and `report.py` on the copied `H(Bᵢ)` trials. Write
    `.eval-author/audit-coverage-report.json` and copy it to
    `/output/baseline-report.json`. Compare its covered set with the covered set
