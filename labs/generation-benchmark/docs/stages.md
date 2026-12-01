@@ -138,7 +138,7 @@ When no `Gᵢ` directory is measured, because `Gᵢ` is empty or every directory
 
 - `M(B)`, from `metric-full/`.
 - Each subset's `M(Bᵢ)`, from `metric-subsets/`.
-- The stage 4 values `M(Bᵢ⁺)`, `ΔMᵢ`, and `Rᵢ`, or the reason a value is missing.
+- The stage 4 value `M(Bᵢ⁺)`, or the reason it is missing.
 - The stage 3 partial-run mark.
 - The metric command identity recorded on each measurement receipt.
 
