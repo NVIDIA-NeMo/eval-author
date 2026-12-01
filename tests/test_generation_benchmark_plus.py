@@ -263,6 +263,12 @@ def test_check_task_directory_returns_each_rule_on_a_broken_directory(
     assert check_task_directory(task, ["alpha"]) == rules, label
 
 
+def test_check_task_directory_allows_a_template_in_a_shell_script(tmp_path: Path) -> None:
+    task = make_task_dir(tmp_path)
+    (task / "tests" / "test.sh").write_text('echo "${HOME}"\n', encoding="utf-8")
+    assert check_task_directory(task, ["alpha"]) == []
+
+
 def test_check_task_directory_names_id_collision_and_unsafe_name(tmp_path: Path) -> None:
     assert check_task_directory(make_task_dir(tmp_path, "alpha"), ["alpha", "beta"]) == ["id_collision"]
     unsafe = make_task_dir(tmp_path, "-bad name")
