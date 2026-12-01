@@ -35,7 +35,7 @@ generation:
       - ../../../../skills/eval-author-environment/**
   timeout_seconds: 1800
   settings:
-    image_id: sha256:d4397e94669c96d2efeccc04548369bae9d35393b3164987edad127be0afb50c
+    image_id: sha256:36c57df42017863d71f9af45fb974adaf00d0907dee5ded25fd16465020a5b44
     prompt:
       path: prompt.md
     operator_answers:
