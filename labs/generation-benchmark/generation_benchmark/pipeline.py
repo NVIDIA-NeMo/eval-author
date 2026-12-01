@@ -180,6 +180,7 @@ def _run_stage0_setup(
 
     setup_cfg = exp.metric.setup
     setup_dir = case_dir / "metric-setup"
+    setup_output_dir = setup_dir / "output"
     case_lock_keys = sorted(
         [
             f"cases[{case_id}].agent",
@@ -226,8 +227,8 @@ def _run_stage0_setup(
                     f"case {case_id}, path {setup_dir}: published metric-setup directory changed; "
                     "use --invalidate-stage setup"
                 )
-            validate_stage0_setup(exp, case_id, setup_dir, extra_pythonpath=extra_pp)
-            return setup_dir, digest_file(receipt_path)
+            validate_stage0_setup(exp, case_id, setup_output_dir, extra_pythonpath=extra_pp)
+            return setup_output_dir, digest_file(receipt_path)
         # Input pins changed without invalidation: run setup in place. The command
         # regenerates what its inputs changed and refuses edited published output.
         _atomic_write_bytes(setup_dir / "request.json", req_bytes)
@@ -241,7 +242,7 @@ def _run_stage0_setup(
         setup_dir.mkdir(parents=True, exist_ok=True)
         _atomic_write_bytes(setup_dir / "request.json", req_bytes)
 
-    cmd = [*setup_cfg.command, "--request", "request.json", "--output-dir", "."]
+    cmd = [*setup_cfg.command, "--request", "request.json", "--output-dir", "output"]
     try:
         returncode, timed_out, stdout, stderr = run_command_subprocess(
             cmd,
@@ -263,7 +264,7 @@ def _run_stage0_setup(
             f"case {case_id}, path {setup_dir}: metric.setup.command failed ({returncode}): {detail or 'no output'}"
         )
 
-    validate_stage0_setup(exp, case_id, setup_dir, extra_pythonpath=extra_pp)
+    validate_stage0_setup(exp, case_id, setup_output_dir, extra_pythonpath=extra_pp)
     receipt = Stage0SetupReceipt(
         case_id=case_id,
         command=setup_cfg.command,
@@ -275,7 +276,7 @@ def _run_stage0_setup(
         files=_dir_manifest_excluding(setup_dir, {"request.json", "receipt.json"}),
     )
     _atomic_write_bytes(receipt_path, json_bytes(receipt.to_payload()))
-    return setup_dir, digest_file(receipt_path)
+    return setup_output_dir, digest_file(receipt_path)
 
 
 def _stage1_job_config(

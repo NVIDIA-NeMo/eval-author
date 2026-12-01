@@ -301,12 +301,12 @@ def test_stages_0_to_2_receipts_reuse_generation_settings_and_setup_change(tmp_p
     assert full_rec.metric_setup_sha256 is not None
 
     # A second run into the same work root skips every stage and runs zero Harbor jobs
-    setup_mtime = (case_dir / "metric-setup" / ".eval-author" / "audit.md").stat().st_mtime_ns
+    setup_mtime = (case_dir / "metric-setup" / "output" / ".eval-author" / "audit.md").stat().st_mtime_ns
     full_mtime = (case_dir / "metric-full" / "output" / "score.json").stat().st_mtime_ns
     sub1_mtime = (case_dir / "metric-subsets" / "subset-000000" / "output" / "score.json").stat().st_mtime_ns
     run_experiment(exp, "run-1", work, runner=runner)
     assert counter["calls"] == 1
-    assert (case_dir / "metric-setup" / ".eval-author" / "audit.md").stat().st_mtime_ns == setup_mtime
+    assert (case_dir / "metric-setup" / "output" / ".eval-author" / "audit.md").stat().st_mtime_ns == setup_mtime
     assert (case_dir / "metric-full" / "output" / "score.json").stat().st_mtime_ns == full_mtime
     assert (case_dir / "metric-subsets" / "subset-000000" / "output" / "score.json").stat().st_mtime_ns == sub1_mtime
 
@@ -327,7 +327,7 @@ def test_stages_0_to_2_receipts_reuse_generation_settings_and_setup_change(tmp_p
     )
     sign_experiment(exp, resign=True)
     run_experiment(exp, "run-1", work, runner=runner)
-    assert "# Changed ETHOS" in (case_dir / "metric-setup" / "ETHOS.md").read_text(encoding="utf-8")
+    assert "# Changed ETHOS" in (case_dir / "metric-setup" / "output" / "ETHOS.md").read_text(encoding="utf-8")
     full_rec_after = MetricCommandReceipt.model_validate(read_json(case_dir / "metric-full" / "receipt.json"))
     assert full_rec_after.metric_setup_sha256 != full_rec.metric_setup_sha256
 
@@ -384,7 +384,7 @@ def test_invalidation_and_case_selection_and_tamper_checks(
     assert "deleting those directories by hand" in help_proc.stdout
 
     # Tampering with published metric-setup/ fails without rerunning setup command
-    audit_file = work / "cases" / "case-0000" / "metric-setup" / ".eval-author" / "audit.md"
+    audit_file = work / "cases" / "case-0000" / "metric-setup" / "output" / ".eval-author" / "audit.md"
     audit_file.write_text(audit_file.read_text(encoding="utf-8") + "\n<!-- tampered -->\n", encoding="utf-8")
     with pytest.raises(ValueError, match="metric-setup"):
         run_experiment(exp, "run-1", work, case_filter="c1", runner=runner)
@@ -394,7 +394,10 @@ def test_stage0_and_stage1_failure_and_stage2_unavailable_and_no_setup(tmp_path:
     # 1. Invalid metric-setup/ stops stage 0 naming case & path, and starts NO Harbor job
     exp1 = _write_pipeline_experiment(tmp_path / "exp_bad_setup")
     bad_setup = exp1.parent / "bad_setup.py"
-    bad_setup.write_text("from pathlib import Path\nPath('ETHOS.md').write_text('incomplete')\n", encoding="utf-8")
+    bad_setup.write_text(
+        "from pathlib import Path\nPath('output').mkdir()\nPath('output/ETHOS.md').write_text('incomplete')\n",
+        encoding="utf-8",
+    )
     raw1 = yaml.safe_load(exp1.read_text(encoding="utf-8"))
     raw1["metric"]["setup"]["command"] = [sys.executable, str(bad_setup)]
     exp1.write_text(yaml.safe_dump(raw1, sort_keys=False), encoding="utf-8")
