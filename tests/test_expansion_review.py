@@ -20,6 +20,11 @@ def render(modules, saved):
     return modules[2].render({**expansion_payload(modules, saved), "stage": "expansion_review"})
 
 
+def results_transcript(ending: str) -> str:
+    attempts = (FIXTURES / "results-attempts.md").read_text().split("\n\n", 1)[1].rstrip()
+    return f"{attempts}\n\n{ending}\n\nWhich tasks do you approve, or what would you like to change?\n"
+
+
 def bound(modules, repo, saved, checkpoint, source):
     current = progress(modules, repo, saved)[checkpoint]
     return {"digest": current["digest" if checkpoint == "review" else "selection_digest"], "source": source}
@@ -502,8 +507,11 @@ def test_results_show_every_authorized_attempt_with_evidence_and_leave_tasks_dra
     data["facts"]["attempts"] = attempts
     assert renderer.render(data) == output
     if setup == "gym":
-        fixture = FIXTURES / "results-review.md"
-        assert output.replace(str(tmp_path), "/repo") == fixture.read_text().split("\n\n", 1)[1]
+        expected = results_transcript(
+            "Review the outputs and verifier explanations. Passing checks does not accept a task; "
+            "final acceptance requires your approval of these results. You can give feedback or request changes."
+        )
+        assert output.replace(str(tmp_path), "/repo") == expected
 
 
 @pytest.mark.parametrize("change", ["duplicate", "unselected", "bad_link", "stale_task", "stale_config", "no_question"])
@@ -807,7 +815,13 @@ def test_execution_blocker_keeps_partial_results_visible_without_permitting_adva
         for task in value["creation"]["tasks"].values()
     )
     if setup == "gym":
-        expected = (FIXTURES / "results-blocked.md").read_text().split("\n\n", 1)[1]
+        expected = results_transcript(
+            "### Blockers\n\n"
+            "These items need to be resolved before we can continue.\n\n"
+            "- Refund service unavailable\n\n"
+            "You can inspect these retained attempts and give feedback. "
+            "Resolve the blockers before accepting tasks or running the agent again."
+        )
         assert output.replace(str(tmp_path), "/repo") == expected
     for decision in ("results_review", "authorization", "settings"):
         attempted = copy.deepcopy(value)

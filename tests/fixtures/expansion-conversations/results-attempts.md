@@ -11,13 +11,3 @@ Review the [HTML report](</repo/.eval-author/report.html>) first. The attempt li
 | Partial refund / refund-0 — attempt 2 | Completed; score 0; no execution error | Not available | Not available | Not available |
 | Duplicate refund request / refund-1 — attempt 1 | Execution error; score not available; Provider timeout &#124; retry required | Not available | Not available | Not available |
 | Duplicate refund request / refund-1 — attempt 2 | Missing result | Not available | Not available | Not available |
-
-### Blockers
-
-These items need to be resolved before we can continue.
-
-- Refund service unavailable
-
-You can inspect these retained attempts and give feedback. Resolve the blockers before accepting tasks or running the agent again.
-
-Which tasks do you approve, or what would you like to change?
