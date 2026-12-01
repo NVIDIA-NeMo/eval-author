@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # Failure families
 
 Cohort: 24 traces; 8 failures, 16 successes, 0 unknown; 0 invalid evaluations. 8 traces clustered.
