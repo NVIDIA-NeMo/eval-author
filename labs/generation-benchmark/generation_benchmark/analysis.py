@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Stage 5: check that each case used one metric, compute `ΔMᵢ` and `Rᵢ`, and write `generation-analysis.json`."""
+"""Stage 5: check that a case used one metric, compute `ΔMᵢ` and `Rᵢ`, and write its `generation-analysis.json`."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from metric_benchmark.io import digest_bytes, digest_file, json_bytes, read_json
 
 from generation_benchmark.models import (
     STAGE4_OUTCOMES,
-    Analysis,
     CaseAnalysis,
     LoadedCase,
     LoadedExperiment,
@@ -52,16 +51,16 @@ class _Measurement:
 
 
 class _Inputs:
-    """The receipts stage 5 reads, keyed by path relative to the case directory, for `inputs_sha256`."""
+    """The receipts stage 5 reads for one case, keyed by path relative to the case directory, for `inputs_sha256`."""
 
     def __init__(self) -> None:
-        self.digests: dict[str, dict[str, str]] = {}
+        self.digests: dict[str, str] = {}
 
     def read(self, case_id: str, case_dir: Path, rel: str) -> object:
         path = case_dir / rel
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"case {case_id}, path {path.parent}: missing stage receipt; run stages 0-4 first")
-        self.digests.setdefault(case_id, {})[rel] = digest_file(path)
+        self.digests[rel] = digest_file(path)
         return read_json(path)
 
 
@@ -199,7 +198,7 @@ def _analyze_subset(
     plus: _Measurement | None = None
     if stage4.m_after_source == "measured":
         plus = _measurement(inputs, case_id, case_dir, f"metric-plus/{dir_name}")
-        if inputs.digests[case_id][f"metric-plus/{dir_name}/receipt.json"] != stage4.metric_plus_receipt_sha256:
+        if inputs.digests[f"metric-plus/{dir_name}/receipt.json"] != stage4.metric_plus_receipt_sha256:
             raise ValueError(f"case {case_id}, path {plus.directory}: metric-plus receipt differs from stage 4 receipt")
         measurements.append(plus)
     _check_covered_sets(case_id=case_id, subset_id=subset_id, full=full, subset=subset, plus=plus, reference=reference)
@@ -227,8 +226,10 @@ def _analyze_subset(
     )
 
 
-def _analyze_case(inputs: _Inputs, loaded: LoadedExperiment, lc: LoadedCase, case_dir: Path) -> CaseAnalysis:
+def build_case_analysis(loaded: LoadedExperiment, run_id: str, lc: LoadedCase, case_dir: Path) -> CaseAnalysis:
+    """Read one case's saved receipts and scores and compute its analysis; write nothing."""
     case_id = lc.definition.case_id
+    inputs = _Inputs()
     full = _measurement(inputs, case_id, case_dir, "metric-full")
     if full.value is None:
         raise ValueError(f"case {case_id}, path {full.directory}: M(B) is not numeric")
@@ -250,8 +251,21 @@ def _analyze_case(inputs: _Inputs, loaded: LoadedExperiment, lc: LoadedCase, cas
     ]
     _check_same_metric(case_id, measurements)
     defined_r = [s.r for s in subsets if s.r is not None]
+    inputs_sha256 = digest_bytes(
+        json_bytes(
+            {
+                "benchmark_id": loaded.experiment.benchmark_id,
+                "run_id": run_id,
+                "case_id": case_id,
+                "receipts": inputs.digests,
+            }
+        )
+    )
     return CaseAnalysis(
+        benchmark_id=loaded.experiment.benchmark_id,
+        run_id=run_id,
         case_id=case_id,
+        inputs_sha256=inputs_sha256,
         m_full=full.value,
         median_r=_median(defined_r),
         defined_r_count=len(defined_r),
@@ -262,42 +276,16 @@ def _analyze_case(inputs: _Inputs, loaded: LoadedExperiment, lc: LoadedCase, cas
     )
 
 
-def build_analysis(loaded: LoadedExperiment, run_id: str, work_root: Path) -> Analysis:
-    """Read every case's saved receipts and scores and compute the analysis; write nothing."""
-    inputs = _Inputs()
-    cases = [
-        _analyze_case(inputs, loaded, lc, work_root / "cases" / f"case-{lc.index:04d}")
-        for lc in sorted(loaded.cases.values(), key=lambda c: c.index)
-    ]
-    benchmark_id = loaded.experiment.benchmark_id
-    inputs_sha256 = digest_bytes(
-        json_bytes({"benchmark_id": benchmark_id, "run_id": run_id, "receipts": inputs.digests})
-    )
-    defined_r = [s.r for c in cases for s in c.subsets if s.r is not None]
-    all_subsets = [s for c in cases for s in c.subsets]
-    return Analysis(
-        benchmark_id=benchmark_id,
-        run_id=run_id,
-        inputs_sha256=inputs_sha256,
-        median_r=_median(defined_r),
-        defined_r_count=len(defined_r),
-        delta_m_values=[v for c in cases for v in c.delta_m_values],
-        status_counts=_status_counts(all_subsets),
-        outcome_counts=_sum_outcomes([c.outcome_counts for c in cases]),
-        cases=cases,
-    )
-
-
-def analyze(loaded: LoadedExperiment, run_id: str, work_root: Path) -> Analysis:
-    """Run stage 5: reuse `generation-analysis.json` when its inputs match, else write it."""
-    analysis = build_analysis(loaded, run_id, work_root)
+def analyze_case(loaded: LoadedExperiment, run_id: str, lc: LoadedCase, case_dir: Path) -> CaseAnalysis:
+    """Run stage 5 for one case: reuse its `generation-analysis.json` when its inputs match, else write it."""
+    analysis = build_case_analysis(loaded, run_id, lc, case_dir)
     payload = json_bytes(analysis.to_payload())
-    path = work_root / ANALYSIS_FILE
+    path = case_dir / ANALYSIS_FILE
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise ValueError(f"path {path}: {ANALYSIS_FILE} must be a regular file; use --invalidate-stage analysis")
     if path.is_file():
         try:
-            existing = Analysis.model_validate(read_json(path))
+            existing = CaseAnalysis.model_validate(read_json(path))
         except (OSError, ValueError) as exc:
             raise ValueError(f"path {path}: published analysis is invalid; use --invalidate-stage analysis") from exc
         if existing.inputs_sha256 == analysis.inputs_sha256:

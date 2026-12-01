@@ -377,7 +377,7 @@ def test_stage4_writes_three_jobs_with_run_ids_and_measures_the_plus_set(
     assert sorted(receipt.job_manifests) == ["agent", "nop", "oracle"]
     assert plus_runs(metric_runs) == 1
     assert plus_score(fx) == pytest.approx(0.75)
-    assert summary["analysis"]["cases"][0]["subsets"][0]["r"] == pytest.approx(0.5)
+    assert summary["cases"]["smoke_case"]["analysis"]["subsets"][0]["r"] == pytest.approx(0.5)
     assert "measure" in summary["cases"]["smoke_case"]
 
 
@@ -474,7 +474,7 @@ def test_task_harbor_cannot_load_is_recorded_without_starting_a_job(tmp_path: Pa
     request = read_dict(fx.plus_dir() / "request.json")
     assert [t["task_id"] for t in request["tasks"]] == ["alpha", "beta", "cover-t"]
     assert [t["task_id"] for t in request["trials"]] == ["alpha", "beta"]
-    assert summary["analysis"]["cases"][0]["subsets"][0]["status"] == "included"
+    assert summary["cases"]["smoke_case"]["analysis"]["subsets"][0]["status"] == "included"
 
 
 def test_generated_task_named_like_a_base_task_is_recorded_but_never_run_or_measured(
@@ -526,7 +526,7 @@ def test_empty_generated_set_never_calls_the_metric_and_records_unchanged(
     assert not fx.plus_dir().exists()
     assert not (fx.case_dir / "metric-plus").exists()
     assert not (fx.stage4_dir() / "execution").exists()
-    subset = summary["analysis"]["cases"][0]["subsets"][0]
+    subset = summary["cases"]["smoke_case"]["analysis"]["subsets"][0]
     assert subset["m_after_source"] == "unchanged"
     assert subset["m_after"] == subset["m_before"] == pytest.approx(0.5)
     assert subset["delta_m"] == 0
@@ -554,7 +554,7 @@ def test_zero_gap_and_unavailable_subsets_have_no_stage4_output(tmp_path: Path) 
     assert not fx.stage4_dir("subset-000002").exists()
     assert not fx.plus_dir("subset-000001").exists()
     assert not fx.plus_dir("subset-000002").exists()
-    statuses = {s["eval_subset_id"]: s["status"] for s in summary["analysis"]["cases"][0]["subsets"]}
+    statuses = {s["eval_subset_id"]: s["status"] for s in summary["cases"]["smoke_case"]["analysis"]["subsets"]}
     assert statuses == {"s1": "included", "s2": "zero_gap", "s3": "unavailable"}
 
 
@@ -565,7 +565,7 @@ def test_generated_task_without_a_trace_adds_no_coverage(tmp_path: Path) -> None
         overrides={("agent", "cover-gamma"): {"trajectory": False}},
     )
     summary = fx.run()
-    subset = summary["analysis"]["cases"][0]["subsets"][0]
+    subset = summary["cases"]["smoke_case"]["analysis"]["subsets"][0]
     assert subset["m_after"] == pytest.approx(0.5)
     assert subset["r"] == pytest.approx(0.0)
     assert subset["outcome_counts"]["agent_no_trace"] == 1
@@ -646,7 +646,7 @@ def test_invalidate_measure_removes_stage4_output_warns_and_reruns_measure_and_a
     fx.run()
     capsys.readouterr()
     generation_mtime = (fx.case_dir / "generation" / SUBSET_DIR / "receipt.json").stat().st_mtime_ns
-    analysis = fx.work / "generation-analysis.json"
+    analysis = fx.case_dir / "generation-analysis.json"
     assert analysis.is_file()
 
     fx.run(invalidate_stages=["measure"])
@@ -665,15 +665,15 @@ def test_invalidating_an_earlier_stage_names_every_later_stage_and_drops_the_ana
     capsys.readouterr()
     fx.run(invalidate_stages=["generate"])
     assert "generate and every later stage will rerun" in capsys.readouterr().err
-    assert (fx.work / "generation-analysis.json").is_file()
+    assert (fx.case_dir / "generation-analysis.json").is_file()
 
 
-def test_case_filter_runs_stage4_but_not_stage5(tmp_path: Path) -> None:
+def test_case_filter_runs_stages_4_and_5_for_that_case(tmp_path: Path) -> None:
     fx = make_fixture(tmp_path, {"default": {"tasks": {"cover-gamma": _task("gamma")}}})
     summary = fx.run(case_filter="smoke_case")
-    assert summary["analysis"] is None
+    assert summary["cases"]["smoke_case"]["analysis"]["case_id"] == "smoke_case"
     assert (fx.stage4_dir() / "receipt.json").is_file()
-    assert not (fx.work / "generation-analysis.json").exists()
+    assert (fx.case_dir / "generation-analysis.json").is_file()
 
 
 def _run_cli(experiment: Path, run_id: str, work_root: Path) -> dict[str, Any]:
@@ -703,15 +703,15 @@ def _assert_docker_run_measures_cover_gamma_and_reruns_nothing(experiment: Path,
     receipt = Stage4SubsetReceipt.model_validate(read_json(stage4 / "receipt.json"))
     assert receipt.generated_tasks == ["cover-gamma"]
     assert receipt.structural_rules == {}
-    (subset,) = summary["analysis"]["cases"][0]["subsets"]
+    (subset,) = summary["cases"]["smoke_case"]["analysis"]["subsets"]
     assert subset["eval_subset_id"] == "s1"
     assert subset["status"] == "included"
     assert subset["m_before"] == pytest.approx(0.5)
     assert subset["m_after"] == pytest.approx(0.75)
     assert subset["r"] == pytest.approx(0.5)
-    assert summary["analysis"]["cases"][0]["m_full"] == pytest.approx(1.0)
-    assert summary["analysis"]["outcome_counts"]["structural_failed"] == 0
-    assert (work_root / "generation-analysis.json").is_file()
+    assert summary["cases"]["smoke_case"]["analysis"]["m_full"] == pytest.approx(1.0)
+    assert summary["cases"]["smoke_case"]["analysis"]["outcome_counts"]["structural_failed"] == 0
+    assert (case_dir / "generation-analysis.json").is_file()
 
     job_results = [
         stage4 / "execution" / "agents" / agent / "run-0001" / "result.json" for agent in ("agent", "oracle", "nop")
@@ -719,7 +719,7 @@ def _assert_docker_run_measures_cover_gamma_and_reruns_nothing(experiment: Path,
     watched = [
         *job_results,
         case_dir / "metric-plus" / SUBSET_DIR / "receipt.json",
-        work_root / "generation-analysis.json",
+        case_dir / "generation-analysis.json",
     ]
     before = {p: digest_file(p) for p in watched}
     mtimes = {p: p.stat().st_mtime_ns for p in watched}

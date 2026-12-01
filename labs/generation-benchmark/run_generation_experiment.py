@@ -67,10 +67,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--case",
         dest="case_filter",
-        help=(
-            "Run stages 0-4 only for CASE_ID and leave other cases untouched; "
-            "stage 5 (analysis) needs every case and does not run."
-        ),
+        help="Run stages 0-5 for CASE_ID only and leave other cases untouched.",
     )
     parser.add_argument(
         "--max-gaps",

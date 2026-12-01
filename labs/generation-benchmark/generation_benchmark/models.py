@@ -35,7 +35,6 @@ from generation_benchmark.digests import path_digest
 __all__ = [
     "STAGE4_AGENTS",
     "STAGE4_OUTCOMES",
-    "Analysis",
     "CaseAnalysis",
     "CaseDefinition",
     "CommandDigest",
@@ -767,8 +766,17 @@ class SubsetAnalysis(Model):
         return self
 
 
-class CaseAnalysis(Model):
+class CaseAnalysis(SchemaModel):
+    """`cases/case-NNNN/generation-analysis.json`: per-subset `Rᵢ`, the median of the case's defined `Rᵢ`, and counts."""
+
+    schema_id: Literal["nemo.eval_author.generation_analysis.v1"] = Field(
+        default="nemo.eval_author.generation_analysis.v1",
+        alias="schema",
+    )
+    benchmark_id: Text
+    run_id: Text
     case_id: Text
+    inputs_sha256: Digest
     m_full: float
     median_r: float | None = None
     defined_r_count: int = Field(ge=0)
@@ -780,29 +788,6 @@ class CaseAnalysis(Model):
     @model_validator(mode="after")
     def unique_subsets(self) -> Self:
         unique([s.eval_subset_id for s in self.subsets], f"subset IDs in case {self.case_id}")
-        return self
-
-
-class Analysis(SchemaModel):
-    """`generation-analysis.json`: per-subset `Rᵢ`, per-case and overall medians of defined `Rᵢ`, and counts."""
-
-    schema_id: Literal["nemo.eval_author.generation_analysis.v1"] = Field(
-        default="nemo.eval_author.generation_analysis.v1",
-        alias="schema",
-    )
-    benchmark_id: Text
-    run_id: Text
-    inputs_sha256: Digest
-    median_r: float | None = None
-    defined_r_count: int = Field(ge=0)
-    delta_m_values: list[float] = Field(default_factory=list)
-    status_counts: StatusCounts
-    outcome_counts: OutcomeCounts
-    cases: list[CaseAnalysis]
-
-    @model_validator(mode="after")
-    def unique_cases(self) -> Self:
-        unique([c.case_id for c in self.cases], "case IDs")
         return self
 
 

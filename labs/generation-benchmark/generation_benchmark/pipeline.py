@@ -16,7 +16,7 @@ from typing import Any
 from harbor.models.job.config import JobConfig
 from metric_benchmark.io import digest_bytes, digest_file, json_bytes, read_json
 
-from generation_benchmark.analysis import ANALYSIS_FILE, analyze
+from generation_benchmark.analysis import ANALYSIS_FILE, analyze_case
 from generation_benchmark.digests import directory_manifest, implementation_digest, implementation_info
 from generation_benchmark.measure import measure
 from generation_benchmark.models import (
@@ -78,7 +78,7 @@ def _remove_paths(targets: list[Path]) -> str:
     return ", ".join(str(t) for t in targets)
 
 
-def _invalidate_case_stages(case_dir: Path, case_id: str, stage: str, analysis_path: Path) -> None:
+def _invalidate_case_stages(case_dir: Path, case_id: str, stage: str) -> None:
     if stage == "setup":
         targets = [case_dir / "metric-setup"]
         warning_tail = "setup, baseline, subsets, generate, measure, and analysis will rerun"
@@ -94,19 +94,17 @@ def _invalidate_case_stages(case_dir: Path, case_id: str, stage: str, analysis_p
     elif stage == "measure":
         targets = [case_dir / "execution-gen", case_dir / "metric-plus"]
         warning_tail = "measure and analysis will rerun"
+    elif stage == "analysis":
+        targets = []
+        warning_tail = "analysis will rerun"
     else:
         raise ValueError(f"unsupported stage for --invalidate-stage: {stage!r}")
 
-    joined = _remove_paths([*targets, analysis_path])
+    joined = _remove_paths([*targets, case_dir / ANALYSIS_FILE])
     print(
         f"warning: case {case_id}: invalidated stage {stage} (removed {joined}); {warning_tail}",
         file=sys.stderr,
     )
-
-
-def _invalidate_analysis(analysis_path: Path) -> None:
-    joined = _remove_paths([analysis_path])
-    print(f"warning: invalidated stage analysis (removed {joined}); analysis will rerun", file=sys.stderr)
 
 
 def _update_generation_inputs(
@@ -503,7 +501,7 @@ def run_experiment(
     kill_grace_seconds: float = 60.0,
     max_gaps: int | None = None,
 ) -> dict[str, Any]:
-    """Run stages 0-5 on a signed generation experiment; with *case_filter*, run stages 0-4 for that case only."""
+    """Run stages 0-5 on a signed generation experiment; with *case_filter*, run them for that case only."""
     if not run_id.strip():
         raise ValueError("run_id must be nonempty")
     if max_gaps is not None and max_gaps < 1:
@@ -516,8 +514,6 @@ def run_experiment(
             f"unknown --invalidate-stage value(s): {', '.join(unknown_stages)}; "
             f"allowed: {', '.join(INVALIDATE_STAGE_CHOICES)}"
         )
-    if case_filter is not None and "analysis" in stages_to_invalidate:
-        raise ValueError("--invalidate-stage analysis cannot be combined with --case; analysis covers every case")
 
     computed, actual_lock = check_experiment(benchmark)
     loaded = computed.loaded
@@ -573,14 +569,10 @@ def run_experiment(
     )
     implementation_sha256 = implementation_digest()
 
-    analysis_path = work_root / ANALYSIS_FILE
     for stage in stages_to_invalidate:
-        if stage == "analysis":
-            _invalidate_analysis(analysis_path)
-            continue
         for lc in target_cases:
             case_dir = work_root / "cases" / f"case-{lc.index:04d}"
-            _invalidate_case_stages(case_dir, lc.definition.case_id, stage, analysis_path)
+            _invalidate_case_stages(case_dir, lc.definition.case_id, stage)
 
     summary_cases: dict[str, Any] = {}
     for lc in target_cases:
@@ -689,12 +681,11 @@ def run_experiment(
                 }
                 for sid, rec in measure_receipts.items()
             },
+            "analysis": analyze_case(loaded, run_id, lc, case_dir).to_payload(),
         }
 
-    analysis = analyze(loaded, run_id, work_root) if case_filter is None else None
     return {
         "run_id": run_id,
         "work_root": str(work_root),
         "cases": summary_cases,
-        "analysis": analysis.to_payload() if analysis is not None else None,
     }

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 import statistics
 from collections.abc import Callable, Iterator
@@ -11,10 +10,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from generation_benchmark.analysis import ANALYSIS_FILE, build_analysis
+from generation_benchmark.analysis import ANALYSIS_FILE, build_case_analysis
 from generation_benchmark.models import (
-    Analysis,
     CaseAnalysis,
+    LoadedExperiment,
     OutcomeCounts,
     StatusCounts,
     SubsetAnalysis,
@@ -61,8 +60,21 @@ def multi(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Fixture, d
     yield fx, fx.run()
 
 
+def case_analysis(summary: dict[str, Any], case_id: str = "smoke_case") -> dict[str, Any]:
+    analysis: dict[str, Any] = summary["cases"][case_id]["analysis"]
+    return analysis
+
+
 def subsets_by_id(summary: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {s["eval_subset_id"]: s for s in summary["analysis"]["cases"][0]["subsets"]}
+    return {s["eval_subset_id"]: s for s in case_analysis(summary)["subsets"]}
+
+
+def analysis_path(fx: Fixture, case_index: int = 0) -> Path:
+    return fx.work / "cases" / f"case-{case_index:04d}" / ANALYSIS_FILE
+
+
+def build_smoke_case(loaded: LoadedExperiment, work: Path) -> CaseAnalysis:
+    return build_case_analysis(loaded, "run-1", loaded.cases["smoke_case"], work / "cases" / "case-0000")
 
 
 def copied_work_root(fx: Fixture, tmp_path: Path) -> Path:
@@ -106,7 +118,7 @@ def repin_output(receipt_path: Path, name: str) -> None:
 def test_r_is_delta_m_over_the_gap_for_each_included_subset(multi: tuple[Fixture, dict[str, Any]]) -> None:
     _, summary = multi
     by_id = subsets_by_id(summary)
-    assert summary["analysis"]["cases"][0]["m_full"] == pytest.approx(1.0)
+    assert case_analysis(summary)["m_full"] == pytest.approx(1.0)
     expected = {
         "s1": (0.5, 0.75, 0.25, 0.5, "measured"),
         "s2": (0.25, 0.5, 0.25, 1 / 3, "measured"),
@@ -131,7 +143,7 @@ def test_zero_gap_subset_has_no_r_and_stays_out_of_the_headline(multi: tuple[Fix
     assert row["status"] == "zero_gap"
     assert row["r"] is None
     assert row["delta_m"] is None
-    case = summary["analysis"]["cases"][0]
+    case = case_analysis(summary)
     assert case["defined_r_count"] == 5
     assert len(case["delta_m_values"]) == 5
 
@@ -140,10 +152,9 @@ def test_headline_is_the_median_of_defined_r_only(multi: tuple[Fixture, dict[str
     _, summary = multi
     defined = [s["r"] for s in subsets_by_id(summary).values() if s["r"] is not None]
     assert sorted(defined) == pytest.approx(sorted([0.5, 1 / 3, 1.0, 0.0, 2 / 3]))
-    analysis = summary["analysis"]
+    analysis = case_analysis(summary)
     assert analysis["defined_r_count"] == 5
     assert analysis["median_r"] == pytest.approx(0.5)
-    assert analysis["cases"][0]["median_r"] == pytest.approx(0.5)
     assert analysis["median_r"] != pytest.approx(statistics.median([*defined, 0.0, 0.0]))
 
 
@@ -163,8 +174,7 @@ def test_status_counts_and_outcome_counts_on_the_fixture(multi: tuple[Fixture, d
     assert by_id["s7"]["partial"] is True
     assert by_id["s1"]["partial"] is False
     expected_status = {"included": 5, "partial": 1, "zero_gap": 1, "unavailable": 1}
-    assert summary["analysis"]["status_counts"] == expected_status
-    assert summary["analysis"]["cases"][0]["status_counts"] == expected_status
+    assert case_analysis(summary)["status_counts"] == expected_status
 
     assert by_id["s3"]["task_outcomes"] == {
         "s3-bad": ["structural_failed", "nop_passed"],
@@ -180,23 +190,24 @@ def test_status_counts_and_outcome_counts_on_the_fixture(multi: tuple[Fixture, d
         "agent_no_trace": 0,
     }
     total = {"structural_failed": 1, "oracle_failed": 1, "nop_passed": 1, "nop_no_reward": 0}
-    for counts in (summary["analysis"]["outcome_counts"], summary["analysis"]["cases"][0]["outcome_counts"]):
-        assert {k: counts[k] for k in total} == total
-        assert counts["agent_error"] == counts["agent_no_trace"] == 0
+    counts = case_analysis(summary)["outcome_counts"]
+    assert {k: counts[k] for k in total} == total
+    assert counts["agent_error"] == counts["agent_no_trace"] == 0
     assert by_id["s6"]["outcome_counts"] == OutcomeCounts().model_dump()
 
 
 def test_analysis_file_is_the_validated_analysis_model(multi: tuple[Fixture, dict[str, Any]]) -> None:
     fx, summary = multi
-    path = fx.work / ANALYSIS_FILE
-    analysis = Analysis.model_validate(read_json(path))
-    assert analysis.to_payload() == summary["analysis"]
+    path = analysis_path(fx)
+    analysis = CaseAnalysis.model_validate(read_json(path))
+    assert analysis.to_payload() == case_analysis(summary)
     assert analysis.benchmark_id == "test-gen"
     assert analysis.run_id == "run-1"
+    assert analysis.case_id == "smoke_case"
     assert path.read_bytes() == json_bytes(analysis.to_payload())
 
 
-def test_overall_headline_pools_the_defined_r_of_every_case(tmp_path: Path) -> None:
+def test_each_case_has_its_own_headline_and_analysis_file(tmp_path: Path) -> None:
     script = {
         "a1": {"tasks": {"a1-gamma": _task("gamma")}},
         "b1": {"tasks": {"b1-delta": _task("delta")}},
@@ -213,14 +224,16 @@ def test_overall_headline_pools_the_defined_r_of_every_case(tmp_path: Path) -> N
             ],
         },
     )
-    analysis = fx.run()["analysis"]
-    cases = {c["case_id"]: c for c in analysis["cases"]}
-    assert cases["c1"]["median_r"] == pytest.approx(0.5)
-    assert cases["c2"]["median_r"] == pytest.approx(1 / 3)
-    assert cases["c2"]["defined_r_count"] == 1
-    assert analysis["defined_r_count"] == 2
-    assert analysis["median_r"] == pytest.approx((0.5 + 1 / 3) / 2)
-    assert analysis["status_counts"] == {"included": 2, "partial": 0, "zero_gap": 1, "unavailable": 0}
+    summary = fx.run()
+    c1 = case_analysis(summary, "c1")
+    c2 = case_analysis(summary, "c2")
+    assert c1["median_r"] == pytest.approx(0.5)
+    assert c2["median_r"] == pytest.approx(1 / 3)
+    assert c2["defined_r_count"] == 1
+    assert c2["status_counts"] == {"included": 1, "partial": 0, "zero_gap": 1, "unavailable": 0}
+    assert CaseAnalysis.model_validate(read_json(analysis_path(fx, 0))).case_id == "c1"
+    assert CaseAnalysis.model_validate(read_json(analysis_path(fx, 1))).case_id == "c2"
+    assert "median_r" not in summary
 
 
 def test_unavailable_plus_measurement_makes_the_subset_unavailable(
@@ -233,7 +246,7 @@ def test_unavailable_plus_measurement_makes_the_subset_unavailable(
         receipt.update(status="unavailable", score=None, unavailable_reason="metric.score.command failed (1)")
 
     retarget_plus(work, make_unavailable)
-    row = {s.eval_subset_id: s for s in build_analysis(load_experiment(fx.exp), "run-1", work).cases[0].subsets}["s1"]
+    row = {s.eval_subset_id: s for s in build_smoke_case(load_experiment(fx.exp), work).subsets}["s1"]
     assert row.status == "unavailable"
     assert row.missing_reason == "metric.score.command failed (1)"
     assert row.r is None
@@ -245,7 +258,7 @@ def test_receipts_naming_a_different_metric_fail_the_stage(
 ) -> None:
     fx, _ = multi
     loaded = load_experiment(fx.exp)
-    build_analysis(loaded, "run-1", fx.work)
+    build_smoke_case(loaded, fx.work)
 
     for label, edit in (
         ("command", lambda r: r.__setitem__("command", ["python3", "other_metric.py"])),
@@ -255,7 +268,7 @@ def test_receipts_naming_a_different_metric_fail_the_stage(
         work = copied_work_root(fx, tmp_path / label.replace(" ", "-"))
         retarget_plus(work, edit)
         with pytest.raises(ValueError, match="different metric command or metric-setup/"):
-            build_analysis(loaded, "run-1", work)
+            build_smoke_case(loaded, work)
 
 
 def test_a_stage2_receipt_with_a_different_metric_setup_directory_fails_the_stage(
@@ -269,7 +282,7 @@ def test_a_stage2_receipt_with_a_different_metric_setup_directory_fails_the_stag
         subset_dir / "receipt.json", lambda r: r.__setitem__("request_sha256", digest_file(subset_dir / "request.json"))
     )
     with pytest.raises(ValueError, match="different metric command or metric-setup/"):
-        build_analysis(load_experiment(fx.exp), "run-1", work)
+        build_smoke_case(load_experiment(fx.exp), work)
 
 
 def test_covered_set_of_subset_must_lie_inside_the_covered_set_of_the_full_set(
@@ -281,7 +294,7 @@ def test_covered_set_of_subset_must_lie_inside_the_covered_set_of_the_full_set(
     set_covered(full / "output" / "audit-coverage-report.json", ["beta", "gamma", "delta"])
     repin_output(full / "receipt.json", "audit-coverage-report.json")
     with pytest.raises(ValueError, match=r"covered set of Bᵢ is not a subset of the covered set of B; missing alpha"):
-        build_analysis(load_experiment(fx.exp), "run-1", work)
+        build_smoke_case(load_experiment(fx.exp), work)
 
 
 def test_covered_set_of_subset_must_lie_inside_the_covered_set_of_the_plus_set(
@@ -294,7 +307,7 @@ def test_covered_set_of_subset_must_lie_inside_the_covered_set_of_the_plus_set(
     repin_output(plus / "receipt.json", "audit-coverage-report.json")
     retarget_plus(work, lambda r: None)
     with pytest.raises(ValueError, match=r"covered set of Bᵢ is not a subset of the covered set of Bᵢ⁺; missing beta"):
-        build_analysis(load_experiment(fx.exp), "run-1", work)
+        build_smoke_case(load_experiment(fx.exp), work)
 
 
 def test_reference_metric_requires_the_coverage_report(multi: tuple[Fixture, dict[str, Any]], tmp_path: Path) -> None:
@@ -302,7 +315,7 @@ def test_reference_metric_requires_the_coverage_report(multi: tuple[Fixture, dic
     work = copied_work_root(fx, tmp_path)
     (work / "cases" / "case-0000" / "metric-subsets" / SUBSET_DIR / "output" / "audit-coverage-report.json").unlink()
     with pytest.raises(ValueError, match="missing audit-coverage-report.json for the tool_calls metric"):
-        build_analysis(load_experiment(fx.exp), "run-1", work)
+        build_smoke_case(load_experiment(fx.exp), work)
 
 
 def test_coverage_report_that_differs_from_its_receipt_fails_the_stage(
@@ -315,7 +328,7 @@ def test_coverage_report_that_differs_from_its_receipt_fails_the_stage(
         ["alpha"],
     )
     with pytest.raises(ValueError, match="published metric output differs from its receipt"):
-        build_analysis(load_experiment(fx.exp), "run-1", work)
+        build_smoke_case(load_experiment(fx.exp), work)
 
 
 def test_a_stage4_receipt_that_does_not_match_the_plus_receipt_fails_the_stage(
@@ -328,7 +341,7 @@ def test_a_stage4_receipt_that_does_not_match_the_plus_receipt_fails_the_stage(
         lambda r: r.update(trial_set=["alpha"]),
     )
     with pytest.raises(ValueError, match="metric-plus receipt differs from stage 4 receipt"):
-        build_analysis(load_experiment(fx.exp), "run-1", work)
+        build_smoke_case(load_experiment(fx.exp), work)
 
 
 def test_missing_stage_receipt_fails_the_stage(multi: tuple[Fixture, dict[str, Any]], tmp_path: Path) -> None:
@@ -336,7 +349,7 @@ def test_missing_stage_receipt_fails_the_stage(multi: tuple[Fixture, dict[str, A
     work = copied_work_root(fx, tmp_path)
     (work / "cases" / "case-0000" / "execution-gen" / SUBSET_DIR / "receipt.json").unlink()
     with pytest.raises(ValueError, match="missing stage receipt; run stages 0-4 first"):
-        build_analysis(load_experiment(fx.exp), "run-1", work)
+        build_smoke_case(load_experiment(fx.exp), work)
 
 
 @pytest.mark.parametrize(
@@ -382,7 +395,10 @@ def test_analysis_models_accept_consistent_values_and_reject_duplicates() -> Non
     )
     zero_gap = SubsetAnalysis(eval_subset_id="s2", status="zero_gap", m_before=1.0, outcome_counts=OutcomeCounts())
     case = {
+        "benchmark_id": "b",
+        "run_id": "r",
         "case_id": "c",
+        "inputs_sha256": DIGEST,
         "m_full": 1.0,
         "median_r": 0.5,
         "defined_r_count": 1,
@@ -390,29 +406,15 @@ def test_analysis_models_accept_consistent_values_and_reject_duplicates() -> Non
         "outcome_counts": OutcomeCounts(),
         "subsets": [included, zero_gap],
     }
-    CaseAnalysis.model_validate(case)
-    with pytest.raises(ValidationError, match="subset IDs in case c"):
-        CaseAnalysis.model_validate({**case, "subsets": [included, included]})
-
-    analysis = {
-        "benchmark_id": "b",
-        "run_id": "r",
-        "inputs_sha256": DIGEST,
-        "median_r": 0.5,
-        "defined_r_count": 1,
-        "status_counts": StatusCounts(included=1, zero_gap=1),
-        "outcome_counts": OutcomeCounts(),
-        "cases": [CaseAnalysis.model_validate(case)],
-    }
-    parsed = Analysis.model_validate(analysis)
+    parsed = CaseAnalysis.model_validate(case)
     assert parsed.schema_id == "nemo.eval_author.generation_analysis.v1"
     assert parsed.to_payload()["schema"] == "nemo.eval_author.generation_analysis.v1"
-    with pytest.raises(ValidationError, match="case IDs"):
-        Analysis.model_validate({**analysis, "cases": [parsed.cases[0], parsed.cases[0]]})
+    with pytest.raises(ValidationError, match="subset IDs in case c"):
+        CaseAnalysis.model_validate({**case, "subsets": [included, included]})
     with pytest.raises(ValidationError):
-        Analysis.model_validate({**analysis, "defined_r_count": -1})
+        CaseAnalysis.model_validate({**case, "defined_r_count": -1})
     with pytest.raises(ValidationError):
-        Analysis.model_validate({**analysis, "inputs_sha256": "not-a-digest"})
+        CaseAnalysis.model_validate({**case, "inputs_sha256": "not-a-digest"})
     with pytest.raises(ValidationError):
         OutcomeCounts(agent_error=-1)
 
@@ -423,29 +425,29 @@ def single_subset_fixture(tmp_path: Path) -> Fixture:
 
 def test_unchanged_inputs_reuse_the_analysis_file(tmp_path: Path) -> None:
     fx = single_subset_fixture(tmp_path)
-    first = fx.run()["analysis"]
-    path = fx.work / ANALYSIS_FILE
+    first = case_analysis(fx.run())
+    path = analysis_path(fx)
     mtime = path.stat().st_mtime_ns
-    assert fx.run()["analysis"] == first
+    assert case_analysis(fx.run()) == first
     assert path.stat().st_mtime_ns == mtime
 
 
 def test_changed_inputs_rewrite_the_analysis_file(tmp_path: Path) -> None:
     fx = single_subset_fixture(tmp_path)
     fx.run()
-    first = Analysis.model_validate(read_json(fx.work / ANALYSIS_FILE))
+    first = CaseAnalysis.model_validate(read_json(analysis_path(fx)))
     fx.overrides[("agent", "cover-gamma")] = {"trajectory": False}
     fx.run(invalidate_stages=["measure"])
-    second = Analysis.model_validate(read_json(fx.work / ANALYSIS_FILE))
+    second = CaseAnalysis.model_validate(read_json(analysis_path(fx)))
     assert first.inputs_sha256 != second.inputs_sha256
-    assert first.cases[0].subsets[0].r == pytest.approx(0.5)
-    assert second.cases[0].subsets[0].r == pytest.approx(0.0)
+    assert first.subsets[0].r == pytest.approx(0.5)
+    assert second.subsets[0].r == pytest.approx(0.0)
 
 
 def test_changed_or_invalid_analysis_file_is_a_stage_error_naming_invalidate_analysis(tmp_path: Path) -> None:
     fx = single_subset_fixture(tmp_path)
     fx.run()
-    path = fx.work / ANALYSIS_FILE
+    path = analysis_path(fx)
     original = path.read_bytes()
 
     path.write_bytes(original + b"\n")
@@ -470,7 +472,7 @@ def test_invalidate_analysis_removes_only_the_analysis_file_warns_and_rewrites_i
     fx.run()
     capsys.readouterr()
     calls = dict(fx.counter)
-    path = fx.work / ANALYSIS_FILE
+    path = analysis_path(fx)
     original = path.read_bytes()
     plus_mtime = (fx.plus_dir() / "receipt.json").stat().st_mtime_ns
 
@@ -486,7 +488,7 @@ def test_invalidate_analysis_removes_only_the_analysis_file_warns_and_rewrites_i
 def test_deleting_the_analysis_file_by_hand_is_the_same_operation(tmp_path: Path) -> None:
     fx = single_subset_fixture(tmp_path)
     fx.run()
-    path = fx.work / ANALYSIS_FILE
+    path = analysis_path(fx)
     original = path.read_bytes()
     calls = dict(fx.counter)
     path.unlink()
@@ -495,20 +497,27 @@ def test_deleting_the_analysis_file_by_hand_is_the_same_operation(tmp_path: Path
     assert fx.counter == calls
 
 
-def test_invalidate_analysis_with_case_fails_before_any_stage_runs(tmp_path: Path) -> None:
-    fx = single_subset_fixture(tmp_path)
-    with pytest.raises(ValueError, match="analysis"):
-        fx.run(invalidate_stages=["analysis"], case_filter="smoke_case")
-    assert not fx.work.exists()
-    assert fx.counter == {"calls": 0, "stage4_calls": 0}
-
-
-def test_case_run_skips_the_analysis_and_leaves_an_existing_file_alone(tmp_path: Path) -> None:
+def test_case_run_writes_that_case_analysis_without_rerunning_stages(tmp_path: Path) -> None:
     fx = single_subset_fixture(tmp_path)
     fx.run()
-    path = fx.work / ANALYSIS_FILE
+    path = analysis_path(fx)
     original = path.read_bytes()
+    path.unlink()
+    calls = dict(fx.counter)
     summary = fx.run(case_filter="smoke_case")
-    assert summary["analysis"] is None
+    assert case_analysis(summary)["schema"] == "nemo.eval_author.generation_analysis.v1"
     assert path.read_bytes() == original
-    assert json.loads(path.read_text(encoding="utf-8"))["schema"] == "nemo.eval_author.generation_analysis.v1"
+    assert fx.counter == calls
+
+
+def test_negative_gap_reason_from_stage_3_is_the_stage_5_missing_reason(
+    multi: tuple[Fixture, dict[str, Any]], tmp_path: Path
+) -> None:
+    fx, _ = multi
+    work = copied_work_root(fx, tmp_path)
+    receipt = work / "cases" / "case-0000" / "generation" / "subset-000000" / "receipt.json"
+    edit_json(receipt, lambda r: r.update(status="unavailable", unavailable_reason="negative_gap"))
+    row = {s.eval_subset_id: s for s in build_smoke_case(load_experiment(fx.exp), work).subsets}["s1"]
+    assert row.status == "unavailable"
+    assert row.missing_reason == "negative_gap"
+    assert row.r is None
