@@ -279,10 +279,24 @@ def _collect_rows(
     return rows
 
 
-def _task_outcomes(results: Stage4Results, rules: dict[str, list[str]]) -> dict[str, list[Stage4Outcome]]:
-    outcomes = {row.task.task_id: row.outcomes for row in results.execution_results}
-    for task_id in results.harbor_load_errors:
+def _structural_rules(paths: _SubsetPaths, subset: Subset, task_ids: list[str]) -> dict[str, list[str]]:
+    return {task_id: check_task_directory(paths.tasks_root / task_id, subset.task_ids) for task_id in task_ids}
+
+
+def _measured_ids(rules: dict[str, list[str]]) -> list[str]:
+    """Generated tasks that stage 4 runs and scores. A directory named like a base task is never run."""
+    return [task_id for task_id, found in rules.items() if "id_collision" not in found]
+
+
+def _task_outcomes(
+    rows: list[Stage4ExecutionRow], load_errors: dict[str, str], rules: dict[str, list[str]]
+) -> dict[str, list[Stage4Outcome]]:
+    outcomes = {row.task.task_id: row.outcomes for row in rows}
+    for task_id in load_errors:
         outcomes[task_id] = _outcomes(rules=rules[task_id], agent=None, trajectory_path=None, oracle=None, nop=None)
+    for task_id, found in rules.items():
+        if found:
+            outcomes.setdefault(task_id, ["structural_failed"])
     return dict(sorted(outcomes.items()))
 
 
@@ -298,16 +312,13 @@ def _plus_trials(
     row_by_id = {row.task.task_id: row for row in stage1.execution_results}
     base_rows = [row_by_id[task_id] for task_id in subset.task_ids]
     trials = stage1_metric_trials(base_rows, case_dir / "execution")
-    base_ids = set(subset.task_ids)
     for row in results.execution_results:
-        task_id = row.task.task_id
-        folder = "trials-gen" if task_id in base_ids else "trials"
         trials.append(
             MetricTrial(
                 task=row.task,
                 status=row.status,
                 source=paths.execution / row.native_results_path,
-                trial_path=f"workspace/{folder}/{task_id}",
+                trial_path=f"workspace/trials/{row.task.task_id}",
             )
         )
     return [row.task for row in base_rows] + results.generated_tasks, trials
@@ -388,9 +399,8 @@ def _reuse_measured(
         raise _changed(case_id, results_path)
     results = Stage4Results.model_validate(read_json(results_path))
 
-    task_ids = existing.generated_tasks
-    rules = {task_id: check_task_directory(paths.tasks_root / task_id, subset.task_ids) for task_id in task_ids}
-    harbor_tasks, load_errors = _load_harbor_tasks(paths.tasks_root, task_ids)
+    rules = _structural_rules(paths, subset, existing.generated_tasks)
+    harbor_tasks, load_errors = _load_harbor_tasks(paths.tasks_root, _measured_ids(rules))
     rows = _collect_rows(lc=inputs.lc, case_dir=inputs.case_dir, paths=paths, harbor_tasks=harbor_tasks, rules=rules)
     if rows != results.execution_results or sorted(load_errors) != sorted(results.harbor_load_errors):
         raise _changed(case_id, results_path)
@@ -420,13 +430,12 @@ def _run_measured(
     *,
     paths: _SubsetPaths,
     subset: Subset,
-    task_ids: list[str],
+    rules: dict[str, list[str]],
     pins: dict[str, Any],
 ) -> Stage4SubsetReceipt:
     lc = inputs.lc
     case_id = lc.definition.case_id
-    rules = {task_id: check_task_directory(paths.tasks_root / task_id, subset.task_ids) for task_id in task_ids}
-    harbor_tasks, load_errors = _load_harbor_tasks(paths.tasks_root, task_ids)
+    harbor_tasks, load_errors = _load_harbor_tasks(paths.tasks_root, _measured_ids(rules))
 
     configs = _agent_configs(lc)
     job_manifests: dict[Stage4Agent, dict[str, str]] = {}
@@ -446,7 +455,7 @@ def _run_measured(
     results = Stage4Results(
         case_id=case_id,
         eval_subset_id=subset.eval_subset_id,
-        generated_tasks=[Task(task_id=task_id, revision=1) for task_id in task_ids],
+        generated_tasks=[Task(task_id=task_id, revision=1) for task_id in _measured_ids(rules)],
         execution_results=rows,
         harbor_load_errors=load_errors,
     )
@@ -472,7 +481,7 @@ def _run_measured(
     return Stage4SubsetReceipt(
         **pins,
         m_after_source="measured",
-        task_outcomes=_task_outcomes(results, rules),
+        task_outcomes=_task_outcomes(rows, load_errors, rules),
         structural_rules={task_id: found for task_id, found in rules.items() if found},
         job_manifests=job_manifests,
         results_sha256=results_sha256,
@@ -524,10 +533,17 @@ def _measure_subset(
     _remove(paths.metric_plus)
     paths.published.mkdir(parents=True)
 
-    if task_ids:
-        receipt = _run_measured(inputs, paths=paths, subset=subset, task_ids=task_ids, pins=pins)
+    rules = _structural_rules(paths, subset, task_ids)
+    structural_rules = {task_id: found for task_id, found in rules.items() if found}
+    if _measured_ids(rules):
+        receipt = _run_measured(inputs, paths=paths, subset=subset, rules=rules, pins=pins)
     else:
-        receipt = Stage4SubsetReceipt(**pins, m_after_source="unchanged")
+        receipt = Stage4SubsetReceipt(
+            **pins,
+            m_after_source="unchanged",
+            task_outcomes=_task_outcomes([], {}, rules),
+            structural_rules=structural_rules,
+        )
     atomic_write_bytes(receipt_path, json_bytes(receipt.to_payload()))
     return receipt
 

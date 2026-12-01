@@ -13,7 +13,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -261,18 +260,12 @@ def run_score(*, request_path: Path, workspace_dir: Path | None, output_dir: Pat
     measurements_dir.mkdir(parents=True, exist_ok=True)
 
     measured_count = 0
-    task_id_counts = Counter(trial.task_id for trial in request.trials)
-    for index, trial in enumerate(request.trials):
+    for trial in request.trials:
         trial_dir = _resolve_trial_dir(trial.trial_path, request_dir=request_dir, workspace_dir=resolved_workspace)
         trace_path = trial_dir / "agent" / "trajectory.json"
         if not trace_path.is_file():
             continue
-        # measure.py writes one coverage file per (task id, run id); a repeated task id needs distinct run ids.
-        run_id = (
-            f"{request.case_id}:{request.scope}:{index}:{trial.task_id}"
-            if task_id_counts[trial.task_id] > 1
-            else f"{request.case_id}:{request.scope}:{trial.task_id}"
-        )
+        run_id = f"{request.case_id}:{request.scope}:{trial.task_id}"
         _run_audit_script(
             "measure.py",
             [

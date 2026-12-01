@@ -702,8 +702,8 @@ class Stage4SubsetReceipt(SchemaModel):
     def source_matches_tasks(self) -> Self:
         unique(self.generated_tasks, "generated task IDs")
         if self.m_after_source == "unchanged":
-            if self.generated_tasks or self.task_outcomes or self.structural_rules or self.job_manifests:
-                raise ValueError("an unchanged M(Bᵢ⁺) has no generated tasks, outcomes, or Harbor jobs")
+            if self.job_manifests:
+                raise ValueError("an unchanged M(Bᵢ⁺) runs no Harbor jobs")
             if self.results_sha256 is not None or self.metric_plus_receipt_sha256 is not None:
                 raise ValueError("an unchanged M(Bᵢ⁺) has no results or metric-plus receipt")
         else:
@@ -711,8 +711,8 @@ class Stage4SubsetReceipt(SchemaModel):
                 raise ValueError("a measured M(Bᵢ⁺) needs generated tasks")
             if self.results_sha256 is None or self.metric_plus_receipt_sha256 is None:
                 raise ValueError("a measured M(Bᵢ⁺) needs results_sha256 and metric_plus_receipt_sha256")
-            if sorted(self.task_outcomes) != sorted(self.generated_tasks):
-                raise ValueError("task_outcomes must name every generated task")
+        if sorted(self.task_outcomes) != sorted(self.generated_tasks):
+            raise ValueError("task_outcomes must name every generated task")
         for outcomes in self.task_outcomes.values():
             _canonical_outcomes(outcomes)
         if set(self.structural_rules) - set(self.generated_tasks):

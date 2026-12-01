@@ -334,7 +334,14 @@ def test_stage4_row_and_receipt_models_reject_inconsistent_values() -> None:
         "agent_sha256": digest,
     }
     Stage4SubsetReceipt(**pins, m_after_source="unchanged")
-    with pytest.raises(ValidationError, match="unchanged"):
+    Stage4SubsetReceipt(
+        **pins,
+        m_after_source="unchanged",
+        generated_tasks=["t"],
+        task_outcomes={"t": ["structural_failed"]},
+        structural_rules={"t": ["id_collision"]},
+    )
+    with pytest.raises(ValidationError, match="must name every generated task"):
         Stage4SubsetReceipt(**pins, m_after_source="unchanged", generated_tasks=["t"])
     with pytest.raises(ValidationError, match="needs generated tasks"):
         Stage4SubsetReceipt(**pins, m_after_source="measured")
@@ -470,25 +477,39 @@ def test_task_harbor_cannot_load_is_recorded_without_starting_a_job(tmp_path: Pa
     assert summary["analysis"]["cases"][0]["subsets"][0]["status"] == "included"
 
 
-def test_generated_task_named_like_a_base_task_records_id_collision_and_stays_in_the_set(tmp_path: Path) -> None:
+def test_generated_task_named_like_a_base_task_is_recorded_but_never_run_or_measured(
+    tmp_path: Path, metric_runs: list[str]
+) -> None:
+    fx = make_fixture(tmp_path, {"default": {"tasks": {"alpha": _task("gamma"), "delta": _task("delta")}}})
+    fx.run()
+
+    receipt = stage4_receipt(fx)
+    assert receipt.generated_tasks == ["alpha", "delta"]
+    assert receipt.structural_rules == {"alpha": ["id_collision"]}
+    assert receipt.task_outcomes["alpha"] == ["structural_failed"]
+    assert fx.counter["stage4_calls"] == 3
+    for job in fx.jobs[-3:]:
+        assert [Path(str(t.path)).name for t in job.tasks] == ["delta"]
+    request = read_dict(fx.plus_dir() / "request.json")
+    assert [t["task_id"] for t in request["tasks"]] == ["alpha", "beta", "delta"]
+    assert sorted((t["task_id"], t["trial_path"]) for t in request["trials"]) == [
+        ("alpha", "workspace/trials/alpha"),
+        ("beta", "workspace/trials/beta"),
+        ("delta", "workspace/trials/delta"),
+    ]
+
+
+def test_generated_tasks_that_all_collide_record_an_unchanged_plus_set(tmp_path: Path, metric_runs: list[str]) -> None:
     fx = make_fixture(tmp_path, {"default": {"tasks": {"alpha": _task("gamma")}}})
     fx.run()
 
     receipt = stage4_receipt(fx)
+    assert receipt.m_after_source == "unchanged"
     assert receipt.generated_tasks == ["alpha"]
     assert receipt.structural_rules == {"alpha": ["id_collision"]}
     assert receipt.task_outcomes == {"alpha": ["structural_failed"]}
-    request = read_dict(fx.plus_dir() / "request.json")
-    assert sorted((t["task_id"], t["trial_path"]) for t in request["trials"]) == [
-        ("alpha", "workspace/trials-gen/alpha"),
-        ("alpha", "workspace/trials/alpha"),
-        ("beta", "workspace/trials/beta"),
-    ]
-    workspace = fx.plus_dir() / "workspace"
-    assert (workspace / "trials" / "alpha" / "result.json").read_bytes() != (
-        workspace / "trials-gen" / "alpha" / "result.json"
-    ).read_bytes()
-    assert plus_score(fx) == pytest.approx(0.75)
+    assert fx.counter["stage4_calls"] == 0
+    assert plus_runs(metric_runs) == 0
 
 
 def test_empty_generated_set_never_calls_the_metric_and_records_unchanged(
@@ -653,16 +674,6 @@ def test_case_filter_runs_stage4_but_not_stage5(tmp_path: Path) -> None:
     assert summary["analysis"] is None
     assert (fx.stage4_dir() / "receipt.json").is_file()
     assert not (fx.work / "generation-analysis.json").exists()
-
-
-def test_reference_metric_gives_repeated_task_ids_distinct_run_ids(tmp_path: Path) -> None:
-    fx = make_fixture(tmp_path, {"default": {"tasks": {"alpha": _task("gamma")}}})
-    fx.run()
-    measurements = fx.plus_dir() / "output" / "measurements" / "task=alpha"
-    assert sorted(p.name for p in measurements.iterdir()) == [
-        "run=smoke_case%3Aplus%3A0%3Aalpha",
-        "run=smoke_case%3Aplus%3A1%3Aalpha",
-    ]
 
 
 def _run_cli(experiment: Path, run_id: str, work_root: Path) -> dict[str, Any]:
