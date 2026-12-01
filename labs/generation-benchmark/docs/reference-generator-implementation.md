@@ -301,9 +301,8 @@ The entrypoint runs inside the container, in this order.
 4. Run `task_pipeline.py select` on that report. Actionable tools are sorted
    by name and truncated to `max_gaps` when that field is set. Snapshot
    `.eval-author/`.
-5. For each tool, fill the prompt, run the coding agent with the prompt on
-   stdin and cwd `/workspace`, and restore the snapshot before the next tool.
-   The prompt names `generation_controls:ScriptControl` and tells the agent to
+5. For each tool, fill the prompt and run the coding agent with the prompt on
+   stdin and cwd `/workspace`. The prompt names `generation_controls:ScriptControl` and tells the agent to
    write the wrong answer at `private/incorrect.sh`, pass
    `generation_controls:ScriptControl` as `-a` (and `--control-agent`), and pass
    `private/incorrect.sh` as `--control-source`. The agent's argv is `generation.settings.agent_argv`.
@@ -311,13 +310,15 @@ The entrypoint runs inside the container, in this order.
    `codex exec --json --skip-git-repo-check -s danger-full-access -C /workspace -`.
    `workspace-write` would block the shim's calls to the sidecar. The
    container is already the sandbox.
-6. Copy a task to `/output/tasks/<slug>/` when task-create's technical
-   acceptance recheck passes. Headless runs never record **Accepted**, because
-   `expand` requires a user decision after the run. The copied task therefore
-   stays **Draft**. This copy rule is this implementation's. Stage 4 receives every
-   directory under `output/tasks/`. Each attempt line in `logs/attempts.jsonl` includes
-   the journey's `pending_question`.
-7. Write `/output/response.json` and exit 0.
+   Then, before restoring the snapshot for the next tool, copy a task to
+   `/output/tasks/<slug>/` when task-create's technical acceptance recheck
+   passes, and append the tool's attempt line to `logs/attempts.jsonl`. Each
+   attempt line includes the journey's `pending_question`. The restore deletes
+   the task directory and its acceptance record, so no later step can copy them. Headless runs never record
+   **Accepted**, because `expand` requires a user decision after the run. A copied
+   task therefore stays **Draft**. This copy rule is this implementation's. Stage 4
+   receives every directory under `output/tasks/`.
+6. Write `/output/response.json` and exit 0.
 
 ## Network
 
