@@ -113,6 +113,12 @@ def compute_lock(
                 path=_rel_to_experiment(input_path, exp_dir),
                 sha256=path_digest(input_path),
             )
+        if lc.agent_source_path is not None:
+            entries[f"cases[{case_id}].agent.source"] = LockEntry(
+                type="directory",
+                path=_rel_to_experiment(lc.agent_source_path, exp_dir),
+                sha256=path_digest(lc.agent_source_path),
+            )
         if lc.agent.digest is not None:
             entries[f"cases[{case_id}].agent.digest"] = LockEntry(
                 type="digest",

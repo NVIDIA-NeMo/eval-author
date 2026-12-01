@@ -130,6 +130,29 @@ def test_comments_key_order_and_non_identity_fields(tmp_path: Path) -> None:
     assert lock_after_gen.entries["generation"].sha256 != lock_after_harbor.entries["generation"].sha256
 
 
+def test_agent_source_directory_is_pinned_and_checked(tmp_path: Path) -> None:
+    exp = write_sample_experiment(tmp_path / "exp", with_setup=False)
+    source_dir = exp.parent / "agents/smoke_case/source"
+    source_dir.mkdir()
+    (source_dir / "agent.py").write_text("VALUE = 1\n", encoding="utf-8")
+    agent_path = exp.parent / "agents/smoke_case/agent.yml"
+    agent_data = yaml.safe_load(agent_path.read_text(encoding="utf-8"))
+    agent_data["source"] = "agents/smoke_case/source"
+    agent_path.write_text(yaml.safe_dump(agent_data, sort_keys=False), encoding="utf-8")
+
+    sign_experiment(exp)
+    lock = GenerationLock.model_validate(read_json(lock_path_for(exp)))
+    entry = lock.entries["cases[smoke_case].agent.source"]
+    assert entry.type == "directory"
+    assert entry.path == "agents/smoke_case/source"
+
+    assert _cli(exp, "--check").returncode == 0
+    (source_dir / "agent.py").write_text("VALUE = 2\n", encoding="utf-8")
+    res_changed = _cli(exp, "--check")
+    assert res_changed.returncode != 0
+    assert "cases[smoke_case].agent.source" in res_changed.stderr
+
+
 def test_moved_ethos_missing_and_orphan_keys_in_check(tmp_path: Path) -> None:
     exp = write_sample_experiment(tmp_path / "exp", with_setup=False)
     sign_experiment(exp)

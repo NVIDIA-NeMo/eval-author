@@ -228,8 +228,8 @@ def _run_stage0_setup(
                 )
             validate_stage0_setup(exp, case_id, setup_dir, extra_pythonpath=extra_pp)
             return setup_dir, digest_file(receipt_path)
-        # Input pins changed without invalidation: run setup in place so commands
-        # like reference_metric.py can refuse with "metric-setup changed; use a new work root".
+        # Input pins changed without invalidation: run setup in place. The command
+        # regenerates what its inputs changed and refuses edited published output.
         _atomic_write_bytes(setup_dir / "request.json", req_bytes)
     else:
         if setup_dir.exists():
@@ -768,6 +768,8 @@ def run_experiment(
                 *(f"cases[{cid}].settings.{k}" for k in lc.case_settings_refs),
             ]
         )
+        if lc.agent_source_path is not None:
+            read_keys.append(f"cases[{cid}].agent.source")
         if lc.agent.digest is not None:
             read_keys.append(f"cases[{cid}].agent.digest")
 

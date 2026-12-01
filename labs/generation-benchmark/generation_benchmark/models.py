@@ -284,6 +284,7 @@ class GenerationAgent(Model):
     harbor: dict[str, JsonValue] = Field(..., json_schema_extra={"identity": True})
     inputs: dict[Text, InputRef] = Field(default_factory=dict, json_schema_extra={"identity": True})
     digest: DigestSpec | None = Field(default=None, json_schema_extra={"identity": True})
+    source: Text | None = Field(default=None, json_schema_extra={"identity": True})
 
 
 class TaskSourceEntry(Task):
@@ -490,6 +491,7 @@ class LoadedCase:
     resolved_settings: dict[str, JsonValue]
     case_settings_refs: dict[str, tuple[InputRef, Path]]
     agent_input_paths: dict[str, Path]
+    agent_source_path: Path | None
     task_paths: dict[str, Path]
 
 
@@ -700,6 +702,15 @@ def load_experiment(path: Path) -> LoadedExperiment:
                 except ValueError as err:
                     raise ValueError(f"agent.inputs.{input_name}: {err}") from err
 
+            agent_source_path: Path | None = None
+            if agent.source is not None:
+                try:
+                    agent_source_path = resolve_evidence(cases_dir, agent.source)
+                except FileNotFoundError:
+                    raise ValueError(f"missing agent source: {agent.source}") from None
+                if not agent_source_path.is_dir():
+                    raise ValueError(f"agent source must be a directory: {agent.source}")
+
             task_paths: dict[str, Path] = {}
             for task_entry in tasks.tasks:
                 try:
@@ -731,6 +742,7 @@ def load_experiment(path: Path) -> LoadedExperiment:
             resolved_settings=resolved_settings,
             case_settings_refs=case_settings_refs,
             agent_input_paths=agent_input_paths,
+            agent_source_path=agent_source_path,
             task_paths=task_paths,
         )
 
