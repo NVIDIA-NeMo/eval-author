@@ -304,8 +304,10 @@ The entrypoint runs inside the container, in this order.
    file's top-level `authorizations`. The prompt quotes the top-level copy.
 3. Run `measure.py` and `report.py` on the copied `H(Bᵢ)` trials. Write
    `.eval-author/audit-coverage-report.json` and copy it to
-   `/output/baseline-report.json`. When the covered set differs from
-   `/request.json`, write `baseline_measurement_mismatch` and exit 3.
+   `/output/baseline-report.json`. Compare its covered set with the covered set
+   in the stage 2 gap report, `/workspace/metric-output/audit-coverage-report.json`.
+   The request carries no covered set. When the two differ, write
+   `baseline_measurement_mismatch` and exit 3.
 4. Run `task_pipeline.py select` on that report. Actionable tools are sorted
    by name and truncated to `max_gaps` when that field is set. Snapshot
    `.eval-author/`.
