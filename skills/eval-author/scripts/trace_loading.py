@@ -290,7 +290,7 @@ def _sha256(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def _write_private(path: Path, data: bytes) -> None:
+def write_private(path: Path, data: bytes) -> None:
     with path.open("xb") as stream:
         os.chmod(stream.name, 0o600)
         stream.write(data)
@@ -304,7 +304,7 @@ def _snapshot(source: Path, directory: Path, kind: str, raw: bytes | None = None
     suffix = ".json" if source.suffix.lower() == ".json" else ".jsonl"
     path = directory / f"source.{kind}{suffix}"
     if raw is not None:
-        _write_private(path, raw)
+        write_private(path, raw)
         return path, _sha256(raw)
     digest = hashlib.sha256()
     with source.open("rb") as reader, path.open("xb") as writer:
@@ -382,7 +382,7 @@ def write_load(args: argparse.Namespace) -> dict[str, Any]:
             copy, kind, max_traces=args.max_traces, row=args.row, intake=intake, trace_id=args.trace_id
         )
         normalized = "".join(trace.model_dump_json() + "\n" for trace in traces).encode()
-        _write_private(output / "traces.normalized.jsonl", normalized)
+        write_private(output / "traces.normalized.jsonl", normalized)
         receipt = {
             "schema": RECEIPT_SCHEMA,
             "source_kind": kind,
@@ -402,7 +402,7 @@ def write_load(args: argparse.Namespace) -> dict[str, Any]:
                 "started_before": intake["started_before"].isoformat(),
             },
         }
-        _write_private(output / "loading.json", _json_bytes(receipt))
+        write_private(output / "loading.json", _json_bytes(receipt))
         return receipt
     except BaseException:
         shutil.rmtree(output)

@@ -1,0 +1,125 @@
+{
+  "schema": "nemo.eval_author.trace_outcomes.v1",
+  "traces": {
+    "cohort-bulk-order-00": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "bulk-order"
+    },
+    "cohort-bulk-order-01": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "bulk-order"
+    },
+    "cohort-bulk-order-02": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "bulk-order"
+    },
+    "cohort-bulk-order-03": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "bulk-order"
+    },
+    "cohort-bulk-order-04": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "bulk-order"
+    },
+    "cohort-bulk-order-05": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "bulk-order"
+    },
+    "cohort-bulk-order-06": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "bulk-order"
+    },
+    "cohort-bulk-order-07": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "bulk-order"
+    },
+    "cohort-count-screws-00": {
+      "evaluation": "valid",
+      "outcome": "failure",
+      "task": "count-screws"
+    },
+    "cohort-count-screws-01": {
+      "evaluation": "valid",
+      "outcome": "failure",
+      "task": "count-screws"
+    },
+    "cohort-count-screws-02": {
+      "evaluation": "valid",
+      "outcome": "failure",
+      "task": "count-screws"
+    },
+    "cohort-count-screws-03": {
+      "evaluation": "valid",
+      "outcome": "failure",
+      "task": "count-screws"
+    },
+    "cohort-count-screws-04": {
+      "evaluation": "valid",
+      "outcome": "failure",
+      "task": "count-screws"
+    },
+    "cohort-count-screws-05": {
+      "evaluation": "valid",
+      "outcome": "failure",
+      "task": "count-screws"
+    },
+    "cohort-count-screws-06": {
+      "evaluation": "valid",
+      "outcome": "failure",
+      "task": "count-screws"
+    },
+    "cohort-count-screws-07": {
+      "evaluation": "valid",
+      "outcome": "failure",
+      "task": "count-screws"
+    },
+    "cohort-open-orders-00": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "open-orders"
+    },
+    "cohort-open-orders-01": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "open-orders"
+    },
+    "cohort-open-orders-02": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "open-orders"
+    },
+    "cohort-open-orders-03": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "open-orders"
+    },
+    "cohort-open-orders-04": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "open-orders"
+    },
+    "cohort-open-orders-05": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "open-orders"
+    },
+    "cohort-open-orders-06": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "open-orders"
+    },
+    "cohort-open-orders-07": {
+      "evaluation": "valid",
+      "outcome": "success",
+      "task": "open-orders"
+    }
+  }
+}

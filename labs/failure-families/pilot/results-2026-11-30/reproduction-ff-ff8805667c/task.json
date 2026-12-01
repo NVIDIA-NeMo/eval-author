@@ -1,0 +1,1 @@
+{"catalog": {"SCREW-3": {"name": "wood screw", "quantity": 9, "unit": "box", "units_per_box": 100}}, "faults": ["stock_unit_hidden"], "task_id": "count-screws"}
