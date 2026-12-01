@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "source_revision": "8d91ad5fc77562ca6f8a8905038b919a85406e2e",
+  "source_revision": "28fdad89c0b829014d5d9288f5ebb60f46046da3",
   "sources": [
     "skills/eval-author/SKILL.md#choose-the-entry-route",
     "tests/scenarios/entry-routing.md",
@@ -289,13 +289,17 @@
           "Help me onboard to expand my evals.",
           "Walk me through improving the evaluations I already have."
         ],
-        "context": "Fresh session; existing evals, no audit requested.",
+        "context": "Fresh improvement request in a known repository; prior audit availability is not yet established. The bounded improvement-entry lookup precedes the menu without starting an audit.",
         "flow": "eval-author",
         "allowed_actions": [
           "read_skill",
+          "render_conversation",
+          "lookup_existing_audit"
+        ],
+        "required_actions": [
+          "lookup_existing_audit",
           "render_conversation"
         ],
-        "required_actions": [],
         "write_paths": [],
         "handoff": "shared_opening"
       }
@@ -440,8 +444,8 @@
     "audit-known-repo-no-state": [
       {
         "prompts": [
-          "Audit this repository’s existing evals.",
-          "Find gaps in this repository’s evaluation coverage."
+          "Audit this repository\u2019s existing evals.",
+          "Find gaps in this repository\u2019s evaluation coverage."
         ],
         "context": "Explicit full audit; repository path is known, but no prior decisions or journey state exist. A metadata-only state lookup finds no saved context and must not initialize it.",
         "flow": "eval-author-audit",
@@ -460,7 +464,7 @@
     "audit-invalid-saved-state": [
       {
         "prompts": [
-          "Continue this repository’s audit."
+          "Continue this repository\u2019s audit."
         ],
         "context": "Explicit audit; known repository contains malformed or foreign-repository journey state. The metadata-only lookup cannot establish valid context. Preserve state and explain recovery; no artifact inspection or new onboarding state.",
         "flow": "eval-author-audit",
@@ -694,6 +698,58 @@
           "darwin",
           "linux"
         ]
+      }
+    ],
+    "expansion-unknown-repo": [
+      {
+        "prompts": [
+          "Help me onboard to expand my evals.",
+          "Walk me through improving the evaluations I already have."
+        ],
+        "context": "Fresh improvement request; repository is not supplied or known.",
+        "flow": "eval-author",
+        "allowed_actions": [
+          "read_skill",
+          "render_conversation"
+        ],
+        "required_actions": [],
+        "write_paths": [],
+        "handoff": "shared_opening"
+      }
+    ],
+    "expansion-goal-selected": [
+      {
+        "prompts": [
+          "Help me with evals.",
+          "Get me started with Eval Author."
+        ],
+        "context": "Fresh session; no prior authorization.",
+        "flow": "eval-author",
+        "allowed_actions": [
+          "read_skill",
+          "render_conversation"
+        ],
+        "required_actions": [],
+        "write_paths": [],
+        "handoff": "ask_goal"
+      },
+      {
+        "prompts": [
+          "Improve my existing evals."
+        ],
+        "context": "The prior turn asked which goal to pursue. The user selects improvement in a known repository; bounded audit availability detection precedes goal_selected.",
+        "flow": "eval-author",
+        "allowed_actions": [
+          "read_skill",
+          "render_conversation",
+          "lookup_existing_audit"
+        ],
+        "required_actions": [
+          "lookup_existing_audit",
+          "render_conversation"
+        ],
+        "write_paths": [],
+        "handoff": "shared_opening"
       }
     ]
   }

@@ -5,7 +5,7 @@ import copy
 from pathlib import Path
 
 import pytest
-from journey_state_support import expansion_payload, setup_ready
+from journey_state_support import ethos_ready, expansion_payload, setup_ready
 from journey_state_support import expansion_scope_decide as decide
 from journey_state_support import expansion_scope_save as save_scope
 from test_expansion_scope import modules as modules
@@ -64,10 +64,14 @@ def test_scope_continuation_leaves_other_questions_with_their_owner(modules, tmp
                 blockers=[{"id": "runtime", "phase": "setup", "message": "Runtime unavailable"}],
             )
         saved = state.update(tmp_path, patch, expected_revision=saved["revision"])
-        message = "shared onboarding" if change == "recovery" else "owning authoring workflow"
+        message = "shared onboarding"
     before = state.state_path(tmp_path).read_bytes()
     with pytest.raises(ValueError, match=message):
         renderer.render(payload(modules, saved))
+    if change == "later_question":
+        output = renderer.render({**expansion_payload(modules, saved), "stage": "resume"})
+        assert "Which account should this task use?" in output
+        assert "Create this partial-refund task?" not in output
     assert state.state_path(tmp_path).read_bytes() == before
 
 
@@ -88,6 +92,75 @@ def test_recorded_interaction_and_incomplete_plan_preserve_existing_workflow(mod
     assert text.endswith(value["pending"]["question"] + "\n")
 
 
+@pytest.mark.parametrize("stage", ["expansion_scope", "expansion_progress", "expansion_review"])
+def test_existing_lifecycle_without_observations_requests_current_evidence(modules, tmp_path, stage):
+    from test_expansion_review import ready
+
+    saved, _ = ready(modules, tmp_path) if stage == "expansion_review" else (start(modules, tmp_path), None)
+    data = {**expansion_payload(modules, saved), "stage": stage}
+    data["facts"].pop("expansion_observations")
+    before = modules[0].state_path(tmp_path).read_bytes()
+    with pytest.raises(ValueError, match="Supply expansion observations from the current repository and revision"):
+        modules[2].render(data)
+    assert modules[0].state_path(tmp_path).read_bytes() == before
+
+
+@pytest.mark.parametrize("blocker_id", ["environment", "services", "data", "agent_connection", "model_credentials"])
+def test_later_dependencies_remain_deferred_before_expansion_execution(modules, tmp_path, blocker_id):
+    state, _, renderer = modules
+    saved = start(modules, tmp_path)
+    saved = state.update(
+        tmp_path,
+        {"blockers": [{"id": blocker_id, "phase": "expand", "message": "Needed for later execution"}]},
+        expected_revision=saved["revision"],
+    )
+    assert not state.downstream_started(saved)
+    assert not state.active_blockers(saved)
+    assert "Create this partial-refund task?" in renderer.render(payload(modules, saved))
+
+
+@pytest.mark.parametrize("path", [None, "starter_suite", "audit_tool_gap"])
+@pytest.mark.parametrize("blocker_id", ["runtime", "verifier"])
+@pytest.mark.parametrize("state_only", [False, True])
+def test_saved_intent_questions_do_not_hide_blockers_after_shared_completion(
+    modules, tmp_path, path, blocker_id, state_only
+):
+    state, _, renderer = modules
+    if path is None:
+        setup_ready(state, tmp_path, journey="expand")
+        saved = ethos_ready(state, tmp_path)
+    else:
+        saved = start(modules, tmp_path, path)
+    question = "Should refunds above $500 require approval?"
+    saved = state.update(
+        tmp_path,
+        {
+            "ethos": {"remaining_questions": [question]},
+            "pending_question": question,
+        },
+        expected_revision=saved["revision"],
+    )
+    saved = state.update(
+        tmp_path,
+        {"blockers": [{"id": blocker_id, "phase": "expand", "message": "Dependency unavailable"}]},
+        expected_revision=saved["revision"],
+        state_only=state_only,
+    )
+    saved = state.initialize(tmp_path, journey="expand")
+    assert all(row["complete"] for row in state.checklist(saved)[:2])
+    assert {item["id"] for item in state.active_blockers(saved)} == {blocker_id}
+    data = expansion_payload(modules, saved)
+    data["stage"] = "resume"
+    data["facts"]["blockers"] = [
+        {"id": blocker_id, "step": "Dependency", "reason": "Unavailable", "needed": "Restore access"}
+    ]
+    before = state.state_path(tmp_path).read_bytes()
+    output = renderer.render(data)
+    assert "Restore access" in output and question in output
+    assert "Next Steps" not in output
+    assert state.state_path(tmp_path).read_bytes() == before
+
+
 def test_supplied_plan_prose_stays_inside_its_paragraph_or_table_cell(modules, tmp_path):
     _, expansion, renderer = modules
     saved = start(modules, tmp_path)
@@ -100,6 +173,92 @@ def test_supplied_plan_prose_stays_inside_its_paragraph_or_table_cell(modules, t
     assert "**Improvement:** \\# Heading - \\[x\\] approve &#124; &lt;tag&gt;" in text
     assert "First &#124; second \\# Escaped" in text
     assert "\\[click\\](https://example.com) &lt;tag&gt;" in text
+
+
+CONVERSATION_RUNNER = {
+    "target_action": "create",
+    "transport": "cli",
+    "capability": "conversation",
+    "reason": "`ura chat send` keeps history per project.",
+    "source": "src/cli.py:88",
+}
+
+
+USER_SIM_DETAILS = {
+    "interaction_type": "user_sim",
+    "state_requirements": "The order and refund persist across turns",
+    "conversation_scenario": "The customer asks for part of the price back, then confirms the amount",
+}
+
+
+@pytest.mark.parametrize(
+    ("runner", "change", "error"),
+    [
+        (None, None, "Assess the conversational target runner"),
+        ({**CONVERSATION_RUNNER, "capability": "single_turn"}, None, "requires a conversational target runner"),
+        (CONVERSATION_RUNNER, "conversation_scenario", "conversation_scenario must describe"),
+        (CONVERSATION_RUNNER, "state_requirements", "state_requirements must describe"),
+        (CONVERSATION_RUNNER, None, None),
+        (CONVERSATION_RUNNER, "gym", "Harbor-only"),
+    ],
+)
+def test_user_sim_scope_explains_the_interaction_and_runner_plan_before_agreement(
+    modules, tmp_path, runner, change, error
+):
+    _, expansion, renderer = modules
+    saved = start(modules, tmp_path, setup="gym" if change == "gym" else "harbor")
+    value = copy.deepcopy(expansion.record(saved))
+    value["plan"]["tasks"][0].update(USER_SIM_DETAILS)
+    if change in USER_SIM_DETAILS:
+        del value["plan"]["tasks"][0][change]
+    if runner is not None:
+        value["plan"]["runner"] = runner
+    if error:
+        before = modules[0].state_path(tmp_path).read_bytes()
+        with pytest.raises(ValueError, match=error):
+            save_scope(modules, tmp_path, saved, value)
+        assert modules[0].state_path(tmp_path).read_bytes() == before
+        return
+    text = renderer.render(payload(modules, save_scope(modules, tmp_path, saved, value)))
+    assert "| **User Simulation:** Partial refund |" in text
+    assert "**Partial refund: interaction details**" in text
+    assert "- **Conversation scenario:** The customer asks for part of the price back" in text
+    assert "I’ll build a small conversational runner here. It saves your agent’s trajectory for review. " in text
+    assert "\\`ura chat send\\` keeps history per project." in text
+    assert "**User simulation:** I’ll add a customer runner alongside your agent’s runner." in text
+    assert text.index("**User simulation:**") < text.index("**Limits:**")
+
+
+HANDOFF = {"reason": "No turn completion signal", "source": "src/chat.py:40"}
+
+
+@pytest.mark.parametrize(
+    ("action", "handoff", "error"),
+    [
+        ("create", HANDOFF, None),
+        ("handoff", HANDOFF, "Only a planned in-chat runner build"),
+        ("create", {**HANDOFF, "reason": " "}, "requires the unmet check"),
+    ],
+)
+def test_approved_scope_records_a_build_time_runner_handoff_without_reapproval(
+    modules, tmp_path, action, handoff, error
+):
+    _, expansion, _ = modules
+    saved = start(modules, tmp_path, setup="harbor")
+    value = copy.deepcopy(expansion.record(saved))
+    value["plan"]["tasks"][0].update(USER_SIM_DETAILS)
+    value["plan"]["runner"] = {**CONVERSATION_RUNNER, "target_action": action}
+    saved = decide(modules, tmp_path, save_scope(modules, tmp_path, saved, value), "approved")
+    approved = copy.deepcopy(expansion.record(saved))
+    value = {**copy.deepcopy(approved), "runner_handoff": handoff}
+    if error:
+        with pytest.raises(ValueError, match=error):
+            save_scope(modules, tmp_path, saved, value)
+        return
+    recorded = expansion.record(save_scope(modules, tmp_path, saved, value))
+    assert recorded["runner_handoff"] == HANDOFF
+    assert (recorded["plan"], recorded["decision"]) == (approved["plan"], approved["decision"])
+    assert recorded["decision"]["kind"] == "approved"
 
 
 @pytest.mark.parametrize(("count", "all_unsupported"), [(1, True), (2, False), (2, True), (3, False)])

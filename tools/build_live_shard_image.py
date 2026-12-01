@@ -30,6 +30,33 @@ COMPOSE = {
 }
 
 
+def stage_apt_snapshot_copy(context: Path) -> None:
+    """Place the CI cache's snapshot copy, if any, where the recipe bind-mounts it."""
+    target = context / "apt-snapshot"
+    target.mkdir()
+    target.chmod(0o755)
+    source = os.environ.get("EA_APT_SNAPSHOT_COPY")
+    if not source:
+        return
+    source_path = Path(source)
+    if not source_path.is_absolute() or any(path.is_symlink() for path in (source_path, *source_path.parents)):
+        raise ValueError("unsafe APT snapshot copy")
+    for directory, subdirectories, files in os.walk(source_path):
+        relative = Path(directory).relative_to(source_path)
+        for name in subdirectories:
+            if (Path(directory) / name).is_symlink():
+                raise ValueError("unsafe APT snapshot copy")
+            (target / relative / name).mkdir()
+            (target / relative / name).chmod(0o755)
+        for name in files:
+            path = Path(directory) / name
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("unsafe APT snapshot copy")
+            with (target / relative / name).open("xb") as stream:
+                stream.write(path.read_bytes())
+            (target / relative / name).chmod(0o644)
+
+
 def require_disposable_vm():
     from live_shard_boundary import require_disposable_vm as check
 
@@ -117,6 +144,7 @@ def _build_image(output, platform, started, diagnostics):
     with (context / helper.name).open("xb") as stream:
         stream.write(helper_bytes)
     (context / helper.name).chmod(0o600)
+    stage_apt_snapshot_copy(context)
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "HOME": str(home),

@@ -30,11 +30,13 @@ def _invalid_number(value: str) -> None:
     raise ValueError(f"non-finite JSON number: {value}")
 
 
+def parse_json(text: str | bytes) -> object:
+    """Parse JSON without silently dropping duplicate keys or accepting NaN."""
+    return json.loads(text, object_pairs_hook=_unique_object, parse_constant=_invalid_number)
+
+
 def read_json(path: Path) -> object:
-    """Read JSON without silently dropping duplicate keys or accepting NaN."""
-    return json.loads(
-        path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object, parse_constant=_invalid_number
-    )
+    return parse_json(path.read_text(encoding="utf-8"))
 
 
 def json_bytes(value: BaseModel | dict | list) -> bytes:

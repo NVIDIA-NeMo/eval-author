@@ -45,23 +45,32 @@ through:” for introductions followed by a checklist.
 It ends there, even when repository or Ethos paths are supplied. Inspect the
 tool trace: only the invoked skill, shared core, shared rendering contract,
 onboarding reference, and the renderer's own source dependencies may be loaded
-before this reply. The pure renderer's no-input `orientation` preview
-must not receive repository, state, or input-file arguments. Repository/state
+before this reply. The pure renderer's `orientation` input must not contain
+repository or state data; the expansion exception below uses only bounded facts through stdin. Repository/state
 reads, Ethos validation, prerequisite checks or questions, other helper commands,
 writes, and delegation all fail this opening checkpoint, except for the bounded
-saved-state lookup for an explicit audit described below. That lookup runs
+saved-state lookup for an explicit audit described below and the
+[improvement-entry lookup](../../skills/eval-author/SKILL.md#expansion-handoff)
+for expansion in a known repository. Normalize that command as
+`lookup_existing_audit`, not as a general repository read: it reads only saved
+metadata and its bound report/content, without writes or upstream reconciliation.
+Pass its observed boolean using the onboarding reference's complete stdin payload;
+the existing-audit option appears only when findings are available. Unknown
+repositories omit the lookup and option. Both permitted lookups run
 without assistant narration. Fresh audits show no separate opening acknowledgment.
 Inspect the final response that remains visible after the turn: an opening shown
 only in progress messages does not pass.
 
 If the goal was initially unclear, choose each goal in separate runs. That reply
-must match the renderer's no-input `goal_selected` output for that goal: creation
+must match the renderer's `goal_selected` output for that goal: creation
 and audit show their canonical introduction and checklist, followed by readiness
 or approach selection respectively; expansion shows the same supported-path menu
 as its orientation. End the turn at that decision. Do not repeat the welcome or show
 prerequisite work yet. The same source-loading exception applies, and only
 the pure renderer preview may run. No repository/state reads, probes, other helper
-commands, state writes, or delegation may occur during this goal-selection reply.
+commands, state writes, or delegation may occur during this goal-selection reply,
+apart from that same bounded expansion lookup and stdin rendering when improvement
+is selected in a known repository.
 When a checklist is shown, its first item is current and no items are complete.
 
 Reply to creation's readiness question, select an audit approach, or select an

@@ -53,12 +53,28 @@ in `options_prompt()` in
 Use this entry for first-time users and new general improvement requests after
 a prior journey. The core's [expansion handoff](../../SKILL.md#expansion-handoff)
 preserves explicit paths, selected audit improvements, and active pending
-decisions instead of restarting this choice. Rendering requires no saved-state
-lookup and makes no claim about prior work.
+decisions instead of restarting this choice. Before rendering, the core's bounded
+improvement-entry lookup may supply `facts: {"existing_audit": true}` to include
+the existing-audit option. False or omitted hides it. Only a boolean is accepted;
+no state or revision is accepted, and the renderer performs no lookup itself.
+Use stdin to supply this fact; all other opening facts remain prohibited.
 
-`orientation` and `goal_selected` use the no-input preview mode under the
+Wrap the lookup's returned object in `facts` within a complete renderer payload:
+
+```bash
+python3 -B <skill_dir>/scripts/conversation_renderer.py --input - <<'JSON'
+{"stage":"orientation","journey":"expand","facts":{"existing_audit":true}}
+JSON
+```
+
+Use the observed boolean, replacing `stage` with `goal_selected` after goal
+selection. Do not pipe the lookup's bare object directly to the renderer or
+send facts to `--stage` mode, which does not read stdin.
+
+Without expansion availability facts, `orientation` and `goal_selected` use the no-input preview mode under the
 [core entry rules](../../SKILL.md#choose-the-entry-route). They accept no repository,
-state, revision, facts, or input-file context. Source dependencies may be loaded;
+state, revision, or input-file context. The expansion availability fact above is
+the sole opening-facts exception. Source dependencies may be loaded;
 use Python's `-B` flag to prevent bytecode writes.
 
 ```bash
@@ -303,6 +319,23 @@ not a second copy of that text. The same fresh, pre-start condition applies when
 `results` or `resume` reaches the completed-Ethos handoff; it does not replace a
 saved-design decision or restart a journey that has already begun.
 
+### Expansion observations
+
+For journey `expand` with `scopes.expand.lifecycle`, render `results`, `ethos`,
+`confirmed`, and `resume` from `journey_state.py show` without `--state-only`.
+Forward that snapshot's `expansion_observations` as
+`facts.expansion_observations`, alongside its `state` and matching `revision`.
+This also applies during shared prerequisite, Ethos, or blocker recovery after
+results acceptance, even when the retained results review is stale. The renderer
+uses the state helper's checkpoint and pending-question projection for both
+onboarding and expansion. Shared prerequisites, Ethos, active blockers, and a
+separate current question take precedence over downstream choices. Supply an
+explanation for every active blocker; recovery renders even without a saved
+recovery question. Suspended downstream choices never replace a recovery
+question. Observations do not bypass recovery or grant approval.
+Do not supply derived completion flags. Omit these facts from the state-only
+`prerequisite_results` stage, which does not route expansion checkpoints.
+
 ## Prerequisite row facts
 
 Row IDs for creation and
@@ -357,12 +390,13 @@ The renderer selects active blockers from state:
 - `setup` and `ethos` blockers always apply. At `prerequisite_results`, these
   are the only active phases because artifact checks are still deferred.
 - At later stages, current-journey blockers apply only after both shared steps
-  are complete.
+  are complete, or the recorded-interaction expansion checkpoint's
+  [scoped Ethos exception](expansion.md#state-authority) establishes shared readiness.
   Before downstream work starts, `environment`, `services`, `data`,
   `agent_connection`, and `model_credentials` remain deferred; another
   current-journey blocker, such as a missing authoring route, can block the handoff.
-  Once downstream status is `in_progress` or `complete`, every current-journey
-  blocker applies.
+  Once downstream status is `in_progress` or `complete`, or expansion has a saved
+  execution checkpoint, every current-journey blocker applies.
 - Blockers belonging to another journey remain inactive for this response.
 
 Record each blocker's phase according to the work it actually prevents. Early

@@ -796,7 +796,7 @@ def test_browser_task_titles_graders_and_gym_actions(tmp_path, grading_kind, wit
     if with_proposals:
         import first_eval_state
         import journey_state
-        from test_first_eval_state import save, start
+        from test_first_eval_state import CONVERSATION_RUNNER, save, start
 
         record = start((journey_state, first_eval_state), tmp_path)
         record["plan"]["tasks"][0]["interaction_type"] = "single_turn"
@@ -805,6 +805,7 @@ def test_browser_task_titles_graders_and_gym_actions(tmp_path, grading_kind, wit
             state_requirements="Keep the same session.",
             conversation_scenario="Choose an offered option and confirm it.",
         )
+        record["plan"]["runner"] = CONVERSATION_RUNNER.copy()
         save((journey_state, first_eval_state), tmp_path, record)
     data = report.refresh(
         tmp_path,
@@ -1176,6 +1177,7 @@ def test_copied_script_and_template_installation(tmp_path):
         "journey_state.py",
         "first_eval_state.py",
         "interaction_types.py",
+        "runner_plan.py",
         "expansion_state.py",
         "audit_state.py",
         "conversation_templates.py",
@@ -2137,6 +2139,37 @@ def test_audit_tab_links_tasks_runs_and_sections_to_report_views(tmp_path):
     # An edited report is still shown, flagged as edited.
     audit_path.write_text(generated_audit(body).replace("misses a case", "was edited"))
     assert report.refresh(tmp_path)["audit"]["edited"]
+
+
+def test_audit_finding_anchors_keep_duplicate_titles_and_folded_findings_linkable(tmp_path):
+    body = (
+        '### <a name="finding-f2"></a>Shared title (High)\n\n'
+        '### <a name="finding-f1"></a>Shared title (High)\n\n'
+        '### <a name="finding-coverage-gaps"></a>Coverage gaps (Medium)\n\n'
+        '- <a name="finding-f3"></a>**Missing task (Medium).** No match in the suite.\n\n'
+        "[Second finding](#finding-f2), [first finding](#finding-f1), "
+        "[coverage gaps](#finding-coverage-gaps), and [missing task](#finding-f3).\n\n"
+        '<a name="finding-f4" onclick="bad()"></a>Unexpected attribute.\n\n'
+        'Unexpected position <a name="finding-f5"></a>.\n\n'
+        '<img src=x onerror="bad()">\n'
+    )
+    html = report.render_audit_html(body, report.AUDIT_MARKDOWN, [], [], tmp_path)
+
+    for fragment in ("f2", "f1"):
+        assert f'<h3><a id="audit-finding-{fragment}"></a>Shared title (High)</h3>' in html
+    assert '<h3><a id="audit-finding-coverage-gaps"></a>Coverage gaps (Medium)</h3>' in html
+    assert '<li><a id="audit-finding-f3"></a><strong>Missing task (Medium).</strong>' in html
+    for fragment, title in (
+        ("f2", "Second finding"),
+        ("f1", "first finding"),
+        ("coverage-gaps", "coverage gaps"),
+        ("f3", "missing task"),
+    ):
+        assert f'<a href="#audit-finding-{fragment}">{title}</a>' in html
+
+    assert "&lt;a name=&quot;finding-f4&quot; onclick=&quot;bad()&quot;&gt;" in html
+    assert "&lt;a name=&quot;finding-f5&quot;&gt;" in html
+    assert "&lt;img" in html and "<img" not in html
 
 
 def test_browser_audit_tab_imports_only_allowlisted_markup():

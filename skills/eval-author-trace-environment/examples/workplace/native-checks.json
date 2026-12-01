@@ -1,0 +1,215 @@
+{
+  "scope": "Bounded synthetic Workplace email prototype. Native host MCP checks, scripted Harbor controls, and the model-backed Harbor trial are separate evidence classes.",
+  "harbor": {
+    "network_policy": "no-network",
+    "verifier": "separate",
+    "source_hashes_before": {
+      "run_harbor.py": "645e1b3dfd3207bd0866a09610343b51cdeacd27cb182230b66b9697d33b3099",
+      "runtime/backend.py": "adea00d97c3ae6561a10ee25c80df31c4e44a64063d4b433eae57276be261537",
+      "runtime/client.py": "b3b4db7b5340cbb06cbe6e8078227a827b9f568ccbb8d6beb67d7405d43cd47b",
+      "runtime/mcp_server.py": "dcc27dba996a2d6d345056a4aba6cca5f50d4af29e3be509b6d2cd2cccda04da",
+      "runtime/service.py": "4e7018165376049caa08eb7a87bd677e34333da9da15ff2004c4b28d6829c54c",
+      "task/Dockerfile.main": "d61729d8718d0f19bce90532427184c71f551bf5e09f4752a66245cd73797dc7",
+      "task/Dockerfile.verifier": "925baa2ff91cb564d83f15d65df6c053f2afa4696bf59c5cee5d83d49585c6c7",
+      "task/Dockerfile.workplace": "47f07d2cbcdd1e72090386dfec2b03dcbdf1eac94a7404b8f8d80c1f8599fab5",
+      "task/build.py": "5962836f929aad4ead6e75d3dc70b00ca8285150fa6eb127c42b3a571718a085",
+      "task/compose.yaml": "796c1f6998805e365a2da7f667221dc8854a3026624194a5bb45092f291f5d24",
+      "task/controls/alternative.sh": "3921c53204735da7de159ac763db1b00e54a55179a3f7bcb86836d43e89b80e0",
+      "task/controls/duplicate-reply.sh": "4909cefbb704c3ea0213f3f5db86ea87a415942815ed8167aafd4608b9167a8f",
+      "task/controls/expected.json": "6311677ad57dbdf4084901a2b9870c65bb04303e5f3da4d81abd94b7d9160393",
+      "task/controls/extra-reply.sh": "1fb6379f63cdae800bb47ad688c384bbf8504bbe353aa8ce52a77d5730ac642b",
+      "task/controls/noop.sh": "10d78aae1b75f66e6f692f071c0c0cc8fb08fea28628b4881a4be3245f572907",
+      "task/controls/reference.sh": "63f2d6259c2751a88b1db1c298b16c7e392be2bd8798427ae02cbc9d63dd1fe8",
+      "task/controls/wrong-body.sh": "ccdd516b467e2fa429f1b135566d782a334b34914597a703d06e90b9242c4bcb",
+      "task/controls/wrong-id.sh": "3d4202759293a8e35523156a5bab9fbfcf4cf7a96844b1ee76f6c11fd84788d4",
+      "task/grade.py": "e8b53c65fbda571254957c7e4f2711b52d3c51b8f2c877be36096b9847d73915",
+      "task/instruction.md": "9054c1ec6c3e62cb64552553ffe207a355dcb8445e9a1443b394d5c6385f59af",
+      "task/seed.json": "c7251aec11fb9b634021cab1822b48bc37ec835bf5aaee851af18ebd1734b69e",
+      "task/task.toml": "8d4c34f5ec6eae808cc17b3072de33a3dacfc5b050bd91c9bb05c60faba961fe",
+      "task/test.sh": "320d33b1481ef2a8da8dfa0af761185db36e25c014738c4efaf74b0e6bae5c75"
+    },
+    "controls": [
+      {
+        "control": "reference",
+        "reward": 1.0,
+        "passed": true,
+        "trial_id": "080f03d8-1f83-48ca-9b2b-3afb38263ce4",
+        "source_stable": true,
+        "state_sha256": "f829ab6a4df70478a07199eee88e13168e17bc3c67075b31730b44edf87a2554"
+      },
+      {
+        "control": "alternative",
+        "reward": 1.0,
+        "passed": true,
+        "trial_id": "6947cb90-da81-496d-a4ef-fa56730f471f",
+        "source_stable": true,
+        "state_sha256": "f829ab6a4df70478a07199eee88e13168e17bc3c67075b31730b44edf87a2554"
+      },
+      {
+        "control": "noop",
+        "reward": 0.0,
+        "passed": true,
+        "trial_id": "6eb5fb68-6d35-4bf1-adb7-623a27e53aaa",
+        "source_stable": true,
+        "state_sha256": "405029a8d9dd4e63564f35de622d2d4f65d1885c5d0cda63175675c096724578"
+      },
+      {
+        "control": "wrong-body",
+        "reward": 0.0,
+        "passed": true,
+        "trial_id": "a3b4517f-94cb-48e0-a714-82d44681837f",
+        "source_stable": true,
+        "state_sha256": "11e6579defd59b522f807d9ccee8281b669152f1e8890b53c7738c72ec6da299"
+      },
+      {
+        "control": "extra-reply",
+        "reward": 0.0,
+        "passed": true,
+        "trial_id": "7e6fa2f8-cc38-4394-8529-7f710518a3c0",
+        "source_stable": true,
+        "state_sha256": "68e555b1e99148b91519d3917bc54eba5e045079d7e9d6ecc6894d67f544c958"
+      },
+      {
+        "control": "wrong-id",
+        "reward": 0.0,
+        "passed": true,
+        "trial_id": "2a13b2cb-b075-47ab-87aa-ed46fc009492",
+        "source_stable": true,
+        "state_sha256": "052cbdb0fcefa237be0347da823335954c8bb9610f7816630f79a797bd017b92"
+      },
+      {
+        "control": "duplicate-reply",
+        "reward": 0.0,
+        "passed": true,
+        "trial_id": "c1203bb7-9eed-40a0-acf6-746fc4b5fd39",
+        "source_stable": true,
+        "state_sha256": "a1e4c87669a4261b4cfb35d02fe1f13c544720379fe9b11c490e4f2af6d261e6"
+      },
+      {
+        "control": "reference-repeat",
+        "reward": 1.0,
+        "passed": true,
+        "trial_id": "a04f3b74-8bcb-4ba3-8d10-8d855ce1a95a",
+        "source_stable": true,
+        "state_sha256": "f829ab6a4df70478a07199eee88e13168e17bc3c67075b31730b44edf87a2554"
+      }
+    ]
+  },
+  "host_mcp": {
+    "harness_sha256": "7b4f0184a40ecc73d5456c5883cfa24604c541cdf0fadc46598fc822c607b0b9",
+    "source_binding": "Harness digest recorded after execution from unchanged worktree files; not a pre-execution snapshot.",
+    "checks": [
+      {
+        "access_mode": "exact_replay",
+        "protocol": {
+          "discovered": [
+            "email_get_email_information_by_id",
+            "email_reply_email",
+            "email_search_emails"
+          ],
+          "unseen_write_read": false,
+          "unseen_write_rejected": true,
+          "unsupported_rejected": true
+        },
+        "live_agent": {
+          "native_calls": 3,
+          "shell_substitution": false,
+          "read_after_write": false,
+          "outcome_reason": "unseen_reply_rejected_exact_match_only",
+          "model_requested": null,
+          "model_selection": "CLI default, unverified",
+          "cli_version": "codex-cli 0.172.0",
+          "shell_tools_disabled": true
+        },
+        "prompt_sha256": "146ccd283ef94ad6d09cb1a8c5854037799e4c8dcc6937b2e81445a9fa943b6e"
+      },
+      {
+        "access_mode": "stateful_simulation",
+        "protocol": {
+          "discovered": [
+            "email_get_email_information_by_id",
+            "email_reply_email",
+            "email_search_emails"
+          ],
+          "unseen_write_read": true,
+          "unseen_write_rejected": false,
+          "unsupported_rejected": true
+        },
+        "live_agent": {
+          "native_calls": 3,
+          "shell_substitution": false,
+          "read_after_write": true,
+          "outcome_reason": "reply_persisted_and_searchable",
+          "model_requested": null,
+          "model_selection": "CLI default, unverified",
+          "cli_version": "codex-cli 0.172.0",
+          "shell_tools_disabled": true
+        },
+        "prompt_sha256": "146ccd283ef94ad6d09cb1a8c5854037799e4c8dcc6937b2e81445a9fa943b6e"
+      }
+    ],
+    "calibration_basis": "runtime-generated calibration, not source-corpus conformance"
+  },
+  "model_mcp_trial": {
+    "scope": "One model-backed Harbor trial on the --tool-surface mcp task variant; not a success-rate estimate.",
+    "trial_id": "1beeb445-7007-4983-89bc-6acd28aae479",
+    "agent": "codex",
+    "cli_version": "0.172.0",
+    "reported_model": "gpt-6.2-astra",
+    "source_hashes_before": {
+      "runtime/backend.py": "adea00d97c3ae6561a10ee25c80df31c4e44a64063d4b433eae57276be261537",
+      "runtime/client.py": "b3b4db7b5340cbb06cbe6e8078227a827b9f568ccbb8d6beb67d7405d43cd47b",
+      "runtime/mcp_server.py": "dcc27dba996a2d6d345056a4aba6cca5f50d4af29e3be509b6d2cd2cccda04da",
+      "runtime/service.py": "4e7018165376049caa08eb7a87bd677e34333da9da15ff2004c4b28d6829c54c",
+      "task/Dockerfile.main": "d61729d8718d0f19bce90532427184c71f551bf5e09f4752a66245cd73797dc7",
+      "task/Dockerfile.verifier": "925baa2ff91cb564d83f15d65df6c053f2afa4696bf59c5cee5d83d49585c6c7",
+      "task/Dockerfile.workplace": "47f07d2cbcdd1e72090386dfec2b03dcbdf1eac94a7404b8f8d80c1f8599fab5",
+      "task/build.py": "5962836f929aad4ead6e75d3dc70b00ca8285150fa6eb127c42b3a571718a085",
+      "task/compose.yaml": "796c1f6998805e365a2da7f667221dc8854a3026624194a5bb45092f291f5d24",
+      "task/controls/alternative.sh": "3921c53204735da7de159ac763db1b00e54a55179a3f7bcb86836d43e89b80e0",
+      "task/controls/duplicate-reply.sh": "4909cefbb704c3ea0213f3f5db86ea87a415942815ed8167aafd4608b9167a8f",
+      "task/controls/expected.json": "6311677ad57dbdf4084901a2b9870c65bb04303e5f3da4d81abd94b7d9160393",
+      "task/controls/extra-reply.sh": "1fb6379f63cdae800bb47ad688c384bbf8504bbe353aa8ce52a77d5730ac642b",
+      "task/controls/noop.sh": "10d78aae1b75f66e6f692f071c0c0cc8fb08fea28628b4881a4be3245f572907",
+      "task/controls/reference.sh": "63f2d6259c2751a88b1db1c298b16c7e392be2bd8798427ae02cbc9d63dd1fe8",
+      "task/controls/wrong-body.sh": "ccdd516b467e2fa429f1b135566d782a334b34914597a703d06e90b9242c4bcb",
+      "task/controls/wrong-id.sh": "3d4202759293a8e35523156a5bab9fbfcf4cf7a96844b1ee76f6c11fd84788d4",
+      "task/grade.py": "e8b53c65fbda571254957c7e4f2711b52d3c51b8f2c877be36096b9847d73915",
+      "task/instruction.md": "9054c1ec6c3e62cb64552553ffe207a355dcb8445e9a1443b394d5c6385f59af",
+      "task/seed.json": "c7251aec11fb9b634021cab1822b48bc37ec835bf5aaee851af18ebd1734b69e",
+      "task/task.toml": "8d4c34f5ec6eae808cc17b3072de33a3dacfc5b050bd91c9bb05c60faba961fe",
+      "task/test.sh": "320d33b1481ef2a8da8dfa0af761185db36e25c014738c4efaf74b0e6bae5c75"
+    },
+    "reward": 1.0,
+    "exception": null,
+    "mcp_calls_by_server_tool": {
+      "workplace-stateful-simulation/email_search_emails": 1,
+      "workplace-stateful-simulation/email_reply_email": 1
+    },
+    "mcp_calls_with_results": 2,
+    "shell_commands": 0,
+    "shell_commands_touching_client_or_http": [],
+    "originals_preserved": true,
+    "exactly_one_correct_reply": true,
+    "network": {
+      "task": "no-network",
+      "setup_phase_hosts": [
+        "deb.debian.org",
+        "raw.githubusercontent.com",
+        "github.com",
+        "nodejs.org",
+        "registry.npmjs.org"
+      ],
+      "agent_phase_hosts": [
+        "chatgpt.com"
+      ],
+      "verifier": "separate, no-network"
+    },
+    "retries": 0
+  },
+  "limitations": [
+    "Synthetic pinned-source and identity-heldout-template conformance is not historical-trace or live-service fidelity.",
+    "Scripted Harbor controls are not model-backed task success.",
+    "The model-backed trial and the same-prompt host comparison are single outcome inspections with one model, not model-performance comparisons."
+  ]
+}

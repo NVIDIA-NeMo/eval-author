@@ -10,6 +10,7 @@ OPTIONS = (
     "Audit your suite to identify improvements",
 )
 OPTIONS_QUESTION = "What would you like to work on?"
+EXISTING_AUDIT_OPTION = "Address findings from an existing audit"
 UNSUPPORTED_GRADER_REPAIR = (
     "This verifier change isn’t supported inside Eval Author yet. "
     "You can make the repair in a coding-agent chat using the audit recommendation."
@@ -133,9 +134,23 @@ EXECUTION_STALE = (
     "I’ll show the complete settings for your permission before running your agent."
 )
 
+COMPLETION_HEADING = "### Choose what to do next"
+COMPLETION_FINISHED_HEADING = "### Expansion complete"
+COMPLETION_FINISHED = "You chose to finish here. Your accepted tasks and run evidence remain saved."
+COMPLETION_ACCEPTED = "All tasks in your agreed plan are accepted."
+COMPLETION_AUDIT = (
+    "An audit of the updated suite can check whether coverage improved. Passing task runs alone do not establish that."
+)
+COMPLETION_REMAINING = "| Other supported audit improvement | Task |\n|---|---|"
+COMPLETION_QUESTION = "Would you like to audit the updated suite, or finish here?"
+COMPLETION_WITH_IMPROVEMENTS = (
+    "Would you like to work on one of these improvements, audit the updated suite, or finish here?"
+)
 
-def options_prompt() -> str:
-    choices = "\n".join(f"- {option}" for option in OPTIONS)
+
+def options_prompt(*, existing_audit: bool = False) -> str:
+    options = (*OPTIONS[:2], *((EXISTING_AUDIT_OPTION,) if existing_audit else ()), *OPTIONS[2:])
+    choices = "\n".join(f"- {option}" for option in options)
     return "\n\n".join((OPTIONS_INTRO, choices, OPTIONS_QUESTION))
 
 

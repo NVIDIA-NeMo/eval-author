@@ -110,6 +110,24 @@ and remaining blockers. The shared `summary.json` remains a pending preparation
 record. NeMo Gym controls do not measure model performance. Harbor's automated
 readiness, batch reporting, and publication/export do not cover NeMo Gym products.
 
+## Build a tool corpus from many traces
+
+This experimental workflow collects tool calls from multiple traces into a private, versioned corpus. Use the calls as evidence for improving mocks and reproducing failures. In a cohort file, specify the sources, tool names and development/held-out split. Then import the cohort:
+
+```bash
+uv run --with-requirements skills/eval-author/requirements.txt \
+  skills/eval-author-trace-environment/scripts/tool_corpus.py import \
+  --cohort cohort.json --corpus-dir .eval-author/.working/tool-corpus
+```
+
+Each call record keeps its arguments, results, errors, order, timing and source digests when available. The import accounts for every selected call and notes gaps such as a missing result or an unloaded subagent.
+
+Traces that share a session or a linked argument value, such as a customer ID, stay in the same partition. To add sources, import them into the same directory. Later imports keep each group in its original partition and leave earlier records unchanged. The importer skips known sources and traces. It ignores redacted link values and excludes traces that would join two frozen groups.
+
+Use `coverage.md` to review outcomes, input shapes, pagination, retries and gaps by tool and trace family. Run `validate` to check the whole corpus.
+
+Task creation and corpus import use the same privacy scrubber. You cannot replay redacted values such as emails exactly. See the [tool corpus reference](../skills/eval-author-trace-environment/references/tool-corpus.md) for the cohort format, files and limits. The [simulated Mariner experiment](../labs/tool-corpus/README.md) measures how closely the corpus matches the source calls.
+
 ## Sharing generated tasks
 
 **Experimental:** Publication review and export currently cover Harbor products.

@@ -6,13 +6,17 @@
 from collections import Counter
 from typing import Literal, NamedTuple, TypedDict, cast
 
+import audit_state
 import conversation_templates as shared
 import expansion_state
 import journey_state
 from conversation_formatting import link, literal, mapping, text
+from interaction_types import interaction_type_label
 
 from . import expansion_templates as copy
 from . import onboarding
+from .first_eval import interaction_details, runner_connection
+from .first_eval_templates import INTERACTION_TYPE
 
 JOURNEYS = ("expand",)
 STAGES = {
@@ -22,6 +26,7 @@ STAGES = {
     "expansion_progress",
     "expansion_review",
     "expansion_results",
+    "expansion_completion",
 }
 PREVIEWS: set[str] = set()
 
@@ -99,11 +104,12 @@ def _scope(state: dict, progress: expansion_state.ExpansionProgress) -> str:
     parts.append(copy.SCOPE_FIELDS["summary"].format(value=literal(plan["summary"], "scope summary")))
     rows = [copy.SCOPE_TABLE]
     for task in plan["tasks"]:
-        cells = (
-            literal(task[key], f"scope {key}", table=True) for key in ("task", "scenario", "outcome", "verification")
-        )
+        cells = [literal(task[key], f"scope {key}", table=True) for key in expansion_state.SCOPE_TEXT_FIELDS]
+        cells[0] = INTERACTION_TYPE.format(label=interaction_type_label(task["interaction_type"])) + cells[0]
         rows.append("| " + " | ".join(cells) + " |")
     parts.append("\n".join(rows) if plan["tasks"] else copy.SCOPE_EMPTY)
+    parts.extend(details for task in plan["tasks"] if (details := interaction_details(task["task"], cast(dict, task))))
+    parts.extend(runner_connection(cast(dict, plan)))
     parts.append(copy.SCOPE_FIELDS["limits"].format(value=literal(plan["limits"], "scope limits")))
     if plan["deferred"]:
         parts.append(
@@ -292,9 +298,11 @@ def _execution(
 
 
 def _results(state: dict, progress: expansion_state.ExpansionProgress, facts: dict) -> str:
-    value = _checkpoint(state, progress, reviewing=True)
     if not progress["execution"] or not progress["execution"]["results_inspectable"]:
         raise ValueError("Reconcile the current tasks, settings, and run authorization before presenting results")
+    value = _checkpoint(state, progress, reviewing=True)
+    if progress["execution"]["results_reviewed"]:
+        raise ValueError("Use expansion_review for already-reviewed results and remaining task acceptance")
     if progress["pending_question"] is None:
         raise ValueError("Save the post-run results review question before presenting results")
     selection = value["execution"]["selection"]
@@ -393,6 +401,44 @@ def _results(state: dict, progress: expansion_state.ExpansionProgress, facts: di
     return "\n\n".join(parts) + "\n"
 
 
+def _completion(state: dict, progress: expansion_state.ExpansionProgress, facts: dict) -> str:
+    _checkpoint(state, progress, reviewing=True)
+    if not progress["complete"]:
+        checkpoint = expansion_state.checkpoint(state, progress)["stage"]
+        raise ValueError(f"Use {checkpoint} to resolve stale or unaccepted expansion results")
+    if state["journey_status"].get("expand") == "complete":
+        return (
+            "\n\n".join([copy.COMPLETION_FINISHED_HEADING, copy.COMPLETION_ACCEPTED, copy.COMPLETION_FINISHED]) + "\n"
+        )
+    remaining = facts.get("remaining_improvements")
+    if not isinstance(remaining, dict):
+        raise ValueError("Supply the inspected remaining supported improvements, or an empty object")
+    handoff = state["scopes"]["expand"].get("audit_handoff")
+    selected = handoff["recommendation_ids"] if handoff else []
+    if remaining and not handoff:
+        raise ValueError("Remaining audit improvements require an originating audit handoff")
+    if remaining:
+        audit_state.recommendation_ids(list(remaining))
+    if any(key in selected for key in remaining):
+        raise ValueError("Offer only supported, unselected recommendations from the originating audit")
+    question = copy.COMPLETION_WITH_IMPROVEMENTS if remaining else copy.COMPLETION_QUESTION
+    if progress["pending_question"] != question:
+        raise ValueError("Save the actual completion question before offering its choices")
+    parts = [copy.COMPLETION_HEADING, copy.COMPLETION_ACCEPTED]
+    if remaining:
+        parts.append(
+            "\n".join(
+                [copy.COMPLETION_REMAINING]
+                + [
+                    f"| {key} | {literal(label, 'remaining improvement', table=True)} |"
+                    for key, label in remaining.items()
+                ]
+            )
+        )
+    parts.extend([copy.COMPLETION_AUDIT, question])
+    return "\n\n".join(parts) + "\n"
+
+
 def render(payload: dict) -> str:
     state = payload.get("state")
     if not isinstance(state, dict):
@@ -412,33 +458,43 @@ def render(payload: dict) -> str:
         )
         return _audit_opening(state, facts)
     value = expansion_state.record(state)
-    facts = mapping(
-        payload.get("facts", {}),
-        "expansion facts",
-        {"expansion_observations", "attempts"}
-        if payload["stage"] == "expansion_results"
-        else {"expansion_observations"},
-    )
+    allowed = {"expansion_observations"}
+    if payload["stage"] == "expansion_results":
+        allowed.add("attempts")
+    elif payload["stage"] == "expansion_completion":
+        allowed.add("remaining_improvements")
+    facts = mapping(payload.get("facts", {}), "expansion facts", allowed)
     progress = (
         expansion_state.derive(state, facts["expansion_observations"]) if "expansion_observations" in facts else None
     )
+    if progress is None and payload["stage"] != "expansion_continue":
+        progress = expansion_state.derive(state, None)
+    if (
+        payload["stage"] == "expansion_results"
+        and progress is not None
+        and progress["execution"] is not None
+        and not progress["execution"]["results_inspectable"]
+        and value is not None
+        and expansion_state.review_ready(state, inspect_results=True)
+    ):
+        return _results(state, progress, facts)
+    current = expansion_state.checkpoint(state, progress)
+    if value and value["checkpoint"] == "scope" and current["stage"] == "resume":
+        state = expansion_state.presentation_state(state, progress)
+        if progress is not None and (not progress["context_current"] or state["scopes"]["expand"].get("needs_review")):
+            _checkpoint(state, progress, reviewing=value.get("review") is not None)
+        raise ValueError("Use resume through shared onboarding to resolve saved blockers and recovery")
     if payload["stage"] == "expansion_continue" and value is not None and value["checkpoint"] == "scope":
-        checkpoint = (
-            "expansion_results"
-            if expansion_state.results_pending(progress)
-            else "expansion_review"
-            if (progress and progress["stage"] in {"task_review", "execution"})
-            or progress is None
-            and value.get("review") is not None
-            else "expansion_progress"
-            if (progress and progress["stage"] == "creation") or progress is None and value.get("creation") is not None
-            else "expansion_scope"
-        )
-        raise ValueError(f"Use {checkpoint} for the saved expansion checkpoint")
+        raise ValueError(f"Use {current['stage']} for the saved expansion checkpoint")
     if progress is None:
         progress = expansion_state.derive(state, facts.get("expansion_observations"))
     if progress is None:
         raise ValueError("Save a structured expansion lifecycle before continuation")
+    state = expansion_state.presentation_state(state, progress)
+    if payload["stage"] in {"expansion_review", "expansion_results"} and progress["complete"]:
+        raise ValueError("Use expansion_completion for accepted expansion results")
+    if payload["stage"] == "expansion_completion":
+        return _completion(state, progress, facts)
     if payload["stage"] == "expansion_results":
         return _results(state, progress, facts)
     if payload["stage"] == "expansion_review":
