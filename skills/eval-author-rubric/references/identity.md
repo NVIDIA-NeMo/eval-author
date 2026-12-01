@@ -296,7 +296,7 @@ The first supported dispatch format is a selected JSON file with `selector` and
 follows only the selected branch, then its declared transitive dependencies. It
 compares the selected scorer to the expected scorer. Null/dynamic selectors,
 unsupported dispatch formats and absent dependencies stay unresolved; never guess
-which verifier ran. `executed_scorer` stays null. Arbitrary Python/shell import analysis,
+which scorer ran. `executed_scorer` stays null. Arbitrary Python/shell import analysis,
 provider-native dispatch adapters, and runtime selection attestation are not
 implemented. A declaration of dependency closure does not prove source completeness.
 
