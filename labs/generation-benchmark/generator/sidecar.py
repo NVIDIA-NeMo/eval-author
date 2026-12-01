@@ -10,6 +10,8 @@ job at a time with Harbor 0.24.0.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hmac
 import json
 import os
@@ -45,7 +47,7 @@ from metric_benchmark.io import digest_bytes, json_bytes
 from generator.harbor_shim import HARBOR_VERSION, MAX_ARCHIVE_BYTES, METADATA_HEADER, NAME_RE, extract_tar, pack_tree
 
 BUILTIN_AGENTS = ("oracle", "nop")
-JOB_FIELDS = frozenset({"name", "kind", "agent", "model", "client_task_path", "client_trials_dir"})
+JOB_FIELDS = frozenset({"name", "kind", "agent", "model", "client_task_path", "client_trials_dir", "control_script"})
 REQUIRED_JOB_FIELDS = frozenset({"name", "agent", "client_task_path", "client_trials_dir"})
 RESULT_KEYS = ("id", "task_checksum", "exception_info", "verifier_result")
 FINISHED = frozenset({"completed", "failed"})
@@ -296,9 +298,15 @@ class JobSpec:
     client_task_path: str
     client_trials_dir: str
     task_dirname: str
+    control_script: bytes | None = None
 
     def params(self) -> str:
-        return json.dumps([self.kind, self.agent, self.model, self.task_dirname], sort_keys=True, separators=(",", ":"))
+        control_digest = None if self.control_script is None else sha256(self.control_script).hexdigest()
+        return json.dumps(
+            [self.kind, self.agent, self.model, self.task_dirname, control_digest],
+            sort_keys=True,
+            separators=(",", ":"),
+        )
 
 
 @dataclass
@@ -368,7 +376,23 @@ def parse_job_metadata(metadata: object) -> JobSpec:
         client_task_path=metadata["client_task_path"],
         client_trials_dir=metadata["client_trials_dir"],
         task_dirname=task_dirname,
+        control_script=_control_script(metadata.get("control_script"), metadata["agent"]),
     )
+
+
+def _control_script(encoded: object, agent: str) -> bytes | None:
+    """Decode the wrong-answer script that only a ScriptControl job carries."""
+    if agent != SCRIPT_CONTROL_IMPORT_PATH:
+        if encoded is not None:
+            raise JobRejected(400, f"control_script is only for {SCRIPT_CONTROL_IMPORT_PATH}")
+        return None
+    if not isinstance(encoded, str) or not encoded:
+        raise JobRejected(400, f"{SCRIPT_CONTROL_IMPORT_PATH} needs a nonempty control_script")
+    try:
+        script = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise JobRejected(400, f"control_script must be base64: {exc}") from exc
+    return script
 
 
 class HarborSidecar:
@@ -502,11 +526,11 @@ class HarborSidecar:
         allowed = ", ".join([own, *BUILTIN_AGENTS, SCRIPT_CONTROL_IMPORT_PATH])
         raise JobRejected(400, f"agent {spec.agent!r} is not allowed; use one of {allowed}")
 
-    def _agent_config_for(self, spec: JobSpec, task_dir: Path) -> AgentConfig:
+    def _agent_config_for(self, spec: JobSpec, script_path: Path | None) -> AgentConfig:
         if spec.agent == self.agent.agent_bundle_id:
             return self.agent_config.model_copy(deep=True)
-        if spec.agent == SCRIPT_CONTROL_IMPORT_PATH:
-            return AgentConfig(import_path=SCRIPT_CONTROL_IMPORT_PATH, kwargs={"task_dir": str(task_dir)})
+        if spec.agent == SCRIPT_CONTROL_IMPORT_PATH and script_path is not None:
+            return AgentConfig(import_path=SCRIPT_CONTROL_IMPORT_PATH, kwargs={"script_path": str(script_path)})
         return AgentConfig(name=spec.agent)
 
     def submit(self, metadata: object, archive: bytes) -> tuple[int, dict[str, Any]]:
@@ -552,6 +576,11 @@ class HarborSidecar:
                             reserved = True
                             break
                     inflight.wait()
+                script_path: Path | None = None
+                if spec.control_script is not None:
+                    script_path = workdir / "control" / "incorrect.sh"
+                    script_path.parent.mkdir()
+                    script_path.write_bytes(spec.control_script)
                 try:
                     check_bundle(task_dir, session_token=self.token)
                 except ValueError as exc:
@@ -566,7 +595,7 @@ class HarborSidecar:
                     task_checksum=checksum,
                     workdir=workdir,
                     task_dir=task_dir,
-                    agent_config=self._agent_config_for(spec, task_dir),
+                    agent_config=self._agent_config_for(spec, script_path),
                 )
                 with self._lock:
                     if self._stopping:

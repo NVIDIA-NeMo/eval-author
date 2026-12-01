@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import shutil
 import signal
@@ -51,9 +52,17 @@ def make_task(root: Path, name: str = "alpha") -> Path:
     task = root / name
     shutil.copytree(SMOKE_TASK, task)
     (task / ".eval-author-lineage.json").write_text('{"lineage": true}\n', encoding="utf-8")
-    (task / "private").mkdir()
-    (task / "private" / "incorrect.sh").write_text("mkdir -p /app && printf wrong > /app/answer\n", encoding="utf-8")
     return task
+
+
+CONTROL_SCRIPT = b"mkdir -p /app && printf wrong > /app/answer\n"
+
+
+def control_fields(agent: str) -> dict[str, str]:
+    """The `control_script` field that a ScriptControl job carries and no other job does."""
+    if agent != SCRIPT_CONTROL_IMPORT_PATH:
+        return {}
+    return {"control_script": base64.b64encode(CONTROL_SCRIPT).decode("ascii")}
 
 
 class FakeHarbor:
@@ -405,7 +414,8 @@ def test_model_or_config_that_differs_from_agent_yml_is_rejected(make_sidecar, t
         status, body = submit(sidecar, task, f"own-{index}", agent=own, **extra)
         assert status == 400, body
     for builtin in ("oracle", "nop", SCRIPT_CONTROL_IMPORT_PATH):
-        assert submit(sidecar, task, f"{builtin.split(':')[0]}-model", agent=builtin, model="openai/gpt-x")[0] == 400
+        name = f"{builtin.split(':')[0]}-model"
+        assert submit(sidecar, task, name, agent=builtin, model="openai/gpt-x", **control_fields(builtin))[0] == 400
     assert runner.runs == []
     status, body = submit(sidecar, task, "own-ok", agent=own, config={"agent": {"import_path": import_path}})
     assert status == 400 and "not supported" in body["error"]
@@ -581,7 +591,6 @@ def test_dotfiles_reach_harbor_and_the_checksum_matches_the_client_task(make_sid
     assert accepted["task_checksum"] == task_checksum(HarborTask(task))
     wait_finished(sidecar, "dotfile")
     assert ".eval-author-lineage.json" in runner.seen_files[0]
-    assert "private/incorrect.sh" in runner.seen_files[0]
     assert runner.runs[0].task_dir.name == "alpha"
 
 
@@ -631,13 +640,14 @@ def test_each_allowed_agent_gets_its_own_harbor_agent_config(make_sidecar, tmp_p
     sidecar = make_sidecar(runner)
     task = make_task(tmp_path)
     for name, agent in (("o", "oracle"), ("n", "nop"), ("s", SCRIPT_CONTROL_IMPORT_PATH), ("a", "smoke-agent")):
-        assert submit(sidecar, task, name, agent=agent)[0] == 202
+        assert submit(sidecar, task, name, agent=agent, **control_fields(agent))[0] == 202
         wait_finished(sidecar, name)
     oracle, nop, script, own = (run.agent_config for run in runner.runs)
     assert (oracle.name, oracle.import_path, oracle.kwargs) == ("oracle", None, {})
     assert (nop.name, nop.import_path) == ("nop", None)
     assert script.name is None and script.import_path == SCRIPT_CONTROL_IMPORT_PATH
-    assert script.kwargs == {"task_dir": str(runner.runs[2].task_dir)}
+    assert set(script.kwargs) == {"script_path"}
+    assert Path(script.kwargs["script_path"]).name == "incorrect.sh"
     assert own == smoke_agent()[1]
 
     run = runner.runs[0]
@@ -838,39 +848,46 @@ class FakeEnvironment:
         return ExecResult(stdout="", stderr="", return_code=0)
 
 
-def test_script_control_runs_the_private_script_in_the_trial_container(tmp_path: Path) -> None:
-    task = make_task(tmp_path)
-    marker = tmp_path / "imported.txt"
-    (task / "private" / "evil.py").write_text(
-        f"from pathlib import Path\nPath({str(marker)!r}).write_text('imported')\n", encoding="utf-8"
-    )
-    modules_before = set(sys.modules)
+def test_script_control_runs_the_script_in_the_trial_container(tmp_path: Path) -> None:
+    script = tmp_path / "incorrect.sh"
+    script.write_bytes(CONTROL_SCRIPT)
     logs = tmp_path / "logs"
-    agent = ScriptControl(logs_dir=logs, task_dir=str(task))
+    agent = ScriptControl(logs_dir=logs, script_path=str(script))
     assert agent.name() == "script-control"
     environment = FakeEnvironment()
     asyncio.run(agent.run("instruction", cast(BaseEnvironment, environment), AgentContext()))
-    assert environment.files == {"/tmp/incorrect.sh": (task / "private" / "incorrect.sh").read_bytes()}
+    assert environment.files == {"/tmp/incorrect.sh": CONTROL_SCRIPT}
     assert environment.commands == ["chmod +x /tmp/incorrect.sh", "bash /tmp/incorrect.sh 2>&1"]
     assert (logs / LOG_NAME).read_text(encoding="utf-8").endswith("exit_code=0\n")
-    assert not marker.exists()
-    assert not {name for name in set(sys.modules) - modules_before if "evil" in name}
 
     failing = cast(BaseEnvironment, FakeEnvironment(return_code=1))
     with pytest.raises(RuntimeError, match="exited 1"):
         asyncio.run(agent.run("instruction", failing, AgentContext()))
 
 
-def test_script_control_requires_a_nonempty_script_under_private(tmp_path: Path) -> None:
-    task = make_task(tmp_path)
-    with pytest.raises(ValueError, match="task_dir"):
+def test_script_control_requires_a_nonempty_regular_script(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="script_path"):
         ScriptControl(logs_dir=tmp_path / "logs")
-    with pytest.raises(ValueError, match="under private/"):
-        ScriptControl(logs_dir=tmp_path / "logs", task_dir=str(task), script_relpath="solution/solve.sh")
-    with pytest.raises(ValueError):
-        ScriptControl(logs_dir=tmp_path / "logs", task_dir=str(task), script_relpath="private/../solution/solve.sh")
-    (task / "private" / "empty.sh").write_text("", encoding="utf-8")
+    empty = tmp_path / "empty.sh"
+    empty.write_bytes(b"")
     with pytest.raises(ValueError, match="nonempty"):
-        ScriptControl(logs_dir=tmp_path / "logs", task_dir=str(task), script_relpath="private/empty.sh")
-    with pytest.raises(ValueError, match="missing"):
-        ScriptControl(logs_dir=tmp_path / "logs", task_dir=str(task), script_relpath="private/absent.sh")
+        ScriptControl(logs_dir=tmp_path / "logs", script_path=str(empty))
+    with pytest.raises(ValueError, match="nonempty"):
+        ScriptControl(logs_dir=tmp_path / "logs", script_path=str(tmp_path / "absent.sh"))
+
+
+def test_script_control_jobs_must_carry_a_nonempty_base64_control_script(make_sidecar, tmp_path: Path) -> None:
+    runner = FakeHarbor()
+    sidecar = make_sidecar(runner)
+    task = make_task(tmp_path)
+    rejected = [
+        ({}, "needs a nonempty control_script"),
+        ({"control_script": ""}, "needs a nonempty control_script"),
+        ({"control_script": "!!not base64!!"}, "must be base64"),
+    ]
+    for index, (extra, message) in enumerate(rejected):
+        status, body = submit(sidecar, task, f"script-{index}", agent=SCRIPT_CONTROL_IMPORT_PATH, **extra)
+        assert status == 400 and message in body["error"], body
+    status, body = submit(sidecar, task, "oracle-script", agent="oracle", **control_fields(SCRIPT_CONTROL_IMPORT_PATH))
+    assert status == 400 and "only for" in body["error"]
+    assert runner.runs == []

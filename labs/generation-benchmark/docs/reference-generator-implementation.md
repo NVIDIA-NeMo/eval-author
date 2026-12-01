@@ -199,7 +199,7 @@ starts fresh.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /jobs` | One task bundle tar plus `{name, agent, model?, client_task_path, client_trials_dir}`. A `config` field is rejected. Returns when the job is queued |
+| `POST /jobs` | One task bundle tar plus `{name, agent, model?, client_task_path, client_trials_dir, control_script?}`. `control_script` is the bytes of the wrong-answer script, sent only with `generation_controls:ScriptControl`. A `config` field is rejected. Returns when the job is queued |
 | `GET /jobs/{name}` | Status and exit code |
 | `GET /jobs/{name}/artifacts` | The trial directory, with agent environment values removed |
 
@@ -214,11 +214,13 @@ job request does not include a Harbor version.
 
 **Agents.** `agent` must be `A`'s `agent_bundle_id`, `oracle`, `nop`, or
 `generation_controls:ScriptControl`. That class is code in this
-implementation, imported on the host. The coding agent writes the wrong answer as a
-nonempty regular script at `private/incorrect.sh` in the task directory. At this layer
-that file is part of the bundle, and `ScriptControl` reads it there; the sidecar has no
-`control_script` field. PR 263 sends the script as a `control_script` job field instead,
-so the sidecar never reads `private/`.
+implementation, imported on the host. The container writes the wrong answer as
+a nonempty regular script at `<task-dir>/private/incorrect.sh`, where `<task-dir>` is the
+Harbor task directory the job runs. The shim reads that file and sends its bytes as the job's
+`control_script`. The bundle keeps `private/`, so its checksum matches the task that
+`task_evidence.py` prepared. The sidecar never runs anything from `private/`.
+The sidecar rejects `control_script` with any other agent, and it rejects a ScriptControl
+job without one or with an empty one.
 Inside the disposable trial container (the same environment where `solve.sh`
 runs), `ScriptControl` uploads the script to `/tmp/incorrect.sh`,
 runs `bash /tmp/incorrect.sh`, and captures output to `/logs/agent/script-control.txt`.
@@ -278,7 +280,7 @@ Harbor is a different version.
 
 | Command | Behavior |
 | --- | --- |
-| `harbor trial start -p <task> -a <agent> --trial-name <n> --trials-dir <d>` | Tar the task under its basename, `POST /jobs` as a trial named `<n>`, block until it finishes, unpack the artifacts into `<d>/<n>/`, and exit with Harbor's code. For `-a generation_controls:ScriptControl`, also send `private/incorrect.sh` from the directory that holds `<task>` as `control_script` |
+| `harbor trial start -p <task> -a <agent> --trial-name <n> --trials-dir <d>` | Tar the task under its basename, `POST /jobs` as a trial named `<n>`, block until it finishes, unpack the artifacts into `<d>/<n>/`, and exit with Harbor's code. For `-a generation_controls:ScriptControl`, also send `<task>/private/incorrect.sh` as `control_script` |
 | `harbor run -p <task> -a <agent> --jobs-dir <d> --job-name <n>` | The same, as a job, unpacked into `<d>/<n>/` |
 | `harbor task init` and other subcommands that need no Docker | Pass through to `/opt/harbor-real/bin/harbor` |
 | `harbor view` and any other subcommand that needs Docker or a server | Exit non-zero with a message that names the sidecar |
@@ -330,8 +332,7 @@ The entrypoint runs inside the container, in this order.
    `codex exec --json --skip-git-repo-check -s danger-full-access -C /workspace -`.
    `workspace-write` would block the shim's calls to the sidecar. The
    container is already the sandbox.
-   Then, before restoring the snapshot for the next tool, copy a task to
-   `/output/tasks/<slug>/` when task-create's technical acceptance recheck
+   Then, before restoring the snapshot for the next tool, copy `.eval-author/tasks/<slug>/` to `/output/tasks/<slug>/` when task-create's technical acceptance recheck
    passes, and append the tool's attempt line to `logs/attempts.jsonl`. Each
    attempt line includes the journey's `pending_question`. The restore deletes
    the task directory and its acceptance record, so no later step can copy them. The restore keeps the environment kit at `.eval-author/.working/environments/<agent-slug>/`. The first tool's task-create builds that kit with `eval-author-environment`, and later tools reuse it, so each tool does not rebuild it. Headless runs never record

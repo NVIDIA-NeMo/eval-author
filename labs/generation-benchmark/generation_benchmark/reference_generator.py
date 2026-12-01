@@ -11,10 +11,10 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal
 
 from metric_benchmark.models import Digest, Model, Text
-from pydantic import Field, StringConstraints, field_validator, model_validator
+from pydantic import Field, StringConstraints, field_validator
 
 from generation_benchmark.models import InputRef, SchemaModel, read_yaml
 
@@ -156,12 +156,6 @@ class OperatorAnswers(SchemaModel):
     ethos_confirmation: EthosConfirmation
     journey_update: JourneyUpdate
     authorizations: Authorizations
-
-    @model_validator(mode="after")
-    def authorizations_match_scope(self) -> Self:
-        if self.authorizations != self.journey_update.scopes.expand.authorizations:
-            raise ValueError("authorizations differs from journey_update.scopes.expand.authorizations")
-        return self
 
 
 def load_operator_answers(path: Path) -> OperatorAnswers:

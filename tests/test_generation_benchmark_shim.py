@@ -11,10 +11,11 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from generation_controls import SCRIPT_CONTROL_IMPORT_PATH
 from generator import harbor_shim
 from generator.harbor_shim import HOST_ESCAPE_FLAGS, extract_tar, pack_tree, parse_submission
 from generator.sidecar import HarborSidecar
-from test_generation_benchmark_sidecar import FakeHarbor, make_task, smoke_agent
+from test_generation_benchmark_sidecar import CONTROL_SCRIPT, FakeHarbor, make_task, smoke_agent
 
 SHIM = Path(harbor_shim.__file__)
 
@@ -233,6 +234,37 @@ def test_shim_runs_a_job_and_reports_a_failed_run(capsys, sidecar, tmp_path: Pat
     runner.exit_code = 1
     code, err = run_shim(capsys, "trial", "start", "-p", str(task), "-a", "oracle", "--trials-dir", str(jobs))
     assert code == 1 and "failed" in err
+
+
+def test_script_control_sends_the_private_script_as_control_script(capsys, sidecar, tmp_path: Path) -> None:
+    _server, runner = sidecar
+    task = make_task(tmp_path / "client")
+    (task / "private").mkdir()
+    (task / "private" / "incorrect.sh").write_bytes(CONTROL_SCRIPT)
+    trials = tmp_path / "client" / "trials"
+    code, err = run_shim(
+        capsys,
+        "trial",
+        "start",
+        "-p",
+        str(task),
+        "-a",
+        SCRIPT_CONTROL_IMPORT_PATH,
+        "--trial-name",
+        "s",
+        "--trials-dir",
+        str(trials),
+    )
+    assert code == 0, err
+    assert Path(runner.runs[0].agent_config.kwargs["script_path"]).read_bytes() == CONTROL_SCRIPT
+
+
+def test_script_control_without_a_private_script_fails_before_the_sidecar(capsys, sidecar, tmp_path: Path) -> None:
+    _server, runner = sidecar
+    task = make_task(tmp_path / "client")
+    code, err = run_shim(capsys, "trial", "start", "-p", str(task), "-a", SCRIPT_CONTROL_IMPORT_PATH)
+    assert code == 2 and "needs a nonempty regular file" in err
+    assert runner.runs == []
 
 
 def test_shim_reports_a_sidecar_rejection(capsys, sidecar, tmp_path: Path) -> None:

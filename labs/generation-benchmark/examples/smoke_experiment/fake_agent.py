@@ -122,7 +122,9 @@ def contract(slug: str) -> dict:
     }
 
 
-def close_gap(fields: dict[str, str], workspace: Path, draft: Path, measurements: Path, slug: str, tool: str) -> Path:
+def close_gap(
+    fields: dict[str, str], workspace: Path, task_dir: Path, measurements: Path, slug: str, tool: str
+) -> Path:
     """Record the controls and two agent runs, measure the agent runs, and verify closure."""
     harbor_python = fields["Harbor Python"]
     report = workspace / fields["Gap report"]
@@ -138,7 +140,7 @@ def close_gap(fields: dict[str, str], workspace: Path, draft: Path, measurements
             task_evidence,
             "prepare",
             "--task-dir",
-            draft,
+            task_dir,
             "--contract",
             measurements / "contract.json",
             "--out",
@@ -176,7 +178,7 @@ def close_gap(fields: dict[str, str], workspace: Path, draft: Path, measurements
                 "trial",
                 "start",
                 "-p",
-                draft,
+                task_dir,
                 "-a",
                 agent,
                 "--trial-name",
@@ -267,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
             "--task",
             task,
             "--status",
-            "accepted",
+            "draft",
             "--source",
             "task_pipeline.py verify accepted two closure runs",
             "--evidence",

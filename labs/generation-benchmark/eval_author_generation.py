@@ -24,7 +24,6 @@ from generation_benchmark.models import (
     GenerationAgent,
     GenerationRequest,
     GenerationResponse,
-    ScoreRequest,
     read_json,
     write_model,
 )
@@ -43,7 +42,6 @@ from generator.harbor_shim import TOKEN_ENV, URL_ENV
 from generator.sidecar import HarborSidecar
 from harbor.models.trial.config import AgentConfig
 
-GAP_REPORT = "audit-coverage-report.json"
 STOP_SECONDS = 20
 EXIT_FAILED = 2
 EXIT_TERMINATED = 128 + signal.SIGTERM
@@ -180,23 +178,13 @@ def host_mounts(
     request_path: Path,
     workspace: Path,
     output_dir: Path,
-    request: GenerationRequest,
     settings: ReferenceSettings,
 ) -> list[Mount]:
-    """The only host paths the container sees."""
-    metric_output = Path(request.metric_output_dir)
-    subset_metric_dir = metric_output.parent
-    score_request = ScoreRequest.model_validate(read_json(subset_metric_dir / "request.json"))
-    if score_request.metric_setup_dir is None:
-        raise ValueError(f"{subset_metric_dir / 'request.json'} names no metric_setup_dir")
-    setup_dir = subset_metric_dir / score_request.metric_setup_dir
+    """The only host paths the container sees. The staged workspace carries the rest."""
     mounts = [
         Mount(workspace, "/input"),
         Mount(output_dir, "/output", readonly=False),
         Mount(request_path, "/request.json"),
-        Mount(subset_metric_dir / "workspace" / "trials", "/mounts/trials"),
-        Mount(setup_dir / ".eval-author" / "audit.md", "/mounts/audit.md"),
-        Mount(metric_output / GAP_REPORT, "/mounts/gap-report.json"),
         Mount(Path(settings.prompt.path), "/mounts/prompt.md"),
         Mount(Path(settings.operator_answers.path), "/mounts/operator-answers.yaml"),
     ]
@@ -256,13 +244,13 @@ def run(
         if settings.network == "internal":
             return _fail(output_dir, INTERNAL_NETWORK_ERROR)
         try:
-            mounts = host_mounts(request_path, workspace, output_dir, request, settings)
+            mounts = host_mounts(request_path, workspace, output_dir, settings)
             name = container_name(request_path, request)
         except LaunchError as exc:
             return _fail(output_dir, exc.error, exc.detail)
         except (OSError, ValueError, KeyError) as exc:
             return _fail(output_dir, f"invalid_inputs: {exc}")
-        return _launch(request, settings, mounts, name, output_dir, docker, start_sidecar)
+        return _launch(request, settings, workspace, mounts, name, output_dir, docker, start_sidecar)
     except _Terminated:
         return EXIT_TERMINATED
     finally:
@@ -272,6 +260,7 @@ def run(
 def _launch(
     request: GenerationRequest,
     settings: ReferenceSettings,
+    workspace: Path,
     mounts: list[Mount],
     name: str,
     output_dir: Path,
@@ -284,9 +273,8 @@ def _launch(
         try:
             if not image_matches(settings.image_id, generator_source_digest(), docker.inspect):
                 return _fail(output_dir, "image_mismatch", image_mismatch_message(settings.image_id))
-            trials = next(mount.source for mount in mounts if mount.target == "/mounts/trials")
             try:
-                agent_config = resolve_agent_config(request, trials)
+                agent_config = resolve_agent_config(request, workspace / "trials")
             except (OSError, ValueError, KeyError) as exc:
                 return _fail(output_dir, "adapter_failed", f"cannot resolve A's Harbor config: {exc}")
             agent = GenerationAgent(

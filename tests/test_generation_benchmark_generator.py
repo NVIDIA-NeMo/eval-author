@@ -27,7 +27,7 @@ import pytest
 import yaml
 from eval_author_generation import DockerCli, container_name, start_harbor_sidecar
 from generation_benchmark.digests import iter_tree_files, pythonpath_env
-from generation_benchmark.models import GenerationAgent, GenerationRequest, ScoreRequest
+from generation_benchmark.models import GenerationAgent, GenerationRequest
 from generation_benchmark.reference_generator import (
     INTERNAL_NETWORK_ERROR,
     SOURCE_LABEL,
@@ -56,9 +56,6 @@ EXPECTED_MOUNTS = {
     "/input": True,
     "/output": False,
     "/request.json": True,
-    "/mounts/trials": True,
-    "/mounts/audit.md": True,
-    "/mounts/gap-report.json": True,
     "/mounts/prompt.md": True,
     "/mounts/operator-answers.yaml": True,
 }
@@ -99,7 +96,7 @@ def test_settings_reject_unknown_fields_and_launcher_variables() -> None:
             ReferenceSettings.model_validate(bad)
 
 
-def test_operator_answers_reject_unknown_fields_and_mismatched_authorizations() -> None:
+def test_operator_answers_reject_unknown_fields() -> None:
     OperatorAnswers.model_validate(smoke_answers())
     top = smoke_answers()
     top["extra"] = True
@@ -107,13 +104,9 @@ def test_operator_answers_reject_unknown_fields_and_mismatched_authorizations() 
     nested["journey_update"]["scopes"]["expand"]["authorizations"]["network"] = True
     prerequisite = smoke_answers()
     prerequisite["journey_update"]["prerequisites"]["python"] = {"status": "confirmed", "source": "operator"}
-    mismatched = smoke_answers()
-    mismatched["authorizations"]["model_calls"] = True
     for bad in (top, nested, prerequisite):
         with pytest.raises(ValidationError, match="Extra inputs"):
             OperatorAnswers.model_validate(bad)
-    with pytest.raises(ValidationError, match="authorizations differs"):
-        OperatorAnswers.model_validate(mismatched)
 
 
 def test_entrypoint_compares_the_agent_under_test_covered_set() -> None:
@@ -122,7 +115,8 @@ def test_entrypoint_compares_the_agent_under_test_covered_set() -> None:
         "coverage_by_evidence_class": {"agent_under_test": {"covered": ["b", "a"]}},
     }
     assert covered_tools(split) == ["a", "b"]
-    assert covered_tools({"covered": ["beta", "alpha"]}) == ["alpha", "beta"]
+    with pytest.raises(ValueError, match="agent_under_test"):
+        covered_tools({"covered": ["beta", "alpha"]})
     with pytest.raises(ValueError):
         covered_tools({})
 
@@ -236,37 +230,20 @@ def host_tree(
     prompt: str = "Close `{{tool_name}}`.\n",
     harbor: dict[str, Any] | None = None,
 ) -> HostTree:
-    """The paths a stage 3 run hands the launcher: a pending dir, its subset metric dir, and settings files."""
+    """The paths a stage 3 run hands the launcher: a pending dir with its staged workspace, and settings files."""
     case = root / "cases" / "case-0003"
     pending = case / "generation" / "subset-000001.pending-42"
     workspace = pending / "workspace"
     workspace.mkdir(parents=True)
     (workspace / "ETHOS.md").write_text("ethos\n", encoding="utf-8")
-    output = pending / "output"
-    output.mkdir()
-    subset = case / "metric-subsets" / "subset-000001"
-    trial = subset / "workspace" / "trials" / "alpha"
+    trial = workspace / "trials" / "alpha"
     trial.mkdir(parents=True)
     write_json(
         trial / "result.json",
         {"config": {"agent": {"import_path": "examples.smoke_experiment.agents.smoke_case.smoke_agent:SmokeAgent"}}},
     )
-    setup = case / "metric-setup"
-    (setup / ".eval-author").mkdir(parents=True)
-    (setup / ".eval-author" / "audit.md").write_text("# audit\n", encoding="utf-8")
-    (subset / "output").mkdir()
-    write_json(subset / "output" / "audit-coverage-report.json", {"covered": []})
-    score_request = ScoreRequest.model_validate(
-        {
-            "case_id": "smoke_case",
-            "scope": "subset",
-            "subset_id": "s1",
-            "metric_setup_dir": str(setup),
-            "tasks": [{"task_id": "alpha", "revision": 1}],
-            "trials": [{"task_id": "alpha", "revision": 1, "status": "completed", "trial_path": "trials/alpha"}],
-        }
-    )
-    write_json(subset / "request.json", score_request.to_payload())
+    output = pending / "output"
+    output.mkdir()
     files = root / "experiment"
     files.mkdir()
     prompt_path = files / "prompt.md"
@@ -278,7 +255,6 @@ def host_tree(
             "case_id": "smoke_case",
             "eval_subset_id": "s1",
             "tasks": [{"task_id": "alpha", "revision": 1}],
-            "metric_output_dir": str(subset / "output"),
             "agent": {
                 "agent_bundle_id": "smoke-agent",
                 "revision": "1",
@@ -316,13 +292,9 @@ def test_invalid_settings_fail_before_any_docker_call(tmp_path: Path, change: di
     assert docker.calls == []
 
 
-@pytest.mark.parametrize("field", ["unknown", "authorizations"])
-def test_bad_operator_answers_fail_before_any_docker_call(tmp_path: Path, field: str) -> None:
+def test_bad_operator_answers_fail_before_any_docker_call(tmp_path: Path) -> None:
     answers = smoke_answers()
-    if field == "unknown":
-        answers["journey_update"]["notes"] = "extra"
-    else:
-        answers["authorizations"]["docker"] = False
+    answers["journey_update"]["notes"] = "extra"
     tree = host_tree(tmp_path, answers=answers)
     docker = FakeDocker(tree.output, image=matching_image(IMAGE))
     assert tree.run(docker, FakeSidecar()) == 2
@@ -406,8 +378,7 @@ def test_sigterm_stops_the_container_and_sidecar_and_exits_143(tmp_path: Path) -
 def test_agent_inputs_resolve_from_the_recorded_trial_config(tmp_path: Path) -> None:
     tree = host_tree(tmp_path, harbor={"import_path": "{input:source}"})
     request = GenerationRequest.model_validate(read_json(tree.request))
-    trials = Path(request.metric_output_dir).parent / "workspace" / "trials"
-    config = eval_author_generation.resolve_agent_config(request, trials)
+    config = eval_author_generation.resolve_agent_config(request, tree.workspace / "trials")
     assert config.import_path == "examples.smoke_experiment.agents.smoke_case.smoke_agent:SmokeAgent"
 
 
@@ -417,7 +388,6 @@ def test_container_name_falls_back_to_sanitized_ids(tmp_path: Path) -> None:
             "case_id": "Case 7/x",
             "eval_subset_id": "s:1",
             "tasks": [{"task_id": "alpha", "revision": 1}],
-            "metric_output_dir": "/m",
             "agent": {"agent_bundle_id": "a", "revision": "1", "harbor": {}},
         }
     )
@@ -467,14 +437,6 @@ def test_signing_checks_the_image_label_against_the_generation_digest(tmp_path: 
     sign_experiment(exp, image_inspector=labelled(digest))
     check_experiment(exp, image_inspector=labelled(digest))
     assert inspected == [IMAGE] * 4
-
-
-def test_signing_rejects_bad_operator_answers(tmp_path: Path) -> None:
-    answers = smoke_answers()
-    answers["authorizations"]["harbor"] = False
-    exp = _reference_shaped_experiment(tmp_path / "exp", answers=answers)
-    with pytest.raises(ValueError, match="authorizations differs"):
-        sign_experiment(exp, image_inspector=lambda image_id: pytest.fail("inspected before answers"))
 
 
 def test_settings_without_image_id_never_inspect_an_image() -> None:
@@ -570,7 +532,6 @@ def launch(
     settings: dict[str, Any] | None = None,
     max_gaps: int | None = None,
     workspace: Path | None = None,
-    metric_output_dir: Path | None = None,
     start_sidecar: eval_author_generation.StartSidecar = start_harbor_sidecar,
 ) -> tuple[int, Path]:
     """Rerun the launcher on the published subset's request with changes, outside the work root."""
@@ -579,8 +540,6 @@ def launch(
     request = copy.deepcopy(request)
     request["settings"].update(settings or {})
     request["max_gaps"] = max_gaps
-    if metric_output_dir is not None:
-        request["metric_output_dir"] = str(metric_output_dir)
     root.mkdir(parents=True, exist_ok=True)
     write_json(root / "request.json", request)
     output = root / "output"
@@ -602,20 +561,20 @@ def _no_container(name: str) -> bool:
 
 
 @docker_only
-def test_reference_run_accepts_gamma_and_keeps_delta_a_draft(reference_run: ReferenceRun) -> None:
+def test_reference_run_copies_the_passing_task_as_draft(reference_run: ReferenceRun) -> None:
     output = reference_run.output
     response = reference_run.response()
     assert response["error"] is None and response["unattempted"] == []
     by_slug = {attempt["slug"]: attempt for attempt in response["attempts"]}
     assert sorted(by_slug) == ["cover-delta", "cover-gamma"]
-    assert by_slug["cover-delta"]["status"] == "draft"
+    assert by_slug["cover-delta"]["status"] == "failed"
     assert by_slug["cover-delta"]["pending_question"] == "Run the closure trials for cover-delta?"
-    assert (by_slug["cover-gamma"]["status"], by_slug["cover-gamma"]["task_path"]) == ("accepted", "tasks/cover-gamma")
+    assert (by_slug["cover-gamma"]["status"], by_slug["cover-gamma"]["task_path"]) == ("draft", "tasks/cover-gamma")
     assert sorted(path.name for path in (output / "tasks").iterdir()) == ["cover-gamma"]
     lines = [json.loads(line) for line in (output / "logs" / "attempts.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [(line["slug"], line["status"], line["pending_question"]) for line in lines] == [
-        ("cover-delta", "draft", "Run the closure trials for cover-delta?"),
-        ("cover-gamma", "accepted", None),
+        ("cover-delta", "failed", "Run the closure trials for cover-delta?"),
+        ("cover-gamma", "draft", None),
     ]
     verification = read_json(output / "logs" / "cover-gamma" / "verify.json")
     assert isinstance(verification, dict) and verification["accepted"] is True
@@ -695,6 +654,20 @@ def test_sidecar_that_cannot_bind_is_adapter_failed(reference_run: ReferenceRun,
 
 
 @docker_only
+@docker_only
+def test_authorizations_that_differ_from_the_payload_are_authorizations_mismatch(
+    reference_run: ReferenceRun, tmp_path: Path
+) -> None:
+    answers = smoke_answers()
+    answers["authorizations"]["docker"] = False
+    answers_path = tmp_path / "operator-answers.yaml"
+    answers_path.write_text(yaml.safe_dump(answers), encoding="utf-8")
+    code, output = launch(reference_run, tmp_path / "run", settings={"operator_answers": {"path": str(answers_path)}})
+    assert code == 2
+    assert reference_run.response(output)["error"] == "authorizations_mismatch"
+
+
+@docker_only
 def test_host_journey_state_is_replaced_and_max_gaps_truncates(reference_run: ReferenceRun, tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     shutil.copytree(reference_run.generation / "workspace", workspace)
@@ -707,7 +680,7 @@ def test_host_journey_state_is_replaced_and_max_gaps_truncates(reference_run: Re
     )
     assert code == 0, reference_run.response(output)
     response = reference_run.response(output)
-    assert [(a["slug"], a["status"]) for a in response["attempts"]] == [("cover-delta", "draft")]
+    assert [(a["slug"], a["status"]) for a in response["attempts"]] == [("cover-delta", "failed")]
     assert response["unattempted"] == ["gamma"]
     assert not (output / "tasks").exists() or not any((output / "tasks").iterdir())
     events = _events(output / "logs" / "cover-delta" / "transcript.jsonl")
@@ -716,14 +689,14 @@ def test_host_journey_state_is_replaced_and_max_gaps_truncates(reference_run: Re
 
 @docker_only
 def test_altered_covered_set_is_baseline_measurement_mismatch(reference_run: ReferenceRun, tmp_path: Path) -> None:
-    subset = tmp_path / "metric-subsets" / "subset-000000"
-    shutil.copytree(reference_run.work_root / "cases" / "case-0000" / "metric-subsets" / "subset-000000", subset)
-    report_path = subset / "output" / "audit-coverage-report.json"
+    workspace = tmp_path / "workspace"
+    shutil.copytree(reference_run.generation / "workspace", workspace)
+    report_path = workspace / "metric-output" / "audit-coverage-report.json"
     report = read_json(report_path)
     assert isinstance(report, dict)
     report["coverage_by_evidence_class"]["agent_under_test"]["covered"] = ["alpha"]
     report_path.write_text(json.dumps(report), encoding="utf-8")
-    code, output = launch(reference_run, tmp_path / "run", metric_output_dir=subset / "output")
+    code, output = launch(reference_run, tmp_path / "run", workspace=workspace)
     assert code == 3
     assert reference_run.response(output)["error"] == "baseline_measurement_mismatch"
     assert (output / "baseline-report.json").is_file()

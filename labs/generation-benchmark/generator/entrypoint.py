@@ -64,9 +64,14 @@ REPORT = EVAL_AUTHOR / "audit-coverage-report.json"
 BASELINE_TRIALS = EVAL_AUTHOR / "jobs" / "baseline"
 BASELINE_MEASUREMENTS = EVAL_AUTHOR / "baseline-measurements"
 JOURNEY_FILES = ("journey-state.json", "journey-state.lock")
+ENVIRONMENT_KIT = EVAL_AUTHOR / ".working" / "environments"
+STAGED_TRIALS = WORKSPACE / "trials"
+STAGED_AUDIT = WORKSPACE / "metric-setup" / ".eval-author" / "audit.md"
+STAGED_GAP_REPORT = WORKSPACE / "metric-output" / "audit-coverage-report.json"
 
 BASELINE_REPORT = "baseline-report.json"
 BASELINE_MISMATCH = "baseline_measurement_mismatch"
+AUTHORIZATIONS_MISMATCH = "authorizations_mismatch"
 VERIFICATION_SCHEMA = "nemo.eval_author.task_gap_verification.v2"
 _TAIL = 2000
 
@@ -123,14 +128,14 @@ def task_pipeline(*args: str | Path) -> list[str | Path]:
 
 
 def covered_tools(report: object) -> list[str]:
-    """The agent-under-test covered set when the report splits evidence classes, else its covered list."""
+    """The covered set of the agent under test, from `coverage_by_evidence_class.agent_under_test`."""
     if not isinstance(report, dict):
         raise ValueError("coverage report must be a JSON object")
     by_class = report.get("coverage_by_evidence_class")
     bucket = by_class.get("agent_under_test") if isinstance(by_class, dict) else None
-    covered = bucket.get("covered") if isinstance(bucket, dict) else report.get("covered")
+    covered = bucket.get("covered") if isinstance(bucket, dict) else None
     if not isinstance(covered, list):
-        raise ValueError("coverage report has no covered list")
+        raise ValueError("coverage report has no agent_under_test covered list")
     return sorted(str(name) for name in covered)
 
 
@@ -219,10 +224,10 @@ class Generation:
         for name in JOURNEY_FILES:
             (EVAL_AUTHOR / ".working" / name).unlink(missing_ok=True)
         BASELINE_TRIALS.mkdir(parents=True, exist_ok=True)
-        for trial in sorted((MOUNTS / "trials").iterdir()):
+        for trial in sorted(STAGED_TRIALS.iterdir()):
             if trial.is_dir() and not trial.is_symlink():
                 copy_tree_filtered(trial, BASELINE_TRIALS / trial.name)
-        shutil.copyfile(MOUNTS / "audit.md", AUDIT)
+        shutil.copyfile(STAGED_AUDIT, AUDIT)
 
     def seed_journey(self) -> None:
         log("seeding journey state")
@@ -242,6 +247,8 @@ class Generation:
             },
             "runtime": {"status": "verified", "source": f"{source}: {selected.get('cli')} {selected.get('version')}"},
         }
+        if self.answers.journey_update.scopes.expand.authorizations != self.answers.authorizations:
+            raise StepFailed(AUTHORIZATIONS_MISMATCH, code=2)
         agent = self.request.agent.agent_bundle_id
         run(journey("init", "--journey", "expand", "--setup", "harbor", "--agent", agent), step="journey_state.py init")
         confirmation = self.answers.ethos_confirmation
@@ -299,7 +306,7 @@ class Generation:
         self.baseline_report_path = BASELINE_REPORT
         try:
             remeasured = covered_tools(read_json(REPORT))
-            stage2 = covered_tools(read_json(MOUNTS / "gap-report.json"))
+            stage2 = covered_tools(read_json(STAGED_GAP_REPORT))
         except (OSError, ValueError) as exc:
             raise StepFailed(f"cannot compare covered sets: {exc}") from exc
         if remeasured != stage2:
@@ -317,8 +324,18 @@ class Generation:
         shutil.copytree(EVAL_AUTHOR, SNAPSHOT, symlinks=True)
 
     def restore(self) -> None:
+        """Reset `.eval-author/` to the snapshot, keeping the environment kit an earlier tool's task-create built."""
+        kept = Path(tempfile.mkdtemp(prefix="eval-author-kit-")) / "environments"
+        has_kit = ENVIRONMENT_KIT.is_dir() and not ENVIRONMENT_KIT.is_symlink()
+        if has_kit:
+            shutil.copytree(ENVIRONMENT_KIT, kept, symlinks=True)
         shutil.rmtree(EVAL_AUTHOR)
         shutil.copytree(SNAPSHOT, EVAL_AUTHOR, symlinks=True)
+        if has_kit:
+            shutil.rmtree(ENVIRONMENT_KIT, ignore_errors=True)
+            ENVIRONMENT_KIT.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(kept, ENVIRONMENT_KIT)
+        shutil.rmtree(kept.parent, ignore_errors=True)
 
     def prompt_for(self, tool: dict[str, Any]) -> str:
         paths = tool["paths"]
@@ -369,7 +386,7 @@ class Generation:
         if agent.returncode != 0:
             reason = "; ".join(part for part in (reason, f"agent exited {agent.returncode}") if part)
         task_path: str | None = None
-        if status == "accepted":
+        if status == "draft":
             copy_tree_filtered(EVAL_AUTHOR / "tasks" / slug, OUTPUT / "tasks" / slug)
             task_path = f"tasks/{slug}"
         log(f"{slug}: {status}{f' ({reason})' if reason else ''}")
@@ -384,7 +401,10 @@ class Generation:
         )
 
     def acceptance(self, slug: str, log_dir: Path) -> tuple[str, str | None, str | None]:
-        """Accept only when journey state, the verification JSON, and `check-acceptance` all agree."""
+        """Run the technical recheck: a verification JSON with `accepted: true` and a passing `check-acceptance`.
+
+        A pass returns `draft`, the highest status a headless run reaches. Only a user decision records Accepted.
+        """
         task = f".eval-author/tasks/{slug}"
         try:
             shown = run_json(journey("show"), step="journey_state.py show")
@@ -393,11 +413,8 @@ class Generation:
         state = shown.get("state") or {}
         pending_question = state.get("pending_question")
         record = (state.get("tasks") or {}).get(task)
-        readiness = (shown.get("task_readiness") or {}).get(task) or {}
         if record is None:
             return "failed", f"task-create recorded no status for {task}", pending_question
-        if record.get("status") != "accepted" or readiness.get("status") != "accepted":
-            return "draft", readiness.get("reason") or record.get("source"), pending_question
         failures: list[str] = []
         for evidence in record.get("evidence") or []:
             try:
@@ -422,7 +439,7 @@ class Generation:
             (log_dir / "check-acceptance.json").write_text(check.stdout, encoding="utf-8")
             if check.returncode == 0:
                 shutil.copyfile(path, log_dir / "verify.json")
-                return "accepted", None, pending_question
+                return "draft", None, pending_question
             failures.append(f"check-acceptance on {evidence['path']} exited {check.returncode}")
         detail = "; ".join(failures) or f"no {VERIFICATION_SCHEMA} evidence with accepted: true"
         return "failed", detail, pending_question

@@ -6,10 +6,9 @@
 from __future__ import annotations
 
 import shlex
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
-from generation_benchmark.models import resolve_evidence
 from harbor.agents.base import BaseAgent
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
@@ -21,11 +20,11 @@ LOG_NAME = "script-control.txt"
 
 
 class ScriptControl(BaseAgent):
-    """Run the task's wrong-answer script inside the disposable trial container.
+    """Run the wrong-answer script inside the disposable trial container.
 
-    The script is a nonempty regular file under the task's `private/` directory.
-    It is uploaded and executed with bash in the trial environment; no file from
-    the task bundle is imported into the host process.
+    The script is the `control_script` the sidecar wrote from the job request. The
+    sidecar never reads it from the task bundle. It is uploaded and executed with
+    bash in the trial environment; no file is imported into the host process.
     """
 
     def __init__(
@@ -33,22 +32,15 @@ class ScriptControl(BaseAgent):
         logs_dir: Path,
         model_name: str | None = None,
         *,
-        task_dir: str | Path | None = None,
-        script_relpath: str = DEFAULT_SCRIPT_RELPATH,
+        script_path: str | Path | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(logs_dir=logs_dir, model_name=model_name, **kwargs)
-        if task_dir is None:
-            raise ValueError("ScriptControl requires the task_dir agent kwarg")
-        if PurePosixPath(script_relpath).parts[:1] != ("private",):
-            raise ValueError(f"ScriptControl script must be under private/: {script_relpath}")
-        root = Path(task_dir)
-        try:
-            script = resolve_evidence(root, script_relpath)
-        except FileNotFoundError:
-            raise ValueError(f"ScriptControl script is missing: {script_relpath}") from None
-        if not script.is_file() or script.stat().st_size == 0:
-            raise ValueError(f"ScriptControl script must be a nonempty regular file: {script_relpath}")
+        if script_path is None:
+            raise ValueError("ScriptControl requires the script_path agent kwarg")
+        script = Path(script_path)
+        if script.is_symlink() or not script.is_file() or script.stat().st_size == 0:
+            raise ValueError(f"ScriptControl script must be a nonempty regular file: {script}")
         self.script_path = script
 
     @staticmethod

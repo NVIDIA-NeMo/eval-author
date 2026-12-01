@@ -22,5 +22,6 @@ Run `task_evidence.py` with the Harbor Python. Write the wrong answer as a
 nonempty script at the wrong-answer script path under the draft, and pass the
 wrong-answer agent as `-a` for the incorrect control. Keep manifests, receipts,
 trials, measurements, and the verification JSON under the measurements path.
-Record the task with `journey_state.py record-task`: `accepted` only when
-`task_pipeline.py verify` accepts two closure runs, otherwise `draft`.
+Record the task with `journey_state.py record-task` as `draft`. Headless runs
+never record `accepted`; `task_pipeline.py verify` on two closure runs supplies
+the evidence the technical recheck reads.

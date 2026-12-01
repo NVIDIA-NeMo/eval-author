@@ -13,6 +13,7 @@ library so the host sidecar imports the same archive helpers.
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -166,6 +167,10 @@ BLOCKED_COMMANDS = {
     "version": "`harbor version` package version management is not available in the generator container.",
 }
 SUBMISSIONS = {("trial", "start"): "trial", ("run",): "job"}
+# Copies of generation_controls.SCRIPT_CONTROL_IMPORT_PATH and DEFAULT_SCRIPT_RELPATH. This module
+# stays standard-library only, so it cannot import generation_controls, which imports Harbor.
+SCRIPT_CONTROL_AGENT = "generation_controls:ScriptControl"
+CONTROL_SCRIPT_RELPATH = "private/incorrect.sh"
 VALUE_FLAGS = {
     "-p": "path",
     "--path": "path",
@@ -289,6 +294,14 @@ class SidecarClient:
         return status, json.loads(payload)
 
 
+def _control_script(task_dir: Path) -> str:
+    """The wrong-answer script under the task's `private/` directory, base64-encoded for the JSON metadata header."""
+    script = task_dir / CONTROL_SCRIPT_RELPATH
+    if script.is_symlink() or not script.is_file() or script.stat().st_size == 0:
+        raise ShimError(f"{SCRIPT_CONTROL_AGENT} needs a nonempty regular file at {script}")
+    return base64.b64encode(script.read_bytes()).decode("ascii")
+
+
 def submit(options: dict[str, str], kind: str) -> int:
     """Send one trial or job to the sidecar, wait for it, and unpack its artifacts into the client's directory."""
     url, token = os.environ.get(URL_ENV), os.environ.get(TOKEN_ENV)
@@ -317,6 +330,8 @@ def submit(options: dict[str, str], kind: str) -> int:
     }
     if "model" in options:
         metadata["model"] = options["model"]
+    if options["agent"] == SCRIPT_CONTROL_AGENT:
+        metadata["control_script"] = _control_script(task_dir)
     try:
         archive = pack_tree(task_dir, task_dir.name)
     except (OSError, ValueError) as exc:
