@@ -10,6 +10,8 @@ preview: workflows, skills, and saved artifacts may change between releases.
 
 ### Added
 
+- The experimental `tool_corpus.py import` command collects tool calls from many Compass traces into a private, versioned corpus. It records source digests and accounts for every selected call. It keeps related traces together in a fixed development/held-out split and deduplicates equivalent calls within each partition. Later imports append records without changing earlier ones. See [Build a tool corpus](docs/traces.md#build-a-tool-corpus-from-many-traces).
+
 - Harbor proof can regrade stored control and agent runs after a tests-only repair. Use `run --regrade-of` for recorded trials or `record-regrade-inputs` for workspace jobs. Regrade records retain source identities and the old and new test digests. Added negative controls run fresh. See [task evidence checks](docs/determinism-checks.md#verification-integrity-checks).
 
 - First-eval proposals and expansion task plans explain how Eval Author will

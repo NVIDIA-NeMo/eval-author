@@ -57,7 +57,8 @@ _IMAGE_OBJECT_START = re.compile(r'\{\s*"type"\s*:\s*"image"')
 _EMAIL = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
 _SSN = re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)")
 _IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
-_PHONE = re.compile(r"(?<!\w)(?:\+?\d[\d(). -]{6,}\d)(?!\w)")
+_UUID = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(?![0-9a-fA-F])")
+_PHONE = re.compile(r"(?<!\w)\+?\d[\d(). -]{6,}\d(?!\w)")
 _HOME_PATH = re.compile(r"(?<![\w/])/(?:home|Users)/[^/\s]+")
 _BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{12,}")
 _PRIVATE_KEY = re.compile(
@@ -326,7 +327,14 @@ def _redact_phone(value: str, counts: dict[str, int]) -> str:
         counts["phone"] = counts.get("phone", 0) + 1
         return "<redacted:phone>"
 
-    return _PHONE.sub(replace, value)
+    # A phone candidate can otherwise consume numeric groups of an adjacent UUID.
+    fragments: list[str] = []
+    start = 0
+    for uuid in _UUID.finditer(value):
+        fragments.extend((_PHONE.sub(replace, value[start : uuid.start()]), uuid.group()))
+        start = uuid.end()
+    fragments.append(_PHONE.sub(replace, value[start:]))
+    return "".join(fragments)
 
 
 def redact_text(value: str, counts: dict[str, int]) -> str:
@@ -348,16 +356,13 @@ def pseudonym(value: str) -> str:
     return f"anon-{_digest16(value)}"
 
 
-_LOST_CONTENT = re.compile(
-    "|".join(
-        (re.escape("<redacted:"), re.escape(IMAGE_MARKER), re.escape(AUDIO_MARKER), r"(?<![\w-])anon-[0-9a-f]{16}\b")
-    )
-)
+_LOSS_MARKERS = re.compile("|".join(map(re.escape, ("<redacted:", IMAGE_MARKER, AUDIO_MARKER))))
+_PSEUDONYM = re.compile(r"(?<![\w-])anon-[0-9a-f]{16}\b")
 
 
-def lost_source_content(value: str) -> bool:
+def lost_source_content(value: str, *, include_pseudonyms: bool = True) -> bool:
     """Whether a safe-copy string was rewritten: a redaction, a media placeholder or a pseudonym."""
-    return _LOST_CONTENT.search(value) is not None
+    return _LOSS_MARKERS.search(value) is not None or (include_pseudonyms and _PSEUDONYM.search(value) is not None)
 
 
 def safe_id(value: str) -> str:
