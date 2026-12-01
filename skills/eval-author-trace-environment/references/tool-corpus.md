@@ -19,6 +19,8 @@ uv run --with-requirements <eval-author>/requirements.txt \
 
 The review sheet samples parallel calls, retries, repeats, unpaired cases, failures, empty results, pagination, boundaries, undeclared schemas and successes. It also includes one row per accounting reason. Mark each item `agree` or `disagree`. For a disagreement, include a note.
 
+Edit only the verdict and note for each item. If the manifest changes before you record the review, sample a new sheet and review it against the current corpus.
+
 Every command prints one JSON object. `validate` exits 1 when it finds problems.
 Error messages never contain source content.
 

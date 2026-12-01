@@ -292,6 +292,47 @@ def test_inferred_outcomes(content: Any, failure: bool | None, failure_class: st
     assert tool_corpus.empty_result(content) is empty
 
 
+@pytest.mark.parametrize("change", ["corpus_id", "manifest_sha256", "record_id", "arguments", "account", "duplicate"])
+def test_reject_misbound_review(edge_corpus: Path, tmp_path: Path, change: str) -> None:
+    corpus = tmp_path / "c"
+    shutil.copytree(edge_corpus, corpus)
+    review = tool_corpus.sample(corpus, 1, "test")
+    for item in review["items"]:
+        item["verdict"] = "agree"
+    call = next(item["record"] for item in review["items"] if "record_id" in item["record"])
+    if change in ("corpus_id", "manifest_sha256"):
+        review[change] = "different"
+    elif change == "account":
+        next(item["record"] for item in review["items"] if item["case"].startswith("account:"))["reason"] = "wrong"
+    elif change == "duplicate":
+        review["items"].append(review["items"][0])
+    else:
+        call[change] = "missing" if change == "record_id" else {"changed": True}
+    findings = tmp_path / "sheet.json"
+    findings.write_text(json.dumps(review))
+    before = (corpus / "manifest.json").read_bytes()
+    with pytest.raises(tool_corpus.CorpusError):
+        tool_corpus.record_review(corpus, findings)
+    assert (corpus / "manifest.json").read_bytes() == before
+    assert not list((corpus / "reviews").glob("*.json"))
+
+
+@pytest.mark.parametrize("name", ["calls.jsonl", "accounting.jsonl"])
+def test_reject_review_if_record_file_changed(edge_corpus: Path, tmp_path: Path, name: str) -> None:
+    corpus = tmp_path / "c"
+    shutil.copytree(edge_corpus, corpus)
+    review = tool_corpus.sample(corpus, 1, "test")
+    for item in review["items"]:
+        item["verdict"] = "agree"
+    findings = tmp_path / "sheet.json"
+    findings.write_text(json.dumps(review))
+    path = corpus / name
+    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    with pytest.raises(tool_corpus.CorpusError, match="manifest digest"):
+        tool_corpus.record_review(corpus, findings)
+    assert not list((corpus / "reviews").glob("*.json"))
+
+
 def test_review_sheet_round_trip(edge_corpus: Path, tmp_path: Path) -> None:
     copy = tmp_path / "c"
     shutil.copytree(edge_corpus, copy)
@@ -308,6 +349,10 @@ def test_review_sheet_round_trip(edge_corpus: Path, tmp_path: Path) -> None:
     code, result = _run("record-review", "--corpus-dir", str(copy), "--findings", str(sheet))
     assert (code, result["agree"], result["disagree"]) == (0, len(review["items"]), 0)
     assert _run("validate", "--corpus-dir", str(copy))[1]["status"] == "valid"
+    review["items"][0]["note"] = "Second review of the earlier manifest"
+    sheet.write_text(json.dumps(review), encoding="utf-8")
+    code, result = _run("record-review", "--corpus-dir", str(copy), "--findings", str(sheet))
+    assert code == 2 and "manifest" in result["message"]
     # A later import keeps the review and its digest.
     shutil.copy(EDGE, tmp_path / "edge.atif.json")
     cohort = _cohort(

@@ -847,13 +847,19 @@ def assign_split(
 class _State:
     """Corpus files used to check the manifest and read records."""
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, *, verify_review_files: bool = False) -> None:
         self.directory = directory
-        self.manifest = Manifest.model_validate_json((directory / "manifest.json").read_bytes())
+        manifest_bytes = (directory / "manifest.json").read_bytes()
+        self.manifest = Manifest.model_validate_json(manifest_bytes)
+        self.manifest_sha256 = _sha256(manifest_bytes)
         self.split = json.loads((directory / "split.json").read_bytes())
-        self.lines: dict[str, list[str]] = {
-            name: (directory / name).read_text(encoding="utf-8").splitlines(keepends=True) for name in APPEND_ONLY
-        }
+        self.lines: dict[str, list[str]] = {}
+        for name in APPEND_ONLY:
+            raw = (directory / name).read_bytes()
+            if verify_review_files and name in ("calls.jsonl", "accounting.jsonl"):
+                if _sha256(raw) != self.manifest.files.get(name):
+                    raise CorpusError(f"{name} does not match its manifest digest")
+            self.lines[name] = raw.decode("utf-8").splitlines(keepends=True)
 
     def traces(self) -> list[TraceRecord]:
         return [TraceRecord.model_validate_json(line) for line in self.lines["traces.jsonl"]]
@@ -1508,7 +1514,7 @@ def sample(corpus: Path, per_case: int, salt: str) -> dict[str, Any]:
     return {
         "schema": REVIEW_SCHEMA,
         "corpus_id": state.manifest.corpus_id,
-        "manifest_sha256": _sha256((corpus / "manifest.json").read_bytes()),
+        "manifest_sha256": state.manifest_sha256,
         "salt": salt,
         "items": [
             {
@@ -1535,17 +1541,46 @@ def record_review(corpus: Path, findings: Path) -> dict[str, Any]:
     """Store a completed review sheet with the corpus and summarize it in the manifest."""
     raw = findings.read_bytes()
     review = json.loads(raw)
-    if review.get("schema") != REVIEW_SCHEMA:
+    if not isinstance(review, dict) or review.get("schema") != REVIEW_SCHEMA:
         raise CorpusError(f"findings do not match {REVIEW_SCHEMA}")
     items = review.get("items")
     if not isinstance(items, list) or not items:
         raise CorpusError("findings hold no items")
-    verdicts = Counter(item.get("verdict") for item in items)
-    if set(verdicts) - {"agree", "disagree"}:
+    if any(not isinstance(item, dict) or item.get("verdict") not in ("agree", "disagree") for item in items):
         raise CorpusError("every item needs a verdict of agree or disagree")
     if any(item["verdict"] == "disagree" and not item.get("note") for item in items):
         raise CorpusError("every disagreement needs a note")
-    state = _State(corpus)
+    state = _State(corpus, verify_review_files=True)
+    if review.get("corpus_id") != state.manifest.corpus_id:
+        raise CorpusError("review sheet belongs to a different corpus")
+    if review.get("manifest_sha256") != state.manifest_sha256:
+        raise CorpusError("the corpus manifest changed; sample a new review sheet")
+    calls = {call.record_id: call for call in state.calls()}
+    accounts = {_canonical(account.model_dump(mode="json", by_alias=True)) for account in state.accounts()}
+    seen: set[bytes] = set()
+    for item in items:
+        record = item.get("record")
+        case = item.get("case")
+        if not isinstance(record, dict) or not isinstance(case, str):
+            raise CorpusError("every review item needs a record and a case")
+        content = _canonical(record)
+        if case.startswith("account:"):
+            matches = content in accounts and case == f"account:{record.get('reason')}"
+        else:
+            record_id = record.get("record_id")
+            call = calls.get(record_id) if isinstance(record_id, str) else None
+            matches = (
+                call is not None
+                and case in REVIEW_CASES
+                and REVIEW_CASES[case](call)
+                and content == _canonical(call.model_dump(mode="json", by_alias=True))
+            )
+        if not matches:
+            raise CorpusError("review item does not match a corpus record for its case")
+        if content in seen:
+            raise CorpusError("review sheet repeats a record")
+        seen.add(content)
+    verdicts = Counter(item["verdict"] for item in items)
     digest = _sha256(raw)
     name = f"reviews/{digest.removeprefix('sha256:')[:20]}.json"
     if any(entry["file"] == name for entry in state.manifest.reviews):
