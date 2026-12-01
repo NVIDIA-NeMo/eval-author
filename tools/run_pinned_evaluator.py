@@ -13,11 +13,11 @@ from collect_skill_evaluations import EVALUATOR_REVISION
 
 UPSTREAM_CONTEXT_CHUNK_LIMIT = 512
 UPSTREAM_CONTEXT_SCALAR_LIMIT = 25_000_000
-# 640 * 639 / 2 pairs at an assumed 2048 dimensions require 418,775,040 scalars.
+# 660 * 659 / 2 pairs at an assumed 2048 dimensions require 445,378,560 scalars.
 # Actual dimensions remain provider-observed and subject to the scalar guard.
-CONTEXT_CHUNK_LIMIT = 640
+CONTEXT_CHUNK_LIMIT = 660
 CONTEXT_SCALAR_LIMIT = 450_000_000
-CONTEXT_POLICY = "full-pairwise-640chunks-450m-v1"
+CONTEXT_POLICY = "full-pairwise-660chunks-450m-v1"
 
 
 def main() -> None:
