@@ -21,7 +21,7 @@ from metric_benchmark.io import digest_file, json_bytes, read_json
 from generation_benchmark.models import DirectoryModel, Score, ScoreOutput, ScoreRequest, SetupRequest
 
 SETUP_STATE_SCHEMA = "nemo.eval_author.reference_metric_setup_state.v1"
-REPORT_SCHEMA = "nemo.eval_author.audit_coverage_report.v1"
+REPORT_SCHEMA = "nemo.eval_author.audit_coverage_report.v2"
 SETUP_CHANGED_ERROR = "metric-setup changed; use a new work root"
 
 
