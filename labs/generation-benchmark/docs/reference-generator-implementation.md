@@ -21,7 +21,15 @@ The command copies those inputs. It does not generate items from ETHOS. Its item
 
 ## Metric command
 
-Without `--setup`, the executable reads the `D` path named in the request, when setup is declared, and `workspace/trials/`. It writes `output/score.json` and its other output, including the gap report. Stage 3 stages that output into the generator's workspace. It does not write a new audit.
+Without `--setup`, the executable reads the `D` path named in the request, when setup is declared, and `workspace/trials/`. It writes `output/score.json` and `output/audit-coverage-report.json`. Stage 3 stages that output into the generator's workspace under `metric-output/`. It does not write a new audit.
+
+**Measurement.** For each trial whose `agent/trajectory.json` exists, the command measures the tool calls against the audit's items as `agent_under_test` and writes the result under `output/measurements/`. Trials without a trajectory are skipped. `report.py` then aggregates the measurements into the gap report.
+
+**Gap report.** `audit-coverage-report.json` has schema `nemo.eval_author.audit_coverage_report.v2`. `coverage.overall` holds `item_count`, `covered_count`, and `uncovered_count`. The top-level `covered` and `uncovered` lists name the audit's tool items covered or uncovered by any measured trial in the set. `coverage_by_evidence_class.agent_under_test` repeats those lists for the agent under test. The generator reads that bucket's `covered` list as the covered set.
+
+**Score.** `value` is `covered_count / item_count`, the fraction of audit tool items covered. It is null in two cases. `empty_audit` means the audit has no items. `no_measured_trials` means no trial had a trajectory. In the second case the command writes the null score and then exits 2, which is a stage error at stage 1.
+
+**Score output.** The reference declares `score.output` as `generation_benchmark.reference_metric:ToolCallsScoreOutput`. That type extends `ScoreOutput` and loads the gap report, so the orchestrator checks the report's schema before `G` runs.
 
 ## Generator
 
