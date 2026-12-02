@@ -1256,7 +1256,7 @@ def transition(repo, previous: dict, updated: dict) -> None:
     prior_choice = (before or {}).get("build_choice")
     if choice and prior_choice and choice["digest"] == prior_choice["digest"]:
         revoked_source = prior_choice.get("revoked_authorization")
-        if revoked_source and choice["mode"] == "build_only":
+        if revoked_source and (choice["mode"] == "build_only" or prior_choice["mode"] == "build_only"):
             choice["revoked_authorization"] = revoked_source
     old = progress(repo, previous) if before else None
     now = progress(repo, updated)
@@ -1565,7 +1565,11 @@ def transition(repo, previous: dict, updated: dict) -> None:
         and now["scope_approved"]
         and old["plan_digest"] == now["plan_digest"]
         and not old["execution_build_setup_needed"]
-        and (changed_tasks & now["tasks"].keys() or build != prior_build or prior_tasks.keys() & now["tasks"].keys())
+        and (
+            changed_tasks & now["tasks"].keys()
+            or build != prior_build
+            or (not prior_choice and prior_tasks.keys() & now["tasks"].keys())
+        )
     )
     if not now["construction_setup_saved"] and (now["execution_settings_confirmed"] or construction_started):
         setup_source = confirmation if now["execution_settings_confirmed"] else choice or after["plan_approval"]

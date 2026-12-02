@@ -93,7 +93,7 @@ EARLY_SETTINGS_READY = (
 EARLY_SETTINGS_QUESTION = "Please provide the missing run settings before I build the tasks."
 UPDATED_SETTINGS_INTRO = "Here are the updated run settings for your task plan."
 UPDATED_SETTINGS_READY = (
-    "I’ll retain these settings and your run choice, reuse completed build and review steps, "
+    "I’ll retain these settings and your run choice, keep saved build and review progress, "
     "and continue with the remaining work."
 )
 UPDATED_SETTINGS_QUESTION = "Please provide the missing run settings before I run your agent."

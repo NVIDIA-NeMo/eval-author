@@ -133,7 +133,8 @@ After suite approval, `first_eval_build_complete` links the existing artifacts
 and stops without claiming a baseline. Missing run credentials or integration
 are not build-only completion blockers. For a later request to run, replace
 `build_choice` with `mode: "build_and_run"`, the current derived `plan_digest`,
-and that actual request as `source`. Save this update before preparing settings;
+and that actual request as `source`. The helper preserves any run revocation
+through this mode change. Save this update before preparing settings;
 retain the authored tasks, validation, and applicable first-task and suite approvals.
 Then resolve run settings through the same checkpoint below, preserving the
 completed construction and reviews.
@@ -148,10 +149,10 @@ when task files exist; they are not invented during planning.
 
 Render `first_eval_execution_settings` with the current approved build-and-run
 choice. It shows target/model, per-case attempt counts, validation, limits, and
-open questions. Before initial setup is saved it uses the pre-build copy; once
-setup or construction is saved it acknowledges that progress, and after suite approval it presents
-settings for the approved tasks. Missing settings, including simulator identity
-or conversation limits for User-sim tasks, require the user's reply before
+open questions. The renderer uses actual task progress and the current
+construction gate to choose its context and question; saved setup alone does
+not imply completed task or review work. Missing settings, including simulator
+identity or conversation limits for User-sim tasks, require the user's reply before
 any dependent work. Follow this save/display sequence:
 
 1. Save the known `execution_settings`, retaining unresolved inputs as
@@ -175,8 +176,9 @@ Initial build-and-run construction requires this resolved saved setup. The
 state helper retains a plan-bound `construction_setup` checkpoint after settings
 confirmation or permitted construction, including build-only and legacy builds.
 Only the helper writes that checkpoint; caller-provided claims do not establish
-setup. A changed plan needs fresh setup. Once saved, changed target-agent run
-settings do not block independent task authoring, repairs, or verifier checks,
+setup. Retained tasks cannot establish setup for a changed plan; a legacy record
+without a build choice can retain evidence that construction already began.
+A changed plan needs fresh setup. Once saved, changed target-agent run settings do not block independent task authoring, repairs, or verifier checks,
 even when first-task evidence or review
 becomes stale. Reuse applicable reviews, but resolve and display the changed
 settings before execution; the prior confirmation stays inapplicable until its
@@ -185,8 +187,8 @@ checkpoint and records the revoked reply under `build_choice.revoked_authorizati
 display then asks for run permission again. Wait for the user's reply to that
 display, then update `build_choice.source` to that new reply and remove
 `revoked_authorization`. Do not reuse the pre-toggle reply, the settings display,
-or the simulation opt-in reply. Carry the revocation through a change to
-build-only and back to build-and-run until the post-display reply restores
+or the simulation opt-in reply. The helper carries revocation through a change
+to build-only and back to build-and-run until the post-display reply restores
 permission. A mode change by itself does not remove the revocation.
 Re-enabling simulation alone does not restore run permission. Settings
 confirmation describes current settings; clearing or replacing it does not erase

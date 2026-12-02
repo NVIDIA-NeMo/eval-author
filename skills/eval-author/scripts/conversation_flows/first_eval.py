@@ -459,10 +459,10 @@ def execution_settings(record: dict, progress: dict) -> str:
     building_started = progress["first_task_build"]["current"] or any(
         task["id"] in record["tasks"] for task in record["plan"]["tasks"]
     )
-    early = progress["build_and_run"] and not progress["construction_setup_saved"] and not building_started
+    early = progress["build_and_run"] and not building_started
     introduction = (
         copy.EARLY_SETTINGS_INTRO
-        if early
+        if early and progress["execution_build_setup_needed"]
         else copy.UPDATED_SETTINGS_INTRO
         if progress["build_and_run"] and not progress["suite_approved"]
         else copy.SETTINGS_INTRO
@@ -494,7 +494,11 @@ def execution_settings(record: dict, progress: dict) -> str:
             parts.append(
                 (copy.EARLY_SETTINGS_READY if early else copy.UPDATED_SETTINGS_READY)
                 if resolved
-                else (copy.EARLY_SETTINGS_QUESTION if early else copy.UPDATED_SETTINGS_QUESTION)
+                else (
+                    copy.EARLY_SETTINGS_QUESTION
+                    if progress["execution_build_setup_needed"]
+                    else copy.UPDATED_SETTINGS_QUESTION
+                )
             )
     return "\n\n".join(parts)
 

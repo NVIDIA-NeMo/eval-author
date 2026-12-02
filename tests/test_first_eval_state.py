@@ -2972,7 +2972,9 @@ def test_run_decision_changes_preserve_independent_authoring(modules, tmp_path, 
             saved = choose_build(modules, tmp_path, value, "build_only")
             value.update(modules[1].record(saved))
             assert value["build_choice"]["revoked_authorization"]
-            value["build_choice"].update(mode="build_and_run", source="Later run request while permission is revoked")
+            saved = choose_build(modules, tmp_path, value, "build_and_run")
+            value.update(modules[1].record(saved))
+            assert value["build_choice"]["revoked_authorization"]
     save(modules, tmp_path, value)
     progress = facts(modules, tmp_path)
     assert progress["execution_setup_needed"] and not progress["execution_build_setup_needed"]
@@ -3051,13 +3053,15 @@ def test_run_decision_changes_preserve_independent_authoring(modules, tmp_path, 
 
 @pytest.mark.parametrize("change", ["plan", "first_task"])
 @pytest.mark.parametrize("revoked", [False, True])
+@pytest.mark.parametrize("approval_path", ["direct", "via_build_only", "via_build_only_with_work"])
 def test_initial_run_setup_cannot_be_reused_for_another_plan(
-    modules, tmp_path: Path, change: str, revoked: bool
+    modules, tmp_path: Path, change: str, revoked: bool, approval_path: str
 ) -> None:
     value = start(modules, tmp_path)
     approve(modules, tmp_path, value, mode="build_and_run")
     configure_build_run(modules, tmp_path, value)
     start_build(modules, tmp_path, value)
+    author(modules, tmp_path, value, "refund")
     if revoked:
         modules[1].revoke_execution(value)
         save(modules, tmp_path, value)
@@ -3066,13 +3070,32 @@ def test_initial_run_setup_cannot_be_reused_for_another_plan(
     else:
         value["first_task"] = "policy"
     save(modules, tmp_path, value)
-    approve(modules, tmp_path, value, mode="build_and_run")
-    assert facts(modules, tmp_path)["execution_build_setup_needed"]
-    assert facts(modules, tmp_path)["next_stage"] == "execution_settings"
-    saved_build = copy.deepcopy(value["first_task_build"])
-    with pytest.raises(ValueError, match="Resolve build-and-run settings"):
+    approve(modules, tmp_path, value, mode="build_and_run" if approval_path == "direct" else "build_only")
+    assert not facts(modules, tmp_path)["construction_setup_saved"]
+    if approval_path == "via_build_only_with_work":
+        first = value["first_task"]
+        if first in value["tasks"]:
+            task = value["tasks"][first]
+            (tmp_path / task["path"] / "instruction.md").write_text("Construction for the revised plan")
+            task["sha256"] = modules[0].task_digest(tmp_path, task["path"])
+            save(modules, tmp_path, value)
+        else:
+            author(modules, tmp_path, value, first)
+        assert facts(modules, tmp_path)["construction_setup_saved"]
+    if approval_path != "direct":
+        choose_build(modules, tmp_path, value, "build_and_run")
+    progress = facts(modules, tmp_path)
+    needs_setup = approval_path != "via_build_only_with_work"
+    assert progress["execution_build_setup_needed"] is needs_setup
+    assert not progress["execution_authorized"]
+    if needs_setup:
+        assert progress["next_stage"] == "execution_settings"
+        saved_build = copy.deepcopy(value["first_task_build"])
+        with pytest.raises(ValueError, match="Resolve build-and-run settings"):
+            start_build(modules, tmp_path, value)
+        value["first_task_build"] = saved_build
+    else:
         start_build(modules, tmp_path, value)
-    value["first_task_build"] = saved_build
     configure_build_run(modules, tmp_path, value)
     start_build(modules, tmp_path, value)
     assert not facts(modules, tmp_path)["execution_build_setup_needed"]
