@@ -196,7 +196,7 @@ starts fresh.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /jobs` | One task bundle tar plus `{name, agent, model?, config?, client_task_path, client_trials_dir, control_script?}`. `control_script` is the bytes of the wrong-answer script, sent only with `generation_controls:ScriptControl`. Returns when the job is queued |
+| `POST /jobs` | One task bundle tar plus `{name, agent, model?, client_task_path, client_trials_dir, control_script?}`. A `config` field is rejected. `control_script` is the bytes of the wrong-answer script, sent only with `generation_controls:ScriptControl`. Returns when the job is queued |
 | `GET /jobs/{name}` | Status and exit code |
 | `GET /jobs/{name}/artifacts` | The trial directory, with agent environment values removed |
 
@@ -225,8 +225,8 @@ and exit 0, without touching `/tests` or `/logs/verifier`, so grading completes
 without an exception and assigns reward 0. The container's Python is never
 imported on the host. An arbitrary `-a` is rejected before Harbor starts, because
 Harbor would load that class in the sidecar process. `A`'s model and trial
-config come from `agent.yml`. A supplied model or config that differs is
-rejected.
+config come from `agent.yml`. A supplied model that differs is rejected, and a
+`config` field is not accepted.
 
 The prompt names `generation_controls:ScriptControl` and `private/incorrect.sh`.
 The coding agent passes `generation_controls:ScriptControl` as `-a` (and as
