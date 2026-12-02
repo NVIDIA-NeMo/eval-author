@@ -51,11 +51,11 @@ The image is built from `--base-image` (default `python:3.12-slim`). It copies
 `skills/eval-author-task-create`, and `skills/eval-author-environment`, and
 `labs/generation-benchmark/generator/harbor_shim.py`. It sets the label
 `org.nvidia.eval-author.generator-source-sha256` to the `glob` digest of those
-five paths. The experiment's `generation.digest` uses `method: glob` with `root`
-set to the eval-author checkout root and `patterns` that name the four trees
-(`skills/<name>/**`) and the shim path, so the label and the lock's
-`generation.digest` entry hold the same value. An experiment whose digest omits
-the shim fails the launcher's label check with `image_mismatch`. The build warms the uv cache for
+five paths. The experiment's `generation.digest` uses `method: command` and runs
+`python3 -m generator.source_digest`. That command checks the image (below) and
+prints the `glob` digest of the four trees and the shim. The lock pins the sha256
+of that output, so the lock value is not the bare label.
+The build warms the uv cache for
 every inline-metadata script and `--with-requirements` file those skills
 invoke, then sets `UV_OFFLINE=1`. A missing package is an image-build bug.
 The image installs Harbor 0.24.0 at `/opt/harbor-real`, off `PATH`, and the
@@ -63,7 +63,7 @@ shim first on `PATH`. It installs Codex CLI (`@openai/codex`, pinned by `CODEX_V
 in the Dockerfile) with Debian's Node.js, and it runs as the non-root `generator`
 user (uid 10001).
 
-`generation.settings.image_id` (`sha256:<64 hex>`) is required. The launcher checks it on the host before it starts the container, since the container has no Docker socket. It checks that `docker image inspect` reports that id and that the image's source label equals `generation.digest`. A mismatch writes `image_mismatch` to `response.json` and exits 2. No container starts. `sign-generation` does not inspect images. `image_id` is part of `generation.settings`, so it is in `configuration_sha256`.
+`generation.settings.image_id` (`sha256:<64 hex>`) is required. The launcher checks it on the host before it starts the container, since the container has no Docker socket. The `generation.digest` command checks it during `sign-generation`: `docker image inspect` must report that id, and the image's source label must equal the skill-tree digest. A missing or stale image fails signing, so the fix is to rebuild, then run `sign-generation` again. The launcher repeats the check on the host before it starts the container, and a mismatch writes `image_mismatch` to `response.json` and exits 2. No container starts. `image_id` is part of `generation.settings`, so it is in `configuration_sha256`.
 
 ## Settings
 

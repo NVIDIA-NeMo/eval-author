@@ -26,8 +26,8 @@ import eval_author_generation
 import pytest
 import yaml
 from eval_author_generation import DockerCli, container_name, start_harbor_sidecar
-from generation_benchmark.digests import iter_tree_files, pythonpath_env
-from generation_benchmark.models import GenerationAgent, GenerationRequest
+from generation_benchmark.digests import digest_bytes, iter_tree_files, pythonpath_env
+from generation_benchmark.models import GenerationAgent, GenerationLock, GenerationRequest
 from generation_benchmark.reference_generator import (
     INTERNAL_NETWORK_ERROR,
     SOURCE_LABEL,
@@ -40,6 +40,7 @@ from generator.build import REPO_ROOT, SKILL_TREES, build_image, generator_sourc
 from generator.entrypoint import covered_tools
 from generator.harbor_shim import TOKEN_ENV, URL_ENV
 from generator.sidecar import default_bind_host
+from generator.source_digest import source_digest_for
 from harbor.models.trial.config import AgentConfig
 from metric_benchmark.io import read_json, write_json
 from pydantic import ValidationError
@@ -415,47 +416,49 @@ def _reference_shaped_experiment(root: Path, *, answers: dict[str, Any] | None =
     return exp
 
 
-def test_signing_checks_the_image_label_against_the_generation_digest(tmp_path: Path) -> None:
+def _labelled(label: str | None) -> Callable[[str], ImageInfo | None]:
+    def inspect(image_id: str) -> ImageInfo | None:
+        return None if label is None else ImageInfo(image_id, {SOURCE_LABEL: label})
+
+    return inspect
+
+
+@pytest.mark.parametrize("label", [None, "sha256:" + "0" * 64])
+def test_reference_digest_command_refuses_a_missing_or_stale_image(tmp_path: Path, label: str | None) -> None:
     exp = _reference_shaped_experiment(tmp_path / "exp")
-    inspected: list[str] = []
-
-    def labelled(label: str | None) -> Callable[[str], ImageInfo | None]:
-        def inspect(image_id: str) -> ImageInfo | None:
-            inspected.append(image_id)
-            return None if label is None else ImageInfo(image_id, {SOURCE_LABEL: label})
-
-        return inspect
-
     message = f"G image {IMAGE} missing or built from different skills; rebuild and re-sign"
-    for label in (None, "sha256:" + "0" * 64):
-        with pytest.raises(ValueError, match=re.escape(message)):
-            sign_experiment(exp, image_inspector=labelled(label))
-    assert not lock_path_for(exp).exists()
-    from generation_benchmark.digests import glob_digest
-
-    digest = glob_digest(["prompt.md"], [], exp.parent)
-    sign_experiment(exp, image_inspector=labelled(digest))
-    check_experiment(exp, image_inspector=labelled(digest))
-    assert inspected == [IMAGE] * 4
+    with pytest.raises(ValueError, match=re.escape(message)):
+        source_digest_for(exp, _labelled(label))
 
 
-def test_settings_without_image_id_never_inspect_an_image() -> None:
-    def refuse(image_id: str) -> ImageInfo | None:
-        raise AssertionError(f"inspected {image_id}")
-
-    check_experiment(SMOKE_EXPERIMENT_DIR / "generation-experiment.yml", image_inspector=refuse)
+def test_reference_digest_command_prints_the_skill_tree_digest_for_a_matching_image(tmp_path: Path) -> None:
+    exp = _reference_shaped_experiment(tmp_path / "exp")
+    assert source_digest_for(exp, _labelled(generator_source_digest())) == generator_source_digest()
 
 
+def test_signer_does_not_inspect_the_generator_image(tmp_path: Path) -> None:
+    exp = _reference_shaped_experiment(tmp_path / "exp")
+    raw = yaml.safe_load(exp.read_text(encoding="utf-8"))
+    printed = "sha256:" + "b" * 64
+    raw["generation"]["digest"] = {"method": "command", "command": [sys.executable, "-c", f"print({printed!r})"]}
+    exp.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    sign_experiment(exp)
+    lock = GenerationLock.model_validate(read_json(lock_path_for(exp)))
+    assert lock.entries["generation.digest"].sha256 == digest_bytes((printed + "\n").encode())
+    check_experiment(exp)
+
+
+@docker_only
 def test_committed_reference_lock_pins_the_skill_trees_and_settings() -> None:
     lock = read_json(lock_path_for(REFERENCE_EXPERIMENT))
     assert isinstance(lock, dict)
     assert lock_path_for(REFERENCE_EXPERIMENT).name == "generation-experiment-reference.lock.json"
     digest = lock["entries"]["generation.digest"]["sha256"]
-    assert digest == generator_source_digest()
+    assert digest == digest_bytes((generator_source_digest() + "\n").encode())
     for key in ("generation.settings.prompt", "generation.settings.operator_answers"):
         assert key in lock["entries"]
     settings = yaml.safe_load(REFERENCE_EXPERIMENT.read_text(encoding="utf-8"))["generation"]["settings"]
-    check_experiment(REFERENCE_EXPERIMENT, image_inspector=lambda image_id: ImageInfo(image_id, {SOURCE_LABEL: digest}))
+    check_experiment(REFERENCE_EXPERIMENT)
     assert ReferenceSettings.model_validate(settings).image_id == settings["image_id"]
 
 

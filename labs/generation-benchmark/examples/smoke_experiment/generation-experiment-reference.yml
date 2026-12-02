@@ -27,12 +27,8 @@ metric:
 generation:
   command: [python3, -m, eval_author_generation]
   digest:
-    method: glob
-    patterns:
-      - ../../../../skills/eval-author/**
-      - ../../../../skills/eval-author-audit/**
-      - ../../../../skills/eval-author-task-create/**
-      - ../../../../skills/eval-author-environment/**
+    method: command
+    command: [python3, -m, generator.source_digest, generation-experiment-reference.yml]
   timeout_seconds: 1800
   settings:
     image_id: sha256:dd9184e6ae291a349fbb5761ee4c6bc2df40fea14efa46460f4020cbd5285627

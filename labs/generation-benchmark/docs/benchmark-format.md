@@ -140,7 +140,7 @@ The score is part of the contract. A higher score is better: `Rᵢ` and the nega
 
 ## Lock file
 
-`labs/generation-benchmark/tools/sign-generation <name>.yml [--resign | --check]` writes `<name>.lock.json` beside the experiment file. The tool edits no other file. When `generation.settings` names `operator_answers`, the tool validates that file. When it names `image_id`, the tool checks that Docker has that image and that its source label equals the lock's `generation.digest`.
+`labs/generation-benchmark/tools/sign-generation <name>.yml [--resign | --check]` writes `<name>.lock.json` beside the experiment file. The tool edits no other file. When `generation.settings` names `operator_answers`, the tool validates that file. The tool does not inspect Docker images. A generator that uses an image checks it in the command it declares as `generation.digest`, which runs during signing. The reference implementation does this in [its digest command](reference-generator-implementation.md#generator).
 
 A pin fixes the expected contents of a prepared input, or of the code that produces tasks or scores. A stage reuses its output only while its pins match, and two runs with the same pins read the same inputs. A pin does not authenticate a publisher.
 
