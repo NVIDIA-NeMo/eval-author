@@ -148,7 +148,7 @@ that all future authoring runs will produce correct documentation.
 When this suite is authored as first evaluations, use the shared
 [first-evaluation conversation contract](../../skills/eval-author/references/conversations/first-eval.md).
 Before task generation, save actual design approval and resolve required
-grader-validation setup, including any judge access and bounded authorization.
+verifier-validation setup, including any judge access and bounded authorization.
 Build exactly one permanent task, pass its required grading controls, and prepare
 its report and Markdown review before authoring the remainder. Pending or failed
 controls require setup or **Blockers**, not an authored-task approval question.

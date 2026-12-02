@@ -24,8 +24,8 @@ The Harbor task lives under `<task-dir>/task/` and contains:
 `[verifier].network_mode = "no-network"`, a `[verifier.environment]` table
 whose `network_mode` is also `"no-network"`, and `[environment].network_mode
 = "no-network"`. The helper rejects shared verification because it lets the
-grader observe or alter the agent container and can expose hidden tests. When
-the grader needs a different image, provide a verifier-owned `tests/Dockerfile`
+verifier observe or alter the agent container and can expose hidden tests. When
+the verifier needs a different image, provide a verifier-owned `tests/Dockerfile`
 or a pinned verifier image through `[verifier.environment]` with its complete
 grading dependency closure and `/tests` tree.
 

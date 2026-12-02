@@ -19,7 +19,7 @@ configs, runner scripts, and license or access instructions. Gather what applies
 - **Inputs and documentation:** source cases, fixtures, example outputs, and instructions for using them.
 - **Execution:** the agent and how to invoke it, required software/services and versions, OS, hardware, and where each dependency runs.
 - **Access and licenses:** documented installation and execution requirements, license provisioning, required accounts and credential variable names. Do not request secret values in chat or copy them into reports.
-- **Repeatability:** starting data/state, session handling, reset procedure, and how results reach the grader.
+- **Repeatability:** starting data/state, session handling, reset procedure, and how results reach the verifier.
 
 Distinguish documented requirements, user-confirmed information, verified
 availability, and unknowns. Cite the source and record what an unresolved item
@@ -49,12 +49,12 @@ pieces in plain language before asking the user to make decisions about them:
 | Environment | The files, data, tools, and software the task needs, including its starting state and how to reset it |
 | Agent connection | How Harbor gives the task to the actual agent and collects its responses and actions |
 | Grading criteria | The rules for deciding whether the agent did the task well |
-| Grader, also called a verifier | The checks that apply those rules to evidence from the attempt and produce a result or score |
+| Verifier | The component that evaluates evidence from an agent’s attempt against the grading criteria and produces a result or reward, using custom code, an LLM judge, or both |
 | Run and results | One attempt at the task, its recorded actions or outputs, and the grading results |
 
 Use a short explanation of the pieces relevant now, not this entire table in
 every reply. When useful, explain a reference solution as a known correct way to
-complete the task, used to test the grader; a past response is not automatically
+complete the task, used to test the verifier; a past response is not automatically
 such a solution. Keep environment setup separate from the agent connection.
 
 Map each discussed piece to what was found or created, what was actually tested,
@@ -69,4 +69,4 @@ Grading asks how an attempt performed against the task's criteria. A coverage
 audit examines which intended agent behaviors the evaluation evidence covers,
 identifies gaps, and recommends improvements based on those findings. Explain
 that distinction when offering the existing audit flow; the audit does not finish
-a task's grader or supply its runtime access.
+a task's verifier or supply its runtime access.

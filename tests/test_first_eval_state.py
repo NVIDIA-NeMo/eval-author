@@ -1127,7 +1127,7 @@ def test_first_task_approval_requires_saved_current_grader_validation(modules, t
             (tmp_path / task["validation"]["evidence"][0]["path"]).unlink()
     before = modules[0].state_path(tmp_path).read_bytes()
     assert facts(modules, tmp_path)["next_stage"] == "prepare_first"
-    with pytest.raises(ValueError, match="validation"):
+    with pytest.raises(ValueError, match="current verifier validation"):
         review_first(modules, tmp_path, value)
     assert modules[0].state_path(tmp_path).read_bytes() == before
     assert not facts(modules, tmp_path)["first_task_approved"]

@@ -97,7 +97,7 @@ Follow the native layout and implementation guidance under **Complete the task
 without changing its intended capability** in the
 [NeMo Gym authoring guide](../../eval-author-task-create/references/gym-tasks.md).
 Use this workspace's `gym/` in place of that guide's audit draft directory.
-Replace every example grader, expected answer, and verifier case. Map each
+Replace every example verifier, expected answer, and verifier case. Map each
 candidate requirement to an observable verifier assertion and a negative
 control. Retain the cited safe-trace turn ids and reconstruction assumptions in the report.
 

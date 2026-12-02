@@ -35,7 +35,7 @@ independent reference query over that data. Set executable permissions,
 realistic timeouts, and deterministic rewards; leave no scaffold placeholders.
 Use Harbor’s [reference solution](https://docs.harborframework.com/tasks/solution)
 and [verifier](https://docs.harborframework.com/tasks/verifier) documentation
-when explaining the reference and grader. Environment proof precedes both.
+when explaining the reference and verifier. Environment proof precedes both.
 
 For a `user_sim` task, the parent flow's
 [user-sim authoring handoff](../../eval-author-user-sim/SKILL.md) adds the scenario
@@ -76,7 +76,7 @@ Establish a supported Harbor integration for the actual repository agent from
 its entry point, installed adapter code, registry, and CLI help. If the adapter
 is missing when execution is ready, follow the
 [missing-integration handoff](../../eval-author/references/conversations/first-eval.md#missing-actual-agent-integration-handoff).
-Keep the target-agent adapter separate from grader setup: NOP/Oracle controls
+Keep the target-agent adapter separate from verifier setup: NOP/Oracle controls
 can validate tasks when their own dependencies are ready, but they do not
 measure the user's agent. Preserve that distinction when rechecking the adapter
 after the external engineering work.

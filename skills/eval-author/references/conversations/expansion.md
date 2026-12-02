@@ -51,7 +51,7 @@ task-create Step 1; selecting an audit recommendation does not request it.
 For repairs within an existing authoring flow, use the
 [repair and revalidation procedure](../task-validation.md#repair-and-retain).
 The audit handoff does not add a general workflow for editing existing suite
-cases or graders. Describe an unavailable implementation path as not yet
+cases or verifiers. Describe an unavailable implementation path as not yet
 supported, retaining the audit's recommendation without offering to write it
 again. For an unsupported verifier repair, use `UNSUPPORTED_GRADER_REPAIR` from
 [expansion_templates.py](../../scripts/conversation_flows/expansion_templates.py).
@@ -419,7 +419,7 @@ Reuse onboarding for shared prerequisite and Ethos recovery, and the audit
 workflow's retained handoff for selected recommendations and originating report
 context. Entry and scope agreement consume that selection without creating a
 second recommendation pass. These checkpoints orchestrate existing supported
-authoring workflows; they do not extend which cases or graders can be changed.
+authoring workflows; they do not extend which cases or verifiers can be changed.
 
 All checkpoints use the existing state and rendering interfaces:
 
@@ -465,7 +465,7 @@ work. Reopen only decisions and checks that depend on changed inputs:
 | --- | --- |
 | Selected provider, confirmed intent, or selected audit handoff | Reconcile affected entry/scope decisions and their downstream bindings; retain the originating context for review |
 | Planned task set or construction scope | Reopen scope agreement and approvals bound to that set; retain reusable tasks and evidence for unchanged work |
-| Task or grader content | Recompute validation and reopen dependent task review, execution authorization, and run/result validity for the changed tasks |
+| Task or verifier content | Recompute validation and reopen dependent task review, execution authorization, and run/result validity for the changed tasks |
 | Validation or run evidence | Recompute the statuses, reviews, and approvals that depend on that evidence; missing or stale evidence cannot remain current |
 | Agent or execution settings | Reopen execution authorization and dependent run/result bindings; retain task construction and validation that remain applicable |
 

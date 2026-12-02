@@ -12,7 +12,7 @@ tool-gap acceptance additionally requires successful repeated agent executions.
 ## Review the verifier before running
 
 Map each scored check to a visible requirement, fixture, and observable outcome.
-Verify the public instruction and grader agree, including boundary values,
+Verify the public instruction and verifier agree, including boundary values,
 defaults, preserved state, and permitted alternative solutions. Ground expected
 results in the specification, reviewed fixtures, or independently validated
 reference execution, never the submission being graded. A source agent's answer
@@ -36,7 +36,7 @@ Write the public instruction the way the requester would: the goal, the
 constraints, and the symptoms they can observe. Do not state the root cause, the
 fix, or results that only doing the work produces, such as corrected totals,
 unless following that specification is the behavior the case tests. If the
-instruction must name a value the grader checks, add a copy control: a
+instruction must name a value the verifier checks, add a copy control: a
 submission that reproduces the instruction's values without doing the work must
 fail.
 
@@ -46,7 +46,7 @@ occur in the data, rename it and record the change in shared scope and case
 inventory as a scope change. Task-create's slug is fixed by its selected gap, so
 there the draft must keep exercising that gap.
 
-For each outcome, identify a plausible incomplete implementation that the grader
+For each outcome, identify a plausible incomplete implementation that the verifier
 must reject. Exercise the supported interface and observe the actual result or
 side effect; a tool name, success message, or agent-written log is insufficient.
 Keep graded metrics and correct inaction when the task calls for them. Do not
@@ -127,7 +127,7 @@ Select concrete controls against that path:
 - **Forged success:** where writable, try solver-authored success markers,
   test reports, reward files (including competing native formats), and edits to
   a runner or expected output. Also test stale success surviving a later failure.
-  Verify the trusted grader ignores or rejects these without granting credit.
+  Verify the trusted verifier ignores or rejects these without granting credit.
 
 Document task-specific protection definitions in the task README's
 [Verifier section](suite-readme.md#task-documentation). Keep detailed native case
@@ -358,7 +358,7 @@ bound to that digest belong to the superseded revision. Then rerun all required
 controls and agent evidence for acceptance. When only `tests/` changed, you can [regrade them](#regrade-after-a-tests-only-change).
 The recorder keeps the current repair count and reason, with at most three
 repairs after the initial attempt. Do not reset the count to evade that budget.
-Retain unresolved work when exhausted. Source control owns prior task and grader
+Retain unresolved work when exhausted. Source control owns prior task and verifier
 versions; do not create authoring archives.
 A process killed before it writes a receipt remains missing evidence; preserve
 its partial job, prepare a repair manifest with `--previous` and `--reason`, and

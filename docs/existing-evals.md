@@ -344,16 +344,16 @@ still current. Changed evidence returns you to review without offering finishing
 
 | Work | Current support |
 |---|---|
-| Build a first NeMo Gym or Harbor suite | Supported, including task instructions, fixtures, environments, graders, and validation |
+| Build a first NeMo Gym or Harbor suite | Supported, including task instructions, fixtures, environments, verifiers, and validation |
 | Add tasks to a starter suite created with Eval Author | Supported; no audit or measured tool gap is required |
 | Create a task from an audit finding | The audit-gap creation workflow supports one eligible, measured tool gap at a time |
 | Automatically create tasks for capability or failure-case audit gaps | Not supported by the audit-gap generator; the audit can recommend these changes |
 | Create a task candidate from a recorded agent interaction | Experimental; requires privacy review, candidate admission, and native qualification |
-| Revise or repair tasks and graders within Eval Author's existing authoring workflow | Supported; affected validation and acceptance evidence must be renewed |
-| Recommend stronger cases, grader repairs, regressions, or additional evidence | Included in the audit |
-| Apply arbitrary audit-selected revisions to existing suite cases or graders | A general implementation workflow is not yet supported |
+| Revise or repair tasks and verifiers within Eval Author's existing authoring workflow | Supported; affected validation and acceptance evidence must be renewed |
+| Recommend stronger cases, verifier repairs, regressions, or additional evidence | Included in the audit |
+| Apply arbitrary audit-selected revisions to existing suite cases or verifiers | A general implementation workflow is not yet supported |
 
-Creating a task includes authoring and validating its grader. The repair workflow
+Creating a task includes authoring and validating its verifier. The repair workflow
 also supports fixing verified defects in Eval Author tasks and revalidating them.
 That support does not establish a general editor for every existing evaluation
 suite. For a selected audit recommendation, Eval Author identifies the applicable

@@ -21,7 +21,7 @@ Write `.eval-author/.working/failure-families/labels.json` with schema `nemo.eva
 per trace id: `outcome` (`success`, `failure`, `unknown`), `evaluation` (`valid`,
 `invalid`, `unknown`) and `task`. Take outcomes from verifier results or reviewed
 human feedback, never from the agent's own claim of success. Mark a grade
-`invalid` only with evidence that the grader was wrong. `task` groups traces
+`invalid` only with evidence that the verifier was wrong. `task` groups traces
 that attempted the same request. Use only successes with a valid grade on the same task for comparison.
 
 ## 2. Cluster

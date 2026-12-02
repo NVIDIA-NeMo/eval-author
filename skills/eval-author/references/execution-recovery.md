@@ -38,7 +38,7 @@ results do not retroactively complete the original run.
 
 Local application runs, direct endpoint calls, and manual verifier probes may
 help debug the integration. Never substitute assistant-authored task answers,
-local diagnostic runs, reconstructed graders, or manufactured native artifacts
+local diagnostic runs, reconstructed verifiers, or manufactured native artifacts
 for the requested evaluation. Do not synthesize provider results from local
 outputs, even when the real application ran and the workaround was disclosed.
 
@@ -66,7 +66,7 @@ infrastructure failures, blocked or missing runs, and agent-quality failures
 without rewriting those outcomes. Show requested and completed run counts and
 the denominator of every score. An infrastructure failure is not evidence of poor
 agent quality; a genuine low score from completed runs does not justify weakening
-the task or its grader. Completion describes execution with evidence, not a
+the task or its verifier. Completion describes execution with evidence, not a
 requirement that the agent pass.
 
 Runs recorded with the [evidence recorder](task-validation.md#record-controls-and-agent-runs)

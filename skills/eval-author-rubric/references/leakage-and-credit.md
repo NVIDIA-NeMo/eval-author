@@ -92,7 +92,7 @@ free of contamination.
 
 The cheating examples and their expected rewards are listed once in the Eval
 Author repository's `evals/verifier-cheats/manifest.json`, which the evidence
-collector reads. Grader regression work reuses that file
+collector reads. Verifier regression work reuses that file
 rather than copying controls or rewards.
 
 ## AUDIT-03 — Forbidden-credit resistance

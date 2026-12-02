@@ -1122,7 +1122,7 @@ def test_first_eval_builds_and_proves_the_kit_before_tests() -> None:
     first_task = body.split("## 3. Build and review exactly the first task", 1)[1].split("\n## ", 1)[0]
     first_task = " ".join(first_task.split())
     assert "../eval-author-environment/SKILL.md" in first_task
-    assert "before writing the task's grader or reference solution" in first_task
+    assert "before writing the task's verifier or reference solution" in first_task
     assert "smoke evidence" in first_task
     assert "task controls never prove the kit" in first_task
     harbor = (_FIRST_EVAL_DIR / "references" / "harbor-first-eval.md").read_text(encoding="utf-8")

@@ -54,7 +54,7 @@ invalidate existing proof inputs; retain the old evidence and run fresh jobs.
   start in `review.note`.
 - `roots` lists directories under `task/environment/` containing starting inputs.
   Every file beneath these roots must have exactly one artifact entry. Symlinks
-  and nonregular files are rejected. Do not include reference solutions or graders.
+  and nonregular files are rejected. Do not include reference solutions or verifiers.
 - Each input artifact has `path`, `sha256`, `basis`, `source`, `edits` and
   `review`; `sha256` identifies the actual file bytes.
 - `external_inputs` lists objects with exactly `description`, `identity`,
