@@ -30,6 +30,7 @@ th{font-size:12px;color:#65736b;background:#fafbf8}tr:last-child td{border-botto
 dialog{width:min(680px,94vw);max-height:85vh;border:1px solid #bccbbf;border-radius:10px;padding:24px;color:#203029}dialog::backdrop{background:#17241d88}dialog h2{margin-top:0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f6f1;padding:14px;font:13px/1.65 ui-monospace,monospace}.close{float:right}.empty{margin-top:20px}
 
 .task-actions .text-link{display:block;margin-bottom:10px}
+.visually-hidden{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .badge-proposed{background:#edf1fa;color:#354f7c;border-color:#bccbe3}
 #readme-preview{width:min(960px,94vw)}#readme-path{overflow-wrap:anywhere}#readme-frame{display:block;width:100%;height:65vh;border:0;background:white}
 #audit-body a,.agent-md a{color:#4b7400;text-underline-offset:3px}.panel-intro{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin:0 0 12px}.panel-intro p{margin:0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.agent-md{flex:none;font-size:13px;white-space:nowrap}
@@ -45,7 +46,7 @@ tr.highlight td{background:#f6fbe9;transition:background .6s}tr.highlight td:fir
 <body>
 <header><div><h1>NeMo Eval Author Report</h1><p class="muted">Eval suite documentation, run results, test case directory, and audit coverage.</p></div>
 <nav role="tablist" aria-label="Evaluation report"><button role="tab" id="tab-cases" aria-controls="cases" aria-selected="true" tabindex="0">Tasks</button><button role="tab" id="tab-runs" aria-controls="runs" aria-selected="false" tabindex="-1">Runs</button><button role="tab" id="tab-audit" aria-controls="audit" aria-selected="false" tabindex="-1">Audit</button><button role="tab" id="tab-settings" aria-controls="settings" aria-selected="false" tabindex="-1">Settings</button></nav></header>
-<main><div id="warnings" role="status"><!--REPORT_WARNINGS--></div>
+<main><div id="warnings" role="status"><!--REPORT_WARNINGS--></div><p id="copy-status" class="visually-hidden" role="status"></p>
 <section id="cases" role="tabpanel" aria-labelledby="tab-cases"><div class="section-header"><h2>Tasks</h2><input id="search" type="search" aria-label="Search tasks" placeholder="Search tasks…"></div><div class="panel-intro"><p class="muted">Every task in the suite, grouped by status, with its behavior and verifier.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/tasks.md">tasks.md</a></span></div><div id="case-tables"></div><p id="no-cases" class="empty muted" hidden>No tasks match.</p></section>
 <section id="runs" role="tabpanel" aria-labelledby="tab-runs" hidden><h2>Runs</h2><div class="panel-intro"><p class="muted">One row per evaluation job. Rewards combine the scored trials within that job.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/runs.md">runs.md</a></span></div>
 <div class="card table-card"><table class="run-table"><thead><tr><th>Date / time</th><th>Job</th><th>Reward</th><th>Actions</th></tr></thead><tbody id="run-rows"></tbody></table></div><p id="no-runs" class="empty muted" hidden>No recorded evaluation jobs.</p>
@@ -171,27 +172,32 @@ function readmeAction(task){
   });return button;
 }
 // The report lives at .eval-author/report.html, so task paths resolve from the repository root one level up.
+// Other schemes (http, blob: or data: previews) get the repository-relative path.
 function taskFullPath(path,href){
+  if(new URL(href).protocol!=='file:')return path;
   const url=new URL('../'+path.split('/').map(encodeURIComponent).join('/'),href);
-  if(url.protocol!=='file:')return path;
   const full=decodeURIComponent(url.pathname);
+  if(url.host)return '//'+url.host+full;
   return /^\/[A-Za-z]:\//.test(full)?full.slice(1):full;
 }
+// Every authored task's README sits in its task directory; Gym task paths name the manifest.
+const taskDirectory=task=>task.readme_path?parent(task.readme_path):task.path;
 async function copyText(text){
   try{await navigator.clipboard.writeText(text);return;}catch{}
   const field=element('textarea');field.value=text;field.setAttribute('readonly','');field.style.position='fixed';field.style.opacity='0';
-  document.body.append(field);field.select();const copied=document.execCommand('copy');field.remove();
-  if(!copied)throw Error('Copy failed');
+  document.body.append(field);
+  try{field.select();if(!document.execCommand('copy'))throw Error('Copy failed');}finally{field.remove();}
 }
 function copyPathAction(task){
-  const path=taskFullPath(task.path,location.href);
+  const path=taskFullPath(taskDirectory(task),location.href);
   const label='Copy path';
   const button=element('button',label,'text-link');button.type='button';button.title=path;
-  button.setAttribute('aria-label','Copy full path to '+(task.title||task.name));
   let reset;
   button.addEventListener('click',async()=>{
     clearTimeout(reset);
-    try{await copyText(path);button.textContent='Copied';}catch{button.textContent='Copy failed';}
+    let result;
+    try{await copyText(path);result='Copied';}catch{result='Copy failed';}
+    button.textContent=result;byId('copy-status').textContent=result==='Copied'?'Copied '+path:'Could not copy '+path;
     reset=setTimeout(()=>{button.textContent=label;},1500);
   });return button;
 }

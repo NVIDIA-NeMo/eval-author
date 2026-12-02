@@ -841,7 +841,7 @@ def test_browser_task_titles_graders_and_gym_actions(tmp_path, grading_kind, wit
     assert all(item["status"] == "proposed" for item in data["tasks"][:proposal_count])
     assert [item["path"] for item in data["tasks"][proposal_count:]] == [harbor_path, source_path]
     source = (SCRIPTS / "report-template.html").read_text()
-    helper = source[source.index("function drawCases()") : source.index("function runRow(")]
+    helper = source[source.index("function taskFullPath(") : source.index("function runRow(")]
     program = r"""
 const assert=require('node:assert/strict'),vm=require('node:vm');
 const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
@@ -853,19 +853,27 @@ class Element {
   addEventListener(){}
 }
 const ids={'case-tables':new Element('div'),search:{value:''},'no-cases':{}};
-const viewers=[],readmes=[],copies=[];
-const context={data:input.data,byId:id=>ids[id],
+const viewers=[],readmes=[];
+const context={data:input.data,byId:id=>ids[id],URL,location:{href:'file:///repo/.eval-author/report.html'},
   element:(tag,text,className)=>new Element(tag,text,className),
   parent:path=>path.includes('/')?path.slice(0,path.lastIndexOf('/')):'.',
   displayTaskPath:path=>path.replace(/^\.eval-author\//,''),
   viewerAction:(...args)=>{viewers.push(args);return new Element('button');},
-  readmeAction:task=>{readmes.push(task.readme_path);return new Element('button');},
-  copyPathAction:task=>{copies.push(task.path);return new Element('button');}
+  readmeAction:task=>{readmes.push(task.readme_path);return new Element('button');}
 };
 vm.createContext(context);vm.runInContext(input.helper+'drawCases();',context);
-assert.deepEqual(copies,input.data.tasks.filter(task=>task.status!=='proposed').map(task=>task.path));
 function descendants(node){return [node,...node.children.flatMap(descendants)];}
 function taskRows(){return descendants(ids['case-tables']).filter(node=>node.tag==='tr'&&node.dataset.task);}
+const copyButtons=row=>row.children[5].children.filter(node=>node.textContent==='Copy path');
+for(const row of taskRows()){
+  const task=input.data.tasks.find(task=>task.id===row.dataset.task);
+  assert.equal(copyButtons(row).length,task.status==='proposed'?0:1);
+}
+const gymRow=taskRows().find(row=>row.dataset.task===input.data.tasks.find(task=>task.provider==='gym').id);
+assert.equal(gymRow.children[5].children.find(node=>node.tag==='a').href,'../environments/gym%20case/manifest.yaml');
+assert.equal(copyButtons(gymRow)[0].title,'/repo/environments/gym case');
+const harborTask=input.data.tasks.find(task=>task.provider==='harbor'&&task.path);
+assert.equal(copyButtons(taskRows().find(row=>row.dataset.task===harborTask.id))[0].title,'/repo/'+harborTask.path);
 assert.equal(descendants(ids['case-tables']).filter(node=>node.tag==='table').length,1);
 assert(!descendants(ids['case-tables']).some(node=>node.tag==='h2'));
 assert.deepEqual(taskRows().map(row=>row.dataset.task),input.data.tasks.map(task=>task.id));
@@ -954,22 +962,41 @@ def test_browser_copy_path_action_resolves_task_from_repository_root():
     program = r"""
 const assert=require('node:assert/strict'),vm=require('node:vm');
 const helper=require('node:fs').readFileSync(0,'utf8');
-const listeners={};
+const listeners={},body=[],status={textContent:''};
 const context={URL,location:{href:'file:///Users/me/my%20repo/.eval-author/report.html'},
-  element:(tag,text)=>({tag,textContent:text,attrs:{},setAttribute(key,value){this.attrs[key]=value;},addEventListener(name,fn){listeners[name]=fn;}}),
+  parent:path=>path.includes('/')?path.slice(0,path.lastIndexOf('/')):'.',byId:id=>id==='copy-status'?status:undefined,
+  element:(tag,text)=>({tag,textContent:text,style:{},attrs:{},setAttribute(key,value){this.attrs[key]=value;},addEventListener(name,fn){listeners[name]=fn;},
+    select(){},remove(){body.splice(body.indexOf(this),1);}}),
+  document:{body:{append:node=>body.push(node)},execCommand:()=>{throw Error('blocked');}},
   navigator:{clipboard:{writeText:async text=>{context.copied=text;}}},setTimeout:()=>0,clearTimeout:()=>{}};
 vm.createContext(context);vm.runInContext(helper,context);
-assert.equal(context.taskFullPath('tasks/gym case/README.md',context.location.href),'/Users/me/my repo/tasks/gym case/README.md');
-assert.equal(context.taskFullPath('.eval-author/tasks/a#b',context.location.href),'/Users/me/my repo/.eval-author/tasks/a#b');
+const home=context.location.href;
+assert.equal(context.taskFullPath('tasks/gym case/README.md',home),'/Users/me/my repo/tasks/gym case/README.md');
+assert.equal(context.taskFullPath('.eval-author/tasks/a#b',home),'/Users/me/my repo/.eval-author/tasks/a#b');
 assert.equal(context.taskFullPath('tasks/x','file:///C:/repo/.eval-author/report.html'),'C:/repo/tasks/x');
-assert.equal(context.taskFullPath('tasks/x','http://127.0.0.1:8000/.eval-author/report.html'),'tasks/x');
-const button=context.copyPathAction({path:'tasks/refund',title:'Refund'});
-assert.equal(button.textContent,'Copy path');
-assert.equal(button.title,'/Users/me/my repo/tasks/refund');
-listeners.click().then(()=>{
-  assert.equal(context.copied,'/Users/me/my repo/tasks/refund');
-  assert.equal(button.textContent,'Copied');
-});
+assert.equal(context.taskFullPath('tasks/x','file://server/share/repo/.eval-author/report.html'),'//server/share/repo/tasks/x');
+for(const href of ['http://127.0.0.1:8000/.eval-author/report.html','blob:null/7f1c2d','data:text/html,report']){
+  assert.equal(context.taskFullPath('tasks/x',href),'tasks/x');
+}
+(async()=>{
+  const gym=context.copyPathAction({path:'tasks/gym/environments/refund/manifest.yaml',readme_path:'tasks/gym/README.md'});
+  assert.equal(gym.textContent,'Copy path');
+  assert.equal(gym.title,'/Users/me/my repo/tasks/gym');
+  assert.equal(gym.attrs['aria-label'],undefined);
+  await listeners.click();
+  assert.equal(context.copied,'/Users/me/my repo/tasks/gym');
+  assert.equal(gym.textContent,'Copied');
+  assert.equal(status.textContent,'Copied /Users/me/my repo/tasks/gym');
+  const unverified=context.copyPathAction({path:'tasks/refund',readme_path:null});
+  assert.equal(unverified.title,'/Users/me/my repo/tasks/refund');
+  context.navigator.clipboard.writeText=async()=>{throw Error('denied');};
+  for(const attempt of [1,2]){
+    await listeners.click();
+    assert.equal(unverified.textContent,'Copy failed');
+    assert.equal(body.length,0);
+  }
+  assert.equal(status.textContent,'Could not copy /Users/me/my repo/tasks/refund');
+})();
 """
     result = subprocess.run([node, "-e", program], input=helper, text=True, capture_output=True, timeout=10)
     assert result.returncode == 0, result.stderr
