@@ -190,19 +190,14 @@ def run_or_reuse_metric_score(
             if not isinstance(score_obj, Score):
                 raise ValueError(f"case {case_id}, path {output_dir}: missing validated score")
             parsed_score = score_obj
-            if scope != "full" and parsed_score.value is None:
+            if parsed_score.value is None:
                 unavailable_reason = parsed_score.missing_score_reason or "null_score"
-            elif scope == "full" and parsed_score.value is None:
-                raise ValueError(
-                    f"case {case_id}, path {output_dir / 'score.json'}: "
-                    f"stage 1 requires numeric M(B), got null ({parsed_score.missing_score_reason})"
-                )
         except ValueError as exc:
             if scope == "full":
                 raise
             unavailable_reason = str(exc)
 
-    if unavailable_reason is not None and scope == "full":
+    if unavailable_reason is not None and scope == "full" and parsed_score is None:
         raise ValueError(f"case {case_id}, path {inv_dir}: {unavailable_reason}")
 
     status: Literal["complete", "unavailable"] = "unavailable" if unavailable_reason is not None else "complete"

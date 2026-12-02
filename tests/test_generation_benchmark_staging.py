@@ -654,6 +654,7 @@ def test_stage3_reuse_settings_change_deletion_tamper_and_invalidation(
     [
         ({"full": 0.5, "subset": 1.0}, "negative_gap"),
         ({"full": 1.0, "subset": None}, "stage 2 M(Bᵢ) unavailable: scripted_null"),
+        ({"full": None, "subset": 0.5}, "stage 1 M(B) unavailable: scripted_null"),
     ],
 )
 def test_stage3_null_or_negative_gap_is_unavailable_without_launch(
@@ -665,7 +666,7 @@ def test_stage3_null_or_negative_gap_is_unavailable_without_launch(
     exp = _score_by_scope_experiment(tmp_path / "exp", scores)
     work = tmp_path / "work"
     _, runner = _runner(exp)
-    run_experiment(exp, "run-1", work, runner=runner, kill_grace_seconds=1.0)
+    summary = run_experiment(exp, "run-1", work, runner=runner, kill_grace_seconds=1.0)
 
     receipt = _receipt(work)
     assert launches == []
@@ -673,6 +674,10 @@ def test_stage3_null_or_negative_gap_is_unavailable_without_launch(
     assert receipt.unavailable_reason is not None
     assert reason in receipt.unavailable_reason
     assert receipt.request_sha256 is None
+    analysis = summary["cases"]["smoke_case"]["analysis"]
+    assert analysis["m_full"] == scores["full"]
+    assert analysis["status_counts"]["unavailable"] == 1
+    assert reason in analysis["subsets"][0]["missing_reason"]
 
 
 def test_stage3_zero_gap_never_launches(tmp_path: Path, launches: list[dict[str, Any]]) -> None:

@@ -777,7 +777,7 @@ class CaseAnalysis(SchemaModel):
     run_id: Text
     case_id: Text
     inputs_sha256: Digest
-    m_full: float
+    m_full: float | None
     median_r: float | None = None
     defined_r_count: int = Field(ge=0)
     delta_m_values: list[float] = Field(default_factory=list)

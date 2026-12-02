@@ -203,7 +203,9 @@ def _analyze_subset(
         measurements.append(plus)
     _check_covered_sets(case_id=case_id, subset_id=subset_id, full=full, subset=subset, plus=plus, reference=reference)
 
-    if m_full is None or m_before is None:
+    if m_full is None:
+        raise ValueError(f"case {case_id}, path {full.directory}: stage 3 launched G without a numeric M(B)")
+    if m_before is None:
         reason = subset.receipt.unavailable_reason or "stage 2 M(Bᵢ) unavailable"
         return SubsetAnalysis.model_validate({**base, "status": "unavailable", "missing_reason": reason})
     if plus is None:
@@ -231,8 +233,6 @@ def build_case_analysis(loaded: LoadedExperiment, run_id: str, lc: LoadedCase, c
     case_id = lc.definition.case_id
     inputs = _Inputs()
     full = _measurement(inputs, case_id, case_dir, "metric-full")
-    if full.value is None:
-        raise ValueError(f"case {case_id}, path {full.directory}: M(B) is not numeric")
     score_output = loaded.experiment.metric.score.output
     reference = score_output is not None and score_output.type == REFERENCE_SCORE_OUTPUT_TYPE
     measurements = [full]

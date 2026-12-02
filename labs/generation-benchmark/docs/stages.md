@@ -63,6 +63,8 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
 
 **Completion.** Every inventory task has a succeeded row and an `agent/trajectory.json`. A task that lacks either fails the stage and is listed by id. The metric command wrote `score.json`, and its output loads as `metric.score.output`.
 
+A metric command that exits zero and writes a null score records `M(B)` as `unavailable` with its `missing_score_reason`. The run continues, and stage 3 marks every subset `unavailable` without launching `G`. A failed command or an output that does not load still fails the stage.
+
 ## Stage 2: subset baseline
 
 **Purpose.** Measure `M(Bᵢ)` for each subset from the stage 1 trials.
@@ -149,7 +151,7 @@ When no `Gᵢ` directory is measured, because `Gᵢ` is empty or every directory
 **Outputs.** `cases/case-NNNN/generation-analysis.json` contains the following.
 
 - Per subset: status `included`, `zero_gap`, or `unavailable`; whether the generation run was partial; `M(Bᵢ)`, `M(Bᵢ⁺)`, `ΔMᵢ`, `Rᵢ`; `m_after_source` `measured` or `unchanged`; and the reason for any missing value.
-- `M(B)`. An `Rᵢ` above 1 means `Gᵢ` covered an item that `B` does not cover.
+- `M(B)`. An `Rᵢ` above 1 means `Gᵢ` covered an item that `B` does not cover. When stage 1 recorded `M(B)` as null, this is null and every subset is `unavailable` with that reason.
 - The case's headline: the median of every defined `Rᵢ` in the case, including `Rᵢ > 1`, and the count of defined values. The raw `ΔMᵢ` values sit beside the headline, because `R` is quantized when `D` is small.
 - Counts of `included`, `partial` (a subset of `included`), `zero_gap`, and `unavailable`.
 - Per subset, the quality counts for `Gᵢ`: `structural_failed`, `oracle_failed`, `nop_passed`, `nop_no_reward`, `agent_error`, and `agent_no_trace`.
