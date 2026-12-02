@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # G container entrypoint (generator/entrypoint.py): the per-tool attempt loop, the workspace restore
-# between attempts, the accepted-task copy into /output/tasks, and docker stop's SIGTERM.
+# between attempts, the copy of each technically passing task into /output/tasks, and docker stop's SIGTERM.
 # Check: fizz labs/generation-benchmark/formal/entrypoint_attempts.fizz
 # Old behavior: --preinit-hook "CLEAN_PARTIAL_COPY_ON_SIGTERM = False"
 deadlock_detection: false
@@ -15,7 +15,7 @@ options:
 
 TOOLS = 2
 
-# SIGTERM during the copy of an accepted task removes the half-copied directory before the exit.
+# SIGTERM during the copy of a passing task removes the half-copied directory before the exit.
 CLEAN_PARTIAL_COPY_ON_SIGTERM = True
 
 action Init:
@@ -32,11 +32,12 @@ atomic action RunAgent:
     dirty = True
     pc = "acceptance"
 
-# journey state, the verification JSON, and check-acceptance all agree, or they do not
+# technical recheck: verification JSON accepted and check-acceptance passes (draft), or it fails.
+# A headless run never records Accepted; only a user decision does, outside this loop.
 atomic action Acceptance:
     require pc == "acceptance"
-    status = oneof ["accepted", "draft", "failed"]
-    if status == "accepted":
+    status = oneof ["draft", "failed"]
+    if status == "draft":
         pc = "copy_begin"
     else:
         pc = "log"
@@ -84,17 +85,17 @@ always assertion NoPartialTaskAfterExit:
                 return False
     return True
 
-# A task directory exists only for an accepted attempt, or the one whose log line a SIGTERM preceded.
-always assertion TaskDirsAreAccepted:
+# A task directory exists only for a passing technical recheck, or the one whose log line a SIGTERM preceded.
+always assertion TaskDirsPassedTechnicalRecheck:
     for tool in tasks:
         logged = [a[1] for a in attempts if a[0] == tool]
-        if logged and logged[0] != "accepted":
+        if logged and logged[0] != "draft":
             return False
     return True
 
-always assertion EveryAcceptedAttemptHasATask:
+always assertion EveryPassingAttemptHasATask:
     for a in attempts:
-        if a[1] == "accepted" and tasks.get(a[0]) != "complete":
+        if a[1] == "draft" and tasks.get(a[0]) != "complete":
             return False
     return True
 
