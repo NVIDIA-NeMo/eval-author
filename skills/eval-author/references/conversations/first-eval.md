@@ -161,21 +161,24 @@ any dependent work. Follow this save/display sequence:
    Reconcile state and render `first_eval_execution_settings` again with the new
    digest. The earlier display is stale when the answer changes the settings.
 3. Record that resolved display with its current digest in a separate update,
-   then save `execution_settings_confirmed` with the same digest and actual
-   user-input provenance in a subsequent update. These updates retain the user's
+   then save `execution_settings_confirmed` with the same `digest`, the current
+   `plan_digest`, and actual user-input provenance in a subsequent update. These updates retain the user's
    earlier answers and run choice; do not add a confirmation question.
 
 When settings were already supplied, reuse their source, display the resolved
 settings, and record the display before confirmation as above.
 The settings digest includes the plan and typed execution plan, so changing the
 model, counts, cases, or limits reopens only the affected run decision.
-Initial construction requires this resolved saved setup. After first-task
-approval, a change to target-agent run settings does not block independent
-remaining-task authoring or verifier checks. Reuse applicable reviews, but resolve
-and display the changed settings before execution; the prior confirmation stays
+Initial construction requires this resolved saved setup for the current plan.
+Once saved, changed target-agent run settings do not block independent task
+authoring, repairs, or verifier checks, even when first-task evidence or review
+becomes stale. Reuse applicable reviews, but resolve and display the changed
+settings before execution; the prior confirmation stays
 inapplicable until its current digest is retained again.
 
-After both task reviews, prepare the native `selection` from `execution_plan`.
+After both task reviews, prepare the native `selection` from `execution_plan`
+using the [shared selection requirements](#native-selection-requirements),
+including Gym row/example verification.
 Set `selection.settings_digest` to the current settings digest. Its agent, model,
 and task/example/attempt mapping must match the retained execution plan. Current
 configuration bytes, integration, validation, access, and suite approval remain
@@ -636,19 +639,24 @@ an already approved suite. Reuse those records after suite approval.
 Only saved records without `build_choice` use the existing concrete authorization path:
 save `execution_settings`, present it, and record `execution_settings_presented`
 with the current derived `settings_digest` and actual delivered message reference.
-`selection` retains the explicit config
-reference, selected `cases`, agent/model identity, source, and applicable
-`settings_digest`. Each case names `task_id`, agreed `example_ids`, and positive
-`attempts`; native Gym also names the corresponding one-based dataset `rows` and
-retains complete input references under `selection.inputs`. During native Gym
-selection preparation, inspect the composition and selected complete rows to
-verify each row/example pair against the authored inputs. `validate_selection`
-checks row shape; `selection_current` binds the inspected config and input bytes,
-without inferring example identity from row counts. Actual bounded
-permission for that separate execution path is recorded in `selection.authorization`
-using the derived `selection_digest` and authorizing reply reference. Build-and-run
-uses `build_choice` and `execution_settings_confirmed` instead; do not request or
-record a second execution authorization.
+Actual bounded permission for that legacy execution path is recorded in
+`selection.authorization` using the derived `selection_digest` and authorizing
+reply reference. Build-and-run uses `build_choice` and
+`execution_settings_confirmed` instead; do not request or record a second
+execution authorization.
+
+### Native selection requirements
+
+For both build-and-run and the legacy authorization path, `selection` retains
+the explicit config reference, selected `cases`, agent/model identity, source,
+and applicable `settings_digest`. Each case names `task_id`, agreed
+`example_ids`, and positive `attempts`; native Gym also names the corresponding
+one-based dataset `rows` and retains complete input references under
+`selection.inputs`. During native Gym selection preparation, inspect the
+composition and selected complete rows to verify each row/example pair against
+the authored inputs. `validate_selection` checks row shape; `selection_current`
+binds the inspected config and input bytes, without inferring example identity
+from row counts.
 
 For a User-sim task, use
 `first_eval_state.bind_user_sim_translation(repo, translation.to_dict())` to bind

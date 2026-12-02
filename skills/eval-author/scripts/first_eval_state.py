@@ -379,7 +379,10 @@ def validate(value: dict) -> None:
             if set(value["execution_plan"]) != {"agent", "model", "cases"}:
                 raise ValueError("Execution plan requires agent, model, and cases")
             validate_execution_plan(value["execution_plan"])
-        _decision(value.get("execution_settings_confirmed"))
+        confirmation = value.get("execution_settings_confirmed")
+        _decision(confirmation)
+        if confirmation is not None:
+            _digest(confirmation.get("plan_digest"))
         setup = value.get("validation_setup")
         if setup is not None:
             if not isinstance(setup, dict) or set(setup) != {
@@ -853,10 +856,12 @@ def derive(state: dict, observed: object) -> dict | None:
         and settings_resolved
         and execution_plan_current
         and confirmed
+        and confirmed["plan_digest"] == plan_digest
         and confirmed["digest"] == settings_digest
     )
     execution_setup_needed = bool(build_and_run and not settings_confirmed)
-    execution_build_setup_needed = execution_setup_needed and not first_approved
+    construction_setup_saved = bool(confirmed and confirmed["plan_digest"] == plan_digest)
+    execution_build_setup_needed = execution_setup_needed and not construction_setup_saved
     selection = value["selection"]
     selection_digest = (
         fingerprint(

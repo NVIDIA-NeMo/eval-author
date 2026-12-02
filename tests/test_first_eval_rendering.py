@@ -2901,7 +2901,11 @@ def test_build_and_run_reuses_the_choice_after_suite_review(creation):
     record["execution_plan"] = helper.execution_plan(record["selection"])
     digest = helper.derive(state, observations(record))["settings_digest"]
     record["execution_settings_presented"] = {"digest": digest, "source": "Displayed early settings"}
-    record["execution_settings_confirmed"] = {"digest": digest, "source": "User supplied run settings"}
+    record["execution_settings_confirmed"] = {
+        "plan_digest": helper.derive(state, observations(record))["plan_digest"],
+        "digest": digest,
+        "source": "User supplied run settings",
+    }
     record["selection"]["settings_digest"] = digest
     output = renderer.render(payload(creation, "resume", access_ready=True))
     assert copy.RUN_PROGRESS in output
@@ -2914,7 +2918,7 @@ def test_build_and_run_reuses_the_choice_after_suite_review(creation):
 @pytest.mark.parametrize("phase", ["started", "first_reviewed", "suite_approved"])
 @pytest.mark.parametrize("missing", [False, True])
 def test_updated_run_settings_reuse_saved_construction_and_review_progress(creation, phase, missing):
-    _, record, _, renderer, copy = creation
+    state, record, helper, renderer, copy = creation
     if phase == "started":
         build_started(creation)
     else:
@@ -2923,6 +2927,12 @@ def test_updated_run_settings_reuse_saved_construction_and_review_progress(creat
             suite_approved(creation)
     build_choice(creation, "build_and_run")
     record["execution_plan"] = run_plan(record["plan"]["tasks"])
+    if phase == "first_reviewed":
+        record["execution_settings_confirmed"] = {
+            "plan_digest": helper.derive(state, observations(record))["plan_digest"],
+            "digest": "b" * 64,
+            "source": "Initial run setup saved before construction",
+        }
     if missing:
         record["execution_settings"]["open_questions"] = ["Which attempt count should the updated run use?"]
     if phase == "first_reviewed":

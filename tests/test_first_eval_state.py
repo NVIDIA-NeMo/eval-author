@@ -2710,6 +2710,7 @@ def configure_build_run(modules, repo, value):
     value["execution_settings_presented"] = {"digest": digest, "source": "Displayed early run settings"}
     save(modules, repo, value)
     value["execution_settings_confirmed"] = {
+        "plan_digest": facts(modules, repo)["plan_digest"],
         "digest": digest,
         "source": "User supplies the missing model and attempts within their build-and-run choice",
     }
@@ -2856,7 +2857,11 @@ def test_answered_settings_need_a_current_display_before_retained_confirmation(m
     save(modules, tmp_path, value)
     answered_digest = facts(modules, tmp_path)["settings_digest"]
     assert answered_digest != unanswered_digest
-    value["execution_settings_confirmed"] = {"digest": answered_digest, "source": "User supplies model"}
+    value["execution_settings_confirmed"] = {
+        "plan_digest": facts(modules, tmp_path)["plan_digest"],
+        "digest": answered_digest,
+        "source": "User supplies model",
+    }
     with pytest.raises(ValueError, match="Display and resolve the current run settings"):
         save(modules, tmp_path, value)
     value["execution_settings_confirmed"] = None
@@ -2865,7 +2870,14 @@ def test_answered_settings_need_a_current_display_before_retained_confirmation(m
         "source": "Displayed resolved model and settings",
     }
     save(modules, tmp_path, value)
-    value["execution_settings_confirmed"] = {"digest": answered_digest, "source": "User supplies model"}
+    value["execution_settings_confirmed"] = {
+        "plan_digest": "0" * 64,
+        "digest": answered_digest,
+        "source": "User supplies model",
+    }
+    with pytest.raises(ValueError, match="Display and resolve the current run settings"):
+        save(modules, tmp_path, value)
+    value["execution_settings_confirmed"]["plan_digest"] = facts(modules, tmp_path)["plan_digest"]
     save(modules, tmp_path, value)
     assert facts(modules, tmp_path)["next_stage"] == "prepare_first"
 
@@ -2899,7 +2911,8 @@ def test_retained_approval_without_build_choice_can_continue(modules, tmp_path):
 
 
 @pytest.mark.parametrize("changed", ["model", "attempts"])
-def test_changed_run_settings_after_first_review_allow_independent_authoring(modules, tmp_path, changed):
+@pytest.mark.parametrize("repair", [None, "task", "environment"])
+def test_changed_run_settings_after_first_review_allow_independent_authoring(modules, tmp_path, changed, repair):
     value = start(modules, tmp_path)
     approve(modules, tmp_path, value, mode="build_and_run")
     configure_build_run(modules, tmp_path, value)
@@ -2919,10 +2932,52 @@ def test_changed_run_settings_after_first_review_allow_independent_authoring(mod
     assert progress["execution_setup_needed"] and not progress["execution_build_setup_needed"]
     assert progress["next_stage"] == "prepare_remaining"
     start_remaining(modules, tmp_path, value)
+    if repair:
+        value["execution_settings"]["open_questions"] = ["Which model?"]
+        save(modules, tmp_path, value)
+        task = value["tasks"]["refund"]
+        path = task["path"] + "/instruction.md" if repair == "task" else task["environment"]["evidence"][0]["path"]
+        (tmp_path / path).write_text("Revised first-task evidence")
+        progress = facts(modules, tmp_path)
+        assert not progress["first_task_approved"]
+        assert progress["next_stage"] == "prepare_first"
+        assert not progress["execution_build_setup_needed"] and not progress["execution_authorized"]
+        task["sha256"] = modules[0].task_digest(tmp_path, task["path"])
+        save(modules, tmp_path, value)
+        check(modules, tmp_path, value, "refund", "environment")
+        check(modules, tmp_path, value, "refund", "validation")
+        if repair == "task":
+            assert facts(modules, tmp_path)["next_stage"] == "review_first"
+            review_first(modules, tmp_path, value)
+        start_remaining(modules, tmp_path, value)
     author(modules, tmp_path, value, "policy")
     check(modules, tmp_path, value, "policy", "environment")
     check(modules, tmp_path, value, "policy", "validation")
     approve_suite(modules, tmp_path, value)
     progress = facts(modules, tmp_path)
-    assert value["tasks"]["refund"]["review"] == first_review
+    if repair != "task":
+        assert value["tasks"]["refund"]["review"] == first_review
     assert progress["next_stage"] == "execution_settings" and not progress["execution_authorized"]
+
+
+@pytest.mark.parametrize("change", ["plan", "first_task"])
+def test_initial_run_setup_cannot_be_reused_for_another_plan(modules, tmp_path: Path, change: str) -> None:
+    value = start(modules, tmp_path)
+    approve(modules, tmp_path, value, mode="build_and_run")
+    configure_build_run(modules, tmp_path, value)
+    start_build(modules, tmp_path, value)
+    if change == "plan":
+        value["plan"]["presentation"]["coverage_note"] = "Revised coverage"
+    else:
+        value["first_task"] = "policy"
+    save(modules, tmp_path, value)
+    approve(modules, tmp_path, value, mode="build_and_run")
+    assert facts(modules, tmp_path)["execution_build_setup_needed"]
+    assert facts(modules, tmp_path)["next_stage"] == "execution_settings"
+    saved_build = copy.deepcopy(value["first_task_build"])
+    with pytest.raises(ValueError, match="Resolve build-and-run settings"):
+        start_build(modules, tmp_path, value)
+    value["first_task_build"] = saved_build
+    configure_build_run(modules, tmp_path, value)
+    start_build(modules, tmp_path, value)
+    assert not facts(modules, tmp_path)["execution_build_setup_needed"]
