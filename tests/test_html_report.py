@@ -853,15 +853,17 @@ class Element {
   addEventListener(){}
 }
 const ids={'case-tables':new Element('div'),search:{value:''},'no-cases':{}};
-const viewers=[],readmes=[];
+const viewers=[],readmes=[],copies=[];
 const context={data:input.data,byId:id=>ids[id],
   element:(tag,text,className)=>new Element(tag,text,className),
   parent:path=>path.includes('/')?path.slice(0,path.lastIndexOf('/')):'.',
   displayTaskPath:path=>path.replace(/^\.eval-author\//,''),
   viewerAction:(...args)=>{viewers.push(args);return new Element('button');},
-  readmeAction:task=>{readmes.push(task.readme_path);return new Element('button');}
+  readmeAction:task=>{readmes.push(task.readme_path);return new Element('button');},
+  copyPathAction:task=>{copies.push(task.path);return new Element('button');}
 };
 vm.createContext(context);vm.runInContext(input.helper+'drawCases();',context);
+assert.deepEqual(copies,input.data.tasks.filter(task=>task.status!=='proposed').map(task=>task.path));
 function descendants(node){return [node,...node.children.flatMap(descendants)];}
 function taskRows(){return descendants(ids['case-tables']).filter(node=>node.tag==='tr'&&node.dataset.task);}
 assert.equal(descendants(ids['case-tables']).filter(node=>node.tag==='table').length,1);
@@ -943,6 +945,36 @@ if(input.data.plan_counts){
     assert result.returncode == 0, result.stderr
 
 
+def test_browser_copy_path_action_resolves_task_from_repository_root():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is needed to exercise task rendering")
+    source = (SCRIPTS / "report-template.html").read_text()
+    helper = source[source.index("function taskFullPath(") : source.index("function drawCases()")]
+    program = r"""
+const assert=require('node:assert/strict'),vm=require('node:vm');
+const helper=require('node:fs').readFileSync(0,'utf8');
+const listeners={};
+const context={URL,location:{href:'file:///Users/me/my%20repo/.eval-author/report.html'},
+  element:(tag,text)=>({tag,textContent:text,attrs:{},setAttribute(key,value){this.attrs[key]=value;},addEventListener(name,fn){listeners[name]=fn;}}),
+  navigator:{clipboard:{writeText:async text=>{context.copied=text;}}},setTimeout:()=>0,clearTimeout:()=>{}};
+vm.createContext(context);vm.runInContext(helper,context);
+assert.equal(context.taskFullPath('tasks/gym case/README.md',context.location.href),'/Users/me/my repo/tasks/gym case/README.md');
+assert.equal(context.taskFullPath('.eval-author/tasks/a#b',context.location.href),'/Users/me/my repo/.eval-author/tasks/a#b');
+assert.equal(context.taskFullPath('tasks/x','file:///C:/repo/.eval-author/report.html'),'C:/repo/tasks/x');
+assert.equal(context.taskFullPath('tasks/x','http://127.0.0.1:8000/.eval-author/report.html'),'tasks/x');
+const button=context.copyPathAction({path:'tasks/refund',title:'Refund'});
+assert.equal(button.textContent,'Copy path');
+assert.equal(button.title,'/Users/me/my repo/tasks/refund');
+listeners.click().then(()=>{
+  assert.equal(context.copied,'/Users/me/my repo/tasks/refund');
+  assert.equal(button.textContent,'Copied');
+});
+"""
+    result = subprocess.run([node, "-e", program], input=helper, text=True, capture_output=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+
+
 def test_browser_task_status_is_separate_from_inventory_status(tmp_path):
     import journey_state
 
@@ -983,7 +1015,7 @@ const context={data:input.data,byId:id=>ids[id],
   element:(tag,text,className)=>new Element(tag,text,className),
   parent:path=>path.includes('/')?path.slice(0,path.lastIndexOf('/')):'.',
   displayTaskPath:path=>path.replace(/^\.eval-author\//,''),
-  viewerAction:()=>new Element('button'),readmeAction:()=>new Element('button')
+  viewerAction:()=>new Element('button'),readmeAction:()=>new Element('button'),copyPathAction:()=>new Element('button')
 };
 function descendants(node){return [node,...node.children.flatMap(descendants)];}
 function taskRows(){return descendants(ids['case-tables']).filter(node=>node.dataset.task);}

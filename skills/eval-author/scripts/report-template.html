@@ -170,6 +170,31 @@ function readmeAction(task){
     readmeDialog.showModal();
   });return button;
 }
+// The report lives at .eval-author/report.html, so task paths resolve from the repository root one level up.
+function taskFullPath(path,href){
+  const url=new URL('../'+path.split('/').map(encodeURIComponent).join('/'),href);
+  if(url.protocol!=='file:')return path;
+  const full=decodeURIComponent(url.pathname);
+  return /^\/[A-Za-z]:\//.test(full)?full.slice(1):full;
+}
+async function copyText(text){
+  try{await navigator.clipboard.writeText(text);return;}catch{}
+  const field=element('textarea');field.value=text;field.setAttribute('readonly','');field.style.position='fixed';field.style.opacity='0';
+  document.body.append(field);field.select();const copied=document.execCommand('copy');field.remove();
+  if(!copied)throw Error('Copy failed');
+}
+function copyPathAction(task){
+  const path=taskFullPath(task.path,location.href);
+  const label='Copy path';
+  const button=element('button',label,'text-link');button.type='button';button.title=path;
+  button.setAttribute('aria-label','Copy full path to '+(task.title||task.name));
+  let reset;
+  button.addEventListener('click',async()=>{
+    clearTimeout(reset);
+    try{await copyText(path);button.textContent='Copied';}catch{button.textContent='Copy failed';}
+    reset=setTimeout(()=>{button.textContent=label;},1500);
+  });return button;
+}
 function drawCases(){
   const container=byId('case-tables');container.replaceChildren();
   const statuses=data.readiness_labels;
@@ -215,6 +240,7 @@ function drawCases(){
     else if(task.status==='found'){
       const source=element('a','NeMo Gym source','text-link');source.href='../'+task.path.split('/').map(encodeURIComponent).join('/');action.append(source);
     }
+    if(task.status!=='proposed'&&task.path)action.append(copyPathAction(task));
     if(task.readme_html!=null)action.append(readmeAction(task));
     else if(task.status!=='proposed')action.append(element('span','No readable README was available when this report was generated.','small muted'));
     const summary=task.status==='proposed'?(task.proposed_grading||'No grading design saved.'):(task.grading_summary||'No verifier description documented in README.');
