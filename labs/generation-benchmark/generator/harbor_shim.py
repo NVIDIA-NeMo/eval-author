@@ -37,6 +37,8 @@ METADATA_HEADER = "X-Harbor-Job"
 MAX_ARCHIVE_BYTES = 1024**3
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 POLL_SECONDS = 1.0
+# Matches the default generation timeout_seconds (14400), so one job cannot outlive the generator run.
+JOB_DEADLINE_SECONDS = 4 * 60 * 60
 
 
 def _tarinfo(name: str, kind: bytes, mode: int, size: int = 0) -> tarfile.TarInfo:
@@ -342,10 +344,13 @@ def submit(options: dict[str, str], kind: str) -> int:
         body=archive,
         headers={"Content-Type": "application/x-tar", METADATA_HEADER: json.dumps(metadata)},
     )
+    deadline = time.monotonic() + JOB_DEADLINE_SECONDS
     while True:
         _, state = client.json("GET", f"/jobs/{name}")
         if state.get("status") in ("completed", "failed"):
             break
+        if time.monotonic() >= deadline:
+            raise ShimError(f"Harbor sidecar job {name} did not finish within {JOB_DEADLINE_SECONDS}s")
         time.sleep(POLL_SECONDS)
     _, artifacts = client.request("GET", f"/jobs/{name}/artifacts")
     if not (status == 200 and (target / "result.json").is_file()):

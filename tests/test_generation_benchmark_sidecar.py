@@ -496,6 +496,35 @@ def test_a_failed_harbor_run_reports_failure_and_keeps_artifacts(make_sidecar, t
     assert call(sidecar, "GET", "/jobs/fails/artifacts")[0] == 200
 
 
+class MalformedResultHarbor(FakeHarbor):
+    """Rewrites the `config` of the result for the job named `bad`, as a broken Harbor run might."""
+
+    def __init__(self, config: object) -> None:
+        super().__init__()
+        self.config = config
+
+    def __call__(self, run: HarborRun) -> int:
+        exit_code = super().__call__(run)
+        if run.name == "bad":
+            path = run.output_dir / run.name / "result.json"
+            result = json.loads(path.read_text(encoding="utf-8"))
+            result["config"] = self.config
+            path.write_text(json.dumps(result), encoding="utf-8")
+        return exit_code
+
+
+@pytest.mark.parametrize("config", ["not-a-mapping", {"agent": "not-a-mapping"}])
+def test_a_malformed_result_fails_its_job_and_the_worker_keeps_running(make_sidecar, tmp_path: Path, config) -> None:
+    sidecar = make_sidecar(MalformedResultHarbor(config))
+    task = make_task(tmp_path)
+    assert submit(sidecar, task, "bad")[0] == 202
+    state = wait_finished(sidecar, "bad")
+    assert state["status"] == "failed" and "result.json" in state["error"]
+    assert call(sidecar, "GET", "/jobs/bad/artifacts")[0] == 404
+    assert submit(sidecar, task, "good")[0] == 202
+    assert wait_finished(sidecar, "good")["status"] == "completed"
+
+
 def test_sidecar_refuses_a_harbor_version_other_than_0_24_0(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sidecar_module, "installed_harbor_version", lambda: "0.25.0")
     agent, config = smoke_agent()

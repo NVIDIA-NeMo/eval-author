@@ -193,7 +193,12 @@ def bundle_digest(root: Path) -> str:
 
 def scrub_result(result: dict[str, Any]) -> dict[str, Any]:
     """Keep only the trial identity, health, and reward fields task-create and measurement read."""
-    agent = (result.get("config") or {}).get("agent") or {}
+    config = result.get("config") or {}
+    if not isinstance(config, dict):
+        raise ValueError("result.json config must be a mapping")
+    agent = config.get("agent") or {}
+    if not isinstance(agent, dict):
+        raise ValueError("result.json config.agent must be a mapping")
     scrubbed = {key: result.get(key) for key in RESULT_KEYS}
     scrubbed["config"] = {"agent": {"name": agent.get("name"), "import_path": agent.get("import_path")}}
     return scrubbed
@@ -580,8 +585,8 @@ class HarborSidecar:
                     artifacts.write_bytes(pack_tree(run_dir))
                 else:
                     artifacts.write_bytes(pack_tree(Path(tempfile.mkdtemp(dir=record.workdir))))
-            except (OSError, ValueError) as exc:
-                error = error or f"cannot package artifacts: {exc}"
+            except Exception as exc:
+                error = error or f"cannot package artifacts: {type(exc).__name__}: {exc}"
             if error is None and exit_code == 0 and not (run_dir / "result.json").is_file():
                 error = "Harbor wrote no result.json"
             if error is None and exit_code != 0:
