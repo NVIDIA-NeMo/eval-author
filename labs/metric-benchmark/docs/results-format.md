@@ -303,10 +303,29 @@ alternative witness only when the provenance runtime handle is absent. The
 validator rechecks the current execution name, repetition budget, job UUID,
 and each native trial's directory and UUID; contradictory handles still fail.
 
-Additional repair rounds retain `bindings.repair_source_root`, a relative path to
-an immutable snapshot of the previous execution-evidence root.
-`bindings.repair_source` pins that snapshot's `results.json`. Validation checks
-the previous cohort, including its earlier repair chain, before accepting a
-current-round selection. A carried observation has no current `proof.repair`;
-its earlier repair proof remains in the pinned source snapshot. See the
-[repair workflow](run-evals.md#import-pinned-atom-runs-from-scaled-evals).
+Repair assembly writes `.evidence-source.json` in the execution-evidence root:
+
+```json
+{
+  "root": "/absolute/path/to/prior/cases/case-0000/execution-results",
+  "sha256": "sha256:<digest of the prior root's ordinary-file manifest>"
+}
+```
+
+The prior root's physical file manifest includes its own source-reference file
+when present, pinning the dependency chain transitively. Validation verifies each
+source digest and rejects missing sources, symlinks, and cycles. Local files take
+precedence; otherwise the evidence resolver looks in the preceding root.
+The reserved `_repair_source` path explicitly addresses the preceding root,
+including when a current record overrides an earlier one.
+
+`bindings.repair_source_root` is `_repair_source` for newly assembled cohorts;
+`bindings.repair_source` pins `_repair_source/results.json`. Derived run identities
+bind both the source index digest and repair membership.
+Prior cohort validation still verifies identities, outcomes, and earlier repair receipts.
+Unchanged current proofs clear the current-round replacement marker while their
+previous proofs remain in the source. Validation reports list local files,
+including the source reference that pins inherited evidence; they do not repeat
+all inherited files. Existing self-contained results remain readable.
+See the [repair workflow](run-evals.md#import-pinned-atom-runs-from-scaled-evals)
+for source retention and portability.

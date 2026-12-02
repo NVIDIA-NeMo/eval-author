@@ -200,9 +200,18 @@ observations and still permits one replacement evaluation per source member
 for this round. Retain the same task profiles and execution settings; select
 slots before examining replacement rewards. Never use this to retry valid zeros.
 
-The assembler snapshots the complete previous evidence root into the new cohort,
-pins its result index, and validates that prior cohort recursively. Previous
-passes, zeros, and repair receipts remain available for verification. Only new
-replacement receipts describe the current round; earlier receipts remain in the
-snapshot. Each round needs a new output directory. This increases local storage
-and validation work; it neither submits jobs nor raises provider budgets.
+The assembler writes only new records and replacement evidence. Its
+`.evidence-source.json` references the previous execution-evidence directory by
+canonical absolute path and pins the digest of its ordinary files. Unchanged
+native trials, task archives, and receipts are read from that source; earlier
+rounds remain accessible through the reference chain. Validation checks source
+contents and prior cohort semantics before accepting the new results.
+
+**Keep every referenced source directory at its recorded path and do not modify
+its contents.** A new round is not a standalone archive: copying only its output
+folder to another machine is insufficient. Missing, changed, or cyclic sources
+fail validation. This command does not migrate or delete existing results.
+Each round still needs a new output directory. Source validation reads retained
+evidence, but assembly no longer copies a full tree or embeds historical trees.
+Coverage uses the same evidence resolver; its separate working copies are
+unchanged by this storage improvement.

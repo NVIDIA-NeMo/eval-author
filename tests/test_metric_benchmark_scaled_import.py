@@ -491,7 +491,8 @@ def test_native_job_evidence_is_hash_pinned(tmp_path):
         witness.config.resolve(tmp_path)
 
 
-def test_additional_round_assembly_keeps_prior_receipts_and_requires_opt_in(tmp_path, monkeypatch):
+@pytest.mark.parametrize("replacement_reward", [None, 0.0, 1.0])
+def test_additional_round_assembly_keeps_prior_receipts_and_requires_opt_in(tmp_path, monkeypatch, replacement_reward):
     from metric_benchmark.config import LoadedCases, PinnedInput
     from metric_benchmark.io import digest_file, file_manifest, read_object, write_json
     from metric_benchmark.models import ExecutionManifest
@@ -555,6 +556,45 @@ def test_additional_round_assembly_keeps_prior_receipts_and_requires_opt_in(tmp_
     repairs = tmp_path / "receipts"
     write_json(repairs / "repair-state.json", {"members": {}})
     write_json(repairs / "plan.json", {"maximum_new_evaluations_per_member": 1, "members": []})
+    if replacement_reward is not None:
+        from metric_benchmark.io import json_bytes
+        from test_metric_benchmark_validation import result_example
+
+        _, _, native_raw, native_root, _ = result_example(tmp_path / "native-fixture")
+        native = native_root / native_raw.execution_results[0].native_results_path
+        result = read_object(native / "result.json")
+        result["verifier_result"]["rewards"]["reward"] = replacement_reward
+        files = {"result.json": json_bytes(result)}
+        for name in ("source-identity", "bundle-identity", "model-context", "trajectory"):
+            files[f"agent/{name}.json"] = b"{}"
+        outcome = "passed" if replacement_reward else "failed"
+        files["verifier/reward.txt"] = str(replacement_reward).encode()
+        files["verifier/test-stdout.txt"] = (
+            f"=== test session starts ===\ncollected 1 item\n=== 1 {outcome} in 0.01s ===\n"
+        ).encode()
+        old_id = row.evaluation.evaluation_id
+        archive = repairs / "archives" / f"{old_id}.tar.gz"
+        archive.parent.mkdir(parents=True)
+        with tarfile.open(archive, "w:gz") as stream:
+            entries = {f"job/{result['trial_name']}/{name}": content for name, content in files.items()}
+            entries["job/scaled-evals-provenance.json"] = b"{}"
+            for name, content in entries.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(content)
+                stream.addfile(info, io.BytesIO(content))
+        (repairs / "repair-state.json").unlink()
+        (repairs / "plan.json").unlink()
+        write_json(
+            repairs / "repair-state.json",
+            {"members": {old_id: {"id": "replacement", "collected": True, "archive_sha256": digest_file(archive)}}},
+        )
+        write_json(
+            repairs / "plan.json",
+            {"maximum_new_evaluations_per_member": 1, "members": [{"original_evaluation_id": old_id}]},
+        )
+        write_json(repairs / "status" / f"{old_id}.json", {**metadata, "id": "replacement"})
+        for folder in ("requests", "created"):
+            write_json(repairs / folder / f"{old_id}.json", {"receipt": folder})
     before = file_manifest(source)
     validated = []
     loaded_cases = LoadedCases(cases={}, root=tmp_path)
@@ -566,6 +606,9 @@ def test_additional_round_assembly_keeps_prior_receipts_and_requires_opt_in(tmp_
 
     monkeypatch.setattr("metric_benchmark.validation.validate_experiment_results", validate_cohort)
     output = tmp_path / "output"
+    with pytest.raises(ValueError, match="outside the original"):
+        assemble(loaded_cases, source, repairs, source / "nested")
+    assert file_manifest(source) == before
     with pytest.raises(ValueError, match="--allow-repaired-source"):
         assemble(loaded_cases, source, repairs, output)
     assert not validated and not output.exists()
@@ -575,11 +618,46 @@ def test_additional_round_assembly_keeps_prior_receipts_and_requires_opt_in(tmp_
     derived_bindings = Bindings.model_validate(read_object(derived_root / "scaled/bindings.json"))
     assert derived_bindings.repair_source_root is not None
     assert derived_bindings.repair_source is not None
-    snapshot = derived_root / derived_bindings.repair_source_root
+    from metric_benchmark.models import resolve_evidence
+
+    snapshot = resolve_evidence(derived_root, derived_bindings.repair_source_root)
+    assert snapshot == root.resolve()
+    assert not (derived_root / derived_bindings.repair_source_root).exists()
     assert file_manifest(snapshot) == file_manifest(root)
     derived = RawResults.model_validate(read_object(derived_root / "results.json")).execution_results[0]
-    assert derived.metrics == row.metrics and derived.agent_run_id != row.agent_run_id
-    assert Proof.model_validate(read_object(derived_root / derived.identity_proof_path)).repair is None
+    assert derived.agent_run_id != row.agent_run_id
+    if replacement_reward is None:
+        assert derived.metrics == row.metrics
+        assert Proof.model_validate(read_object(derived_root / derived.identity_proof_path)).repair is None
+    else:
+        assert derived.metrics["verified_grader_reward"].value == replacement_reward
+        assert Proof.model_validate(read_object(derived_root / derived.identity_proof_path)).repair is not None
+        (repairs / "repair-state.json").unlink()
+        (repairs / "plan.json").unlink()
+        write_json(repairs / "repair-state.json", {"members": {}})
+        write_json(repairs / "plan.json", {"maximum_new_evaluations_per_member": 1, "members": []})
     assert Proof.model_validate(read_object(snapshot / row.identity_proof_path)).repair == proof.repair
     assert derived_bindings.repair_source.resolve(derived_root) == snapshot / "results.json"
     assert read_object(output / "repair-selection.json")["source"] == derived_bindings.repair_source.model_dump()
+
+    from metric_benchmark.evidence import SOURCE_FILE, validate_evidence_sources
+
+    first_files = file_manifest(derived_root)
+    assert "metadata.json" not in first_files and SOURCE_FILE in first_files
+    previous = output
+    for ordinal in range(2, 4):
+        next_output = tmp_path / f"round-{ordinal}"
+        assemble(loaded_cases, previous, repairs, next_output, allow_repaired_source=True)
+        next_root = next_output / "cases/case-0000/execution-results"
+        validate_evidence_sources(next_root)
+        if ordinal == 2:
+            following_files = set(file_manifest(next_root))
+        else:
+            assert set(file_manifest(next_root)) == following_files
+        assert resolve_evidence(next_root, "metadata.json") == root.resolve() / "metadata.json"
+        assert not (next_root / "native").exists()
+        next_raw = RawResults.model_validate(read_object(next_root / "results.json"))
+        assert next_raw.execution_results[0].metrics == derived.metrics
+        assert next_raw.run_id != read_object(previous / "cases/case-0000/execution-results/results.json")["run_id"]
+        previous = next_output
+    assert file_manifest(source) == before
