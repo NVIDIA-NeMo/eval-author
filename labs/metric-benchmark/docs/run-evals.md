@@ -152,8 +152,8 @@ PYTHONPATH=labs/metric-benchmark uv run --locked python -m metric_benchmark.scal
   --include-verified-grader-reward
 ```
 
-If terminal persistence drops the provenance runtime handle, both
-`scaled_import` and `scaled_repair` accept the opt-in
+If terminal persistence drops the provenance runtime handle,
+`scaled_import` accepts the opt-in
 `--recover-native-job-identity` flag. This requires the archived root job
 configuration to name the exact current execution and repetition count, the
 root job result to identify its UUID and trial budget, and each native trial
@@ -183,12 +183,3 @@ infrastructure failures remain unavailable. To analyze this metric, set
 `scoring.completed_statuses: [succeeded, error]`. The original execution status
 and strict `reward` remain available for comparison. Incomplete repetition sets
 retain unavailable means under the normal repetition policy.
-
-A derived repair cohort can be assembled with
-`python -m metric_benchmark.scaled_repair --cases CASES --original RESULTS --repairs RECEIPTS --output NEW_RESULTS`.
-It requires a bounded plan, creation receipts, terminal metadata, and native
-archives. One replacement evaluation may supply the missing repetition slots
-of one original evaluation, using the same repetition budget. Valid original
-outcomes are retained; replacement slots are selected by repetition ordinal,
-not by reward. The original results and repair receipts remain pinned in the
-derived cohort. This command assembles collected evidence; it submits no jobs.

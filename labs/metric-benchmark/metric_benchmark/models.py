@@ -90,7 +90,7 @@ class Execution(Model):
     native_results_format: Literal["tar.gz", "directory"]
     unavailable_evidence: dict[Text, Text] = Field(default_factory=dict)
     identity_proof_path: Text | None = None
-    identity_scheme: Literal["scaled-evals-atom-v1", "scaled-evals-atom-repair-v1"] | None = None
+    identity_scheme: Literal["scaled-evals-atom-v1"] | None = None
 
     @model_validator(mode="after")
     def safe_path(self) -> Self:
@@ -127,7 +127,7 @@ class RawResults(Model):
         runs: dict[str, tuple] = {}
         evaluations: dict[str, tuple] = {}
         for row in self.execution_results:
-            permitted = {None} if self.backend == "local" else {"scaled-evals-atom-v1", "scaled-evals-atom-repair-v1"}
+            permitted = {None} if self.backend == "local" else {"scaled-evals-atom-v1"}
             if row.identity_scheme not in permitted:
                 raise ValueError("identity proof scheme differs from results backend")
             if row.evaluation.task.key() not in allowed:

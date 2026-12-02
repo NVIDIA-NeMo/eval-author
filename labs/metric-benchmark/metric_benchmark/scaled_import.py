@@ -47,7 +47,6 @@ class TaskBinding(Model):
 
 
 class AgentBinding(Model):
-    original_run_id: Text | None = None
     bundle_id: Text
     run_id: Text
     fingerprint: Digest
@@ -59,18 +58,11 @@ class AgentBinding(Model):
 
 class Bindings(Model):
     repetitions: int = Field(default=1, ge=1)
-    repair_source: PinnedInput | None = None
     case_id: Text
     benchmark_id: Text | None
     benchmark_revision: int | None = Field(ge=1)
     tasks: dict[Text, TaskBinding]
     agents: dict[Text, AgentBinding]
-
-
-class RepairEvidence(Model):
-    original_evaluation_id: Text
-    request: PinnedInput
-    creation: PinnedInput
 
 
 class NativeJobIdentity(Model):
@@ -81,7 +73,6 @@ class NativeJobIdentity(Model):
 class Proof(Model):
     native_job_identity: NativeJobIdentity | None = None
     grader_policy: Literal["terminal-agent-v1", "terminal-agent-capacity-v2"] = "terminal-agent-v1"
-    repair: RepairEvidence | None = None
     binding_path: Text
     metadata_path: Text
     metadata_sha256: Digest
@@ -360,12 +351,6 @@ def verify_scaled_identity(
     metadata = read_object(path)
     provenance = read_object(resolve_evidence(root, proof.provenance_path)) if proof.provenance_path else None
     source_run_id = None if agent.run_id == metadata["id"] else agent.run_id
-    if row.identity_scheme == "scaled-evals-atom-repair-v1":
-        from metric_benchmark.scaled_repair import verify_repair_selection
-
-        source_run_id = verify_repair_selection(row, proof, bindings, root, metadata, cache)
-    elif bindings.repair_source is not None or agent.original_run_id is not None or proof.repair is not None:
-        raise ValueError("repair evidence requires its explicit identity scheme")
     native_job = None
     if proof.native_job_identity is not None:
         native_job = (
