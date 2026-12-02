@@ -88,7 +88,7 @@ generation:
 
 `digest` is optional on each command block (`metric.setup`, `metric.score`, and `generation`). It fingerprints the code that the command runs, which the orchestrator cannot see. Without it, the lock pins the block's fields and not the command's code. `method` is one of:
 
-- `glob`: `root` is a directory relative to the file that declares the digest. It defaults to `.`, that file's directory, and must be that directory or one of its ancestors. `patterns` match files under `root`, and they may not contain `..`. `excludes` removes matches. The [skipped names](#skipped-names) are always excluded. The digest covers the sorted paths relative to `root` and the bytes of the matched files. A pattern that matches no file is an error.
+- `glob`: `root` is a directory relative to the file that declares the digest. It defaults to `.`, that file's directory, and must be that directory or one of its ancestors. `patterns` match files under `root`, and they may not contain `..`. Loading the experiment rejects a `root` or a pattern that breaks these rules. `excludes` removes matches. The [skipped names](#skipped-names) are always excluded. The digest covers the sorted paths relative to `root` and the bytes of the matched files. A pattern that matches no file is an error.
 - `command`: `command` is an argv that runs in the directory that contains the file that declares the digest. The digest is of its stdout. A non-zero exit is an error. The command may report anything, such as a git commit, an image id, or a checksum of a tree.
 
 The orchestrator stores the method's result and compares it on later runs. A method that changes while the code it fingerprints has not is the user's responsibility.

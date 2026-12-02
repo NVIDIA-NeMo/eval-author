@@ -171,19 +171,6 @@ def _has_symlink_component(candidate: Path, stop_dir: Path) -> bool:
         current = current.parent
 
 
-def digest_root(declaring_dir: Path, root: str) -> Path:
-    """Resolve a glob digest's declared *root* against the directory of the file that declares it.
-
-    The root must be a directory that is the declaring directory or one of its ancestors.
-    """
-    if Path(root).is_absolute():
-        raise ValueError(f"digest root must be relative to the declaring file: {root}")
-    resolved = (declaring_dir / root).resolve()
-    if not resolved.is_dir() or not declaring_dir.resolve().is_relative_to(resolved):
-        raise ValueError(f"digest root {root} must be an existing directory at or above {declaring_dir}")
-    return resolved
-
-
 def _expand_glob_pattern(pattern: str) -> str:
     # In Python 3.12, trailing `/**` matches directories only; `**/*` matches files identically on 3.12 and 3.13.
     if pattern == "**" or pattern.endswith("/**"):
@@ -194,15 +181,11 @@ def _expand_glob_pattern(pattern: str) -> str:
 def glob_digest(patterns: list[str], excludes: list[str], root: Path) -> str:
     """Compute a content digest over files under *root* matched by *patterns* minus *excludes* and skipped names.
 
-    Keys are paths relative to *root*. Patterns stay under *root*, so they may not contain `..`.
+    Keys are paths relative to *root*. The caller passes patterns that `GlobDigest` has validated to stay under it.
     """
     base = root.resolve()
     matched: dict[str, Path] = {}
     for pattern in patterns:
-        if Path(pattern).is_absolute():
-            raise ValueError(f"glob pattern must be relative: {pattern}")
-        if ".." in PurePosixPath(pattern).parts:
-            raise ValueError(f"glob pattern must not contain '..'; declare a digest root instead: {pattern}")
         expanded = _expand_glob_pattern(pattern)
         pattern_hits = 0
         for candidate in sorted(base.glob(expanded)):

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from metric_benchmark.io import digest_file, json_bytes, read_json
 
-from generation_benchmark.digests import command_digest, digest_root, directory_digest, glob_digest, path_digest
+from generation_benchmark.digests import command_digest, directory_digest, glob_digest, path_digest
 from generation_benchmark.models import (
     DigestSpec,
     GenerationLock,
@@ -59,9 +59,9 @@ def _check_executable_present(executable: str, label: str) -> None:
         raise ValueError(f"{label} command not found on PATH: {executable}")
 
 
-def _eval_digest(spec: DigestSpec, base_dir: Path) -> str:
+def _eval_digest(loaded: LoadedExperiment, key: str, spec: DigestSpec, base_dir: Path) -> str:
     if spec.method == "glob":
-        return glob_digest(spec.patterns, spec.excludes, digest_root(base_dir, spec.root))
+        return glob_digest(spec.patterns, spec.excludes, loaded.digest_roots[key])
     return command_digest(spec.command, base_dir)
 
 
@@ -124,7 +124,7 @@ def compute_lock(
                 type="digest",
                 path=_rel_to_experiment(lc.agent_path, exp_dir),
                 selector="digest",
-                sha256=_eval_digest(lc.agent.digest, lc.agent_path.parent),
+                sha256=_eval_digest(loaded, f"cases[{case_id}].agent.digest", lc.agent.digest, lc.agent_path.parent),
             )
         entries[f"cases[{case_id}].ethos"] = LockEntry(
             type="file",
@@ -159,7 +159,7 @@ def compute_lock(
     setup_identity_sha: str | None = None
     if exp.metric.setup is not None:
         if exp.metric.setup.digest is not None:
-            setup_digest_sha = _eval_digest(exp.metric.setup.digest, exp_dir)
+            setup_digest_sha = _eval_digest(loaded, "metric.setup.digest", exp.metric.setup.digest, exp_dir)
             entries["metric.setup.digest"] = LockEntry(
                 type="digest",
                 path=exp_name,
@@ -186,7 +186,7 @@ def compute_lock(
 
     score_digest_sha: str | None = None
     if exp.metric.score.digest is not None:
-        score_digest_sha = _eval_digest(exp.metric.score.digest, exp_dir)
+        score_digest_sha = _eval_digest(loaded, "metric.score.digest", exp.metric.score.digest, exp_dir)
         entries["metric.score.digest"] = LockEntry(
             type="digest",
             path=exp_name,
@@ -233,7 +233,7 @@ def compute_lock(
 
     gen_digest_sha: str | None = None
     if exp.generation.digest is not None:
-        gen_digest_sha = _eval_digest(exp.generation.digest, exp_dir)
+        gen_digest_sha = _eval_digest(loaded, "generation.digest", exp.generation.digest, exp_dir)
         entries["generation.digest"] = LockEntry(
             type="digest",
             path=exp_name,

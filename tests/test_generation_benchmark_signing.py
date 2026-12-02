@@ -277,6 +277,24 @@ def test_generation_settings_and_digest_methods_in_lock(tmp_path: Path) -> None:
         sign_experiment(exp, resign=True)
 
 
+def test_glob_digest_signs_files_under_its_declared_root(tmp_path: Path) -> None:
+    exp = _write_signable_experiment(tmp_path / "exp", with_setup=False)
+    gen_dir = exp.parent / "generator_src"
+    gen_dir.mkdir()
+    (gen_dir / "keep.py").write_text("x = 1\n", encoding="utf-8")
+    exp_data = yaml.safe_load(exp.read_text(encoding="utf-8"))
+    # The pattern reaches the files only when the root is the experiment directory's parent.
+    exp_data["generation"]["digest"] = {"method": "glob", "root": "..", "patterns": ["exp/generator_src/**/*"]}
+    exp.write_text(yaml.safe_dump(exp_data, sort_keys=False), encoding="utf-8")
+
+    sign_experiment(exp)
+    first = GenerationLock.model_validate(read_json(lock_path_for(exp))).entries["generation.digest"].sha256
+    (gen_dir / "keep.py").write_text("x = 2\n", encoding="utf-8")
+    sign_experiment(exp, resign=True)
+    second = GenerationLock.model_validate(read_json(lock_path_for(exp))).entries["generation.digest"].sha256
+    assert second != first
+
+
 def test_output_module_resolution_and_stage_verify_subset(tmp_path: Path) -> None:
     exp = write_sample_experiment(tmp_path / "exp", with_setup=False)
     mod_file = exp.parent / "local_outputs.py"

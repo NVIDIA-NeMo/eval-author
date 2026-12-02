@@ -10,7 +10,7 @@ import re
 from abc import ABC, abstractmethod
 from collections import Counter
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal, Self
 
 import yaml
@@ -202,6 +202,23 @@ class GlobDigest(Model):
     root: Text = Field(default=".", json_schema_extra={"identity": True})
     patterns: list[Text] = Field(min_length=1)
     excludes: list[Text] = Field(default_factory=list)
+
+    @field_validator("root")
+    @classmethod
+    def root_is_relative(cls, value: str) -> str:
+        if Path(value).is_absolute():
+            raise ValueError(f"digest root must be relative to the declaring file: {value}")
+        return value
+
+    @field_validator("patterns")
+    @classmethod
+    def patterns_stay_under_root(cls, value: list[str]) -> list[str]:
+        for pattern in value:
+            if Path(pattern).is_absolute():
+                raise ValueError(f"glob pattern must be relative: {pattern}")
+            if ".." in PurePosixPath(pattern).parts:
+                raise ValueError(f"glob pattern must not contain '..'; set the digest root instead: {pattern}")
+        return value
 
 
 class CommandDigest(Model):
@@ -505,6 +522,7 @@ class LoadedExperiment:
     cases_dir: Path
     cases: dict[str, LoadedCase]
     generation_settings_refs: dict[str, tuple[InputRef, Path]]
+    digest_roots: dict[str, Path]
 
 
 def _contains_key(obj: object, target_key: str) -> bool:
@@ -759,7 +777,32 @@ def load_experiment(path: Path) -> LoadedExperiment:
         cases_dir=cases_dir,
         cases=cases,
         generation_settings_refs=generation_settings_refs,
+        digest_roots=_resolve_digest_roots(experiment, experiment_dir, cases),
     )
+
+
+def _resolve_digest_roots(
+    experiment: GenerationExperiment, experiment_dir: Path, cases: dict[str, LoadedCase]
+) -> dict[str, Path]:
+    """Resolve each glob digest's `root` against its declaring file, keyed by the digest's lock entry name."""
+    declared: list[tuple[str, GlobDigest | CommandDigest | None, Path]] = [
+        ("metric.score.digest", experiment.metric.score.digest, experiment_dir),
+        ("generation.digest", experiment.generation.digest, experiment_dir),
+    ]
+    if experiment.metric.setup is not None:
+        declared.append(("metric.setup.digest", experiment.metric.setup.digest, experiment_dir))
+    declared += [
+        (f"cases[{case_id}].agent.digest", lc.agent.digest, lc.agent_path.parent) for case_id, lc in cases.items()
+    ]
+    roots: dict[str, Path] = {}
+    for key, spec, declaring_dir in declared:
+        if not isinstance(spec, GlobDigest):
+            continue
+        root = (declaring_dir / spec.root).resolve()
+        if not root.is_dir() or not declaring_dir.resolve().is_relative_to(root):
+            raise ValueError(f"{key}: root {spec.root} must be an existing directory at or above {declaring_dir}")
+        roots[key] = root
+    return roots
 
 
 def _resolve_case_file(root: Path, rel: str, label: str) -> Path:
