@@ -94,7 +94,7 @@ def _body_findings(body: str, reviewed_sha: str) -> list[dict[str, Any]]:
 
 
 def _prior_findings(review_comments: list[Any], reviews: list[Any]) -> list[dict[str, Any]]:
-    """Earlier omp findings: inline comments, plus findings listed in review bodies (outside the diff or fallback)."""
+    """Earlier omp findings: inline comments, plus findings listed in review bodies (not placed inline or fallback)."""
     findings: list[dict[str, Any]] = []
     for item in review_comments:
         body = item.get("body") or ""

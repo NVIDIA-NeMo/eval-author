@@ -75,6 +75,17 @@ def test_file_without_patch_is_not_placeable():
     assert not post.placeable(finding(), {})
 
 
+def test_long_span_is_accepted_and_listed_in_review_body(tmp_path: Path):
+    files = {"tools/x.py": post.hunk_lines("@@ -0,0 +1,12 @@\n" + "+x\n" * 12)}
+    assert post.placeable(finding(line_start=1, line_end=10), files)
+    document = post.load_review(write_review(tmp_path, review([finding(line_start=1, line_end=11)])), HEAD)
+
+    request = post.review_request(document, files, HEAD, "https://run")
+
+    assert request["comments"] == []
+    assert "`tools/x.py:1-11`" in request["body"]
+
+
 def test_load_review_accepts_minimal_document(tmp_path: Path):
     assert post.load_review(write_review(tmp_path, review([])), HEAD)["findings"] == []
 
@@ -84,13 +95,13 @@ def test_load_review_accepts_minimal_document(tmp_path: Path):
     [
         lambda d: d.update(extra=1),
         lambda d: d.update(head_sha="c" * 40),
-        lambda d: d["findings"][0].update(line_start=1, line_end=11),
+        lambda d: d["findings"][0].update(line_start=3, line_end=2),
         lambda d: d["findings"][0].update(file_path="tools/../secrets"),
         lambda d: d["findings"][0].update(file_path="x\n~~~"),
         lambda d: d["findings"][0].update(priority=True),
         lambda d: d.update(findings=[finding()] * 51),
     ],
-    ids=["extra-key", "head-mismatch", "span-too-long", "dotdot-path", "newline-path", "bool-priority", "too-many"],
+    ids=["extra-key", "head-mismatch", "end-before-start", "dotdot-path", "newline-path", "bool-priority", "too-many"],
 )
 def test_load_review_rejects_invalid_documents(tmp_path: Path, mutate):
     document = copy.deepcopy(review())
