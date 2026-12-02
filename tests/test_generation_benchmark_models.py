@@ -356,6 +356,9 @@ def test_glob_command_and_implementation_digests(tmp_path: Path) -> None:
     nested_dir = tmp_path / "a/b"
     nested_dir.mkdir(parents=True)
     assert glob_digest(["../../src/**"], ["*.tmp"], nested_dir) == d1
+    nested_link = tmp_path / "linked"
+    nested_link.symlink_to(nested_dir, target_is_directory=True)
+    assert glob_digest(["../../src/**"], ["*.tmp"], nested_link) == d1
     (src / "skip.tmp").write_text("changed ignored\n", encoding="utf-8")
     assert glob_digest(["src/**"], ["*.tmp"], tmp_path) == d1
     (src / "keep.py").write_text("v = 2\n", encoding="utf-8")

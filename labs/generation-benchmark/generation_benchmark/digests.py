@@ -203,9 +203,9 @@ def glob_digest(patterns: list[str], excludes: list[str], base_dir: Path) -> str
             raise ValueError(f"glob pattern must be relative: {pattern}")
         expanded = _expand_glob_pattern(pattern)
         pattern_hits = 0
-        for candidate in sorted(base_dir.glob(expanded)):
+        for candidate in sorted(base.glob(expanded)):
             norm_candidate = Path(os.path.normpath(candidate))
-            rel_base = _relative_from_base(norm_candidate, base_dir)
+            rel_base = _relative_from_base(norm_candidate, base)
             rel_key = _relative_from_base(norm_candidate, key_root)
             parts = PurePosixPath(rel_base).parts
             if is_skipped_path(parts):
