@@ -49,6 +49,7 @@ JOB_FIELDS = frozenset({"name", "kind", "agent", "model", "config", "client_task
 REQUIRED_JOB_FIELDS = frozenset({"name", "agent", "client_task_path", "client_trials_dir"})
 RESULT_KEYS = ("id", "task_checksum", "exception_info", "verifier_result")
 FINISHED = frozenset({"completed", "failed"})
+CANCEL_GRACE_SECONDS = 10
 # Shorter values (e.g. "1", "true") would corrupt unrelated text when redacted.
 MIN_REDACTED_LENGTH = 8
 UNAUTHORIZED_DRAIN_BYTES = 1024 * 1024
@@ -121,7 +122,9 @@ class HarborCliRunner:
     """Run Harbor's own CLI in a child process with only the agent's environment."""
 
     def __init__(self) -> None:
+        self._lock = threading.Lock()
         self._process: subprocess.Popen[bytes] | None = None
+        self._cancelled = False
 
     def __call__(self, run: HarborRun) -> int:
         harbor = Path(sys.executable).with_name("harbor")
@@ -137,27 +140,44 @@ class HarborCliRunner:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(config_json)
         with (workdir / "harbor.log").open("wb") as log:
-            self._process = subprocess.Popen(
-                argv,
-                cwd=workdir,
-                env=run.env,
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                start_new_session=(os.name == "posix"),
-            )
+            with self._lock:
+                if self._cancelled:
+                    raise RuntimeError("the sidecar stopped before Harbor started")
+                process = subprocess.Popen(
+                    argv,
+                    cwd=workdir,
+                    env=run.env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=(os.name == "posix"),
+                )
+                self._process = process
             try:
-                return self._process.wait()
+                return process.wait()
             finally:
-                self._process = None
+                with self._lock:
+                    self._process = None
 
     def cancel(self) -> None:
-        process = self._process
-        if process is not None and process.poll() is None:
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-            except (ProcessLookupError, PermissionError):
-                process.terminate()
+        """Refuse to start a later run, then stop the running child: SIGTERM, and SIGKILL after the grace period."""
+        with self._lock:
+            self._cancelled = True
+            process = self._process
+        if process is None or process.poll() is not None:
+            return
+        _signal_group(process, signal.SIGTERM)
+        try:
+            process.wait(timeout=CANCEL_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            _signal_group(process, signal.SIGKILL)
+
+
+def _signal_group(process: subprocess.Popen[bytes], sig: signal.Signals) -> None:
+    try:
+        os.killpg(process.pid, sig)
+    except (ProcessLookupError, PermissionError):
+        process.send_signal(sig)
 
 
 def default_bind_host(system: str | None = None, docker: str = "docker") -> str:
@@ -377,6 +397,7 @@ class HarborSidecar:
         self._jobs: dict[str, JobRecord] = {}
         self._lock = threading.Lock()
         self._queue: queue.Queue[JobRecord | None] = queue.Queue()
+        self._stopping = False
         self._revoked = False
         self._server: ThreadingHTTPServer | None = None
         self._threads: list[threading.Thread] = []
@@ -415,6 +436,7 @@ class HarborSidecar:
     def stop(self, timeout: float | None = None) -> None:
         """Revoke the token, stop serving, cancel a running Harbor child, and remove job files."""
         self.revoke()
+        self._stopping = True
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()
@@ -424,6 +446,13 @@ class HarborSidecar:
             cancel()
         for thread in self._threads:
             thread.join(timeout)
+        while True:
+            try:
+                record = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            if record is not None:
+                self._fail_unrun(record)
         if self._work_root is not None and not any(thread.is_alive() for thread in self._threads):
             shutil.rmtree(self._work_root, ignore_errors=True)
 
@@ -545,11 +574,20 @@ class HarborSidecar:
             pass
         return values
 
+    def _fail_unrun(self, record: JobRecord) -> None:
+        with self._lock:
+            record.status = "failed"
+            record.error = "sidecar stopped before the job ran"
+        record.finished.set()
+
     def _work(self) -> None:
         while True:
             record = self._queue.get()
             if record is None:
                 return
+            if self._stopping:
+                self._fail_unrun(record)
+                continue
             with self._lock:
                 record.status = "running"
             exit_code: int | None = None

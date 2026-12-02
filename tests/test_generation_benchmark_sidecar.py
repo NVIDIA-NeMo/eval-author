@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -22,6 +23,7 @@ from generation_controls import LOG_NAME, SCRIPT_CONTROL_IMPORT_PATH, ScriptCont
 from generator import sidecar as sidecar_module
 from generator.harbor_shim import METADATA_HEADER, extract_tar, pack_tree
 from generator.sidecar import (
+    HarborCliRunner,
     HarborRun,
     HarborSidecar,
     build_job_config,
@@ -523,6 +525,65 @@ def test_a_malformed_result_fails_its_job_and_the_worker_keeps_running(make_side
     assert call(sidecar, "GET", "/jobs/bad/artifacts")[0] == 404
     assert submit(sidecar, task, "good")[0] == 202
     assert wait_finished(sidecar, "good")["status"] == "completed"
+
+
+class CancellableHarbor(FakeHarbor):
+    """A blocking run that returns as soon as the sidecar cancels it."""
+
+    def __init__(self) -> None:
+        super().__init__(block=True)
+
+    def cancel(self) -> None:
+        self.release.set()
+
+
+def test_stop_fails_the_queued_jobs_instead_of_running_them(make_sidecar, tmp_path: Path) -> None:
+    runner = CancellableHarbor()
+    sidecar = make_sidecar(runner)
+    task = make_task(tmp_path)
+    for name in ("first", "second", "third"):
+        assert submit(sidecar, task, name)[0] == 202
+    assert runner.started.wait(5)
+    sidecar.stop(timeout=5)
+    assert [run.name for run in runner.runs] == ["first"]
+    for name in ("second", "third"):
+        state = sidecar.job(name)
+        assert state is not None and state["status"] == "failed"
+        assert "stopped before the job ran" in state["error"]
+
+
+def test_cancel_kills_a_harbor_child_that_ignores_sigterm(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sidecar_module, "CANCEL_GRACE_SECONDS", 0.2)
+    code = (
+        "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); time.sleep(60)"
+    )
+    child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, start_new_session=True)
+    try:
+        assert child.stdout is not None and child.stdout.readline() == b"ready\n"
+        runner = HarborCliRunner()
+        runner._process = child
+        runner.cancel()
+        assert child.wait(timeout=5) == -signal.SIGKILL
+    finally:
+        child.kill()
+
+
+def test_a_run_cancelled_before_harbor_starts_does_not_launch_it(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    run = HarborRun(
+        name="never",
+        kind="trial",
+        task_dir=make_task(tmp_path),
+        output_dir=work / "out",
+        agent_config=smoke_agent()[1],
+        env={},
+    )
+    runner = HarborCliRunner()
+    runner.cancel()
+    with pytest.raises(RuntimeError, match="stopped before Harbor started"):
+        runner(run)
+    assert runner._process is None
 
 
 def test_sidecar_refuses_a_harbor_version_other_than_0_24_0(monkeypatch: pytest.MonkeyPatch) -> None:
