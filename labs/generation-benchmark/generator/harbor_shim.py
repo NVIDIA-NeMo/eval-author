@@ -178,12 +178,10 @@ VALUE_FLAGS = {
     "--jobs-dir": "jobs_dir",
     "-m": "model",
     "--model": "model",
-    "-c": "config",
-    "--config": "config",
 }
 FIELDS = {
-    "trial": frozenset({"path", "agent", "trial_name", "trials_dir", "model", "config"}),
-    "job": frozenset({"path", "agent", "job_name", "jobs_dir", "model", "config"}),
+    "trial": frozenset({"path", "agent", "trial_name", "trials_dir", "model"}),
+    "job": frozenset({"path", "agent", "job_name", "jobs_dir", "model"}),
 }
 HOST_ESCAPE_FLAGS = frozenset(
     {
@@ -232,6 +230,8 @@ def parse_submission(args: list[str], kind: str) -> dict[str, str]:
         if not arg.startswith("-"):
             raise ShimError(f"unexpected argument {arg!r} for harbor {command}")
         flag, has_inline, inline = arg.partition("=")
+        if flag in ("-c", "--config"):
+            raise ShimError("`-c`/`--config` is not supported. The sidecar takes the agent from agent.yml.")
         if flag in HOST_ESCAPE_FLAGS:
             raise ShimError(f"{flag} is a host-escape flag; the Harbor sidecar does not accept it")
         field = VALUE_FLAGS.get(flag)
@@ -255,23 +255,6 @@ def parse_submission(args: list[str], kind: str) -> dict[str, str]:
         if field not in values:
             raise ShimError(f"harbor {command} through the sidecar requires {flag}")
     return values
-
-
-def _load_config(path: str) -> dict[str, Any]:
-    source = Path(path)
-    try:
-        text = source.read_text(encoding="utf-8")
-        if source.suffix == ".json":
-            data = json.loads(text)
-        else:
-            import yaml
-
-            data = yaml.safe_load(text)
-    except (OSError, ValueError) as exc:
-        raise ShimError(f"cannot read --config {path}: {exc}") from exc
-    if not isinstance(data, dict):
-        raise ShimError(f"--config {path} must contain a mapping")
-    return data
 
 
 class SidecarClient:
@@ -334,8 +317,6 @@ def submit(options: dict[str, str], kind: str) -> int:
     }
     if "model" in options:
         metadata["model"] = options["model"]
-    if "config" in options:
-        metadata["config"] = _load_config(options["config"])
     try:
         archive = pack_tree(task_dir, task_dir.name)
     except (OSError, ValueError) as exc:

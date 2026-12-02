@@ -45,7 +45,7 @@ from metric_benchmark.io import digest_bytes, json_bytes
 from generator.harbor_shim import HARBOR_VERSION, MAX_ARCHIVE_BYTES, METADATA_HEADER, NAME_RE, extract_tar, pack_tree
 
 BUILTIN_AGENTS = ("oracle", "nop")
-JOB_FIELDS = frozenset({"name", "kind", "agent", "model", "config", "client_task_path", "client_trials_dir"})
+JOB_FIELDS = frozenset({"name", "kind", "agent", "model", "client_task_path", "client_trials_dir"})
 REQUIRED_JOB_FIELDS = frozenset({"name", "agent", "client_task_path", "client_trials_dir"})
 RESULT_KEYS = ("id", "task_checksum", "exception_info", "verifier_result")
 FINISHED = frozenset({"completed", "failed"})
@@ -293,15 +293,12 @@ class JobSpec:
     kind: JobKind
     agent: str
     model: str | None
-    config: dict[str, Any] | None
     client_task_path: str
     client_trials_dir: str
     task_dirname: str
 
     def params(self) -> str:
-        return json.dumps(
-            [self.kind, self.agent, self.model, self.config, self.task_dirname], sort_keys=True, separators=(",", ":")
-        )
+        return json.dumps([self.kind, self.agent, self.model, self.task_dirname], sort_keys=True, separators=(",", ":"))
 
 
 @dataclass
@@ -336,6 +333,8 @@ class JobRecord:
 def parse_job_metadata(metadata: object) -> JobSpec:
     if not isinstance(metadata, dict):
         raise JobRejected(400, "job metadata must be a JSON object")
+    if "config" in metadata:
+        raise JobRejected(400, "job config is not supported; the sidecar takes the agent from agent.yml")
     unknown = sorted(set(metadata) - JOB_FIELDS)
     if unknown:
         raise JobRejected(
@@ -358,9 +357,6 @@ def parse_job_metadata(metadata: object) -> JobSpec:
     model = metadata.get("model")
     if model is not None and (not isinstance(model, str) or not model.strip()):
         raise JobRejected(400, "job model must be nonempty text")
-    config = metadata.get("config")
-    if config is not None and not isinstance(config, dict):
-        raise JobRejected(400, "job config must be a JSON object")
     task_dirname = PurePosixPath(metadata["client_task_path"]).name
     if task_dirname in ("", ".", "..") or "\\" in task_dirname or "\0" in task_dirname:
         raise JobRejected(400, "client_task_path must end in a task directory name")
@@ -369,7 +365,6 @@ def parse_job_metadata(metadata: object) -> JobSpec:
         kind=kind,
         agent=metadata["agent"],
         model=model,
-        config=config or None,
         client_task_path=metadata["client_task_path"],
         client_trials_dir=metadata["client_trials_dir"],
         task_dirname=task_dirname,
@@ -486,29 +481,13 @@ class HarborSidecar:
             expected_model = self.agent.harbor.get("model_name")
             if spec.model is not None and spec.model != expected_model:
                 raise JobRejected(400, f"model {spec.model!r} differs from {own}'s model in agent.yml")
-            if spec.config is not None:
-                self._check_agent_config(spec.config)
             return
         if spec.agent in (*BUILTIN_AGENTS, SCRIPT_CONTROL_IMPORT_PATH):
-            if spec.model is not None or spec.config is not None:
-                raise JobRejected(400, f"agent {spec.agent} takes no model or config")
+            if spec.model is not None:
+                raise JobRejected(400, f"agent {spec.agent} takes no model")
             return
         allowed = ", ".join([own, *BUILTIN_AGENTS, SCRIPT_CONTROL_IMPORT_PATH])
         raise JobRejected(400, f"agent {spec.agent!r} is not allowed; use one of {allowed}")
-
-    def _check_agent_config(self, config: dict[str, Any]) -> None:
-        own = self.agent.agent_bundle_id
-        extra = sorted(set(config) - {"agent"})
-        if extra:
-            raise JobRejected(400, f"config may set only agent; unsupported key(s): {', '.join(extra)}")
-        agent_config = config.get("agent") or {}
-        if not isinstance(agent_config, dict):
-            raise JobRejected(400, "config.agent must be a mapping")
-        for key, value in agent_config.items():
-            if key not in self.agent.harbor:
-                raise JobRejected(400, f"config.agent.{key} is not in {own}'s agent.yml entry")
-            if value != self.agent.harbor[key]:
-                raise JobRejected(400, f"config.agent.{key} differs from {own}'s agent.yml entry")
 
     def _agent_config_for(self, spec: JobSpec, task_dir: Path) -> AgentConfig:
         if spec.agent == self.agent.agent_bundle_id:

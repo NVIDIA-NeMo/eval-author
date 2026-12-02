@@ -282,9 +282,9 @@ Harbor is a different version.
 | `harbor view` and any other subcommand that needs Docker or a server | Exit non-zero with a message that names the sidecar |
 
 The shim accepts `-p`/`--path`, `-a`/`--agent`, `--trial-name`, `--trials-dir`,
-`--job-name`, and `-o`/`--jobs-dir`. It forwards `-m`/`--model` and
-`-c`/`--config` when the command includes them. The sidecar checks those
-values against `agent.yml`. Any other flag is rejected before submission.
+`--job-name`, and `-o`/`--jobs-dir`. It forwards `-m`/`--model`, and the sidecar
+checks that value against `agent.yml`. `-c`/`--config` is not supported; the shim
+exits immediately with that message. Any other flag is rejected before submission.
 That covers host-escape flags (`--mounts`, `--mounts-json`,
 `--extra-docker-compose`, `--allow-environment-host`, `--allow-agent-host`)
 and `--ae`/`--agent-kwarg`. `-a` must be `A`, `oracle`, `nop`, or

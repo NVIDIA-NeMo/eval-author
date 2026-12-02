@@ -65,6 +65,18 @@ def test_shim_rejects_each_host_escape_flag(capsys, flag: str, inline: bool, har
 
 
 @pytest.mark.parametrize(
+    "config_args", [["-c"], ["-c", "agent.yml"], ["--config=agent.yml"], ["--config", "agent.yml"]]
+)
+@pytest.mark.parametrize("command", [["trial", "start"], ["run"]])
+def test_shim_rejects_config_before_reading_it(
+    capsys, command: list[str], config_args: list[str], harbor_0_24_0
+) -> None:
+    code, err = run_shim(capsys, *command, "-p", "task", "-a", "oracle", *config_args)
+    assert code == 2 and "`-c`/`--config` is not supported" in err
+    assert harbor_0_24_0 == []
+
+
+@pytest.mark.parametrize(
     "args",
     [
         ["--env", "docker"],
@@ -97,14 +109,13 @@ def test_shim_rejects_positionals_wrong_kind_flags_and_bad_values(capsys) -> Non
 
 
 def test_shim_accepts_both_flag_spellings() -> None:
-    args = ["--path=t", "-a", "oracle", "--trial-name=x", "--trials-dir", "d", "-m", "m", "--config=c.json"]
+    args = ["--path=t", "-a", "oracle", "--trial-name=x", "--trials-dir", "d", "-m", "m"]
     assert parse_submission(args, "trial") == {
         "path": "t",
         "agent": "oracle",
         "trial_name": "x",
         "trials_dir": "d",
         "model": "m",
-        "config": "c.json",
     }
     assert parse_submission(["-p", "t", "--agent=nop", "--job-name", "j", "-o", "jobs"], "job") == {
         "path": "t",

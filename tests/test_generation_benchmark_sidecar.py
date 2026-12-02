@@ -270,7 +270,8 @@ def test_model_or_config_that_differs_from_agent_yml_is_rejected(make_sidecar, t
     for builtin in ("oracle", "nop", SCRIPT_CONTROL_IMPORT_PATH):
         assert submit(sidecar, task, f"{builtin.split(':')[0]}-model", agent=builtin, model="openai/gpt-x")[0] == 400
     assert runner.runs == []
-    assert submit(sidecar, task, "own-ok", agent=own, config={"agent": {"import_path": import_path}})[0] == 202
+    status, body = submit(sidecar, task, "own-ok", agent=own, config={"agent": {"import_path": import_path}})
+    assert status == 400 and "not supported" in body["error"]
 
 
 @pytest.mark.parametrize(
