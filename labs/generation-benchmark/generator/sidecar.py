@@ -399,6 +399,9 @@ class HarborSidecar:
         self._extra_pythonpath = list(extra_pythonpath or [])
         self._jobs: dict[str, JobRecord] = {}
         self._pending: dict[str, threading.Event] = {}
+        self._active_submits = 0
+        self._submits_idle = threading.Event()
+        self._submits_idle.set()
         self._lock = threading.Lock()
         self._queue: queue.Queue[JobRecord | None] = queue.Queue()
         self._stopping = False
@@ -454,6 +457,7 @@ class HarborSidecar:
             cancel()
         for thread in self._threads:
             thread.join(timeout)
+        self._submits_idle.wait(timeout)
         while True:
             try:
                 record = self._queue.get_nowait()
@@ -461,7 +465,11 @@ class HarborSidecar:
                 break
             if record is not None:
                 self._fail_unrun(record)
-        if self._work_root is not None and not any(thread.is_alive() for thread in self._threads):
+        if (
+            self._work_root is not None
+            and self._submits_idle.is_set()
+            and not any(thread.is_alive() for thread in self._threads)
+        ):
             shutil.rmtree(self._work_root, ignore_errors=True)
 
     def __enter__(self) -> HarborSidecar:
@@ -505,11 +513,16 @@ class HarborSidecar:
         """Validate and queue one job; return the HTTP status and job state."""
         spec = parse_job_metadata(metadata)
         self._check_agent(spec)
-        if self._work_root is None:
-            raise JobRejected(503, "sidecar is not running")
-        workdir = Path(tempfile.mkdtemp(prefix="job-", dir=self._work_root))
+        with self._lock:
+            if self._stopping or self._work_root is None:
+                raise JobRejected(503, "sidecar is not running")
+            work_root = self._work_root
+            self._active_submits += 1
+            self._submits_idle.clear()
+        workdir: Path | None = None
         queued = False
         try:
+            workdir = Path(tempfile.mkdtemp(prefix="job-", dir=work_root))
             bundle_root = workdir / "bundle"
             try:
                 extract_tar(archive, bundle_root, top=spec.task_dirname)
@@ -555,10 +568,10 @@ class HarborSidecar:
                     task_dir=task_dir,
                     agent_config=self._agent_config_for(spec, task_dir),
                 )
-                record.output_dir.mkdir()
                 with self._lock:
                     if self._stopping:
                         raise JobRejected(503, "sidecar is not running")
+                    record.output_dir.mkdir()
                     self._jobs[spec.name] = record
                     self._pending.pop(spec.name, None)
                     self._queue.put(record)
@@ -571,8 +584,12 @@ class HarborSidecar:
                             del self._pending[spec.name]
                     done.set()
         finally:
-            if not queued:
+            if not queued and workdir is not None:
                 shutil.rmtree(workdir, ignore_errors=True)
+            with self._lock:
+                self._active_submits -= 1
+                if self._active_submits == 0:
+                    self._submits_idle.set()
 
     def _runner_env(self, agent_config: AgentConfig) -> dict[str, str]:
         env = {key: os.environ[key] for key in PASSTHROUGH_ENV if key in os.environ}

@@ -349,6 +349,34 @@ def test_concurrent_same_name_submissions_reserve_before_check_bundle(
     assert retry_outcomes["good"][0] == 202
 
 
+def test_stop_waits_for_in_flight_submit_before_removing_work_root(
+    make_sidecar, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sidecar = make_sidecar(FakeHarbor())
+    task = make_task(tmp_path)
+    work_root = sidecar._work_root
+    assert work_root is not None
+
+    entered = threading.Event()
+
+    def slow_check(path: Path, *, session_token: str | None = None) -> None:
+        entered.set()
+        threading.Event().wait(0.6)
+        check_bundle(path, session_token=session_token)
+
+    monkeypatch.setattr(sidecar_module, "check_bundle", slow_check)
+    outcome: list[tuple[int, dict[str, Any]]] = []
+    worker = threading.Thread(target=lambda: outcome.append(submit(sidecar, task, "inflight")))
+    worker.start()
+    assert entered.wait(5)
+    sidecar.stop(timeout=5)
+    worker.join(timeout=5)
+
+    assert len(outcome) == 1
+    assert outcome[0][0] == 503 and "not running" in outcome[0][1]["error"]
+    assert not work_root.exists()
+
+
 @pytest.mark.parametrize(
     "agent", ["claude-code", "terminus-2", "examples.smoke_experiment.agents.smoke_case.smoke_agent:SmokeAgent"]
 )
