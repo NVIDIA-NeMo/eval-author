@@ -5,8 +5,9 @@
 """`harbor` inside the generator container.
 
 `harbor trial start` and `harbor run` go to the host Harbor sidecar. Help, `--version`,
-and local task commands pass through to the real Harbor at /opt/harbor-real. Every
-other command needs Docker or a server and fails. The module uses only the standard
+bare `harbor version`, and local task commands pass through to the real Harbor at
+/opt/harbor-real. `harbor check` and `harbor version` subcommands fail with their own
+message. Every other command needs Docker or a server and fails. The module uses only the standard
 library so the host sidecar imports the same archive helpers.
 """
 
@@ -158,6 +159,12 @@ LOCAL_COMMANDS = frozenset(
     }
 )
 INFO_ARGS = frozenset({"--version", "-v", "--help", "-h"})
+# Commands whose real Harbor behavior is unsafe here: `check` starts an evaluator agent, and
+# `version list`, `show`, and `tag` query or move registry package tags.
+BLOCKED_COMMANDS = {
+    "check": "`harbor check` runs an evaluator agent and is not available in the generator container.",
+    "version": "`harbor version` package version management is not available in the generator container.",
+}
 SUBMISSIONS = {("trial", "start"): "trial", ("run",): "job"}
 VALUE_FLAGS = {
     "-p": "path",
@@ -210,7 +217,7 @@ def exec_real_harbor(args: list[str]) -> int:
 
 
 def _is_passthrough(args: list[str]) -> bool:
-    if not args or args[0] in INFO_ARGS or "--help" in args or "-h" in args:
+    if not args or args == ["version"] or args[0] in INFO_ARGS or "--help" in args or "-h" in args:
         return True
     return tuple(args[:1]) in LOCAL_COMMANDS or tuple(args[:2]) in LOCAL_COMMANDS
 
@@ -369,6 +376,8 @@ def main(argv: list[str] | None = None) -> int:
             raise ShimError(f"tested with Harbor {HARBOR_VERSION}, but the installed Harbor is {found or 'missing'}")
         if _is_passthrough(args):
             return exec_real_harbor(args)
+        if args[0] in BLOCKED_COMMANDS:
+            raise ShimError(BLOCKED_COMMANDS[args[0]])
         for prefix, kind in SUBMISSIONS.items():
             if tuple(args[: len(prefix)]) == prefix:
                 return submit(parse_submission(args[len(prefix) :], kind), kind)

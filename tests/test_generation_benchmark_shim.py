@@ -129,9 +129,13 @@ def test_shim_refuses_a_harbor_version_other_than_0_24_0(capsys, monkeypatch, fo
         [],
         ["--version"],
         ["--help"],
+        ["version"],
         ["trial", "start", "--help"],
         ["run", "-h"],
         ["jobs", "start", "--help"],
+        ["check", "--help"],
+        ["check", "x", "-h"],
+        ["version", "tag", "--help"],
         ["task", "init", "demo/x"],
         ["tasks", "init", "demo/x"],
         ["init", "x"],
@@ -150,15 +154,34 @@ def test_help_version_and_local_task_commands_pass_through(capsys, args: list[st
         ["trial", "summarize", "t"],
         ["upload", "x"],
         ["adapters", "run"],
-        ["check", "x"],
-        ["version"],
-        ["version", "tag", "x", "y"],
-        ["version", "list", "x"],
     ],
 )
 def test_other_harbor_commands_fail_naming_the_sidecar(capsys, args: list[str], harbor_0_24_0) -> None:
     code, err = run_shim(capsys, *args)
     assert code == 2 and "sidecar" in err
+    assert harbor_0_24_0 == []
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["check"], "`harbor check` runs an evaluator agent and is not available in the generator container."),
+        (["check", "x"], "`harbor check` runs an evaluator agent and is not available in the generator container."),
+        (
+            ["version", "tag", "x", "y"],
+            "`harbor version` package version management is not available in the generator container.",
+        ),
+        (
+            ["version", "list", "x"],
+            "`harbor version` package version management is not available in the generator container.",
+        ),
+    ],
+)
+def test_harbor_check_and_version_subcommands_fail_with_their_own_message(
+    capsys, args: list[str], message: str, harbor_0_24_0
+) -> None:
+    code, err = run_shim(capsys, *args)
+    assert code == 2 and message in err
     assert harbor_0_24_0 == []
 
 
