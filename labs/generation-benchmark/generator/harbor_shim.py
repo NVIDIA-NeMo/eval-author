@@ -4,7 +4,7 @@
 
 """`harbor` inside the generator container.
 
-`harbor trial start` and `harbor run` go to the host Harbor sidecar. Help, version,
+`harbor trial start` and `harbor run` go to the host Harbor sidecar. Help, `--version`,
 and local task commands pass through to the real Harbor at /opt/harbor-real. Every
 other command needs Docker or a server and fails. The module uses only the standard
 library so the host sidecar imports the same archive helpers.
@@ -150,7 +150,6 @@ def extract_tar(data: bytes, dest: Path, *, top: str | None = None, durable: boo
 LOCAL_COMMANDS = frozenset(
     {
         ("init",),
-        ("check",),
         ("task", "init"),
         ("tasks", "init"),
         ("task", "schema"),
@@ -158,7 +157,7 @@ LOCAL_COMMANDS = frozenset(
         ("task", "migrate"),
     }
 )
-INFO_ARGS = frozenset({"--version", "-v", "--help", "-h", "version"})
+INFO_ARGS = frozenset({"--version", "-v", "--help", "-h"})
 SUBMISSIONS = {("trial", "start"): "trial", ("run",): "job"}
 VALUE_FLAGS = {
     "-p": "path",

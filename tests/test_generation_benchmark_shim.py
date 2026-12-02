@@ -129,14 +129,12 @@ def test_shim_refuses_a_harbor_version_other_than_0_24_0(capsys, monkeypatch, fo
         [],
         ["--version"],
         ["--help"],
-        ["version"],
         ["trial", "start", "--help"],
         ["run", "-h"],
         ["jobs", "start", "--help"],
         ["task", "init", "demo/x"],
         ["tasks", "init", "demo/x"],
         ["init", "x"],
-        ["check", "x"],
     ],
 )
 def test_help_version_and_local_task_commands_pass_through(capsys, args: list[str], harbor_0_24_0) -> None:
@@ -146,7 +144,17 @@ def test_help_version_and_local_task_commands_pass_through(capsys, args: list[st
 
 @pytest.mark.parametrize(
     "args",
-    [["view", "jobs"], ["jobs", "start", "-p", "t"], ["trial", "summarize", "t"], ["upload", "x"], ["adapters", "run"]],
+    [
+        ["view", "jobs"],
+        ["jobs", "start", "-p", "t"],
+        ["trial", "summarize", "t"],
+        ["upload", "x"],
+        ["adapters", "run"],
+        ["check", "x"],
+        ["version"],
+        ["version", "tag", "x", "y"],
+        ["version", "list", "x"],
+    ],
 )
 def test_other_harbor_commands_fail_naming_the_sidecar(capsys, args: list[str], harbor_0_24_0) -> None:
     code, err = run_shim(capsys, *args)
