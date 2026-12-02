@@ -51,8 +51,8 @@ The image is built from the user's coding-agent base. It copies
 `skills/eval-author-task-create`, and `skills/eval-author-environment`, and
 sets the label `org.nvidia.eval-author.generator-source-sha256` to
 the `glob` digest of those trees. The experiment's `generation.digest` uses
-`method: glob` with `patterns` that name the four trees
-(`<eval-author checkout>/skills/<name>/**`), so the label and the lock's
+`method: glob` with `root` set to the eval-author checkout root and `patterns`
+that name the four trees (`skills/<name>/**`), so the label and the lock's
 `generation.digest` entry hold the same value. The build warms the uv cache for
 every inline-metadata script and `--with-requirements` file those skills
 invoke, then sets `UV_OFFLINE=1`. A missing package is an image-build bug.

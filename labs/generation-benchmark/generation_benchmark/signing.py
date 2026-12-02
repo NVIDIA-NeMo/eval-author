@@ -14,7 +14,7 @@ from pathlib import Path
 
 from metric_benchmark.io import digest_file, json_bytes, read_json
 
-from generation_benchmark.digests import command_digest, directory_digest, glob_digest, path_digest
+from generation_benchmark.digests import command_digest, digest_root, directory_digest, glob_digest, path_digest
 from generation_benchmark.models import (
     DigestSpec,
     GenerationLock,
@@ -61,7 +61,7 @@ def _check_executable_present(executable: str, label: str) -> None:
 
 def _eval_digest(spec: DigestSpec, base_dir: Path) -> str:
     if spec.method == "glob":
-        return glob_digest(spec.patterns, spec.excludes, base_dir)
+        return glob_digest(spec.patterns, spec.excludes, digest_root(base_dir, spec.root))
     return command_digest(spec.command, base_dir)
 
 

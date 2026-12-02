@@ -12,6 +12,7 @@ import pytest
 import yaml
 from generation_benchmark.digests import (
     command_digest,
+    digest_root,
     directory_digest,
     glob_digest,
     implementation_digest,
@@ -20,6 +21,7 @@ from generation_benchmark.models import (
     DirectoryModel,
     GenerationExecution,
     GenerationExperiment,
+    GlobDigest,
     OutputSpec,
     Score,
     ScoreOutput,
@@ -29,6 +31,7 @@ from generation_benchmark.models import (
     field_is_identity,
     load_experiment,
 )
+from generation_benchmark.signing import _eval_digest
 from generation_benchmark.validation import (
     invoke_workspace_command,
     task_checksum,
@@ -355,10 +358,15 @@ def test_glob_command_and_implementation_digests(tmp_path: Path) -> None:
     assert d1 == glob_digest(["src/**/*"], ["*.tmp"], tmp_path)
     nested_dir = tmp_path / "a/b"
     nested_dir.mkdir(parents=True)
-    assert glob_digest(["../../src/**"], ["*.tmp"], nested_dir) == d1
+    with pytest.raises(ValueError, match="must not contain '..'"):
+        glob_digest(["../../src/**"], ["*.tmp"], nested_dir)
+    assert glob_digest(["src/**"], ["*.tmp"], digest_root(nested_dir, "../..")) == d1
+    spec = GlobDigest(method="glob", root="../..", patterns=["src/**"], excludes=["*.tmp"])
+    assert _eval_digest(spec, nested_dir) == d1
     nested_link = tmp_path / "linked"
     nested_link.symlink_to(nested_dir, target_is_directory=True)
-    assert glob_digest(["../../src/**"], ["*.tmp"], nested_link) == d1
+    assert digest_root(nested_link, "../..") == tmp_path.resolve()
+    assert glob_digest(["src/**"], ["*.tmp"], digest_root(nested_link, "../..")) == d1
     (src / "skip.tmp").write_text("changed ignored\n", encoding="utf-8")
     assert glob_digest(["src/**"], ["*.tmp"], tmp_path) == d1
     (src / "keep.py").write_text("v = 2\n", encoding="utf-8")
@@ -366,6 +374,20 @@ def test_glob_command_and_implementation_digests(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="matched no files"):
         glob_digest(["missing/*.py"], [], tmp_path)
+
+
+def test_digest_root_must_be_a_relative_existing_ancestor(tmp_path: Path) -> None:
+    declaring = tmp_path / "decl" / "x"
+    declaring.mkdir(parents=True)
+    (tmp_path / "other").mkdir()
+    assert digest_root(declaring, "..") == (tmp_path / "decl").resolve()
+    assert digest_root(declaring, ".") == declaring.resolve()
+    with pytest.raises(ValueError, match="at or above"):
+        digest_root(declaring, "../../other")
+    with pytest.raises(ValueError, match="at or above"):
+        digest_root(declaring, "missing")
+    with pytest.raises(ValueError, match="must be relative"):
+        digest_root(declaring, str(tmp_path))
 
     c1 = command_digest([sys.executable, "-c", "print('abc')"], tmp_path)
     c2 = command_digest([sys.executable, "-c", "print('def')"], tmp_path)

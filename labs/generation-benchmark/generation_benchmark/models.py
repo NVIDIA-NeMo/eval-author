@@ -199,6 +199,7 @@ class InputRef(Model):
 
 class GlobDigest(Model):
     method: Literal["glob"]
+    root: Text = Field(default=".", json_schema_extra={"identity": True})
     patterns: list[Text] = Field(min_length=1)
     excludes: list[Text] = Field(default_factory=list)
 
