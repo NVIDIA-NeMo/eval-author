@@ -202,7 +202,7 @@ class ShimError(Exception):
     """A command the shim refuses; reported on stderr with exit code 2."""
 
 
-def installed_harbor_version() -> str | None:
+def find_harbor_version() -> str | None:
     try:
         return version("harbor")
     except PackageNotFoundError:
@@ -352,7 +352,7 @@ def submit(options: dict[str, str], kind: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     try:
-        found = installed_harbor_version()
+        found = find_harbor_version()
         if found != HARBOR_VERSION:
             raise ShimError(f"tested with Harbor {HARBOR_VERSION}, but the installed Harbor is {found or 'missing'}")
         if _is_passthrough(args):

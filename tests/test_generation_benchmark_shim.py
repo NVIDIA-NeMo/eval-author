@@ -21,7 +21,7 @@ SHIM = Path(harbor_shim.__file__)
 
 @pytest.fixture(autouse=True)
 def harbor_0_24_0(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
-    monkeypatch.setattr(harbor_shim, "installed_harbor_version", lambda: "0.24.0")
+    monkeypatch.setattr(harbor_shim, "find_harbor_version", lambda: "0.24.0")
     monkeypatch.setattr(harbor_shim, "POLL_SECONDS", 0.02)
     executed: list[list[str]] = []
 
@@ -127,7 +127,7 @@ def test_shim_accepts_both_flag_spellings() -> None:
 
 @pytest.mark.parametrize("found", ["0.23.0", "0.25.0", None])
 def test_shim_refuses_a_harbor_version_other_than_0_24_0(capsys, monkeypatch, found, harbor_0_24_0) -> None:
-    monkeypatch.setattr(harbor_shim, "installed_harbor_version", lambda: found)
+    monkeypatch.setattr(harbor_shim, "find_harbor_version", lambda: found)
     for args in (["--version"], ["task", "init", "x"], ["trial", "start", "-p", "t", "-a", "oracle"]):
         code, err = run_shim(capsys, *args)
         assert code == 2 and "tested with Harbor 0.24.0" in err

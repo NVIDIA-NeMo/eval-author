@@ -71,7 +71,11 @@ def build_image(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base-image", default=DEFAULT_BASE_IMAGE, help="coding-agent base image")
+    parser.add_argument(
+        "--base-image",
+        default=DEFAULT_BASE_IMAGE,
+        help="base image that includes the coding agent (the default has none)",
+    )
     parser.add_argument("--tag", help="optional image tag")
     args = parser.parse_args(argv)
     print(build_image(base_image=args.base_image, tag=args.tag))
