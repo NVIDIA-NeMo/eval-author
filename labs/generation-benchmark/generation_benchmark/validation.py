@@ -428,9 +428,8 @@ def _check_task_toml(path: Path) -> None:
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"bundle task.toml does not parse: {exc}") from exc
     environment = data.get("environment") or {}
-    agent = data.get("agent") or {}
-    if not isinstance(environment, dict) or not isinstance(agent, dict):
-        raise ValueError("bundle task.toml [environment] and [agent] must be tables")
+    if not isinstance(environment, dict):
+        raise ValueError("bundle task.toml [environment] must be a table")
     steps = data.get("steps") or []
     if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
         raise ValueError("bundle task.toml [[steps]] must be an array of tables")
@@ -444,11 +443,7 @@ def _check_task_toml(path: Path) -> None:
             raise ValueError(f"bundle task.toml must not contain a ${{...}} template in {label}")
     environments = [("[environment]", environment), *_verifier_environments(data, steps)]
     # `harbor task init` writes `mcp_servers = []`; only entries are rejected.
-    for label, value in (
-        *((f"{label}.mcp_servers", table.get("mcp_servers")) for label, table in environments),
-        ("[agent].mcp_servers", agent.get("mcp_servers")),
-        ("mcp_servers", data.get("mcp_servers")),
-    ):
+    for label, value in ((f"{label}.mcp_servers", table.get("mcp_servers")) for label, table in environments):
         if value:
             raise ValueError(f"bundle task.toml must not declare {label} entries")
     for label, table in environments:
