@@ -114,6 +114,7 @@ def call(
     token: str | None = "default",
     body: bytes | None = None,
     metadata: dict[str, Any] | None = None,
+    timeout: float = 10,
 ) -> tuple[int, bytes]:
     headers = {}
     if token is not None:
@@ -122,7 +123,7 @@ def call(
         headers[METADATA_HEADER] = json.dumps(metadata)
     request = urllib.request.Request(sidecar.url + path, data=body, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read()
@@ -238,6 +239,114 @@ def test_resubmission_is_idempotent_and_a_conflicting_one_is_rejected(make_sidec
     status, rejected = submit(sidecar, task, "ref-1")
     assert status == 409 and "different bundle" in rejected["error"]
     assert len(runner.runs) == 1
+
+
+def test_status_poll_does_not_block_on_bundle_validation(
+    make_sidecar, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = FakeHarbor()
+    sidecar = make_sidecar(runner)
+    task = make_task(tmp_path)
+    assert submit(sidecar, task, "ready")[0] == 202
+    wait_finished(sidecar, "ready")
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_check(path: Path, *, session_token: str | None = None) -> None:
+        entered.set()
+        assert release.wait(5)
+        check_bundle(path, session_token=session_token)
+
+    monkeypatch.setattr(sidecar_module, "check_bundle", slow_check)
+    result: list[tuple[int, dict[str, Any]]] = []
+    worker = threading.Thread(target=lambda: result.append(submit(sidecar, task, "slow")))
+    worker.start()
+    try:
+        assert entered.wait(5)
+        status, payload = call(sidecar, "GET", "/jobs/ready", timeout=0.5)
+        assert status == 200 and json.loads(payload)["status"] == "completed"
+        assert call(sidecar, "GET", "/jobs/slow", timeout=0.5)[0] == 404
+    finally:
+        release.set()
+        worker.join(timeout=5)
+    assert len(result) == 1 and result[0][0] == 202
+
+
+def test_concurrent_same_name_submissions_reserve_before_check_bundle(
+    make_sidecar, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = FakeHarbor()
+    sidecar = make_sidecar(runner)
+    task = make_task(tmp_path)
+    other_task = make_task(tmp_path, "beta")
+    (other_task / "instruction.md").write_text("different\n", encoding="utf-8")
+
+    entered = threading.Event()
+    release = threading.Event()
+    calls = 0
+    calls_lock = threading.Lock()
+
+    def gated_check(path: Path, *, session_token: str | None = None) -> None:
+        nonlocal calls
+        with calls_lock:
+            calls += 1
+            first = calls == 1
+        if first:
+            entered.set()
+            assert release.wait(5)
+        check_bundle(path, session_token=session_token)
+
+    monkeypatch.setattr(sidecar_module, "check_bundle", gated_check)
+    outcomes: dict[str, tuple[int, dict[str, Any]]] = {}
+    t1 = threading.Thread(target=lambda: outcomes.__setitem__("a", submit(sidecar, task, "dup")))
+    t2 = threading.Thread(target=lambda: outcomes.__setitem__("b", submit(sidecar, task, "dup")))
+    t3 = threading.Thread(target=lambda: outcomes.__setitem__("c", submit(sidecar, other_task, "dup")))
+    t1.start()
+    try:
+        assert entered.wait(5)
+        t2.start()
+        t3.start()
+        threading.Event().wait(0.1)
+        with calls_lock:
+            assert calls == 1
+    finally:
+        release.set()
+        for thread in (t1, t2, t3):
+            thread.join(timeout=5)
+
+    assert sorted([outcomes["a"][0], outcomes["b"][0]]) == [200, 202]
+    assert outcomes["c"][0] == 409
+    assert calls == 1
+    wait_finished(sidecar, "dup")
+    assert len(runner.runs) == 1
+
+    bad_task = make_task(tmp_path, "bad")
+    (bad_task / "environment" / "compose.yaml").write_text("services: {}\n", encoding="utf-8")
+    bad_entered = threading.Event()
+    bad_release = threading.Event()
+
+    def slow_then_fast(path: Path, *, session_token: str | None = None) -> None:
+        if not bad_entered.is_set():
+            bad_entered.set()
+            assert bad_release.wait(5)
+        check_bundle(path, session_token=session_token)
+
+    monkeypatch.setattr(sidecar_module, "check_bundle", slow_then_fast)
+    retry_outcomes: dict[str, tuple[int, dict[str, Any]]] = {}
+    first = threading.Thread(target=lambda: retry_outcomes.__setitem__("bad", submit(sidecar, bad_task, "reuse")))
+    second = threading.Thread(target=lambda: retry_outcomes.__setitem__("good", submit(sidecar, task, "reuse")))
+    first.start()
+    try:
+        assert bad_entered.wait(5)
+        second.start()
+        threading.Event().wait(0.1)
+    finally:
+        bad_release.set()
+        first.join(timeout=5)
+        second.join(timeout=5)
+    assert retry_outcomes["bad"][0] == 400
+    assert retry_outcomes["good"][0] == 202
 
 
 @pytest.mark.parametrize(

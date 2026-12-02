@@ -398,6 +398,7 @@ class HarborSidecar:
         self._work_root: Path | None = None
         self._extra_pythonpath = list(extra_pythonpath or [])
         self._jobs: dict[str, JobRecord] = {}
+        self._pending: dict[str, threading.Event] = {}
         self._lock = threading.Lock()
         self._queue: queue.Queue[JobRecord | None] = queue.Queue()
         self._stopping = False
@@ -439,7 +440,11 @@ class HarborSidecar:
     def stop(self, timeout: float | None = None) -> None:
         """Revoke the token, stop serving, cancel a running Harbor child, and remove job files."""
         self.revoke()
-        self._stopping = True
+        with self._lock:
+            self._stopping = True
+            pending = list(self._pending.values())
+        for event in pending:
+            event.set()
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()
@@ -514,12 +519,26 @@ class HarborSidecar:
             if not task_dir.is_dir():
                 raise JobRejected(400, f"task bundle has no {spec.task_dirname}/ directory")
             digest = bundle_digest(task_dir)
-            with self._lock:
-                existing = self._jobs.get(spec.name)
-                if existing is not None:
-                    if existing.bundle_sha256 == digest and existing.spec.params() == spec.params():
-                        return 200, existing.public()
-                    raise JobRejected(409, f"job {spec.name} already exists with a different bundle or parameters")
+            reserved = False
+            done = threading.Event()
+            try:
+                while True:
+                    with self._lock:
+                        if self._stopping:
+                            raise JobRejected(503, "sidecar is not running")
+                        existing = self._jobs.get(spec.name)
+                        if existing is not None:
+                            if existing.bundle_sha256 == digest and existing.spec.params() == spec.params():
+                                return 200, existing.public()
+                            raise JobRejected(
+                                409, f"job {spec.name} already exists with a different bundle or parameters"
+                            )
+                        inflight = self._pending.get(spec.name)
+                        if inflight is None:
+                            self._pending[spec.name] = done
+                            reserved = True
+                            break
+                    inflight.wait()
                 try:
                     check_bundle(task_dir, session_token=self.token)
                 except ValueError as exc:
@@ -537,10 +556,20 @@ class HarborSidecar:
                     agent_config=self._agent_config_for(spec, task_dir),
                 )
                 record.output_dir.mkdir()
-                self._jobs[spec.name] = record
-                self._queue.put(record)
-                queued = True
-                return 202, record.public()
+                with self._lock:
+                    if self._stopping:
+                        raise JobRejected(503, "sidecar is not running")
+                    self._jobs[spec.name] = record
+                    self._pending.pop(spec.name, None)
+                    self._queue.put(record)
+                    queued = True
+                    return 202, record.public()
+            finally:
+                if reserved:
+                    with self._lock:
+                        if self._pending.get(spec.name) is done:
+                            del self._pending[spec.name]
+                    done.set()
         finally:
             if not queued:
                 shutil.rmtree(workdir, ignore_errors=True)
