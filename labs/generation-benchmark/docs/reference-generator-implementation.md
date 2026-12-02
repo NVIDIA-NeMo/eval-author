@@ -290,6 +290,8 @@ That covers host-escape flags (`--mounts`, `--mounts-json`,
 and `--ae`/`--agent-kwarg`. `-a` must be `A`, `oracle`, `nop`, or
 `generation_controls:ScriptControl`.
 
+`trial start` and `run` block until the job finishes. The shim has no deadline of its own. A job that never finishes ends when the generator timeout stops the container (launcher step 4). A user who needs a shorter per-job limit can add one here.
+
 A bare `harbor` always reaches the shim. Python imports are unaffected. The
 scripts inside the container import `harbor.models.task.task.Task` for
 checksums. That import needs no Docker. The coding agent runs

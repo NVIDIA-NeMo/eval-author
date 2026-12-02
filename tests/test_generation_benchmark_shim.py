@@ -9,7 +9,6 @@ import os
 import tarfile
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 from generator import harbor_shim
@@ -192,20 +191,6 @@ def test_shim_runs_a_job_and_reports_a_failed_run(capsys, sidecar, tmp_path: Pat
     runner.exit_code = 1
     code, err = run_shim(capsys, "trial", "start", "-p", str(task), "-a", "oracle", "--trials-dir", str(jobs))
     assert code == 1 and "failed" in err
-
-
-def test_shim_gives_up_on_a_job_that_never_finishes(capsys, tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(harbor_shim, "JOB_DEADLINE_SECONDS", 0.05)
-    monkeypatch.setenv(harbor_shim.URL_ENV, "http://127.0.0.1:9")
-    monkeypatch.setenv(harbor_shim.TOKEN_ENV, "token")
-
-    def fake_json(self: harbor_shim.SidecarClient, method: str, path: str, **kwargs: Any) -> tuple[int, dict[str, Any]]:
-        return (202, {}) if method == "POST" else (200, {"status": "running"})
-
-    monkeypatch.setattr(harbor_shim.SidecarClient, "json", fake_json)
-    args = ["trial", "start", "-p", str(make_task(tmp_path)), "-a", "oracle", "--trials-dir", str(tmp_path / "trials")]
-    code, err = run_shim(capsys, *args)
-    assert code == 2 and "did not finish within" in err
 
 
 def test_shim_reports_a_sidecar_rejection(capsys, sidecar, tmp_path: Path) -> None:
