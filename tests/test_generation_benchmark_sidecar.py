@@ -673,6 +673,37 @@ def test_a_failed_harbor_run_reports_failure_and_keeps_artifacts(make_sidecar, t
     assert call(sidecar, "GET", "/jobs/fails/artifacts")[0] == 200
 
 
+class RaisingHarbor(FakeHarbor):
+    def __call__(self, run: HarborRun) -> int:
+        raise RuntimeError("runner broke")
+
+
+class NoResultHarbor(FakeHarbor):
+    """Exits 0 but leaves no result.json, as a Harbor run that stops early would."""
+
+    def __call__(self, run: HarborRun) -> int:
+        exit_code = super().__call__(run)
+        (run.output_dir / run.name / "result.json").unlink()
+        return exit_code
+
+
+@pytest.mark.parametrize(
+    ("runner_class", "exit_code", "error"),
+    [
+        (RaisingHarbor, None, "Harbor runner failed: RuntimeError: runner broke"),
+        (NoResultHarbor, 0, "Harbor wrote no result.json"),
+    ],
+)
+def test_a_runner_that_raises_or_writes_no_result_fails_its_job(
+    make_sidecar, tmp_path: Path, runner_class: type[FakeHarbor], exit_code: int | None, error: str
+) -> None:
+    sidecar = make_sidecar(runner_class())
+    assert submit(sidecar, make_task(tmp_path), "broken")[0] == 202
+    state = wait_finished(sidecar, "broken")
+    assert state["status"] == "failed" and state["exit_code"] == exit_code and state["error"] == error
+    assert call(sidecar, "GET", "/jobs/broken/artifacts")[0] == 200
+
+
 class MalformedResultHarbor(FakeHarbor):
     """Rewrites the `config` of the result for the job named `bad`, as a broken Harbor run might."""
 
