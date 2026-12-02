@@ -2902,7 +2902,6 @@ def test_build_and_run_reuses_the_choice_after_suite_review(creation):
     digest = helper.derive(state, observations(record))["settings_digest"]
     record["execution_settings_presented"] = {"digest": digest, "source": "Displayed early settings"}
     record["execution_settings_confirmed"] = {
-        "plan_digest": helper.derive(state, observations(record))["plan_digest"],
         "digest": digest,
         "source": "User supplied run settings",
     }
@@ -2915,33 +2914,53 @@ def test_build_and_run_reuses_the_choice_after_suite_review(creation):
         renderer.render(payload(creation, "ready_to_run", access_ready=True))
 
 
-@pytest.mark.parametrize("phase", ["started", "first_reviewed", "suite_approved"])
+@pytest.mark.parametrize(
+    "phase", ["started", "first_reviewed", "suite_approved", "revoked", "revoked_setup", "revoked_suite"]
+)
 @pytest.mark.parametrize("missing", [False, True])
 def test_updated_run_settings_reuse_saved_construction_and_review_progress(creation, phase, missing):
     state, record, helper, renderer, copy = creation
     if phase == "started":
         build_started(creation)
+    elif phase == "revoked_setup":
+        approved(creation)
     else:
-        built(creation, all_tasks=phase == "suite_approved", reviewed=True)
-        if phase == "suite_approved":
+        built(creation, all_tasks=phase in {"suite_approved", "revoked_suite"}, reviewed=True)
+        if phase in {"suite_approved", "revoked_suite"}:
             suite_approved(creation)
     build_choice(creation, "build_and_run")
     record["execution_plan"] = run_plan(record["plan"]["tasks"])
-    if phase == "first_reviewed":
-        record["execution_settings_confirmed"] = {
-            "plan_digest": helper.derive(state, observations(record))["plan_digest"],
-            "digest": "b" * 64,
-            "source": "Initial run setup saved before construction",
+    if phase == "first_reviewed" or phase.startswith("revoked"):
+        record["construction_setup"] = {
+            "digest": helper.derive(state, observations(record))["plan_digest"],
+            "source": "Initial construction setup saved for this plan",
         }
+    if phase.startswith("revoked"):
+        record["build_choice"]["revoked_authorization"] = record["build_choice"]["source"]
     if missing:
         record["execution_settings"]["open_questions"] = ["Which attempt count should the updated run use?"]
     if phase == "first_reviewed":
         assert renderer.render(payload(creation, "resume")).startswith(copy.REMAINDER_PROGRESS)
-    output = renderer.render(payload(creation, "execution_settings" if phase == "first_reviewed" else "resume"))
-    assert output.startswith(copy.SETTINGS_INTRO if phase == "suite_approved" else copy.UPDATED_SETTINGS_INTRO)
-    assert output.endswith((copy.UPDATED_SETTINGS_QUESTION if missing else copy.UPDATED_SETTINGS_READY) + "\n")
+    output = renderer.render(
+        payload(
+            creation, "execution_settings" if phase == "first_reviewed" or phase.startswith("revoked") else "resume"
+        )
+    )
+    assert output.startswith(
+        copy.SETTINGS_INTRO if phase in {"suite_approved", "revoked_suite"} else copy.UPDATED_SETTINGS_INTRO
+    )
+    question = (
+        copy.UPDATED_SETTINGS_QUESTION
+        if missing
+        else copy.RUN_QUESTION
+        if phase.startswith("revoked")
+        else copy.UPDATED_SETTINGS_READY
+    )
+    assert output.endswith(question + "\n")
+    assert (copy.SIMULATION_RUN_REVOKED in output) is (phase.startswith("revoked") and not missing)
     assert copy.EARLY_SETTINGS_INTRO not in output and copy.EARLY_SETTINGS_READY not in output
-    assert copy.EARLY_SETTINGS_QUESTION not in output and copy.RUN_QUESTION not in output
+    assert copy.EARLY_SETTINGS_QUESTION not in output
+    assert (copy.RUN_QUESTION in output) is (phase.startswith("revoked") and not missing)
 
 
 def test_missing_simulator_settings_ask_for_input_even_without_saved_open_questions(creation):

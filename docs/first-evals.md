@@ -62,9 +62,9 @@ At approval, choose:
 Known settings and your choice carry across resumes.
 
 Changing run scope requires resolving the affected settings before execution.
-Once initial run settings are saved for the agreed plan, independent authoring,
-task repairs, and verifier checks can continue while changed run settings are
-unresolved. Task changes still reopen affected checks and reviews.
+Saved setup and construction progress remain applicable to the agreed plan,
+so run-setting changes do not block independent task authoring, repairs, or
+verifier checks. Task changes still reopen affected checks and reviews.
 
 To run a suite after choosing **Build tasks**, ask Eval Author to run the saved
 suite. It updates your saved choice, asks only for missing run settings, and

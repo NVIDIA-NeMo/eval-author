@@ -297,8 +297,10 @@ Reuse completed task reviews and validation.
 For build-and-run, reuse the early settings and saved choice. After suite approval,
 materialize the native selection from `execution_plan`, bind it to the current
 settings digest, and verify it matches the agreed agent, model, cases, and attempts.
-Do not ask for execution permission again. Resolve changed scope or settings using
-only the actual missing decision; preserve applicable task reviews and evidence.
+Do not ask for execution permission again while the saved choice remains authorized.
+If simulation permission was revoked, restore it through the linked build/run decision
+before execution. Resolve changed scope or settings using only the actual missing
+decision; preserve applicable task reviews and evidence.
 For a resumed workflow with prior concrete execution authorization, reuse it
 within its existing bounds rather than manufacturing a new build/run choice.
 Required model calls follow the shared model-call policy.

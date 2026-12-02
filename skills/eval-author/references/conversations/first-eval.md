@@ -120,8 +120,9 @@ No additional planning document or generic approval checkpoint is needed.
 At task-plan approval, save `build_choice` beside `plan` as
 `{mode: "build_only"|"build_and_run", digest: <plan_digest>, source: <actual user reply>}`.
 Save the ordinary `plan_approval` too. The state interface requires a current
-choice when recording a new approval or approving a changed plan. A bare approval
-without a mode needs a focused choice question before saving that approval or
+choice when recording a new approval or approving a changed plan. A changed plan
+or mode requires its actual new user reply; do not rebind the earlier reply.
+A bare approval without a mode needs a focused choice question before saving that approval or
 building; do not turn silence into build-and-run. Previously saved approvals
 without `build_choice` remain resumable within their existing scope.
 Keep the first-task and authored-suite review pauses for both modes.
@@ -134,8 +135,8 @@ are not build-only completion blockers. For a later request to run, replace
 `build_choice` with `mode: "build_and_run"`, the current derived `plan_digest`,
 and that actual request as `source`. Save this update before preparing settings;
 retain the authored tasks, validation, and applicable first-task and suite approvals.
-Then resolve run settings through the same checkpoint below. Do not repeat
-completed construction or reviews, or ask for execution permission again.
+Then resolve run settings through the same checkpoint below, preserving the
+completed construction and reviews.
 
 For build-and-run, before any construction, collect only missing agent/model,
 attempt counts, and user-specified run limits. Reuse known answers. Save the
@@ -147,8 +148,8 @@ when task files exist; they are not invented during planning.
 
 Render `first_eval_execution_settings` with the current approved build-and-run
 choice. It shows target/model, per-case attempt counts, validation, limits, and
-open questions. Before construction starts it uses the pre-build copy; after work
-has started it acknowledges saved progress, and after suite approval it presents
+open questions. Before initial setup is saved it uses the pre-build copy; once
+setup or construction is saved it acknowledges that progress, and after suite approval it presents
 settings for the approved tasks. Missing settings, including simulator identity
 or conversation limits for User-sim tasks, require the user's reply before
 any dependent work. Follow this save/display sequence:
@@ -161,23 +162,35 @@ any dependent work. Follow this save/display sequence:
    Reconcile state and render `first_eval_execution_settings` again with the new
    digest. The earlier display is stale when the answer changes the settings.
 3. Record that resolved display with its current digest in a separate update,
-   then save `execution_settings_confirmed` with the same `digest`, the current
-   `plan_digest`, and actual user-input provenance in a subsequent update. These updates retain the user's
-   earlier answers and run choice; do not add a confirmation question.
+   then save `execution_settings_confirmed` with the same `digest` and actual
+   user-input provenance in a subsequent update. These
+   updates retain the user's settings answers without an extra confirmation
+   question. Restore revoked run permission separately as described below.
 
 When settings were already supplied, reuse their source, display the resolved
 settings, and record the display before confirmation as above.
 The settings digest includes the plan and typed execution plan, so changing the
 model, counts, cases, or limits reopens only the affected run decision.
-Initial construction requires this resolved saved setup for the current plan.
-Once saved, changed target-agent run settings do not block independent task
-authoring, repairs, or verifier checks, even when first-task evidence or review
+Initial build-and-run construction requires this resolved saved setup. The
+state helper retains a plan-bound `construction_setup` checkpoint after settings
+confirmation or permitted construction, including build-only and legacy builds.
+Only the helper writes that checkpoint; caller-provided claims do not establish
+setup. A changed plan needs fresh setup. Once saved, changed target-agent run
+settings do not block independent task authoring, repairs, or verifier checks,
+even when first-task evidence or review
 becomes stale. Reuse applicable reviews, but resolve and display the changed
-settings before execution; the prior confirmation stays
-inapplicable until its current digest is retained again. A simulation toggle
-marks that confirmation `revoked: true` while retaining the initial setup
-evidence. After displaying current settings, save a fresh confirmation without
-`revoked` to restore execution authority.
+settings before execution; the prior confirmation stays inapplicable until its
+current digest is retained again. A simulation toggle preserves the construction
+checkpoint and records the revoked reply under `build_choice.revoked_authorization`. The resolved settings
+display then asks for run permission again. Wait for the user's reply to that
+display, then update `build_choice.source` to that new reply and remove
+`revoked_authorization`. Do not reuse the pre-toggle reply, the settings display,
+or the simulation opt-in reply. Carry the revocation through a change to
+build-only and back to build-and-run until the post-display reply restores
+permission. A mode change by itself does not remove the revocation.
+Re-enabling simulation alone does not restore run permission. Settings
+confirmation describes current settings; clearing or replacing it does not erase
+the construction checkpoint or renew permission.
 
 After both task reviews, prepare the native `selection` from `execution_plan`
 using the [shared selection requirements](#native-selection-requirements),
@@ -186,7 +199,8 @@ Set `selection.settings_digest` to the current settings digest. Its agent, model
 and task/example/attempt mapping must match the retained execution plan. Current
 configuration bytes, integration, validation, access, and suite approval remain
 required. The saved build-and-run choice and settings supply execution authority;
-do not fabricate `selection.authorization` or ask the user to choose again.
+do not fabricate `selection.authorization` or ask the user to choose again while
+that permission remains applicable.
 Task revisions still reopen affected validation and reviews before execution.
 A changed plan requires a current build/run choice. Keep prior explicit bounded
 execution authorization applicable when resuming work already authorized that way.
@@ -417,7 +431,7 @@ Pass only blockers affecting current build or validation work. Run-only access
 does not block independent authoring. Changed judge prerequisites reopen only
 the affected [validation setup](#validation-setup-before-task-creation) and block
 dependent work. Build-and-run retains its early settings; resolve changed run
-scope through the build/run decision without adding a permission checkpoint.
+scope through the [build/run decision](#buildrun-decision).
 The checklist never supplies validation evidence or agent performance claims.
 
 ## Review the authored suite before execution

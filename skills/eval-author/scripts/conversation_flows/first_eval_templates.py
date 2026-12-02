@@ -96,7 +96,8 @@ UPDATED_SETTINGS_READY = (
     "I’ll retain these settings and your run choice, reuse completed build and review steps, "
     "and continue with the remaining work."
 )
-UPDATED_SETTINGS_QUESTION = "Please provide the missing run settings to continue."
+UPDATED_SETTINGS_QUESTION = "Please provide the missing run settings before I run your agent."
+SIMULATION_RUN_REVOKED = "Turning off user simulation revoked the earlier permission to run simulation tasks."
 EXECUTION_PLAN = "**Agent:** {agent}. **Model:** {model}."
 EXECUTION_CASE = "- **{task}:** {examples} {example_noun}, {attempts} {attempt_noun} per {unit}."
 VALIDATION_SETUP_INTRO = "Before I build the tasks, I need a few details for validating their verifiers."
