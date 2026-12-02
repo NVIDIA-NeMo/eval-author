@@ -237,19 +237,30 @@ def _strip_agent_settings(value: Any, *, under_agent: bool = False) -> Any:
     return value
 
 
-def scrub_artifacts(
-    root: Path,
+def redactor(
     secret_values: Iterable[str],
-    *,
     path_replacements: Iterable[tuple[str, str]] = (),
-) -> None:
-    """Remove agent environment values and kwargs from a Harbor trial or job directory in place."""
+) -> Callable[[str], str]:
+    """Return a function that rewrites host paths, then replaces each secret value, in a text."""
     secrets_by_length = sorted({v for v in secret_values if len(v) >= MIN_REDACTED_LENGTH}, key=len, reverse=True)
     replacements = sorted(
         ((src, dst) for src, dst in path_replacements if src),
         key=lambda item: len(item[0]),
         reverse=True,
     )
+
+    def redact(text: str) -> str:
+        for src, dst in replacements:
+            text = text.replace(src, dst)
+        for secret in secrets_by_length:
+            text = text.replace(secret, "[REDACTED]")
+        return text
+
+    return redact
+
+
+def scrub_artifacts(root: Path, redact: Callable[[str], str]) -> None:
+    """Remove agent environment values and kwargs from a Harbor trial or job directory in place, then redact its text."""
     for path in sorted(root.rglob("*")):
         if path.is_symlink() or not path.is_file():
             continue
@@ -271,10 +282,7 @@ def scrub_artifacts(
                 else:
                     payload = _strip_agent_settings(payload)
                 text = json.dumps(payload, indent=4) + "\n"
-        for src, dst in replacements:
-            text = text.replace(src, dst)
-        for secret in secrets_by_length:
-            text = text.replace(secret, "[REDACTED]")
+        text = redact(text)
         if text.encode("utf-8") != data:
             path.write_text(text, encoding="utf-8")
 
@@ -606,20 +614,20 @@ class HarborSidecar:
                 error = f"Harbor runner failed: {type(exc).__name__}: {exc}"
             run_dir = record.output_dir / record.spec.name
             artifacts = record.workdir / "artifacts.tar"
+            redact = redactor(
+                self._secret_values(record.agent_config),
+                (
+                    (str(record.task_dir), record.spec.client_task_path),
+                    (str(record.task_dir.resolve()), record.spec.client_task_path),
+                    (str(record.output_dir), record.spec.client_trials_dir),
+                    (str(record.output_dir.resolve()), record.spec.client_trials_dir),
+                    (str(record.workdir), "/tmp/sidecar-job"),
+                    (str(record.workdir.resolve()), "/tmp/sidecar-job"),
+                ),
+            )
             try:
                 if run_dir.is_dir():
-                    scrub_artifacts(
-                        run_dir,
-                        self._secret_values(record.agent_config),
-                        path_replacements=(
-                            (str(record.task_dir), record.spec.client_task_path),
-                            (str(record.task_dir.resolve()), record.spec.client_task_path),
-                            (str(record.output_dir), record.spec.client_trials_dir),
-                            (str(record.output_dir.resolve()), record.spec.client_trials_dir),
-                            (str(record.workdir), "/tmp/sidecar-job"),
-                            (str(record.workdir.resolve()), "/tmp/sidecar-job"),
-                        ),
-                    )
+                    scrub_artifacts(run_dir, redact)
                     artifacts.write_bytes(pack_tree(run_dir))
                 else:
                     artifacts.write_bytes(pack_tree(Path(tempfile.mkdtemp(dir=record.workdir))))
@@ -629,8 +637,12 @@ class HarborSidecar:
                 error = "Harbor wrote no result.json"
             if error is None and exit_code != 0:
                 log = record.workdir / "harbor.log"
-                tail = log.read_text(encoding="utf-8", errors="replace")[-2000:] if log.is_file() else ""
+                # Redact the whole log before the tail, so a secret cut at the boundary cannot leak a prefix.
+                text = redact(log.read_text(encoding="utf-8", errors="replace")) if log.is_file() else ""
+                tail = text[-2000:]
                 error = f"Harbor exited {exit_code}" + (f": {tail.strip()}" if tail.strip() else "")
+            if error is not None:
+                error = redact(error)
             with self._lock:
                 record.exit_code = exit_code
                 record.error = error

@@ -490,6 +490,35 @@ def test_each_allowed_agent_gets_its_own_harbor_agent_config(make_sidecar, tmp_p
     assert [t.path for t in job.tasks] == [run.task_dir] and job.agents == [run.agent_config]
 
 
+class FailingWithLogHarbor(FakeHarbor):
+    """Exits 3 and leaves a harbor.log that names a secret and the job's host work directory."""
+
+    def __init__(self) -> None:
+        super().__init__(exit_code=3)
+        self.workdir: Path | None = None
+
+    def __call__(self, run: HarborRun) -> int:
+        exit_code = super().__call__(run)
+        self.workdir = run.output_dir.parent
+        (self.workdir / "harbor.log").write_text(f"agent key {SECRET} at {self.workdir}\n", encoding="utf-8")
+        return exit_code
+
+
+def test_the_error_from_a_failed_run_is_scrubbed_like_the_artifacts(
+    make_sidecar, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SIDECAR_TEST_API_KEY", SECRET)
+    _agent, config = smoke_agent()
+    config = config.model_copy(update={"env": {"API_KEY": "${SIDECAR_TEST_API_KEY}"}})
+    runner = FailingWithLogHarbor()
+    sidecar = make_sidecar(runner, agent_config=config)
+    assert submit(sidecar, make_task(tmp_path), "fails", agent="smoke-agent")[0] == 202
+    state = wait_finished(sidecar, "fails")
+    assert state["status"] == "failed" and state["error"].startswith("Harbor exited 3: agent key")
+    assert SECRET not in state["error"] and str(runner.workdir) not in state["error"]
+    assert "[REDACTED]" in state["error"] and "/tmp/sidecar-job" in state["error"]
+
+
 def test_a_failed_harbor_run_reports_failure_and_keeps_artifacts(make_sidecar, tmp_path: Path) -> None:
     sidecar = make_sidecar(FakeHarbor(exit_code=3))
     submit(sidecar, make_task(tmp_path), "fails")
