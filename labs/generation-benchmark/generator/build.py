@@ -20,11 +20,12 @@ SOURCE_LABEL = "org.nvidia.eval-author.generator-source-sha256"
 DEFAULT_BASE_IMAGE = "python:3.12-slim"
 
 
-GENERATOR_SOURCE_PATTERNS = [f"skills/{name}/**" for name in SKILL_TREES]
+SHIM_SOURCE_PATH = "labs/generation-benchmark/generator/harbor_shim.py"
+GENERATOR_SOURCE_PATTERNS = [*(f"skills/{name}/**" for name in SKILL_TREES), SHIM_SOURCE_PATH]
 
 
 def generator_source_digest(repo_root: Path = REPO_ROOT) -> str:
-    """The `glob` digest of the four skill trees, relative to the checkout root."""
+    """The `glob` digest of the four skill trees and the shim, relative to the checkout root."""
     return glob_digest(GENERATOR_SOURCE_PATTERNS, [], repo_root)
 
 
@@ -74,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--base-image",
         default=DEFAULT_BASE_IMAGE,
-        help="base image that includes the coding agent (the default has none)",
+        help="base image; the Dockerfile installs Codex on top of it",
     )
     parser.add_argument("--tag", help="optional image tag")
     args = parser.parse_args(argv)

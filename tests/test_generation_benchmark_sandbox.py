@@ -44,7 +44,7 @@ def in_image(image: str, script: str, *docker_args: str, env: dict[str, str] | N
     return result.stdout
 
 
-def test_image_label_is_the_host_glob_digest_of_the_four_skill_trees(image: str) -> None:
+def test_image_label_is_the_host_glob_digest_of_the_skill_trees_and_shim(image: str) -> None:
     labels = subprocess.run(
         ["docker", "image", "inspect", image, "--format", "{{json .Config.Labels}}"],
         capture_output=True,
@@ -146,23 +146,23 @@ def test_container_trials_through_the_sidecar_produce_verified_task_evidence(
     src = tmp_path / "src"
     make_task(src)
     (src / "contract.json").write_text(json.dumps(_contract()), encoding="utf-8")
-    trial = "-- harbor trial start -p /work/alpha --trials-dir /work/trials"
+    trial = "-- harbor trial start -p /tmp/work/alpha --trials-dir /tmp/work/trials"
     script = f"""
 set -euo pipefail
-mkdir /work && cp -r /src/alpha /work/alpha && cd /work
+mkdir /tmp/work && cp -r /src/alpha /tmp/work/alpha && cd /tmp/work
 PY=/opt/harbor-real/bin/python
 TE={TASK_EVIDENCE}
-$PY $TE prepare --task-dir /work/alpha --contract /src/contract.json --out /work/manifest.json >/dev/null
+$PY $TE prepare --task-dir /tmp/work/alpha --contract /src/contract.json --out /tmp/work/manifest.json >/dev/null
 record() {{
   case=$1; id=$2; shift 2
-  $PY $TE run --manifest /work/manifest.json --case $case --run-id $id \\
-    --out /work/receipts/$id.json --result /work/trials/$id/result.json "$@" >/dev/null
+  $PY $TE run --manifest /tmp/work/manifest.json --case $case --run-id $id \\
+    --out /tmp/work/receipts/$id.json --result /tmp/work/trials/$id/result.json "$@" >/dev/null
 }}
 record reference reference-1 {trial} -a oracle --trial-name reference-1
 record incorrect incorrect-1 {trial} -a generation_controls:ScriptControl --trial-name incorrect-1
 record empty empty-1 {trial} -a nop --trial-name empty-1
 for n in 1 2; do
-  record agent agent-$n --trace /work/trials/agent-$n/agent/trajectory.json \\
+  record agent agent-$n --trace /tmp/work/trials/agent-$n/agent/trajectory.json \\
     {trial} -a smoke-agent --trial-name agent-$n
 done
 $PY - <<'EOF'
@@ -170,16 +170,16 @@ import json, sys
 from pathlib import Path
 sys.path.insert(0, "/opt/skills/eval-author-task-create/scripts")
 import task_evidence
-receipts = sorted(Path("/work/receipts").glob("*.json"))
+receipts = sorted(Path("/tmp/work/receipts").glob("*.json"))
 agents = task_evidence.verify_receipts(receipts, "alpha")
 summary = {{
     "verified_agents": sorted(agents),
     "receipts": {{p.stem: json.loads(p.read_text())["status"] for p in receipts}},
     "rewards": {{
         p.parent.name: json.loads(p.read_text())["verifier_result"]["rewards"]["reward"]
-        for p in Path("/work/trials").glob("*/result.json")
+        for p in Path("/tmp/work/trials").glob("*/result.json")
     }},
-    "script_control_log": Path("/work/trials/incorrect-1/agent/script-control.txt").read_text(),
+    "script_control_log": Path("/tmp/work/trials/incorrect-1/agent/script-control.txt").read_text(),
 }}
 print(json.dumps(summary))
 EOF

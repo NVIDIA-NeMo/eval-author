@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Build through generator/build.py: it stages the context (the four skill trees, this
-# Dockerfile, and harbor_shim.py) and passes the glob digest of the four skill trees as
-# GENERATOR_SOURCE_SHA256. That digest does not cover harbor_shim.py.
+# Dockerfile, and harbor_shim.py) and passes the glob digest of the four skill trees and
+# harbor_shim.py as GENERATOR_SOURCE_SHA256.
 ARG BASE_IMAGE=python:3.12-slim
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.12.9
 
@@ -27,6 +27,14 @@ RUN if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/nu
         uv python install 3.12 && ln -sf "$(uv python find 3.12)" /usr/local/bin/python3; \
     fi \
     && python3 -c 'import sys; assert sys.version_info >= (3, 11), sys.version'
+
+# The generator runs Codex as its coding agent. Node comes from Debian, and the Codex version is pinned.
+ARG CODEX_VERSION=0.173.0
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends nodejs npm ca-certificates \
+    && npm install -g "@openai/codex@${CODEX_VERSION}" \
+    && rm -rf /var/lib/apt/lists/* /root/.npm \
+    && codex --version | grep -qF "${CODEX_VERSION}"
 
 # Harbor 0.24.0 stays off PATH. The shim's shebang and task_evidence.py use its Python.
 RUN uv venv --python ">=3.12" /opt/harbor-real \
@@ -54,4 +62,8 @@ ENV UV_OFFLINE=1 \
 
 COPY --chmod=0755 harbor_shim.py /usr/local/bin/harbor
 ENV PATH=/usr/local/bin:${PATH}
+
+# Everything above runs as root. The container runs as an unprivileged user.
+RUN useradd --create-home --uid 10001 --shell /bin/bash generator
+USER generator
 WORKDIR /
