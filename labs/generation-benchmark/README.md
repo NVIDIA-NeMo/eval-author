@@ -48,6 +48,8 @@ uv run --locked labs/generation-benchmark/tools/sign-generation \
 
 ## Reference implementation
 
+The reference generator image installs Codex CLI as its coding agent and runs as a non-root user; see the [Dockerfile](generator/Dockerfile).
+
 The experiment takes a metric and a generator command. The metric names a score command and an optional setup command. v0 supplies both in the [reference generator implementation](docs/reference-generator-implementation.md).
 
 ## Roadmap

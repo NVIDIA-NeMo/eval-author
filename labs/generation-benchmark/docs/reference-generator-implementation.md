@@ -46,19 +46,22 @@ After every exit the entry point runs `docker rm -f` on that name.
 
 ## Image
 
-The image is built from the user's coding-agent base. It copies
+The image is built from `--base-image` (default `python:3.12-slim`). It copies
 `skills/eval-author`, `skills/eval-author-audit`,
 `skills/eval-author-task-create`, and `skills/eval-author-environment`, and
-sets the label `org.nvidia.eval-author.generator-source-sha256` to
-the `glob` digest of those trees. The experiment's `generation.digest` uses
-`method: glob` with `root` set to the eval-author checkout root and `patterns`
-that name the four trees (`skills/<name>/**`), so the label and the lock's
-`generation.digest` entry hold the same value. The build warms the uv cache for
+`labs/generation-benchmark/generator/harbor_shim.py`. It sets the label
+`org.nvidia.eval-author.generator-source-sha256` to the `glob` digest of those
+five paths. The experiment's `generation.digest` uses `method: glob` with `root`
+set to the eval-author checkout root and `patterns` that name the four trees
+(`skills/<name>/**`) and the shim path, so the label and the lock's
+`generation.digest` entry hold the same value. An experiment whose digest omits
+the shim fails the launcher's label check with `image_mismatch`. The build warms the uv cache for
 every inline-metadata script and `--with-requirements` file those skills
 invoke, then sets `UV_OFFLINE=1`. A missing package is an image-build bug.
 The image installs Harbor 0.24.0 at `/opt/harbor-real`, off `PATH`, and the
-shim first on `PATH`. The base already contains the coding agent. This
-implementation does not install it.
+shim first on `PATH`. It installs Codex CLI (`@openai/codex`, pinned by `CODEX_VERSION`
+in the Dockerfile) with Debian's Node.js, and it runs as the non-root `generator`
+user (uid 10001).
 
 `generation.settings.image_id` (`sha256:<64 hex>`) is required. The launcher checks it on the host before it starts the container, since the container has no Docker socket. It checks that `docker image inspect` reports that id and that the image's source label equals `generation.digest`. A mismatch writes `image_mismatch` to `response.json` and exits 2. No container starts. `sign-generation` does not inspect images. `image_id` is part of `generation.settings`, so it is in `configuration_sha256`.
 
@@ -196,7 +199,7 @@ starts fresh.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /jobs` | One task bundle tar plus `{name, agent, model?, client_task_path, client_trials_dir, control_script?}`. A `config` field is rejected. `control_script` is the bytes of the wrong-answer script, sent only with `generation_controls:ScriptControl`. Returns when the job is queued |
+| `POST /jobs` | One task bundle tar plus `{name, agent, model?, client_task_path, client_trials_dir}`. A `config` field is rejected. Returns when the job is queued |
 | `GET /jobs/{name}` | Status and exit code |
 | `GET /jobs/{name}/artifacts` | The trial directory, with agent environment values removed |
 
@@ -211,14 +214,13 @@ job request does not include a Harbor version.
 
 **Agents.** `agent` must be `A`'s `agent_bundle_id`, `oracle`, `nop`, or
 `generation_controls:ScriptControl`. That class is code in this
-implementation, imported on the host. The container writes the wrong answer as
-a nonempty regular script at `<task-dir>/private/incorrect.sh`, beside the Harbor task
-directory `<task-dir>/task/`. The shim reads that file and sends its bytes as the job's
-`control_script`. `private/` is never part of the bundle, so the sidecar never reads it.
-The sidecar rejects `control_script` with any other agent, and it rejects a ScriptControl
-job without one or with an empty one.
+implementation, imported on the host. The coding agent writes the wrong answer as a
+nonempty regular script at `private/incorrect.sh` in the task directory. At this layer
+that file is part of the bundle, and `ScriptControl` reads it there; the sidecar has no
+`control_script` field. PR 263 sends the script as a `control_script` job field instead,
+so the sidecar never reads `private/`.
 Inside the disposable trial container (the same environment where `solve.sh`
-runs), `ScriptControl` writes the `control_script` bytes to `/tmp/incorrect.sh`,
+runs), `ScriptControl` uploads the script to `/tmp/incorrect.sh`,
 runs `bash /tmp/incorrect.sh`, and captures output to `/logs/agent/script-control.txt`.
 The script may exercise the task workspace to produce a plausible wrong answer
 and exit 0, without touching `/tests` or `/logs/verifier`, so grading completes
