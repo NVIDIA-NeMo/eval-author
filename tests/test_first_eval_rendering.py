@@ -3,12 +3,19 @@
 
 """Creation presentations derive gates and exact evidence navigation from supplied state."""
 
+from __future__ import annotations
+
 import importlib
 import json
 import subprocess
 import sys
 from copy import deepcopy
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from first_eval_state import ExecutionPlan
+    from task_plan import TaskPlan
 
 import pytest
 
@@ -438,7 +445,8 @@ def test_proposal_is_concise_deterministic_and_read_only(creation):
         "- **Build tasks:** Create the tasks, prove their environments, and validate their verifiers. "
         "Keep the first-task and suite reviews, then stop.\n"
         "- **Build and run tasks:** Do the same, then run your agent after suite approval. "
-        "I’ll collect any missing run settings before building and retain your execution choice.\n\n"
+        "I’ll ask for any missing run settings before I build. "
+        "After suite approval, I won’t ask for permission again before the run.\n\n"
         "Do these tasks make sense for your agent? Are we testing the right behaviors, "
         "with the right expected results and verifiers? Tell me what you’d change, add, "
         "or prioritize—or approve the proposal by choosing **Build tasks** or **Build and run tasks**.\n"
@@ -2825,14 +2833,11 @@ def test_task_table_renders_without_html_support(creation, html_enabled, interac
     assert row["scoring_rule"] in displayed
 
 
-def run_plan(record: dict) -> dict:
+def run_plan(tasks: list[TaskPlan]) -> ExecutionPlan:
     return {
         "agent": "support",
         "model": "chosen-model",
-        "cases": [
-            {"task_id": task["id"], "example_ids": task["example_ids"], "attempts": 1}
-            for task in record["plan"]["tasks"]
-        ],
+        "cases": [{"task_id": task["id"], "example_ids": task["example_ids"], "attempts": 1} for task in tasks],
     }
 
 
@@ -2853,7 +2858,7 @@ def test_build_and_run_settings_appear_before_task_creation(creation, missing):
     if missing:
         record["execution_settings"]["open_questions"] = ["Which model should your agent use?"]
     else:
-        record["execution_plan"] = run_plan(record)
+        record["execution_plan"] = run_plan(record["plan"]["tasks"])
     output = renderer.render(payload(creation, "resume"))
     assert copy.EARLY_SETTINGS_INTRO in output
     assert "May I run" not in output
@@ -2863,7 +2868,7 @@ def test_build_and_run_settings_appear_before_task_creation(creation, missing):
         assert output.endswith(copy.EARLY_SETTINGS_QUESTION + "\n")
     else:
         assert "**Agent:** support. **Model:** chosen-model." in output
-        assert "**refund:** Distinct input examples: 1; attempts per task: 1." in output
+        assert "**refund:** 1 input example, 1 attempt per task." in output
         assert output.endswith(copy.EARLY_SETTINGS_READY + "\n")
     with pytest.raises(ValueError, match="Resolve build-and-run settings"):
         renderer.render(payload(creation, "prepare_first"))
@@ -2917,10 +2922,12 @@ def test_updated_run_settings_reuse_saved_construction_and_review_progress(creat
         if phase == "suite_approved":
             suite_approved(creation)
     build_choice(creation, "build_and_run")
-    record["execution_plan"] = run_plan(record)
+    record["execution_plan"] = run_plan(record["plan"]["tasks"])
     if missing:
         record["execution_settings"]["open_questions"] = ["Which attempt count should the updated run use?"]
-    output = renderer.render(payload(creation, "resume"))
+    if phase == "first_reviewed":
+        assert renderer.render(payload(creation, "resume")).startswith(copy.REMAINDER_PROGRESS)
+    output = renderer.render(payload(creation, "execution_settings" if phase == "first_reviewed" else "resume"))
     assert output.startswith(copy.SETTINGS_INTRO if phase == "suite_approved" else copy.UPDATED_SETTINGS_INTRO)
     assert output.endswith((copy.UPDATED_SETTINGS_QUESTION if missing else copy.UPDATED_SETTINGS_READY) + "\n")
     assert copy.EARLY_SETTINGS_INTRO not in output and copy.EARLY_SETTINGS_READY not in output
@@ -2939,7 +2946,7 @@ def test_missing_simulator_settings_ask_for_input_even_without_saved_open_questi
     runner(record)
     approved(creation)
     build_choice(creation, "build_and_run")
-    record["execution_plan"] = run_plan(record)
+    record["execution_plan"] = run_plan(record["plan"]["tasks"])
     progress = helper.derive(state, observations(record))
     assert not progress["execution_settings_resolved"] and progress["execution_setup_needed"]
     output = renderer.render(payload(creation, "resume"))
@@ -2952,3 +2959,23 @@ def test_missing_simulator_settings_ask_for_input_even_without_saved_open_questi
     }
     resolved = renderer.render(payload(creation, "resume"))
     assert resolved.endswith(copy.EARLY_SETTINGS_READY + "\n")
+
+
+@pytest.mark.parametrize("provider", ["harbor", "gym"])
+@pytest.mark.parametrize(("examples", "attempts"), [(1, 1), (1, 2), (2, 1), (2, 2)])
+def test_run_settings_put_counts_first_and_pluralize_by_count(creation, provider, examples, attempts):
+    state, record, _, renderer, _ = creation
+    state["setup"] = record["provider"] = provider
+    record["plan"]["tasks"] = [record["plan"]["tasks"][0]]
+    record["plan"]["tasks"][0]["example_ids"] = [f"refund-{index}" for index in range(examples)]
+    if examples > 1:
+        record["plan"]["breadth_request"] = {"source": "User requests two examples"}
+    approved(creation)
+    build_choice(creation, "build_and_run")
+    record["execution_plan"] = run_plan(record["plan"]["tasks"])
+    record["execution_plan"]["cases"][0]["attempts"] = attempts
+    output = renderer.render(payload(creation, "execution_settings"))
+    example_noun = "input example" if examples == 1 else "input examples"
+    attempt_noun = "attempt" if attempts == 1 else "attempts"
+    unit = "example" if provider == "gym" else "task"
+    assert f"- **refund:** {examples} {example_noun}, {attempts} {attempt_noun} per {unit}." in output

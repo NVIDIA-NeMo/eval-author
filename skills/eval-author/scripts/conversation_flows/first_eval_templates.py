@@ -77,7 +77,8 @@ BUILD_CHOICES = (
     "- **Build tasks:** Create the tasks, prove their environments, and validate their verifiers. "
     "Keep the first-task and suite reviews, then stop.\n"
     "- **Build and run tasks:** Do the same, then run your agent after suite approval. "
-    "I’ll collect any missing run settings before building and retain your execution choice."
+    "I’ll ask for any missing run settings before I build. "
+    "After suite approval, I won’t ask for permission again before the run."
 )
 BUILD_SUITE_QUESTION = "Do these tasks look good? Approve the suite or tell me what to change."
 BUILD_COMPLETE = (
@@ -97,7 +98,7 @@ UPDATED_SETTINGS_READY = (
 )
 UPDATED_SETTINGS_QUESTION = "Please provide the missing run settings to continue."
 EXECUTION_PLAN = "**Agent:** {agent}. **Model:** {model}."
-EXECUTION_CASE = "- **{task}:** Distinct input examples: {examples}; attempts per {unit}: {attempts}."
+EXECUTION_CASE = "- **{task}:** {examples} {example_noun}, {attempts} {attempt_noun} per {unit}."
 VALIDATION_SETUP_INTRO = "Before I build the tasks, I need a few details for validating their verifiers."
 VALIDATION_SETUP_QUESTIONS = "**Questions before building:**"
 VALIDATION_SETUP_QUESTION = "Please provide these details so I can build and validate the tasks."

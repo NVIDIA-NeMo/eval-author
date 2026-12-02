@@ -44,22 +44,30 @@ Source selection and the task proposal show your overall progress, with setup
 and `ETHOS.md` complete and evaluation creation marked as the current step.
 The task proposal explains the inputs, intended behaviors, expected results,
 verifiers, and remaining coverage gaps. You can change the proposal or approve
-it and the first task to build. At approval, choose **Build tasks** or
-**Build and run tasks**. Both include environment proof, verifier validation, and
-first-task and suite reviews. **Build tasks** stops after suite approval.
-**Build and run tasks** collects any missing agent, model, attempt counts, and run
-limits before building, then runs your agent after suite approval without asking
-for execution permission again. Known settings and your choice carry across resumes;
-a change to run scope requires resolving the affected settings. To run a suite
-after choosing **Build tasks**, ask Eval Author to run the saved suite. It updates
-your saved choice, asks only for missing run settings, and reuses current task
-reviews and validation.
-Task labels use stable IDs throughout the conversation so
-you can match them to the report and task directories. Expected results are
-[brief summaries with detailed criteria in each task README](results.md#review-generated-cases).
+it and the first task to build. Task labels use stable IDs throughout the
+conversation so you can match them to the report and task directories. Expected
+results are [brief summaries with detailed criteria in each task README](results.md#review-generated-cases).
 The default starting proposal has one to three tasks, with one example each;
 you can request broader scope. Eval Author waits for your source choice and
 then your proposal approval before starting task construction.
+
+At approval, choose:
+
+- **Build tasks:** Create the tasks, prove their environments, and validate their
+  verifiers. Review the first task and then the whole suite; stop after suite approval.
+- **Build and run tasks:** Do the same, collecting any missing agent, model,
+  attempt counts, and run limits before building. Run your agent after suite
+  approval without another execution-permission question.
+
+Known settings and your choice carry across resumes.
+
+Changing run scope requires resolving the affected settings before execution. After first-task approval,
+independent authoring and verifier checks can continue while changed run settings
+are unresolved; completed reviews remain applicable.
+
+To run a suite after choosing **Build tasks**, ask Eval Author to run the saved
+suite. It updates your saved choice, asks only for missing run settings, and
+reuses current task reviews and validation.
 
 After design approval, Eval Author checks what is needed to validate the verifiers
 before creating any task. If a model verifier needs a judge choice, access, or
@@ -78,7 +86,8 @@ where permitted. Missing judge inputs appear as focused questions before task
 creation. Unavailable tools or failing access appear under **Blockers**, with the
 action needed to continue. If access later stops working, completed drafts stay
 saved while the affected work pauses. Build-only does not require settings or
-access for running your agent; model-based verifier checks still need their judge setup.
+access for running your agent. Model-based verifier checks still require their
+configured judge and its access.
 On resume, a fully authored and validated suite can refresh its report or return
 to review without repeating judge setup for checks that are already complete.
 

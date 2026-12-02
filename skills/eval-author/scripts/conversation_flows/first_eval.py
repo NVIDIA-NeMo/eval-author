@@ -477,7 +477,9 @@ def execution_settings(record: dict, progress: dict) -> str:
                 copy.EXECUTION_CASE.format(
                     task=literal(case["task_id"], "task ID"),
                     examples=len(case["example_ids"]),
+                    example_noun="input example" if len(case["example_ids"]) == 1 else "input examples",
                     attempts=case["attempts"],
+                    attempt_noun="attempt" if case["attempts"] == 1 else "attempts",
                     unit="example" if record["provider"] == "gym" else "task",
                 )
                 for case in plan["cases"]
@@ -999,7 +1001,7 @@ def render(payload: dict) -> str:
             result = planning_progress(state) + "\n\n" + validation_setup(record, progress)
         elif (
             stage in {"prepare_first", "build_progress", "prepare_remaining", "remaining_progress"}
-            and progress["execution_setup_needed"]
+            and progress["execution_build_setup_needed"]
         ):
             raise ValueError("Resolve build-and-run settings before task construction")
         elif (

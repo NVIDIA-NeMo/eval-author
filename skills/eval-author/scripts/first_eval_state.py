@@ -187,6 +187,9 @@ def validate_execution_plan(plan: dict) -> None:
 
 
 def execution_plan(selection: dict) -> ExecutionPlan:
+    # Gym row/ID correspondence is verified during native selection preparation.
+    # validate_selection checks row shape; selection_current binds config/input bytes.
+    # Rows are assigned after plan approval, so this projection compares agreed IDs.
     return {
         "agent": selection["agent"],
         "model": selection["model"],
@@ -853,6 +856,7 @@ def derive(state: dict, observed: object) -> dict | None:
         and confirmed["digest"] == settings_digest
     )
     execution_setup_needed = bool(build_and_run and not settings_confirmed)
+    execution_build_setup_needed = execution_setup_needed and not first_approved
     selection = value["selection"]
     selection_digest = (
         fingerprint(
@@ -1082,7 +1086,7 @@ def derive(state: dict, observed: object) -> dict | None:
         else "simulation_disabled"
         if simulation_blocked
         else "execution_settings"
-        if execution_setup_needed
+        if execution_build_setup_needed
         else "validation_setup"
         if setup_needed
         else "prepare_first"
@@ -1106,7 +1110,7 @@ def derive(state: dict, observed: object) -> dict | None:
         else "remaining_progress"
         if build_only
         else "execution_settings"
-        if not settings_shown
+        if not settings_shown or execution_setup_needed
         else "remaining_progress"
         if remaining_work
         else "prepare_remaining"
@@ -1125,6 +1129,7 @@ def derive(state: dict, observed: object) -> dict | None:
         "build_and_run": build_and_run,
         "build_complete": build_complete,
         "execution_setup_needed": execution_setup_needed,
+        "execution_build_setup_needed": execution_build_setup_needed,
         "execution_settings_confirmed": settings_confirmed,
         "plan_approved": approved,
         "plan_digest": plan_digest,
@@ -1242,6 +1247,14 @@ def transition(repo, previous: dict, updated: dict) -> None:
     if choice != (before or {}).get("build_choice") and choice is not None:
         if not now["build_choice_current"]:
             raise ValueError("Bind the actual build/run choice to the current approved task plan")
+    approval = after["plan_approval"]
+    prior_approval = (before or {}).get("plan_approval")
+    if (
+        approval
+        and (not prior_approval or approval["digest"] != prior_approval["digest"])
+        and not now["build_choice_current"]
+    ):
+        raise ValueError("Choose build_only or build_and_run before recording a new task-design approval")
     confirmation = after.get("execution_settings_confirmed")
     if confirmation and confirmation != (before or {}).get("execution_settings_confirmed"):
         if not (
@@ -1266,7 +1279,7 @@ def transition(repo, previous: dict, updated: dict) -> None:
             and all(build[key] == prior_build[key] for key in ("plan_digest", "task_id"))
             and all(build["receipts"].get(step) == prior_build["receipts"].get(step) for step in BUILD_STEPS[:-1])
         )
-        if now["execution_setup_needed"] and not reporting_only:
+        if now["execution_build_setup_needed"] and not reporting_only:
             raise ValueError("Resolve build-and-run settings before task construction")
         if not (setup_saved_ready or reporting_only):
             raise ValueError("Resolve and save grader validation setup before recording first-task build progress")
@@ -1451,7 +1464,7 @@ def transition(repo, previous: dict, updated: dict) -> None:
                     "Save authorization, task checks, and explicit selection before recording a running native job"
                 )
     added = after["tasks"].keys() - prior_tasks.keys()
-    if added and now["execution_setup_needed"]:
+    if added and now["execution_build_setup_needed"]:
         raise ValueError("Resolve build-and-run settings before task construction")
     if added and not (old and old["scope_approved"] and now["scope_approved"]):
         raise ValueError("Save task-design approval before creating tasks")
