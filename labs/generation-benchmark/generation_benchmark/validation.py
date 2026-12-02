@@ -481,7 +481,7 @@ def check_bundle(path: Path, *, session_token: str | None = None) -> None:
                 raise ValueError(f"bundle must not contain the session token: {rel}")
             if not stat.S_ISREG(mode):
                 continue
-            if _COMPOSE_FILE_RE.match(name):
+            if entry.parent == path / "environment" and _COMPOSE_FILE_RE.match(name):
                 raise ValueError(f"bundle must not contain a docker-compose file: {rel}")
             if token is not None and token in entry.read_bytes():
                 raise ValueError(f"bundle must not contain the session token: {rel}")

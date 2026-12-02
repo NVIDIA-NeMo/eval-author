@@ -333,6 +333,14 @@ def test_check_bundle_rejects_a_docker_compose_file(tmp_path: Path, name: str) -
     _assert_rejected(task, "docker-compose")
 
 
+@pytest.mark.parametrize("relative", ["tests/compose.yaml", "solution/docker-compose.yaml"])
+def test_check_bundle_accepts_compose_names_outside_environment(tmp_path: Path, relative: str) -> None:
+    task = _bundle(tmp_path)
+    (task / relative).parent.mkdir(parents=True, exist_ok=True)
+    (task / relative).write_text("services: {}\n", encoding="utf-8")
+    check_bundle(task)
+
+
 @pytest.mark.parametrize(
     "toml",
     [
