@@ -13,7 +13,7 @@ import pytest
 from generator.build import SOURCE_LABEL, build_image, generator_source_digest
 from generator.harbor_shim import TOKEN_ENV, URL_ENV
 from generator.sidecar import HarborSidecar
-from test_generation_benchmark_sidecar import make_task, smoke_agent
+from test_generation_benchmark_sidecar import CONTROL_SCRIPT, make_task, smoke_agent
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("GENERATION_BENCHMARK_DOCKER_TEST") != "1",
@@ -145,6 +145,8 @@ def test_container_trials_through_the_sidecar_produce_verified_task_evidence(
     """`task_evidence.py run` creates each `<trials>/<run-id>/` before the shim writes into it."""
     src = tmp_path / "src"
     make_task(src)
+    (src / "alpha" / "private").mkdir()
+    (src / "alpha" / "private" / "incorrect.sh").write_bytes(CONTROL_SCRIPT)
     (src / "contract.json").write_text(json.dumps(_contract()), encoding="utf-8")
     trial = "-- harbor trial start -p /tmp/work/alpha --trials-dir /tmp/work/trials"
     script = f"""
