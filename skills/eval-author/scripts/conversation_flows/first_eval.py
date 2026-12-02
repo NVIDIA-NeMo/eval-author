@@ -28,6 +28,7 @@ STAGES = {
         "proposal",
         "validation_setup",
         "execution_settings",
+        "build_complete",
         "prepare_first",
         "build_progress",
         "review_first",
@@ -372,6 +373,7 @@ def proposal(record: dict) -> str:
             literal(presentation.get("coverage_note"), "coverage_note"),
             copy.FIRST_CHOICE.format(task_id=literal(record["first_task"], "first task ID")),
             copy.PROPOSAL_PROCESS.format(tasks=len(tasks), examples=examples),
+            copy.BUILD_CHOICES,
             copy.PROPOSAL_QUESTION,
         ]
     )
@@ -432,7 +434,7 @@ def saved_design(state: dict, record: dict, observed: dict) -> str:
     )
 
 
-def execution_settings(record: dict) -> str:
+def execution_settings(record: dict, progress: dict) -> str:
     settings = first_eval_state.execution_settings(record)
     questions = settings.get("open_questions")
     if not isinstance(questions, list):
@@ -453,7 +455,52 @@ def execution_settings(record: dict) -> str:
                 agent_model=literal(simulation["agent_model"], "simulator agent and model"),
                 limits=literal(simulation["conversation_limits"], "conversation limits"),
             )
-    return "\n\n".join([copy.SETTINGS_INTRO, bullets])
+    plan = record.get("execution_plan")
+    building_started = progress["first_task_build"]["current"] or any(
+        task["id"] in record["tasks"] for task in record["plan"]["tasks"]
+    )
+    early = progress["build_and_run"] and not building_started
+    introduction = (
+        copy.EARLY_SETTINGS_INTRO
+        if early and progress["execution_build_setup_needed"]
+        else copy.UPDATED_SETTINGS_INTRO
+        if progress["build_and_run"] and not progress["suite_approved"]
+        else copy.SETTINGS_INTRO
+    )
+    parts = [introduction]
+    if plan:
+        parts.append(
+            copy.EXECUTION_PLAN.format(agent=literal(plan["agent"], "agent"), model=literal(plan["model"], "model"))
+        )
+        parts.append(
+            "\n".join(
+                copy.EXECUTION_CASE.format(
+                    task=literal(case["task_id"], "task ID"),
+                    examples=len(case["example_ids"]),
+                    example_noun="input example" if len(case["example_ids"]) == 1 else "input examples",
+                    attempts=case["attempts"],
+                    attempt_noun="attempt" if case["attempts"] == 1 else "attempts",
+                    unit="example" if record["provider"] == "gym" else "task",
+                )
+                for case in plan["cases"]
+            )
+        )
+    parts.append(bullets)
+    if progress["build_and_run"]:
+        resolved = progress["execution_settings_resolved"] and progress["execution_plan_current"]
+        if resolved and progress["execution_permission_revoked"]:
+            parts.extend([copy.SIMULATION_RUN_REVOKED, copy.RUN_QUESTION])
+        else:
+            parts.append(
+                (copy.EARLY_SETTINGS_READY if early else copy.UPDATED_SETTINGS_READY)
+                if resolved
+                else (
+                    copy.EARLY_SETTINGS_QUESTION
+                    if progress["execution_build_setup_needed"]
+                    else copy.UPDATED_SETTINGS_QUESTION
+                )
+            )
+    return "\n\n".join(parts)
 
 
 def validation_setup(record: dict, progress: dict) -> str:
@@ -659,7 +706,7 @@ def suite_review(record: dict, progress: dict, facts: dict) -> str:
         parts.append(
             copy.LIMITATIONS.format(limitations="; ".join(literal(item, "task limitation") for item in limitations))
         )
-    parts.append(copy.SUITE_QUESTION)
+    parts.append(copy.BUILD_SUITE_QUESTION if record.get("build_choice") else copy.SUITE_QUESTION)
     return "\n\n".join(parts)
 
 
@@ -961,6 +1008,11 @@ def render(payload: dict) -> str:
             result = planning_progress(state) + "\n\n" + validation_setup(record, progress)
         elif (
             stage in {"prepare_first", "build_progress", "prepare_remaining", "remaining_progress"}
+            and progress["execution_build_setup_needed"]
+        ):
+            raise ValueError("Resolve build-and-run settings before task construction")
+        elif (
+            stage in {"prepare_first", "build_progress", "prepare_remaining", "remaining_progress"}
             and progress["validation_setup_needed"]
         ):
             if stage in {"prepare_remaining", "remaining_progress"} and not progress["first_task_approved"]:
@@ -971,11 +1023,21 @@ def render(payload: dict) -> str:
         elif stage == "execution_settings":
             if not progress["scope_approved"]:
                 raise ValueError("Save scope approval before displaying execution settings")
-            if not progress["first_task_approved"]:
-                raise ValueError("Review and approve the first task before displaying execution settings")
-            if not progress["suite_approved"]:
-                raise ValueError("Review and approve the suite before choosing how to run it")
-            result = execution_settings(record)
+            if progress["build_only"]:
+                raise ValueError("Build-only does not require agent-run settings")
+            if not progress["build_and_run"]:
+                if not progress["first_task_approved"]:
+                    raise ValueError("Review and approve the first task before displaying execution settings")
+                if not progress["suite_approved"]:
+                    raise ValueError("Review and approve the suite before choosing how to run it")
+            result = execution_settings(record, progress)
+        elif stage == "build_complete":
+            if not progress["build_complete"]:
+                raise ValueError(
+                    "Build-only completion requires current suite approval, validation, and report artifacts"
+                )
+            navigation = shared.REPORTS.format(report=named_link(facts, "report"), readme=named_link(facts, "readme"))
+            return copy.BUILD_COMPLETE + "\n\n" + navigation + "\n"
         elif stage == "prepare_first":
             if not progress["scope_approved"]:
                 raise ValueError("Save scope approval before preparing the first task")
@@ -1005,6 +1067,8 @@ def render(payload: dict) -> str:
         elif stage == "run_progress":
             result = run_checklist(record, progress, facts)
         elif stage == "ready_to_run":
+            if progress["build_only"]:
+                raise ValueError("Build-only stops before agent execution")
             if not progress["suite_approved"]:
                 raise ValueError("Review and approve the suite before choosing how to run it")
             if progress["next_stage"] == "execution_settings":
@@ -1029,6 +1093,7 @@ def render(payload: dict) -> str:
                 and not facts.get("blockers")
                 and progress["selection_current"]
                 and progress["execution_settings_resolved"]
+                and not progress["build_and_run"]
             ):
                 result += "\n\n" + copy.RUN_QUESTION
             elif not any(

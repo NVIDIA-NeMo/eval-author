@@ -71,8 +71,35 @@ PROPOSAL_PROCESS = (
 PROPOSAL_QUESTION = (
     "Do these tasks make sense for your agent? Are we testing the right behaviors, "
     "with the right expected results and verifiers? Tell me what you’d change, add, "
-    "or prioritize—or approve the proposal as written."
+    "or prioritize—or approve the proposal by choosing **Build tasks** or **Build and run tasks**."
 )
+BUILD_CHOICES = (
+    "- **Build tasks:** Create the tasks, prove their environments, and validate their verifiers. "
+    "Keep the first-task and suite reviews, then stop.\n"
+    "- **Build and run tasks:** Do the same, then run your agent after suite approval. "
+    "I’ll ask for any missing run settings before I build. "
+    "After suite approval, I won’t ask for permission again before the run."
+)
+BUILD_SUITE_QUESTION = "Do these tasks look good? Approve the suite or tell me what to change."
+BUILD_COMPLETE = (
+    "Your tasks are built and approved. Their environments and verifiers passed the required checks. "
+    "As requested, I’ve stopped before running your agent."
+)
+EARLY_SETTINGS_INTRO = "Before I build, let’s resolve the settings for your build-and-run choice."
+EARLY_SETTINGS_READY = (
+    "I’ll retain these settings and your build-and-run choice, keep both task reviews, "
+    "and run your agent after suite approval without asking for execution permission again."
+)
+EARLY_SETTINGS_QUESTION = "Please provide the missing run settings before I build the tasks."
+UPDATED_SETTINGS_INTRO = "Here are the updated run settings for your task plan."
+UPDATED_SETTINGS_READY = (
+    "I’ll retain these settings and your run choice, keep saved build and review progress, "
+    "and continue with the remaining work."
+)
+UPDATED_SETTINGS_QUESTION = "Please provide the missing run settings before I run your agent."
+SIMULATION_RUN_REVOKED = "Turning off user simulation revoked the earlier permission to run simulation tasks."
+EXECUTION_PLAN = "**Agent:** {agent}. **Model:** {model}."
+EXECUTION_CASE = "- **{task}:** {examples} {example_noun}, {attempts} {attempt_noun} per {unit}."
 VALIDATION_SETUP_INTRO = "Before I build the tasks, I need a few details for validating their verifiers."
 VALIDATION_SETUP_QUESTIONS = "**Questions before building:**"
 VALIDATION_SETUP_QUESTION = "Please provide these details so I can build and validate the tasks."
