@@ -237,10 +237,10 @@ sha256. It does not import the class.
 **Bundle validation.** The sidecar rejects a bundle that contains any of:
 
 - `environment/docker-compose.yaml` or `.yml`
-- a `${…}` template in `[environment].env`, `[verifier]`, or `[solution]` of
-  `task.toml`
+- a `${…}` template in `[environment].env`, `[verifier]`, `[solution]`, or any
+  `[[steps]]` entry of `task.toml`
 - `mcp_servers`
-- a prebuilt `docker_image`
+- a prebuilt `docker_image`, including in a verifier environment
 - the session token
 
 Stage 4 repeats these bundle checks and records a failure. Refer to

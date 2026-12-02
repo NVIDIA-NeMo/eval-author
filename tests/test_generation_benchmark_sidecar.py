@@ -337,21 +337,49 @@ def test_check_bundle_rejects_a_docker_compose_file(tmp_path: Path, name: str) -
         '[environment.env]\nTOKEN = "${HOST_TOKEN}"\n',
         '[verifier]\ntimeout_sec = 30\n[verifier.env]\nKEY = "${OPENAI_API_KEY}"\n',
         '[solution.env]\nKEY = "${HOME}"\n',
+        '[[steps]]\nname = "s1"\n[steps.verifier.env]\nLEAK = "${OPENAI_API_KEY}"\n',
+        '[[steps]]\nname = "s1"\n[steps.agent]\ntimeout_sec = 30\n[[steps]]\nname = "s2"\n[steps.healthcheck]\ncommand = "echo ${HOME}"\n',
     ],
 )
 def test_check_bundle_rejects_a_template(tmp_path: Path, toml: str) -> None:
     _assert_rejected(_bundle(tmp_path, f'version = "1.0"\n[task]\nname = "smoke/alpha"\n{toml}'), "template")
 
 
-def test_check_bundle_rejects_an_mcp_servers_entry(tmp_path: Path) -> None:
-    toml = 'version = "1.0"\n[environment]\n[[environment.mcp_servers]]\nname = "host"\ntransport = "sse"\nurl = "http://x"\n'
-    _assert_rejected(_bundle(tmp_path, toml), "mcp_servers")
+_MCP_SERVER = 'name = "host"\ntransport = "sse"\nurl = "http://x"\n'
 
 
-def test_check_bundle_rejects_a_prebuilt_docker_image(tmp_path: Path) -> None:
-    _assert_rejected(
-        _bundle(tmp_path, 'version = "1.0"\n[environment]\ndocker_image = "ubuntu:24.04"\n'), "docker_image"
-    )
+@pytest.mark.parametrize(
+    ("toml", "match"),
+    [
+        (f"[environment]\n[[environment.mcp_servers]]\n{_MCP_SERVER}", r"\[environment\]\.mcp_servers"),
+        (f"[verifier.environment]\n[[verifier.environment.mcp_servers]]\n{_MCP_SERVER}", r"\[verifier\]\.environment"),
+        (
+            f'[[steps]]\nname = "s1"\n[steps.verifier.environment]\n[[steps.verifier.environment.mcp_servers]]\n{_MCP_SERVER}',
+            r"\[\[steps\]\]\[0\]\.verifier\.environment",
+        ),
+    ],
+)
+def test_check_bundle_rejects_an_mcp_servers_entry(tmp_path: Path, toml: str, match: str) -> None:
+    _assert_rejected(_bundle(tmp_path, f'version = "1.0"\n{toml}'), match)
+
+
+@pytest.mark.parametrize(
+    ("toml", "match"),
+    [
+        ('[environment]\ndocker_image = "ubuntu:24.04"\n', r"\[environment\]\.docker_image"),
+        ('[verifier.environment]\ndocker_image = "ubuntu:24.04"\n', r"\[verifier\]\.environment\.docker_image"),
+        (
+            '[[steps]]\nname = "s1"\n[steps.verifier.environment]\ndocker_image = "ubuntu:24.04"\n',
+            r"\[\[steps\]\]\[0\]\.verifier\.environment\.docker_image",
+        ),
+    ],
+)
+def test_check_bundle_rejects_a_prebuilt_docker_image(tmp_path: Path, toml: str, match: str) -> None:
+    _assert_rejected(_bundle(tmp_path, f'version = "1.0"\n{toml}'), match)
+
+
+def test_check_bundle_rejects_malformed_steps(tmp_path: Path) -> None:
+    _assert_rejected(_bundle(tmp_path, 'version = "1.0"\nsteps = ["s1"]\n'), r"\[\[steps\]\]")
 
 
 def test_check_bundle_rejects_the_session_token_in_names_and_bytes(tmp_path: Path) -> None:

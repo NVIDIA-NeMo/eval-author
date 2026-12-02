@@ -411,6 +411,17 @@ def _contains_template(value: object) -> bool:
     return False
 
 
+def _verifier_environments(data: dict[str, Any], steps: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+    """Environment tables a verifier declares, at task level and in each `[[steps]]` entry."""
+    verifiers = [("[verifier]", data.get("verifier"))]
+    verifiers += [(f"[[steps]][{index}].verifier", step.get("verifier")) for index, step in enumerate(steps)]
+    return [
+        (f"{label}.environment", verifier["environment"])
+        for label, verifier in verifiers
+        if isinstance(verifier, dict) and isinstance(verifier.get("environment"), dict)
+    ]
+
+
 def _check_task_toml(path: Path) -> None:
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -420,23 +431,29 @@ def _check_task_toml(path: Path) -> None:
     agent = data.get("agent") or {}
     if not isinstance(environment, dict) or not isinstance(agent, dict):
         raise ValueError("bundle task.toml [environment] and [agent] must be tables")
+    steps = data.get("steps") or []
+    if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
+        raise ValueError("bundle task.toml [[steps]] must be an array of tables")
     for label, value in (
         ("[environment].env", environment.get("env")),
         ("[verifier]", data.get("verifier")),
         ("[solution]", data.get("solution")),
+        ("[[steps]]", steps),
     ):
         if _contains_template(value):
             raise ValueError(f"bundle task.toml must not contain a ${{...}} template in {label}")
+    environments = [("[environment]", environment), *_verifier_environments(data, steps)]
     # `harbor task init` writes `mcp_servers = []`; only entries are rejected.
     for label, value in (
-        ("[environment].mcp_servers", environment.get("mcp_servers")),
+        *((f"{label}.mcp_servers", table.get("mcp_servers")) for label, table in environments),
         ("[agent].mcp_servers", agent.get("mcp_servers")),
         ("mcp_servers", data.get("mcp_servers")),
     ):
         if value:
             raise ValueError(f"bundle task.toml must not declare {label} entries")
-    if environment.get("docker_image") not in (None, ""):
-        raise ValueError("bundle task.toml must not set a prebuilt [environment].docker_image")
+    for label, table in environments:
+        if table.get("docker_image") not in (None, ""):
+            raise ValueError(f"bundle task.toml must not set a prebuilt {label}.docker_image")
 
 
 def check_bundle(path: Path, *, session_token: str | None = None) -> None:
@@ -444,7 +461,8 @@ def check_bundle(path: Path, *, session_token: str | None = None) -> None:
 
     Rules: only ordinary files and directories, no docker-compose file, a parseable
     `task.toml` without `${...}` templates in `[environment].env`, `[verifier]`, or
-    `[solution]`, no `mcp_servers` entries, no prebuilt `docker_image`, and no
+    `[solution]`, or any `[[steps]]` entry, no `mcp_servers` entries, no prebuilt
+    `docker_image` in `[environment]` or a verifier environment, and no
     occurrence of *session_token* in any file name or file content.
     """
     if path.is_symlink() or not path.is_dir():
