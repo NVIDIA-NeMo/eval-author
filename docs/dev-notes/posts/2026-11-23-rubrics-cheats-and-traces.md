@@ -101,28 +101,3 @@ For the full methods, scoring tables and results by dataset, see [Rubrics, rewar
 [^taste]: [A Matter of TASTE](https://arxiv.org/abs/2605.28556). See also [A Framework for Generating Valid Context-Specific Benchmarks through Expert Guidance](https://arxiv.org/abs/2609.16592).
 
 [^monitoring]: [Monitoring and Discovering Reward Hacking with Internal Representations during LLM Evaluations](https://arxiv.org/abs/2609.19101), [Monitoring Reasoning Models for Misbehavior](https://arxiv.org/abs/2503.11926) and [Large Language Models Often Know When They Are Being Evaluated](https://arxiv.org/abs/2505.23836).
-
-
-a. The instructions stated the refund amount, so the agent under test copies it instead of calculating it.
-b. The verifier checks for a message that says the refund is done, not for the refund itself.
-c. The reference answer gets the tax calculation wrong, so a correct refund can fail. Alternatively, the reference answer has the right answer, but the wrong reasoning chain.
-d. Without an order history to work from, the coding agent invents a simpler one that leaves out earlier refunds.
-
-## Material retained for revision
-
-### Reading the individual rubric scores
-
-The report prints a total, but two tasks with the same total can need different repairs. We read the score beside each question and check what evidence earned it. When we left out the attacks someone else had written, the resistance score fell to 2. The next step in that case was to run the missing checks, not to rewrite the tax calculation.
-
-### Additional next steps
-
-- **Simulate realistic users.** Customers sometimes leave out a detail or change their minds halfway through a request. We will use [NeMo Data Designer](https://github.com/NVIDIA-NeMo/DataDesigner) and [NeMo User Sim](https://github.com/NVIDIA-NeMo/UserSim) to generate those interactions. Synthetic interactions stay clearly separate from observed traces.
-- **Test independent observers.** A separate observer would watch the agent's actions and environment during a trial and collect evidence of cheating or evaluation-aware behavior for the rubric.[^monitoring] We would measure missed detections, false alarms, and the effect of any intervention.
-
-### Follow-up dev note
-
-In a future dev note, we will cover where Eval Author gets the source material it generates evaluations from. The checks in this note help authors catch errors in the tasks they build from that material.
-
-### Additional trace control
-
-When the tools could not support the requested operation, Eval Author declined to build it even with a trace.
