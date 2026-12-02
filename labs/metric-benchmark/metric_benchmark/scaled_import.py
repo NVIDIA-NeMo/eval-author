@@ -60,6 +60,7 @@ class AgentBinding(Model):
 class Bindings(Model):
     repetitions: int = Field(default=1, ge=1)
     repair_source: PinnedInput | None = None
+    repair_source_root: Text | None = None
     case_id: Text
     benchmark_id: Text | None
     benchmark_revision: int | None = Field(ge=1)
@@ -346,7 +347,7 @@ def verify_scaled_identity(
     if allow_unsigned or row.identity_proof_path is None:
         raise ValueError("Scaled import requires pinned inputs and an identity proof")
     proof = Proof.model_validate(read_object(resolve_evidence(root, row.identity_proof_path)))
-    key = ("scaled", proof.binding_path)
+    key = ("scaled", str(root.resolve()), proof.binding_path)
     if key not in cache:
         bindings = Bindings.model_validate(read_object(resolve_evidence(root, proof.binding_path)))
         verify_bindings(bindings, case, root, input_root)
@@ -363,8 +364,15 @@ def verify_scaled_identity(
     if row.identity_scheme == "scaled-evals-atom-repair-v1":
         from metric_benchmark.scaled_repair import verify_repair_selection
 
-        source_run_id = verify_repair_selection(row, proof, bindings, root, metadata, cache)
-    elif bindings.repair_source is not None or agent.original_run_id is not None or proof.repair is not None:
+        source_run_id = verify_repair_selection(
+            row, proof, bindings, root, metadata, cache, case=case, input_root=input_root
+        )
+    elif (
+        bindings.repair_source is not None
+        or bindings.repair_source_root is not None
+        or agent.original_run_id is not None
+        or proof.repair is not None
+    ):
         raise ValueError("repair evidence requires its explicit identity scheme")
     native_job = None
     if proof.native_job_identity is not None:

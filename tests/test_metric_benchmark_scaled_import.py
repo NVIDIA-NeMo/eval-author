@@ -151,13 +151,33 @@ def test_missing_success_evidence_is_unavailable_even_with_a_reward():
 
 
 @pytest.mark.parametrize("repetitions", [1, 5])
-def test_standalone_repair_requires_distinct_group_and_submission_receipts(tmp_path, repetitions):
+@pytest.mark.parametrize("prior_round", [False, True])
+def test_standalone_repair_requires_distinct_group_and_submission_receipts(
+    tmp_path, repetitions, prior_round, monkeypatch
+):
     from metric_benchmark.config import PinnedInput
     from metric_benchmark.io import digest_file, write_json
     from metric_benchmark.scaled_import import Bindings, Proof, RepairEvidence
     from metric_benchmark.scaled_repair import verify_repair_selection
 
+    record_root = tmp_path
+    source_root = tmp_path / "previous" if prior_round else tmp_path
+    source_root.mkdir(exist_ok=True)
+    source_name = "results.json" if prior_round else "source.json"
+    source_pin = "previous/results.json" if prior_round else "source.json"
+    validations = []
+
+    def validate_parent(raw, case, root, input_root):
+        assert root == source_root and input_root == record_root
+        assert raw.execution_results[0].identity_scheme == "scaled-evals-atom-repair-v1"
+        validations.append(raw)
+
+    if prior_round:
+        monkeypatch.setattr("metric_benchmark.validation.validate_results", validate_parent)
+    context = {"case": object(), "input_root": record_root} if prior_round else {}
     row, task, agent, metadata, _ = observation()
+    if prior_round:
+        row.identity_scheme = "scaled-evals-atom-repair-v1"
     row.metrics = {"reward": Score(value=None, missing_score_reason="missing")}
     row.status = "missing"
     proof = Proof(
@@ -167,13 +187,13 @@ def test_standalone_repair_requires_distinct_group_and_submission_receipts(tmp_p
         native_files={},
     )
     write_json(
-        tmp_path / "metadata.json",
+        source_root / "metadata.json",
         {**metadata, "credentials": {}, "network_policy": None, "network_policy_config": None, "parallelism": 1},
     )
-    proof.metadata_sha256 = digest_file(tmp_path / "metadata.json")
-    write_json(tmp_path / "proof.json", proof)
+    proof.metadata_sha256 = digest_file(source_root / "metadata.json")
+    write_json(source_root / "proof.json", proof)
     write_json(
-        tmp_path / "source.json",
+        source_root / source_name,
         RawResults(backend="scaled_evals", run_id="old", task_inventory=[row.evaluation.task], execution_results=[row]),
     )
     agent.original_run_id = agent.run_id
@@ -185,12 +205,47 @@ def test_standalone_repair_requires_distinct_group_and_submission_receipts(tmp_p
         benchmark_revision=1,
         tasks={"local-task": task},
         agents={"local-agent": agent},
-        repair_source=PinnedInput(path="source.json", sha256=digest_file(tmp_path / "source.json")),
+        repair_source=PinnedInput(path=source_pin, sha256=digest_file(source_root / source_name)),
+        repair_source_root="previous" if prior_round else None,
     )
     row.agent_run_id = agent.run_id
     row.identity_scheme = "scaled-evals-atom-repair-v1"
     row.identity_proof_path = "derived-proof.json"
-    assert verify_repair_selection(row, proof, bindings, tmp_path, metadata, {}) == "bmr_run"
+    source_reads: list[Path] = []
+
+    def record_digest(path: Path) -> str:
+        if path == source_root / source_name:
+            source_reads.append(path)
+        return digest_file(path)
+
+    monkeypatch.setattr("metric_benchmark.io.digest_file", record_digest)
+    cache = {}
+    for _ in range(2):
+        assert verify_repair_selection(row, proof, bindings, tmp_path, metadata, cache, **context) == "bmr_run"
+    assert len(source_reads) == 1
+    assert verify_repair_selection(row, proof, bindings, tmp_path, metadata, {}, **context) == "bmr_run"
+    assert len(source_reads) == 2
+    assert bindings.repair_source is not None
+    expected_pin = bindings.repair_source.sha256
+    bindings.repair_source.sha256 = "sha256:" + "0" * 64
+    with pytest.raises(ValueError, match="input digest differs"):
+        verify_repair_selection(row, proof, bindings, tmp_path, metadata, cache, **context)
+    bindings.repair_source.sha256 = expected_pin
+    bindings.repair_source.kind = "directory"
+    with pytest.raises(ValueError, match="wrong input kind"):
+        verify_repair_selection(row, proof, bindings, tmp_path, metadata, cache, **context)
+    bindings.repair_source.kind = "file"
+    source_bytes = (source_root / source_name).read_bytes()
+    (source_root / source_name).write_bytes(source_bytes + b"\n")
+    with pytest.raises(ValueError, match="input digest differs"):
+        verify_repair_selection(row, proof, bindings, tmp_path, metadata, {}, **context)
+    (source_root / source_name).write_bytes(source_bytes)
+    if prior_round:
+        (tmp_path / "other").mkdir()
+        bindings.repair_source_root = "other"
+        with pytest.raises(ValueError, match="snapshot results.json"):
+            verify_repair_selection(row, proof, bindings, tmp_path, metadata, cache, **context)
+        bindings.repair_source_root = "previous"
     request = {
         "task_id": task.task_id,
         "task_revision": 1,
@@ -215,21 +270,37 @@ def test_standalone_repair_requires_distinct_group_and_submission_receipts(tmp_p
         creation=PinnedInput(path="created.json", sha256=digest_file(tmp_path / "created.json")),
     )
     row.evaluation.evaluation_id = "ev_new/repetition-000001"
-    assert verify_repair_selection(row, proof, bindings, tmp_path, new, {}) is None
+    assert verify_repair_selection(row, proof, bindings, tmp_path, new, {}, **context) is None
     with pytest.raises(ValueError, match="pinned execution"):
-        verify_repair_selection(row, proof, bindings, tmp_path, {**new, "framework_version": "0.24.0"}, {})
+        verify_repair_selection(row, proof, bindings, tmp_path, {**new, "framework_version": "0.24.0"}, {}, **context)
     with pytest.raises(ValueError, match="original credentials"):
-        verify_repair_selection(row, proof, bindings, tmp_path, {**new, "credentials": {"openai": "different"}}, {})
+        verify_repair_selection(
+            row, proof, bindings, tmp_path, {**new, "credentials": {"openai": "different"}}, {}, **context
+        )
     from metric_benchmark.io import read_object
 
-    original = read_object(tmp_path / "source.json")
+    original = read_object(source_root / source_name)
     original["execution_results"][0]["metrics"]["reward"] = {"value": 0.0}
-    (tmp_path / "source.json").unlink()
-    write_json(tmp_path / "source.json", original)
-    assert bindings.repair_source is not None
-    bindings.repair_source.sha256 = digest_file(tmp_path / "source.json")
+    (source_root / source_name).unlink()
+    write_json(source_root / source_name, original)
+    bindings.repair_source.sha256 = digest_file(source_root / source_name)
     with pytest.raises(ValueError, match="available original"):
-        verify_repair_selection(row, proof, bindings, tmp_path, new, {})
+        verify_repair_selection(row, proof, bindings, tmp_path, new, {}, **context)
+
+    if prior_round:
+        assert validations
+
+        def reject_parent(*args, **kwargs):
+            raise ValueError("invalid previous-round evidence")
+
+        monkeypatch.setattr("metric_benchmark.validation.validate_results", reject_parent)
+        with pytest.raises(ValueError, match="invalid previous-round evidence"):
+            verify_repair_selection(row, proof, bindings, tmp_path, new, {}, **context)
+        with pytest.raises(ValueError, match="requires the pinned case"):
+            verify_repair_selection(row, proof, bindings, tmp_path, new, {})
+        bindings.repair_source_root = "."
+        with pytest.raises(ValueError, match="relative to the record root"):
+            verify_repair_selection(row, proof, bindings, tmp_path, new, {}, **context)
 
 
 def test_native_extraction_requires_unique_trial_and_provenance(tmp_path):
@@ -418,3 +489,97 @@ def test_native_job_evidence_is_hash_pinned(tmp_path):
     path.write_text("{}")
     with pytest.raises(ValueError):
         witness.config.resolve(tmp_path)
+
+
+def test_additional_round_assembly_keeps_prior_receipts_and_requires_opt_in(tmp_path, monkeypatch):
+    from metric_benchmark.config import LoadedCases, PinnedInput
+    from metric_benchmark.io import digest_file, file_manifest, read_object, write_json
+    from metric_benchmark.models import ExecutionManifest
+    from metric_benchmark.scaled_import import Bindings, Proof, RepairEvidence
+    from metric_benchmark.scaled_repair import assemble
+
+    source = tmp_path / "source"
+    root = source / "cases/case-0000/execution-results"
+    root.mkdir(parents=True)
+    row, task, agent, metadata, _ = observation()
+    row.identity_scheme = "scaled-evals-atom-repair-v1"
+    row.status = "missing"
+    row.metrics = {
+        key: Score(value=None, missing_score_reason="missing") for key in ("reward", "verified_grader_reward")
+    }
+    row.unavailable_evidence = {"native_results": "missing"}
+    write_json(root / "metadata.json", metadata)
+    write_json(root / "prior-request.json", {"prior": "request"})
+    write_json(root / "prior-creation.json", {"prior": "creation"})
+    write_json(root / "first-source.json", {"prior": "source"})
+    proof = Proof(
+        binding_path="scaled/bindings.json",
+        metadata_path="metadata.json",
+        metadata_sha256=digest_file(root / "metadata.json"),
+        native_files={},
+        repair=RepairEvidence(
+            original_evaluation_id="earlier/repetition-000001",
+            request=PinnedInput(path="prior-request.json", sha256=digest_file(root / "prior-request.json")),
+            creation=PinnedInput(path="prior-creation.json", sha256=digest_file(root / "prior-creation.json")),
+        ),
+    )
+    write_json(root / row.identity_proof_path, proof)
+    bindings = Bindings(
+        case_id="case",
+        benchmark_id="b",
+        benchmark_revision=1,
+        agents={"local-agent": agent},
+        tasks={"local-task": task},
+        repair_source=PinnedInput(path="first-source.json", sha256=digest_file(root / "first-source.json")),
+    )
+    write_json(root / "scaled/bindings.json", bindings)
+    write_json(
+        root / "results.json",
+        RawResults(
+            backend="scaled_evals", run_id="first-repair", task_inventory=[row.evaluation.task], execution_results=[row]
+        ),
+    )
+    digest = "sha256:" + "a" * 64
+    write_json(
+        source / "execution.json",
+        ExecutionManifest(
+            backend="scaled_evals",
+            cases_sha256=digest,
+            execution_sha256=digest,
+            run_id="first-repair",
+            cases={"case": "cases/case-0000/execution-results/results.json"},
+        ),
+    )
+    write_json(source / "validation.json", {"previous": True})
+    write_json(source / "repair-selection.json", {"previous": "selection"})
+    repairs = tmp_path / "receipts"
+    write_json(repairs / "repair-state.json", {"members": {}})
+    write_json(repairs / "plan.json", {"maximum_new_evaluations_per_member": 1, "members": []})
+    before = file_manifest(source)
+    validated = []
+    loaded_cases = LoadedCases(cases={}, root=tmp_path)
+
+    def validate_cohort(loaded: LoadedCases, path: Path) -> dict[str, bool]:
+        assert loaded is loaded_cases
+        validated.append(path)
+        return {"validated": True}
+
+    monkeypatch.setattr("metric_benchmark.validation.validate_experiment_results", validate_cohort)
+    output = tmp_path / "output"
+    with pytest.raises(ValueError, match="--allow-repaired-source"):
+        assemble(loaded_cases, source, repairs, output)
+    assert not validated and not output.exists()
+    assemble(loaded_cases, source, repairs, output, allow_repaired_source=True)
+    assert len(validated) == 2 and file_manifest(source) == before
+    derived_root = output / "cases/case-0000/execution-results"
+    derived_bindings = Bindings.model_validate(read_object(derived_root / "scaled/bindings.json"))
+    assert derived_bindings.repair_source_root is not None
+    assert derived_bindings.repair_source is not None
+    snapshot = derived_root / derived_bindings.repair_source_root
+    assert file_manifest(snapshot) == file_manifest(root)
+    derived = RawResults.model_validate(read_object(derived_root / "results.json")).execution_results[0]
+    assert derived.metrics == row.metrics and derived.agent_run_id != row.agent_run_id
+    assert Proof.model_validate(read_object(derived_root / derived.identity_proof_path)).repair is None
+    assert Proof.model_validate(read_object(snapshot / row.identity_proof_path)).repair == proof.repair
+    assert derived_bindings.repair_source.resolve(derived_root) == snapshot / "results.json"
+    assert read_object(output / "repair-selection.json")["source"] == derived_bindings.repair_source.model_dump()
