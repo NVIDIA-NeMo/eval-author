@@ -2702,8 +2702,10 @@ def choose_build(modules, repo, value, mode):
     return save(modules, repo, value)
 
 
-def configure_build_run(modules, repo, value):
+def configure_build_run(modules, repo, value, *, user_sim_settings=None):
     value["execution_settings"] = run_settings(1)
+    if user_sim_settings is not None:
+        value["execution_settings"]["user_sim"] = user_sim_settings
     value["execution_plan"] = planned_execution(value, 1)
     save(modules, repo, value)
     digest = facts(modules, repo)["settings_digest"]
@@ -2910,12 +2912,23 @@ def test_retained_approval_without_build_choice_can_continue(modules, tmp_path):
     assert facts(modules, tmp_path)["first_task_build"]["current"]
 
 
-@pytest.mark.parametrize("changed", ["model", "attempts"])
+@pytest.mark.parametrize("changed", ["model", "attempts", "simulation"])
 @pytest.mark.parametrize("repair", [None, "task", "environment"])
 def test_changed_run_settings_after_first_review_allow_independent_authoring(modules, tmp_path, changed, repair):
-    value = start(modules, tmp_path)
+    examples = (
+        [USER_SIM_TASK.copy(), {"id": "policy", "example_ids": ["policy-1"]}] if changed == "simulation" else None
+    )
+    value = start(modules, tmp_path, examples=examples)
+    if changed == "simulation":
+        modules[0].update(
+            tmp_path,
+            {"scopes": {"create": {"user_simulation": {"enabled": True, "source": "Enable user simulation"}}}},
+            expected_revision=modules[0].load_state(tmp_path, state_only=True)["revision"],
+            state_only=True,
+        )
     approve(modules, tmp_path, value, mode="build_and_run")
-    configure_build_run(modules, tmp_path, value)
+    simulator = {"agent_model": "user-simulator", "conversation_limits": "6 exchanges"} if examples else None
+    configure_build_run(modules, tmp_path, value, user_sim_settings=simulator)
     author(modules, tmp_path, value, "refund")
     check(modules, tmp_path, value, "refund", "environment")
     check(modules, tmp_path, value, "refund", "validation")
@@ -2924,9 +2937,20 @@ def test_changed_run_settings_after_first_review_allow_independent_authoring(mod
     if changed == "model":
         value["execution_plan"]["model"] = "another-model"
         value["execution_settings"]["agent_model"] = "actual-agent / another-model"
-    else:
+    elif changed == "attempts":
         value["execution_plan"]["cases"][0]["attempts"] = 2
         value["execution_settings"]["attempts"] = "2 for refund, 1 for policy"
+    else:
+        confirmation = copy.deepcopy(value["execution_settings_confirmed"])
+        for enabled in (False, True):
+            updated = modules[0].update(
+                tmp_path,
+                {"scopes": {"create": {"user_simulation": {"enabled": enabled, "source": "Toggle simulation"}}}},
+                expected_revision=modules[0].load_state(tmp_path, state_only=True)["revision"],
+                state_only=True,
+            )
+        value.update(modules[1].record(updated))
+        assert value["execution_settings_confirmed"] == {**confirmation, "revoked": True}
     save(modules, tmp_path, value)
     progress = facts(modules, tmp_path)
     assert progress["execution_setup_needed"] and not progress["execution_build_setup_needed"]
@@ -2958,6 +2982,20 @@ def test_changed_run_settings_after_first_review_allow_independent_authoring(mod
     if repair != "task":
         assert value["tasks"]["refund"]["review"] == first_review
     assert progress["next_stage"] == "execution_settings" and not progress["execution_authorized"]
+    if changed == "simulation":
+        value["execution_settings"]["open_questions"] = []
+        save(modules, tmp_path, value)
+        digest = facts(modules, tmp_path)["settings_digest"]
+        value["execution_settings_presented"] = {"digest": digest, "source": "Display after simulation toggle"}
+        save(modules, tmp_path, value)
+        assert not facts(modules, tmp_path)["execution_settings_confirmed"]
+        value["execution_settings_confirmed"] = {
+            "digest": digest,
+            "plan_digest": progress["plan_digest"],
+            "source": "User restores the run choice after simulation toggle",
+        }
+        save(modules, tmp_path, value)
+        assert facts(modules, tmp_path)["execution_settings_confirmed"]
 
 
 @pytest.mark.parametrize("change", ["plan", "first_task"])

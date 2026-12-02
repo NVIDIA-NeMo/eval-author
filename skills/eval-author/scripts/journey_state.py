@@ -1162,7 +1162,8 @@ def update(repo: Path, patch: dict, *, expected_revision: int | None = None, sta
                 first_eval_state.user_sim_tasks(creation) or (creation["selection"] or {}).get("user_sim")
             ):
                 creation["execution_settings_presented"] = None
-                creation["execution_settings_confirmed"] = None
+                if creation.get("execution_settings_confirmed") is not None:
+                    creation["execution_settings_confirmed"]["revoked"] = True
                 if creation["selection"] is not None:
                     creation["selection"].pop("authorization", None)
         if not state_only and state["journey"] != "audit":

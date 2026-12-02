@@ -383,6 +383,8 @@ def validate(value: dict) -> None:
         _decision(confirmation)
         if confirmation is not None:
             _digest(confirmation.get("plan_digest"))
+            if type(confirmation.get("revoked", False)) is not bool:
+                raise ValueError("Run settings confirmation revocation must be a boolean")
         setup = value.get("validation_setup")
         if setup is not None:
             if not isinstance(setup, dict) or set(setup) != {
@@ -857,6 +859,7 @@ def derive(state: dict, observed: object) -> dict | None:
         and execution_plan_current
         and confirmed
         and confirmed["plan_digest"] == plan_digest
+        and not confirmed.get("revoked", False)
         and confirmed["digest"] == settings_digest
     )
     execution_setup_needed = bool(build_and_run and not settings_confirmed)

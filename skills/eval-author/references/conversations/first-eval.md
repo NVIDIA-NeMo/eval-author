@@ -174,7 +174,10 @@ Once saved, changed target-agent run settings do not block independent task
 authoring, repairs, or verifier checks, even when first-task evidence or review
 becomes stale. Reuse applicable reviews, but resolve and display the changed
 settings before execution; the prior confirmation stays
-inapplicable until its current digest is retained again.
+inapplicable until its current digest is retained again. A simulation toggle
+marks that confirmation `revoked: true` while retaining the initial setup
+evidence. After displaying current settings, save a fresh confirmation without
+`revoked` to restore execution authority.
 
 After both task reviews, prepare the native `selection` from `execution_plan`
 using the [shared selection requirements](#native-selection-requirements),
