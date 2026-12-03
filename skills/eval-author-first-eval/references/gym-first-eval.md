@@ -73,6 +73,15 @@ output paths. If integration is missing when execution is ready, use the externa
 in-chat runners are Harbor-only. Retain task and verifier work; verifier setup is
 a separate dependency, and verifier controls cannot prove the user's agent is connected.
 
+Follow the shared [trajectory-saving procedure](../../eval-author/references/conversations/first-eval.md#save-evaluation-trajectories),
+inspecting native startup and capture/export settings. `observability_enabled`
+captures only model calls through the rollout-prefixed Gym Model Server; direct-provider
+calls can bypass it. Retain complete Responses input/history and outputs in native
+rollout JSONL, including `ng_trajectory` attachments; aggregates or attachments
+alone do not establish a complete audit input. Native Gym JSONL is loaded directly;
+do not convert it to ATIF. Preserve the configured Gym–Harbor bridge and
+original ATIF artifacts when selected.
+
 Propose one attempt per selected example for the initial baseline unless the
 agreed purpose requires repeats. Record the count and cost in shared scope. A Harbor
 JobConfig or `.eval-author/run.yaml` is not required for NeMo Gym.
@@ -117,10 +126,32 @@ managed execution using prepared splits.
 
 Run within the established execution scope. Retain fresh
 outputs, rewards, errors, resolved settings, and exact commands for every selected
-task under `.eval-author/runs/`. Keep exact native run and attempt identities
-and readable selected-row evidence in the suite README, outside finalized task
+task under the repository-local run directory (default `.eval-author/runs/`). Keep
+exact native run and attempt identities and readable selected-row evidence in the
+suite README, outside finalized task
 directories, using
 paths resolved from the documented working directory. A working suite requires
 native execution of the actual agent and recorded rewards, even when scores are
-low. Return to the parent skill for reconciliation and linked rerun instructions. Report NeMo Gym
+low.
+
+Match retained evidence to each selected attempt's native rollout/task/repeat
+identities. Apply the shared [audit-usability check](../../eval-author/references/conversations/first-eval.md#check-audit-usability)
+with `--source-kind gym` for native rollouts, selecting the attempt's one-based
+physical JSONL `--row`. For a bridged run, prefer the identified original ATIF
+with `--source-kind atif`. Native Gym JSONL is already a supported audit input;
+never convert it to ATIF.
+
+Check the saved `execution_settings.trajectory_capture` before creating optional
+persisted trajectory copies. When capture is enabled (`mode: automatic`, or
+`mode: optional` with `choice: true`), retain the native source and any normalized
+Trace and `loading.json` receipt under fresh per-attempt paths in the saved
+supported trajectory destination. Preserve original native outputs.
+When optional saving is declined or pending, capture is unsupported, or the
+setting is absent, do not create optional persisted trajectory copies or loading
+outputs. Retain required native results and use the shared in-memory check on
+existing sources; report unavailable or rejected evidence as unverified usability.
+
+Record missing history, unsupported content, and loading failures under the
+shared procedure; do not rerun the agent or replace its baseline result to repair capture.
+Return to the parent skill for reconciliation and linked rerun instructions. Report NeMo Gym
 control results in their own terms, without labeling them Harbor NOP/Oracle jobs.

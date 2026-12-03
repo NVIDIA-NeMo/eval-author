@@ -44,6 +44,8 @@ existing task and run records; choose stable new task IDs
 and directories when building new tasks rather than overwriting earlier work.
 Clear any old audit invitation and handoff when revising or
 starting a new proposal, so it cannot route or suppress the new completion handoff.
+Starting a new suite also clears its saved trajectory-capture preference; continuing
+or revising the same suite preserves it.
 Source changes and a replacement plan still require their ordinary checkpoints.
 
 Skip this choice when the current user request explicitly identifies the saved
@@ -158,12 +160,12 @@ any dependent work. Follow this save/display sequence:
 1. Save the known `execution_settings`, retaining unresolved inputs as
    `open_questions`. Save `execution_plan` when all its required values are known;
    leave it absent or `null` until then. Render `first_eval_execution_settings` and record
-   the delivered message as `execution_settings_presented: {digest: <settings_digest>, source}`.
+   the delivered message as `execution_settings_presented: {digest: <presentation_digest>, source}`.
 2. After any missing inputs are answered, save the resolved settings and plan.
    Reconcile state and render `first_eval_execution_settings` again with the new
    digest. The earlier display is stale when the answer changes the settings.
-3. Record that resolved display with its current digest in a separate update,
-   then save `execution_settings_confirmed` with the same `digest` and actual
+3. Record that resolved display with its current `presentation_digest` in a separate update,
+   then save `execution_settings_confirmed` with the current `settings_digest` and actual
    user-input provenance in a subsequent update. These
    updates retain the user's settings answers without an extra confirmation
    question. Restore revoked run permission separately as described below.
@@ -473,6 +475,110 @@ resolve missing settings there after suite approval.
 Suite approval authorizes the task design. Agent execution must remain within
 the requested scope.
 
+## Save evaluation trajectories
+
+After suite approval, when agent execution is requested, inspect capture support
+using the
+[Harbor](../../../eval-author-first-eval/references/harbor-first-eval.md#7-connect-the-agent)
+or [native Gym](../../../eval-author-first-eval/references/gym-first-eval.md#7-connect-the-agent)
+guidance. Render `first_eval_trajectory_settings` separately, before other execution
+settings, without appending their checklist, blockers, or prompt.
+The [integration handoff](#missing-actual-agent-integration-handoff) can proceed
+earlier with saving disabled and pending.
+
+Save the optional `execution_settings.trajectory_capture` object through the
+revision-checked state interface:
+
+```json
+{
+  "mode": "optional",
+  "directory": ".eval-author/jobs",
+  "contents": "<actual inputs, responses, tool calls and results the integration retains>",
+  "implications": "<known local storage or capture cost implications and material limits>",
+  "choice": null,
+  "source": null
+}
+```
+
+For `optional` capture, emit the template's saving/directory question as the final
+response and end the turn. Keep `choice` and `source` null until the actual answer;
+then save its boolean choice and provenance. For `automatic` or `unsupported`,
+keep `choice: null`, save the inspected finding in nonempty `source`, and disclose
+it without a consent pause; reuse automatic native capture. Eval Author runners
+always emit target ATIF at `agent/trajectory.json`; classify this required native
+capture as automatic rather than offering to disable it. Fixed copy belongs
+only in the template module. Use specific, nonempty `contents` (a noun phrase)
+and `implications` (a concise clause) describing actual retained interactions,
+known storage/cost effects, and limits; do not invent availability or zero cost.
+An audit against `ETHOS.md` needs usable trajectories, not scores alone.
+
+Default local destinations are `.eval-author/jobs` for Harbor and
+`.eval-author/runs` for native Gym. Accept another canonical repository-relative
+or absolute trajectory path only through supported retention/export/adapter
+settings. Mandatory baseline results, receipts, and health evidence stay under
+repository-local native roots even when additional saving is declined. If capture
+cannot be separated, use a supported repository-local output root and explain the
+requested location's limitation. Preserve native run/attempt identities in fresh
+paths outside finalized task directories; never claim an unconfigured destination.
+
+Reuse this suite's choice and directory on resume and authorized independent
+reruns; a new suite gets its own choice. Resume pending optional choices at
+`first_eval_trajectory_settings`; do not repeat resolved check-ins. Explain changed
+support or material implications and resolve only affected settings. When revisiting
+optional capture, save changed contents, directory, or implications with `choice`
+and `source` null before returning to the check-in; preserve unchanged answers.
+An absent legacy setting is unknown: preserve completed results and observe live
+jobs without reconstructing it, but inspect and save it before new actual-agent
+authorization or launch. Build-only completion and the early construction-settings
+checkpoint do not require capture settings.
+
+Once the check-in resolves, configure capture and bind native `selection`, saving
+any optional answer first. Enable supported optional capture only for `choice: true`;
+leave it disabled on decline. Retain the choice and supported destination in the
+native configuration and standalone run commands. Present other execution settings
+with a concise choice/directory summary instead of repeating the question or
+explanation. Record the refreshed display with `presentation_digest`. Reuse the saved
+build-and-run choice and resolved settings confirmation; capture consent does not
+require another execution authorization. For saved records without `build_choice`,
+record execution authorization separately with `authorization_digest` after binding
+the configuration. Saving alone does not authorize execution.
+Use state-helper digests: the display
+digest omits only capture `choice` and `source`, while selection authorization binds
+the choice. Changed directory, mode, contents, or implications require redisplay;
+recording an answer alone does not.
+
+After authorized execution, use provider guidance to check each selected attempt's
+native identity, readable evidence, and audit-format compatibility offline. Paths,
+scores, and viewer access do not prove capture. Preserve originals and available
+failed-attempt evidence; record missing, partial, unsupported, or unusable capture
+in the existing run review and [suite guide](../suite-readme.md#review-and-rerun-guidance),
+separate from baseline outcomes and task acceptance. Report an unavailable or rejecting trace loader as unverified usability.
+Additional files require the saved capture preference and the loading rules below. Saving never authorizes an audit or
+reruns to manufacture missing evidence.
+Runner creation follows the existing in-chat build or external handoff path.
+
+### Check audit usability
+
+Use the installed [`trace_loading.py`](../../scripts/trace_loading.py) boundary
+and its [loading contract](../trace-loading.md), the same loader used by audit
+measurement. Harbor's trajectory schema parser alone is insufficient: it can
+accept incomplete ATIF that the audit rejects. Use `--source-kind atif` for an
+original ATIF file and `--source-kind gym` for native Gym rollouts, including
+`--row N` for the selected one-based physical JSONL row. Preserve native identity
+and report the loader's losses and limitations. If loading fails or dependencies
+are unavailable, report audit usability as unverified. Eval Author never converts
+traces to ATIF.
+
+When capture permits persisted outputs, follow the loading contract's CLI with a
+fresh private `--output-dir` under the supported trajectory destination. It saves
+the original source, normalized Compass Trace, and `loading.json` receipt.
+When additional saving is declined, pending, unsupported, or absent, inspect an
+existing source in memory with `trace_loading.load_snapshot(Path(source), kind,
+row=N)` instead (omit `row` except for Gym JSONL). This uses the same installation
+and completeness checks through a temporary private snapshot, removes that
+snapshot on return, and leaves no optional persisted outputs. Keep the original
+source unchanged; a loading check does not start an audit or an agent run.
+
 ## Agent-run progress
 
 After the provider confirms that the approved job has launched or entered its
@@ -657,9 +763,9 @@ build/run decision before construction, or when a later run is requested on
 an already approved suite. Reuse those records after suite approval.
 Only saved records without `build_choice` use the existing concrete authorization path:
 save `execution_settings`, present it, and record `execution_settings_presented`
-with the current derived `settings_digest` and actual delivered message reference.
+with the current derived `presentation_digest` and actual delivered message reference.
 Actual bounded permission for that legacy execution path is recorded in
-`selection.authorization` using the derived `selection_digest` and authorizing
+`selection.authorization` using the derived `authorization_digest` and authorizing
 reply reference. Build-and-run uses `build_choice` and
 `execution_settings_confirmed` instead; do not request or record a second
 execution authorization.
@@ -743,6 +849,7 @@ that reply's source. The existing handoff state controls entering the audit.
 | `first_eval_results` | Review an exact retained current actual-agent attempt when its evidence is available; otherwise present the incomplete inventory and missing-evidence blocker. Separate completed, quality-failing, infrastructure-failing, missing, and unavailable-evidence outcomes. Link verified evidence and rerun instructions, reconcile delivered work, and show completion only when justified. |
 | `first_eval_resume` | Derive the pending creation stage from saved decisions and fresh artifact observations, including an unresolved saved-design choice. Reuse applicable answers and authorization after that choice. It emits no welcome or initial readiness question. |
 | `first_eval_simulation_disabled` | Explain the saved suite's disabled simulation status using the shared [opt-in gate](../coverage-planning.md#enable-experimental-user-simulation). Retain tasks and results. |
+| `first_eval_trajectory_settings` | Current authored-suite approval and inspected capture settings; follow [Save evaluation trajectories](#save-evaluation-trajectories) for the separate disclosure or optional-saving question. |
 | `first_eval_blockers` | One or more saved blockers preventing the current action, with specific reasons and needed actions. Preserve independent progress. |
 
 The proposal uses the saved plan's `presentation.coverage_note` for its usefulness,
@@ -760,6 +867,8 @@ document.
 Execution settings come from the saved record's `execution_settings`, with
 existing plan-presentation fields retained as a compatibility fallback. They
 contain `agent_model`, `attempts`, `validation`, `limits`, and `open_questions`.
+The optional `trajectory_capture` object follows
+[Save evaluation trajectories](#save-evaluation-trajectories).
 User-sim selections also include the simulator display settings described above.
 Retain target/model and selection details for reproducibility. The early build-and-run
 display includes the typed execution plan; later recaps avoid duplicate inventory.
@@ -875,6 +984,14 @@ building fails an eligibility check, leave `plan.runner` unchanged and save
 update, naming the unmet check and the inspected source. The renderer then uses
 the external handoff, and existing approvals stay current. Keep task authoring,
 verifier validation, and review moving; they neither need nor prove the agent connection.
+
+The handoff is available before a task design exists or the suite is approved.
+When capture support or the saving choice is still unresolved, its context uses
+`trajectory_capture: {"enabled": false, "pending": true}`. The fixed prompt
+keeps optional saving disabled and asks for configurable capture support. Required
+native ATIF remains enabled. Resolve the
+separate [trajectory-saving check-in](#save-evaluation-trajectories) after suite
+approval, then apply the saved preference before execution.
 
 Save the missing integration through the existing state helper as a blocker
 with `id: "agent-integration"`, `phase: "create"`, and a concrete `message`

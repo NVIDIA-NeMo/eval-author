@@ -27,6 +27,7 @@ STAGES = {
         "saved_design",
         "proposal",
         "validation_setup",
+        "trajectory_settings",
         "execution_settings",
         "build_complete",
         "prepare_first",
@@ -149,6 +150,7 @@ def design_progress(state: dict) -> dict | None:
 
 def adapter_handoff(state: dict, reason: str) -> str:
     record = first_eval_state.record(state)
+    capture = first_eval_state.trajectory_capture(record) if record else None
     provider = state["setup"]
     if provider not in {"harbor", "gym"}:
         raise ValueError("Select the evaluation provider before an agent-integration handoff")
@@ -164,6 +166,20 @@ def adapter_handoff(state: dict, reason: str) -> str:
         "design_approved": approved,
         "tasks": [adapter_task(record, task) for task in record["plan"]["tasks"]] if record and approved else [],
         "missing_connection": reason,
+        "trajectory_capture": {
+            "enabled": False,
+            "pending": True,
+        }
+        if capture is None or (capture["mode"] == "optional" and capture["choice"] is None)
+        else {
+            "enabled": capture["mode"] == "automatic" or capture["choice"] is True,
+            "directory": str(PurePosixPath(state["repository"]) / capture["directory"]),
+            **(
+                {"limitations": [capture["contents"], capture["implications"]]}
+                if capture["mode"] == "unsupported"
+                else {}
+            ),
+        },
     }
     if record and approved and any(task.get("interaction_type") == "user_sim" for task in record["plan"]["tasks"]):
         settings = first_eval_state.execution_settings(record)
@@ -434,6 +450,51 @@ def saved_design(state: dict, record: dict, observed: dict) -> str:
     )
 
 
+def trajectory_choices() -> str:
+    return "\n".join(f"- **{choice}**" for choice in copy.TRAJECTORY_CHOICES)
+
+
+def trajectory_settings(record: dict) -> str:
+    capture = first_eval_state.trajectory_capture(record)
+    if capture is None:
+        return ""
+    parts = []
+    if capture["mode"] == "unsupported":
+        parts.append(
+            " ".join(
+                [
+                    copy.TRAJECTORY_UNSUPPORTED,
+                    copy.TRAJECTORY_RETAINED.format(
+                        contents=literal(capture["contents"], "trajectory capture limitation").rstrip(".")
+                    ),
+                    copy.TRAJECTORY_INTRO,
+                    literal(capture["implications"], "trajectory capture implications").rstrip(".") + ".",
+                ]
+            )
+        )
+    else:
+        if capture["mode"] == "optional" and capture["choice"] is None:
+            parts.append(copy.TRAJECTORY_QUESTION)
+        parts.append(
+            copy.TRAJECTORY_CONTENTS.format(contents=literal(capture["contents"], "trajectory contents").rstrip("."))
+            + " "
+            + copy.TRAJECTORY_INTRO
+        )
+        if capture["choice"] is not False:
+            parts.append(
+                copy.TRAJECTORY_DETAILS.format(
+                    directory=literal(capture["directory"], "trajectory directory"),
+                    implications=literal(capture["implications"], "trajectory implications").rstrip("."),
+                    location_choice=copy.TRAJECTORY_LOCATION_CHOICE if capture["mode"] == "optional" else "",
+                )
+            )
+        if capture["mode"] == "automatic":
+            parts.append(copy.TRAJECTORY_AUTOMATIC)
+        elif capture["choice"] is not None:
+            parts.append(copy.TRAJECTORY_ENABLED if capture["choice"] else copy.TRAJECTORY_DECLINED)
+    return "\n\n".join(parts)
+
+
 def execution_settings(record: dict, progress: dict) -> str:
     settings = first_eval_state.execution_settings(record)
     questions = settings.get("open_questions")
@@ -446,6 +507,23 @@ def execution_settings(record: dict, progress: dict) -> str:
         "; ".join(literal(item, "open question") for item in questions) or copy.NO_OPEN_QUESTIONS,
     )
     bullets = "\n".join(f"- **{label}:** {value}" for label, value in zip(copy.SETTINGS_LABELS, values, strict=True))
+    capture = first_eval_state.trajectory_capture(record)
+    summary = ""
+    if capture:
+        status = (
+            capture["mode"]
+            if capture["mode"] != "optional"
+            else "pending"
+            if capture["choice"] is None
+            else "enabled"
+            if capture["choice"]
+            else "declined"
+        )
+        summary = copy.TRAJECTORY_SUMMARY.format(status=copy.TRAJECTORY_SUMMARY_STATUS[status])
+        if status in {"automatic", "enabled"}:
+            summary += " " + copy.TRAJECTORY_SUMMARY_DIRECTORY.format(
+                directory=literal(capture["directory"], "trajectory directory")
+            )
     if first_eval_state.user_sim_tasks(record):
         simulation = settings.get("user_sim")
         if simulation is None:
@@ -486,6 +564,8 @@ def execution_settings(record: dict, progress: dict) -> str:
             )
         )
     parts.append(bullets)
+    if summary:
+        parts.append(summary)
     if progress["build_and_run"]:
         resolved = progress["execution_settings_resolved"] and progress["execution_plan_current"]
         if resolved and progress["execution_permission_revoked"]:
@@ -1020,7 +1100,7 @@ def render(payload: dict) -> str:
             if not progress["scope_approved"]:
                 raise ValueError("Save scope approval before preparing tasks")
             raise ValueError("Resolve and save verifier validation setup before task construction")
-        elif stage == "execution_settings":
+        elif stage in {"trajectory_settings", "execution_settings"}:
             if not progress["scope_approved"]:
                 raise ValueError("Save scope approval before displaying execution settings")
             if progress["build_only"]:
@@ -1030,7 +1110,24 @@ def render(payload: dict) -> str:
                     raise ValueError("Review and approve the first task before displaying execution settings")
                 if not progress["suite_approved"]:
                     raise ValueError("Review and approve the suite before choosing how to run it")
-            result = execution_settings(record, progress)
+            if stage == "trajectory_settings":
+                if not progress["suite_approved"]:
+                    raise ValueError("Review and approve the suite before choosing trajectory saving")
+                if first_eval_state.trajectory_capture(record) is None:
+                    raise ValueError(
+                        "Inspect and save trajectory capture settings before preparing new agent execution"
+                    )
+                result = trajectory_settings(record)
+            else:
+                if progress["suite_approved"] and first_eval_state.trajectory_capture(record) is None:
+                    raise ValueError(
+                        "Inspect and save trajectory capture settings before preparing new agent execution"
+                    )
+                if progress["suite_approved"] and not first_eval_state.trajectory_capture_resolved(record):
+                    raise ValueError(
+                        "Resolve trajectory saving in its separate check-in before displaying execution settings"
+                    )
+                result = execution_settings(record, progress)
         elif stage == "build_complete":
             if not progress["build_complete"]:
                 raise ValueError(
@@ -1071,6 +1168,10 @@ def render(payload: dict) -> str:
                 raise ValueError("Build-only stops before agent execution")
             if not progress["suite_approved"]:
                 raise ValueError("Review and approve the suite before choosing how to run it")
+            if first_eval_state.trajectory_capture(record) is None:
+                raise ValueError("Inspect and save trajectory capture settings before preparing new agent execution")
+            if not first_eval_state.trajectory_capture_resolved(record):
+                raise ValueError("Resolve trajectory saving in its separate check-in before preparing execution")
             if progress["next_stage"] == "execution_settings":
                 raise ValueError("Display and save execution settings before announcing execution")
             if not progress["first_task_approved"] or not all(
@@ -1108,8 +1209,11 @@ def render(payload: dict) -> str:
             blocked = bool(applicable_blockers(state))
             completed_results = bool(progress["complete"] and not blocked)
             result = results(record, {**progress, "complete": completed_results}, facts, state["journey"])
-    if blocked := blocker_section(state, facts, stage):
-        result += "\n\n" + blocked
+    if stage != "trajectory_settings":
+        if blocked := blocker_section(state, facts, stage):
+            result += "\n\n" + blocked
+    if stage == "trajectory_settings" and record and not first_eval_state.trajectory_capture_resolved(record):
+        result += "\n\n" + trajectory_choices()
     if stage == "validation_setup":
         result += "\n\n" + copy.VALIDATION_SETUP_QUESTION
     if previous_progress is not None:

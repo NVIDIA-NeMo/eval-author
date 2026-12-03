@@ -127,8 +127,9 @@ Use it alongside [Shared prerequisites and Ethos](shared-prerequisites.md).
 Shared rendering guidance does not change those workflow gates.
 
 [First evaluation rendering](conversations/first-eval.md) continues creation
-with optional traces, design and first-task review, validation, execution
-settings, results, and the optional audit handoff. Its stages require reconciled
+with optional traces, design and first-task review, validation, early run settings,
+a separate trajectory-saving check-in after suite approval, results, and the
+optional audit handoff. Its stages require reconciled
 saved state and use the `first_eval_` prefix; they have no stateless preview.
 
 [Audit rendering](conversations/audit.md) continues an audit with unresolved

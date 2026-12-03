@@ -47,6 +47,15 @@ class UserSimSettings(TypedDict):
     conversation_limits: str
 
 
+class TrajectoryCapture(TypedDict):
+    mode: Literal["automatic", "optional", "unsupported"]
+    directory: str
+    contents: str
+    implications: str
+    choice: bool | None
+    source: str | None
+
+
 class ExecutionSettings(TypedDict):
     agent_model: str
     attempts: str
@@ -54,6 +63,7 @@ class ExecutionSettings(TypedDict):
     limits: str
     open_questions: list[str]
     user_sim: NotRequired[UserSimSettings]
+    trajectory_capture: NotRequired[TrajectoryCapture]
 
 
 class SelectedCase(TypedDict):
@@ -167,12 +177,56 @@ def _settings_fields(settings: object) -> bool:
     )
 
 
+def _trajectory_capture(value: object) -> None:
+    if not isinstance(value, dict) or set(value) != {
+        "mode",
+        "directory",
+        "contents",
+        "implications",
+        "choice",
+        "source",
+    }:
+        raise ValueError("Trajectory capture requires its mode, directory, contents, implications, choice, and source")
+    if value["mode"] not in {"automatic", "optional", "unsupported"}:
+        raise ValueError("Unknown trajectory capture mode")
+    for field in ("directory", "contents", "implications"):
+        _text(value[field])
+    directory = value["directory"]
+    path = PurePosixPath(directory)
+    if (
+        path.as_posix() != directory
+        or directory == "."
+        or ".." in path.parts
+        or directory.startswith("~")
+        or "\\" in directory
+        or directory.startswith("//")
+        or any(ord(char) < 32 for char in directory)
+    ):
+        raise ValueError("Trajectory capture directory must be a canonical local path without .. or home expansion")
+    choice = value["choice"]
+    if value["mode"] == "optional":
+        if choice is not None and type(choice) is not bool:
+            raise ValueError("Optional trajectory capture choice must be a boolean or pending")
+        if choice is None:
+            if value["source"] is not None:
+                raise ValueError("Pending trajectory capture cannot imply a user answer")
+        else:
+            _text(value["source"])
+    else:
+        if choice is not None:
+            raise ValueError("Automatic or unsupported trajectory capture does not require a user choice")
+        _text(value["source"])
+
+
 def validate_execution_settings(settings: object) -> None:
     try:
         if not _settings_fields(settings):
             raise ValueError(
                 "Execution settings require agent_model, attempts, validation, limits, and a list of open_questions"
             )
+        settings = cast(dict, settings)
+        if "trajectory_capture" in settings:
+            _trajectory_capture(settings["trajectory_capture"])
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("Malformed structured creation record") from exc
 
@@ -655,6 +709,27 @@ def execution_settings(value: dict) -> dict:
     return value.get("execution_settings", value["plan"].get("presentation", {}))
 
 
+def trajectory_capture(value: dict) -> TrajectoryCapture | None:
+    return execution_settings(value).get("trajectory_capture")
+
+
+def trajectory_capture_resolved(value: dict) -> bool:
+    capture = trajectory_capture(value)
+    return capture is None or capture["mode"] != "optional" or type(capture["choice"]) is bool
+
+
+def _displayed_settings(value: dict) -> dict:
+    settings = execution_settings(value)
+    capture = trajectory_capture(value)
+    if capture is None:
+        return settings
+    # The answer resolves the displayed choice without requiring another display.
+    return {
+        **settings,
+        "trajectory_capture": {key: item for key, item in capture.items() if key not in {"choice", "source"}},
+    }
+
+
 def _build_progress(value: dict, observed: dict, plan_digest: str) -> dict:
     build = value.get("first_task_build")
     current = bool(build and build["plan_digest"] == plan_digest and build["task_id"] == value["first_task"])
@@ -841,10 +916,15 @@ def derive(state: dict, observed: object) -> dict | None:
     build_only = bool(choice_current and choice["mode"] == "build_only")
     build_and_run = bool(choice_current and choice["mode"] == "build_and_run")
     permission_revoked = bool(build_and_run and choice.get("revoked_authorization"))
-    settings_binding = {"plan_digest": plan_digest, "settings": execution_settings(value)}
+    settings_binding = {
+        "plan_digest": plan_digest,
+        "settings": {key: item for key, item in execution_settings(value).items() if key != "trajectory_capture"},
+    }
     if value.get("execution_plan") is not None:
         settings_binding["execution_plan"] = execution_plan(value["execution_plan"])
     settings_digest = fingerprint(settings_binding)
+    presentation_binding = {**settings_binding, "settings": _displayed_settings(value)}
+    presentation_digest = fingerprint(presentation_binding)
     settings = execution_settings(value)
     simulation_tasks = user_sim_tasks(value)
     simulation_blocked = bool(
@@ -853,12 +933,13 @@ def derive(state: dict, observed: object) -> dict | None:
     settings_resolved = bool(
         _settings_fields(settings)
         and not settings["open_questions"]
+        and (not suite_approved or trajectory_capture_resolved(value))
         and (not simulation_tasks or _user_sim_settings(settings.get("user_sim")))
     )
     settings_shown = bool(
         (suite_approved or build_and_run)
         and value.get("execution_settings_presented")
-        and value["execution_settings_presented"]["digest"] == settings_digest
+        and value["execution_settings_presented"]["digest"] == presentation_digest
     )
     confirmed = value.get("execution_settings_confirmed")
     planned_execution = value.get("execution_plan")
@@ -881,6 +962,7 @@ def derive(state: dict, observed: object) -> dict | None:
     construction_setup_saved = bool(construction_setup and construction_setup["digest"] == plan_digest)
     execution_build_setup_needed = bool(build_and_run and not (construction_setup_saved or settings_confirmed))
     selection = value["selection"]
+    capture = trajectory_capture(value)
     selection_digest = (
         fingerprint(
             {
@@ -893,6 +975,16 @@ def derive(state: dict, observed: object) -> dict | None:
         else None
     )
     selected = {case["task_id"]: case for case in selection["cases"]} if selection else {}
+    authorization_digest = (
+        fingerprint(
+            {
+                "selection_digest": selection_digest,
+                "trajectory_capture": {key: item for key, item in capture.items() if key != "source"},
+            }
+        )
+        if capture is not None
+        else selection_digest
+    )
     bridge = selection.get("bridge") if selection else None
     bridge_current = bool(bridge and all(current(ref) for ref in bridge["evidence"]))
     simulation = selection.get("user_sim") if selection else None
@@ -928,6 +1020,7 @@ def derive(state: dict, observed: object) -> dict | None:
         and settings_resolved
         and not build_only
         and not permission_revoked
+        and trajectory_capture_resolved(value)
         and (
             (
                 settings_confirmed
@@ -937,7 +1030,7 @@ def derive(state: dict, observed: object) -> dict | None:
             or (
                 not build_and_run
                 and selection.get("authorization")
-                and selection["authorization"]["digest"] == selection_digest
+                and selection["authorization"]["digest"] == authorization_digest
             )
         )
     )
@@ -1100,6 +1193,10 @@ def derive(state: dict, observed: object) -> dict | None:
         )
     )
     first = tasks[value["first_task"]]
+    live_job = run_progress["current"] or any(
+        run["status"] == "running" and run["id"] in selected_runs and runs[run["id"]]["reviewable"]
+        for run in value["runs"]
+    )
     stage = (
         "saved_design"
         if saved_review_needed
@@ -1132,7 +1229,11 @@ def derive(state: dict, observed: object) -> dict | None:
         else "build_complete"
         if build_complete
         else "remaining_progress"
-        if build_only
+        if build_only or (complete and remaining_work)
+        else "results"
+        if complete and not permission_revoked
+        else "trajectory_settings"
+        if (capture is None and not live_job and not selected_runs) or not trajectory_capture_resolved(value)
         else "execution_settings"
         if not settings_shown or execution_setup_needed
         else "remaining_progress"
@@ -1171,6 +1272,8 @@ def derive(state: dict, observed: object) -> dict | None:
         "suite_review_presented": suite_presented,
         "suite_approved": suite_approved,
         "settings_digest": settings_digest,
+        "presentation_digest": presentation_digest,
+        "authorization_digest": authorization_digest,
         "execution_settings_presented": settings_shown,
         "execution_settings_resolved": settings_resolved,
         "execution_plan_current": execution_plan_current,
@@ -1213,6 +1316,7 @@ def transition(repo, previous: dict, updated: dict) -> None:
     saved_review = after.get("saved_design_review")
     prior_review = (before or {}).get("saved_design_review")
     replacing_design = False
+    new_design = False
     if prior_review is not None and saved_review is None:
         raise ValueError("Retain the saved-design review and its user decision")
     if saved_review and saved_review != prior_review:
@@ -1249,9 +1353,13 @@ def transition(repo, previous: dict, updated: dict) -> None:
                 if updated["next_handoff"] == "eval-author-audit":
                     updated["next_handoff"] = None
             if saved_review["decision"] == "new":
-                updated["scopes"]["create"].pop("user_simulation", None)
+                new_design = True
                 after["plan"].pop("trace_choice", None)
                 updated["scopes"]["create"].pop("trace_choice", None)
+                capture = trajectory_capture(after)
+                if capture and capture["mode"] == "optional":
+                    capture.update(choice=None, source=None)
+                updated["scopes"]["create"].pop("user_simulation", None)
     choice = after.get("build_choice")
     prior_choice = (before or {}).get("build_choice")
     if choice and prior_choice and choice["digest"] == prior_choice["digest"]:
@@ -1397,6 +1505,21 @@ def transition(repo, previous: dict, updated: dict) -> None:
             raise ValueError("Only an incomplete remaining-task build step may be active")
     if before and "execution_settings" in before and "execution_settings" not in after:
         raise ValueError("Retain adopted execution settings; revise them instead of removing them")
+    prior_capture = trajectory_capture(before) if before else None
+    capture = trajectory_capture(after)
+    if prior_capture is not None and capture is None and not new_design:
+        raise ValueError("Retain adopted trajectory capture settings for this suite")
+    if (
+        prior_capture
+        and prior_capture["mode"] == "optional"
+        and type(prior_capture["choice"]) is bool
+        and capture
+        and capture["mode"] == "optional"
+        and capture["choice"] is None
+        and not new_design
+        and all(capture[key] == prior_capture[key] for key in ("directory", "contents", "implications"))
+    ):
+        raise ValueError("Retain the trajectory capture answer for this suite and its authorized reruns")
     if before != after and updated["ethos"]["stage"] != "complete":
         raise ValueError("Confirm ETHOS.md before changing creation decisions or evidence")
     if (
@@ -1470,6 +1593,19 @@ def transition(repo, previous: dict, updated: dict) -> None:
             raise ValueError(
                 "Approve the full suite or choose build-and-run before recording current execution settings display"
             )
+        if now["suite_approved"] and (
+            not trajectory_capture_resolved(after)
+            or (
+                capture is not None
+                and capture["mode"] == "optional"
+                and not (
+                    prior_capture is not None
+                    and prior_capture["mode"] == "optional"
+                    and type(prior_capture["choice"]) is bool
+                )
+            )
+        ):
+            raise ValueError("Save the trajectory capture answer before displaying execution settings")
     selection = after["selection"]
     if (
         selection
@@ -1489,12 +1625,29 @@ def transition(repo, previous: dict, updated: dict) -> None:
             and now["suite_approved"]
             and old["execution_settings_presented"]
             and old["settings_digest"] == now["settings_digest"]
+            and old["presentation_digest"] == now["presentation_digest"]
             and now["execution_settings_presented"]
             and now["execution_authorized"]
         ):
             raise ValueError(
                 "Display current settings after first-task approval before recording execution authorization"
             )
+        if capture is None:
+            raise ValueError("Record trajectory capture settings before authorizing new execution")
+    prior_runs = {run["id"]: run for run in (before or {}).get("runs", [])}
+    prior_activity = (before or {}).get("run_progress")
+
+    def known_live_job(run_id: str, selection_digest: str) -> bool:
+        native = prior_runs.get(run_id)
+        return bool(
+            (native and native["status"] == "running" and native["selection_digest"] == selection_digest)
+            or (
+                prior_activity
+                and prior_activity["run_id"] == run_id
+                and prior_activity["selection_digest"] == selection_digest
+            )
+        )
+
     activity = after.get("run_progress")
     if activity and activity != (before or {}).get("run_progress"):
         if not (
@@ -1506,7 +1659,10 @@ def transition(repo, previous: dict, updated: dict) -> None:
             raise ValueError(
                 "Save current execution authorization and task checks before recording native run progress"
             )
-    prior_runs = {run["id"]: run for run in (before or {}).get("runs", [])}
+        if not known_live_job(activity["run_id"], activity["selection_digest"]) and (
+            prior_capture is None or capture is None
+        ):
+            raise ValueError("Save trajectory capture settings before recording a new native launch")
     for run in after["runs"]:
         if run["status"] == "running" and run != prior_runs.get(run["id"]):
             prior_run = prior_runs.get(run["id"])
@@ -1525,6 +1681,8 @@ def transition(repo, previous: dict, updated: dict) -> None:
                 raise ValueError(
                     "Save authorization, task checks, and explicit selection before recording a running native job"
                 )
+            if not known_live_job(run["id"], run["selection_digest"]) and (prior_capture is None or capture is None):
+                raise ValueError("Save trajectory capture settings before recording a new native launch")
     changed_tasks = {
         key
         for key, task in after["tasks"].items()

@@ -434,7 +434,10 @@ def test_disabling_retains_results_and_reenabling_requires_fresh_run_authorizati
         choice = copy.deepcopy(value["build_choice"])
         assert progress["next_stage"] == "execution_settings"
         assert not progress["execution_build_setup_needed"]
-        value["execution_settings_presented"] = {"digest": progress["settings_digest"], "source": "Post-toggle display"}
+        value["execution_settings_presented"] = {
+            "digest": progress["presentation_digest"],
+            "source": "Post-toggle display",
+        }
         creation.save(modules, tmp_path, value)
         assert creation.facts(modules, tmp_path)["execution_settings_confirmed"]
         assert not creation.facts(modules, tmp_path)["execution_authorized"]

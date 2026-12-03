@@ -294,6 +294,13 @@ request, follow the [build/run decision](../eval-author/references/conversations
 to update the saved choice to build-and-run and resolve only missing run settings.
 Reuse completed task reviews and validation.
 
+Before target-agent execution after suite approval, resolve
+[saving evaluation trajectories](../eval-author/references/conversations/first-eval.md#save-evaluation-trajectories)
+through `first_eval_trajectory_settings`. Wait for an optional-saving answer in that
+separate check-in. Reuse automatic capture, including the mandatory ATIF emitted by
+Eval Author runners. An early integration handoff can proceed with optional saving
+pending. Follow the shared contract for capture configuration, display, and reuse.
+
 For build-and-run, reuse the early settings and saved choice. After suite approval,
 materialize the native selection from `execution_plan`, bind it to the current
 settings digest, and verify it matches the agreed agent, model, cases, and attempts.
@@ -337,6 +344,8 @@ material limitations. Save the exact reviewed run and attempt; later runs must
 not silently change that identity. Separate completed attempts, agent-quality
 failures, infrastructure failures, and missing attempts in the reply and saved
 summary. Do not invent traces or model-health information.
+Apply the shared [capture verification](../eval-author/references/conversations/first-eval.md#save-evaluation-trajectories)
+and selected provider guidance to retained trajectories and future-audit limitations.
 
 Maintain [review and rerun guidance](../eval-author/references/suite-readme.md#review-and-rerun-guidance)
 in the suite README. Link the verified rerun heading as the template requires,

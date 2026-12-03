@@ -114,6 +114,19 @@ retries, and reruns after repairs, without asking for cost approval or a call
 allowance. It honors limits you explicitly set. Task reviews and execution-scope
 decisions still apply.
 Repeating an input adds attempts rather than new examples.
+
+Before execution after suite approval, Eval Author separately explains trajectory saving for a
+future audit against `ETHOS.md`, including known storage/cost effects and limits.
+When saving is optional, you choose whether to save and can select a local directory;
+automatic capture needs no additional consent. Defaults are fresh directories
+under `.eval-author/jobs/` for Harbor and `.eval-author/runs/` for NeMo Gym.
+Alternative trajectory locations depend on integration support; Eval Author
+explains any limitation, and baseline results stay in the repository. Your choice
+carries forward on resume and authorized reruns, including README commands;
+a new suite gets its own choice.
+Changing that choice or directory preserves completed results. Future runs use
+the updated settings and need applicable execution authorization.
+
 During execution, a standard checklist shows completed attempts, observed run
 status, and execution errors.
 
@@ -139,6 +152,12 @@ and missing attempts. It links an exact saved attempt and the suite README's
 rerun instructions, so you can inspect or repeat the same selection. Low agent
 scores can still provide a valid baseline; successful task checks alone do not
 measure your agent's performance. See [Read your results](results.md).
+
+The suite README links saved trajectories alongside reports and rerun instructions.
+Eval Author checks audit usability and explains missing or unusable evidence;
+declining or unsupported saving limits future audits, not valid baseline results
+or task creation. Scores cannot replace trajectories. Saving consent does not
+start an audit or trigger extra runs to fill missing evidence.
 
 When the agreed suite is complete, Eval Author asks whether you want to audit
 its coverage and verifier design against `ETHOS.md`. The audit starts only if you accept.
