@@ -131,7 +131,7 @@ The [task-contract rubric](https://github.com/NVIDIA-NeMo/eval-author/blob/00d0b
 
 To test the completion shortcut, we changed the refund verifier to accept a completion claim without the required refund events. We kept the task requirements and the rubric fixed.
 
-<img src="assets/rubrics-cheats-and-traces/refund-completion-mutation.svg" width="720" alt="The same completion claim earns no credit under the original verifier and undeserved credit under the broken one. Forbidden-credit resistance falls from 3 to 0.">
+<img src="../assets/2026-11-23-rubrics-cheats-and-traces/refund-completion-mutation.svg" width="720" alt="The same completion claim earns no credit under the original verifier and undeserved credit under the broken one. Forbidden-credit resistance falls from 3 to 0.">
 
 When we ran the broken verifier, the completion claim earned credit. Forbidden-credit resistance fell to 0 because a healthy control earned credit it should never receive. Scoring authority also fell to 0 because the verifier no longer enforced the refund requirement.
 

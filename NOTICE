@@ -3,6 +3,35 @@ Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 
 Licensed under the Apache License, Version 2.0.
 
+Dev Note share icons:
+
+Font Awesome Free 7.3.1, icon "linkedin-in"
+Project: https://fontawesome.com
+Copyright 2026 Fonticons, Inc.
+SPDX license identifier: CC-BY-4.0 (https://fontawesome.com/license/free)
+
+Simple Icons, icons "x" and "bluesky"
+Project: https://simpleicons.org
+SPDX license identifier: CC0-1.0
+
+Lucide, icons "mail", "link" and "check"
+Project: https://lucide.dev
+Copyright (c) Lucide Contributors 2026 (portions Copyright (c) 2013-2023 Cole Bemis)
+SPDX license identifier: ISC
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+
 Third-party dependency licenses are indexed in THIRD_PARTY_LICENSES.md and
 third_party/licenses.jsonl. Collected upstream license and attribution texts
 are provided in third_party/NOTICES.txt and third_party/license_texts/.

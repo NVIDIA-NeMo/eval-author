@@ -1,0 +1,32 @@
+{
+  "asutermo": {
+    "name": "Andrew Suter-Morris",
+    "github": "asutermo"
+  },
+  "derekchen-nvidia": {
+    "name": "Derek Chen",
+    "github": "derekchen-nvidia"
+  },
+  "jessbuhl": {
+    "name": "Jessica Buhl",
+    "github": "jessbuhl"
+  },
+  "mstaats-nvidia": {
+    "name": "Matt Staats",
+    "github": "mstaats-nvidia",
+    "linkedin": "matt-staats",
+    "avatar": "https://nvidia-nemo.github.io/Applied-Research/assets/authors/mstaats-nvidia.webp"
+  },
+  "aleckhoury": {
+    "name": "Alec Khoury",
+    "github": "aleckhoury"
+  },
+  "bcleary-nv": {
+    "name": "Brian Cleary",
+    "github": "bcleary-nv"
+  },
+  "rrhyne": {
+    "name": "Rob Rhyne",
+    "github": "rrhyne"
+  }
+}

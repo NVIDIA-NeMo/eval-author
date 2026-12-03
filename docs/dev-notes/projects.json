@@ -1,0 +1,7 @@
+{
+  "eval-author": {
+    "name": "NeMo Eval Author",
+    "repo": "NVIDIA-NeMo/eval-author",
+    "description": "Research preview: skills that help your coding assistant build evaluations for custom agents, assess the quality of existing suites, and find behavior-coverage gaps. Works today with NeMo Gym and Harbor."
+  }
+}
