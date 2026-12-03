@@ -19,7 +19,7 @@ As it turns out, creating invalid tasks is surprisingly common when trying to ge
 
 ## Building Environments from Production Traces
 
-When issuing a refund, the agent needs to know what the situation surrounding the original order. If the coding agent invents an order history that leaves out earlier refund or chargeback, it has built an easier task with a different answer. Thus, it is crucial to construct tasks which faithfully reproduce the state the agent would have encountered in the real world. This motivated our work on Trace2Env, which starts with recorded inputs and actions to produce tasks.[^trace2env]
+When issuing a refund, the agent needs to know the situation surrounding the original order. If the coding agent invents an order history that leaves out an earlier refund or chargeback, it has built an easier task with a different answer. Thus, it is crucial to construct tasks which faithfully reproduce the state the agent would have encountered in the real world. This motivated our work on Trace2Env, which starts with recorded inputs and actions to produce tasks.[^trace2env]
 
 A few months back, we asked Eval Author to recreate a selection operation in a design tool. The request alone didn't identify the objects from earlier in the session. We tried three builds from the request alone and three with the trace, keeping our 15 checks hidden from Eval Author. Without the starting state, Eval Author declined to build the task on every attempt. With the trace, it successfully built a working environment each time. The checks covered observed object attributes, state between calls, and resets in a fresh process. A separate solver completed all three tasks using the public instructions and tools.
 
