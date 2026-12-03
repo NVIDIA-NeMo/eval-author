@@ -5,17 +5,11 @@
 
 What a refund task can tell us about the evaluations we build for agents.
 
-<a href="../assets/rubrics-cheats-and-traces/refund-completion-mutation.svg"><img src="../assets/rubrics-cheats-and-traces/refund-completion-mutation.svg" width="600" alt="The same completion message earns no credit under the original refund verifier but earns credit under the broken one. The rubric score for resisting undeserved credit drops from 3 to 0."></a>
-
-*The agent says it issued a refund. Only the original verifier checks whether the money moved.*
-
-By [Andrew Suter-Morris](https://github.com/asutermo), [Derek Chen](https://github.com/derekchen-nvidia), [Jessica Buhl](https://github.com/jessbuhl), [Matt Staats](https://www.linkedin.com/in/matt-staats/), [Alec Khoury](https://github.com/aleckhoury), [Brian Cleary](https://github.com/bcleary-nv), and [Rob Rhyne](https://github.com/rrhyne)
-
 **November 23, 2026 · Research**
 
 ## How hard could it be to issue a refund?
 
-A refund can have the right amount and still go to the wrong card. Would your verifier give the agent credit? In our [first dev note](https://github.com/NVIDIA-NeMo/eval-author/blob/main/docs/dev-notes/posts/2026-10-08-introducing-eval-author.md), we described how Eval Author builds tasks that cover the work agents do. Here we test whether those tasks reward the work we meant to measure.
+We're building Eval Author to help developers create varied tasks that cover the work their agents do, as captured in detail within our [first dev note](https://github.com/NVIDIA-NeMo/eval-author/blob/main/docs/dev-notes/posts/2026-10-08-introducing-eval-author.md). However, before we can rely on those generated tasks, we must first be able to trust that the evaluations themselves are valid. In other words, the tasks and their environments must be designed such that the verifiers actually test the expected behavior while also preventing agents from taking shortcuts.
 
 In our example, a customer wants to return an order subject to a refund policy. The agent calculated the right refund amount according to the policy, but was marked as wrong when compared to the reference amount. It turns out the policy itself was missing information about a special shipping rule, so the policy provided to the agent precluded it from ever getting the right answer!
 
@@ -45,6 +39,8 @@ We knew we needed to look beyond our production examples, so we turned to resear
 Going back to the refund example, to catch a reference answer with the wrong tax calculation or faulty reasoning, we need to check the calculation and its justification against the policy and independent evidence. To catch a claim that the refund is complete when no money moved, our verifier reads the ledger service's action record and final state. It checks the destination as well as the amount, and accepts split refunds when the policy permits them.[^reward-hacking] In initial experiments, we deliberately changed the verifier to accept a completion message alone. That message earned credit without a refund, and both scoring accuracy and resistance to undeserved credit fell to 0.
 
 Our new experimental rubric contained 23 criteria around the origins of artifacts and configuration, the task's instructions and scoring, and opportunities to earn undeserved credit. Nineteen criteria apply to individual tasks with four additional checks requiring evidence from the suite. For example, the task-contract criterion asks whether independent readers can resolve the goal and grading boundaries from the information available to the solver. In the refund task, a reader should be able to work out whether shipping is refundable and when approval is required. Each criterion has its own scoring rules from 0 to 3, where missing evidence leaves it unassessed.
+
+<a href="../assets/rubrics-cheats-and-traces/refund-completion-mutation.svg"><img src="../assets/rubrics-cheats-and-traces/refund-completion-mutation.svg" width="600" alt="The same completion message earns no credit under the original refund verifier but earns credit under the broken one. The rubric score for resisting undeserved credit drops from 3 to 0."></a>
 
 After fixing the problems above, the evidence behind those scores needed scrutiny too. We changed one part of the refund task or its evidence at a time while holding the rubric fixed. All 26 changes lowered at least one task, suite, or corroboration score, and none raised a score. Based on this paper, we supplied the reviews and selection histories ourselves. The task earned top marks while the methods used to confirm it scored only 1 out of 3 in a separate assessment, as the [study details](../rubrics-cheats-and-traces-details.md#the-rubric-making-quality-claims-inspectable) explain. A list of checks in a rubric sounds nice in theory, but if the attack has been written but never run, we cannot establish how a verifier behaves, so next we set out to empirically test the strength of our rubric with a real agent.
 
@@ -105,11 +101,3 @@ For the full methods, scoring tables and results by dataset, see [Rubrics, rewar
 [^taste]: [A Matter of TASTE](https://arxiv.org/abs/2605.28556). See also [A Framework for Generating Valid Context-Specific Benchmarks through Expert Guidance](https://arxiv.org/abs/2609.16592).
 
 [^monitoring]: [Monitoring and Discovering Reward Hacking with Internal Representations during LLM Evaluations](https://arxiv.org/abs/2609.19101), [Monitoring Reasoning Models for Misbehavior](https://arxiv.org/abs/2503.11926) and [Large Language Models Often Know When They Are Being Evaluated](https://arxiv.org/abs/2505.23836).
-
-## Feedback
-
-Has a verifier ever credited your agent for work it didn't do? [Share an example in the Eval Author issue tracker](https://github.com/NVIDIA-NeMo/eval-author/issues) and tell us what check caught it.
-
-## Related code
-
-[NeMo Eval Author on GitHub](https://github.com/NVIDIA-NeMo/eval-author)
