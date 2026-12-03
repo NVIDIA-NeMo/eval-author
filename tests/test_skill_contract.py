@@ -1118,19 +1118,31 @@ def test_first_eval_collects_build_run_choice_and_settings_before_construction()
     assert "before building" in first_task and "first_eval_execution_settings" in first_task
 
 
-def test_gym_first_eval_conversion_respects_capture_choice() -> None:
+def test_gym_first_eval_retains_native_audit_inputs_under_the_capture_choice() -> None:
     text = (_FIRST_EVAL_DIR / "references" / "gym-first-eval.md").read_text(encoding="utf-8")
     execution = " ".join(text.split("## 9. Evaluate the agent", 1)[1].split())
-    assert execution.index("validate it read-only") < execution.index("before creating conversion artifacts")
-    conversion = execution.split("before creating conversion artifacts", 1)[1]
-    assert "When capture is enabled (`mode: automatic`, or `mode: optional` with `choice: true`)" in conversion
-    assert "Preserve original native outputs" in conversion
-    assert "fresh per-attempt paths in the saved supported trajectory destination" in conversion
-    assert "When optional saving is declined or pending, capture is unsupported, or the setting is absent" in conversion
-    assert "do not invoke the converter or create optional persisted trajectory copies" in conversion
-    assert "Retain required native results" in conversion
-    assert "audit usability remains unverified" in conversion
-    assert "do not rerun the agent or replace its baseline result to repair capture" in conversion
+    assert "--source-kind gym" in execution and "--source-kind atif" in execution
+    assert "physical JSONL `--row`" in execution
+    assert "When capture is enabled (`mode: automatic`, or `mode: optional` with `choice: true`)" in execution
+    assert "Preserve original native outputs" in execution
+    assert "do not create optional persisted trajectory copies or loading outputs" in execution
+    assert "Retain required native results" in execution
+    assert "use the shared in-memory check" in execution
+    assert "do not rerun the agent or replace its baseline result to repair capture" in execution
+
+
+@pytest.mark.parametrize("provider", ["gym", "harbor"])
+def test_first_eval_capture_uses_the_current_audit_loading_boundary(provider: str) -> None:
+    reference = (_FIRST_EVAL_DIR / "references" / f"{provider}-first-eval.md").read_text(encoding="utf-8")
+    shared = (_CORE_DIR / "references" / "conversations" / "first-eval.md").read_text(encoding="utf-8")
+    assert "#check-audit-usability" in reference
+    assert "--source-kind atif" in reference
+    assert "trace_loading.load_snapshot" in shared
+    assert "../trace-loading.md" in shared
+    assert "Harbor's trajectory schema parser alone is insufficient" in shared
+    for text in (reference, shared):
+        assert "gym-to-atif" not in text
+        assert "Trajectory.model_validate_json" not in text
 
 
 def test_first_eval_builds_and_proves_the_kit_before_tests() -> None:

@@ -191,9 +191,9 @@ TRAJECTORY_INTRO = "Eval Author needs trajectories to audit your suite’s cover
 TRAJECTORY_CONTENTS = "These records include {contents}."
 TRAJECTORY_RETAINED = "It retains {contents}."
 TRAJECTORY_DETAILS = (
-    "I’ll save them locally in {directory}, with a new folder for each run. "
-    "{implications}, and you can choose a different location."
+    "I’ll save them locally in {directory}, with a new folder for each run. {implications}{location_choice}."
 )
+TRAJECTORY_LOCATION_CHOICE = ", and you can choose a different location"
 TRAJECTORY_QUESTION = "**Would you like to save a record of each evaluation run?**"
 TRAJECTORY_CHOICES = ("Yes, save them", "No, don’t save them")
 TRAJECTORY_AUTOMATIC = (
@@ -370,9 +370,10 @@ When enabled, save each actual-agent attempt under the selected
 directory with stable run/attempt identities and fresh paths that preserve prior
 outputs. Keep required native results and baseline receipts at their existing
 repository-local paths; this directory configures trajectory saving separately.
-Harbor adapters must emit ATIF accepted by Harbor's trajectory parser.
-Native Gym adapters must retain complete rollout records supported by the existing
-Gym-to-ATIF converter; preserve original ATIF for a Gym-Harbor bridge. Scores or
+Harbor adapters must emit ATIF accepted by the installed Eval Author
+trace_loading.py loader with source-kind atif. Native Gym adapters must retain
+complete rollout records loaded directly with source-kind gym; do not convert
+them to ATIF. Preserve original ATIF for a Gym-Harbor bridge. Scores or
 custom action/reply logs alone are not sufficient for an Eval Author audit.
 Keep this setting and directory in the generated configuration and rerun commands
 so trajectories are saved when the user runs the evaluations independently.
@@ -380,8 +381,8 @@ When optional saving is declined, leave it disabled and explain any native loggi
 that cannot be disabled. When capture is unsupported, keep saving disabled and
 carry the saved limitations into the configuration and rerun instructions.
 Continue connecting the agent without requiring capture support.
-When saving is enabled, verify the saved format with the existing parser or
-converter using offline fixtures; do not launch model runs to prove logging
+When saving is enabled, verify the saved format with the installed Eval Author trace_loading.py loader
+using offline fixtures; do not launch model runs to prove logging
 outside the requested execution scope. Report unsupported capture instead of claiming
 trajectories were saved.
 
@@ -422,7 +423,7 @@ still require their own applicable authorization and limits.
 
 Return the adapter/configuration paths, actual agent entry point, changed files,
 setup and rerun commands, trajectory configuration and output locations, checks
-actually performed (including trajectory parser/conversion checks), and unresolved dependencies.
+actually performed (including trajectory loading checks), and unresolved dependencies.
 Distinguish offline checks from any authorized native agent execution, and retain
 fresh native outputs and exact run identities for execution actually performed.
 ```

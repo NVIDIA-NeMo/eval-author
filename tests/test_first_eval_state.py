@@ -787,8 +787,11 @@ def test_remaining_build_allows_interleaving_and_run_credentials_do_not_block_lo
     assert not facts(modules, tmp_path)["execution_authorized"]
 
 
-def test_remaining_artifacts_bind_validation_and_report_changes_without_restarting_execution(modules, tmp_path):
-    value = ready(modules, tmp_path)
+@pytest.mark.parametrize("completed", [False, True])
+def test_remaining_artifacts_bind_validation_and_report_changes_without_restarting_execution(
+    modules, tmp_path, completed
+):
+    value = complete(modules, tmp_path) if completed else ready(modules, tmp_path)
     start_remaining(modules, tmp_path, value)
     refresh_remaining_artifacts(modules, tmp_path, value)
     prior_digest = facts(modules, tmp_path)["remaining_build_digest"]
@@ -797,14 +800,16 @@ def test_remaining_artifacts_bind_validation_and_report_changes_without_restarti
     progress = facts(modules, tmp_path)
     assert progress["remaining_build_digest"] != prior_digest
     assert not progress["remaining_build"]["artifacts_current"]
-    assert progress["next_stage"] == "trajectory_settings"
-    select(modules, tmp_path, value)
+    assert progress["complete"] is completed
+    assert progress["next_stage"] == ("remaining_progress" if completed else "trajectory_settings")
+    if not completed:
+        select(modules, tmp_path, value)
     assert facts(modules, tmp_path)["next_stage"] == "remaining_progress"
     refresh_remaining_artifacts(modules, tmp_path, value)
     (tmp_path / ".eval-author/report.html").write_text("Later agent results report")
     progress = facts(modules, tmp_path)
     assert not progress["remaining_build"]["artifacts_current"]
-    assert progress["next_stage"] == "ready_to_run"
+    assert progress["next_stage"] == ("results" if completed else "ready_to_run")
     value["tasks"]["policy"]["validation"]["status"] = "failed"
     save(modules, tmp_path, value)
     progress = facts(modules, tmp_path)
@@ -2093,6 +2098,21 @@ def test_existing_legacy_job_remains_observable_without_retroactive_capture_sett
         assert facts(modules, tmp_path)["run_progress"]["current"]
     else:
         assert facts(modules, tmp_path)["runs"]["active-baseline"]["reviewable"]
+
+
+@pytest.mark.parametrize("status", ["completed", "infrastructure_error"])
+@pytest.mark.parametrize("provider", ["harbor", "gym"])
+def test_finished_legacy_job_routes_to_review_without_capture_settings(modules, tmp_path, status, provider):
+    value = ready(modules, tmp_path, provider)
+    select(modules, tmp_path, value, legacy=True)
+    native = active_native_run(modules, tmp_path, value)
+    save_legacy(modules, tmp_path, value)
+    native["status"] = status
+    save(modules, tmp_path, value)
+    progress = facts(modules, tmp_path)
+    assert value["run_review"] is None and modules[1].trajectory_capture(value) is None
+    assert not progress["complete"] and progress["runs"][native["id"]]["reviewable"]
+    assert progress["next_stage"] == "results"
 
 
 @pytest.mark.parametrize(

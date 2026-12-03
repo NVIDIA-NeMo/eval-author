@@ -552,11 +552,32 @@ native identity, readable evidence, and audit-format compatibility offline. Path
 scores, and viewer access do not prove capture. Preserve originals and available
 failed-attempt evidence; record missing, partial, unsupported, or unusable capture
 in the existing run review and [suite guide](../suite-readme.md#review-and-rerun-guidance),
-separate from baseline outcomes and task acceptance. Report unavailable parsers or
-converters as unverified usability. Additional files require the saved capture
-preference and provider's conversion rules. Saving never authorizes an audit or
+separate from baseline outcomes and task acceptance. Report an unavailable or rejecting trace loader as unverified usability.
+Additional files require the saved capture preference and the loading rules below. Saving never authorizes an audit or
 reruns to manufacture missing evidence.
 Runner creation follows the existing in-chat build or external handoff path.
+
+### Check audit usability
+
+Use the installed [`trace_loading.py`](../../scripts/trace_loading.py) boundary
+and its [loading contract](../trace-loading.md), the same loader used by audit
+measurement. Harbor's trajectory schema parser alone is insufficient: it can
+accept incomplete ATIF that the audit rejects. Use `--source-kind atif` for an
+original ATIF file and `--source-kind gym` for native Gym rollouts, including
+`--row N` for the selected one-based physical JSONL row. Preserve native identity
+and report the loader's losses and limitations. If loading fails or dependencies
+are unavailable, report audit usability as unverified. Eval Author never converts
+traces to ATIF.
+
+When capture permits persisted outputs, follow the loading contract's CLI with a
+fresh private `--output-dir` under the supported trajectory destination. It saves
+the original source, normalized Compass Trace, and `loading.json` receipt.
+When additional saving is declined, pending, unsupported, or absent, inspect an
+existing source in memory with `trace_loading.load_snapshot(Path(source), kind,
+row=N)` instead (omit `row` except for Gym JSONL). This uses the same installation
+and completeness checks through a temporary private snapshot, removes that
+snapshot on return, and leaves no optional persisted outputs. Keep the original
+source unchanged; a loading check does not start an audit or an agent run.
 
 ## Agent-run progress
 

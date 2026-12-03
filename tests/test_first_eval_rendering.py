@@ -1481,6 +1481,19 @@ def test_legacy_run_results_remain_readable_without_new_suite_approval(creation)
     assert copy.REVIEW_UNAVAILABLE not in output and copy.AUDIT_QUESTION not in output
 
 
+@pytest.mark.parametrize("status", ["completed", "infrastructure_error"])
+def test_resume_reviews_finished_legacy_runs_without_a_capture_check_in(creation, status):
+    state, record, helper, renderer, copy = creation
+    finished(creation)
+    record["run_review"] = None
+    record["runs"][0]["status"] = status
+    record["execution_settings"].pop("trajectory_capture")
+    record["execution_settings_presented"]["digest"] = helper.derive(state, observations(record))["presentation_digest"]
+    output = renderer.render(payload(creation, "resume", **result_facts(creation)))
+    assert copy.REVIEW_UNAVAILABLE in output
+    assert copy.TRAJECTORY_QUESTION not in output and copy.SETTINGS_INTRO not in output
+
+
 def test_saved_design_overview_is_a_deterministic_decision_before_resume(creation):
     state, _, _, renderer, copy = creation
     approved(creation)
@@ -1863,12 +1876,12 @@ def test_unsupported_capture_discloses_audit_limits_in_the_normal_resume_path(cr
     )
 
 
-def test_automatic_capture_offers_a_different_directory_once(creation):
+def test_automatic_capture_reuses_the_directory_without_offering_a_change(creation):
     _, _, _, renderer, _ = creation
     configure_capture(creation, mode="automatic")
     selected(creation)
     output = renderer.render(payload(creation, "trajectory_settings"))
-    assert output.count("you can choose") == 1
+    assert "you can choose" not in output.lower()
     assert "another local directory" not in output
 
 

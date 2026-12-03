@@ -143,10 +143,12 @@ harbor job start -c .eval-author/run.yaml
 Retain outputs, actions, rewards, exceptions, and exact commands for every
 selected task under fresh job paths. Low agent scores do not invalidate a working
 suite. Match each selected trial's `agent/trajectory.json` or adapter-declared ATIF
-to its retained result and task identity. Validate the bytes read-only with the
-installed Harbor
-`harbor.models.trajectories.Trajectory.model_validate_json` parser used by audit
-measurement, following the shared procedure for originals and limitations.
+to its retained result and task identity. Apply the shared
+[audit-usability check](../../eval-author/references/conversations/first-eval.md#check-audit-usability)
+with the bundled `trace_loading.py --source-kind atif` loader used by audit
+measurement. Harbor schema validation alone does not establish audit usability;
+for example, an unresolved continuation is rejected by the audit loader.
+Follow the shared procedure for originals and limitations.
 Return to the parent skill for exact-run review, reconciliation, and
 linked full-suite and single-task rerun instructions. Label NOP/Oracle commands as task validation and the actual
 agent command as evaluation; use new trial and job names so reruns preserve prior evidence.

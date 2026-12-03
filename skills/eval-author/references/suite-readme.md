@@ -576,7 +576,7 @@ the commands. Include:
 - **Trajectory saving:** apply the first-eval [saving procedure](conversations/first-eval.md#save-evaluation-trajectories)
   in full-suite and individual-task commands, including service startup, so
   independent reruns preserve the choice and directory. Link trajectories and
-  conversion receipts by exact run/attempt identity and retain limitations in the run summary.
+  loading receipts by exact run/attempt identity and retain limitations in the run summary.
   Keep these links outside generated markers and finalized task directories.
   Keep the existing Harbor report/viewer entry point; link native Gym and supported
   separate trajectory locations from this guide.

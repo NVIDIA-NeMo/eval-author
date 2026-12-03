@@ -1229,11 +1229,11 @@ def derive(state: dict, observed: object) -> dict | None:
         else "build_complete"
         if build_complete
         else "remaining_progress"
-        if build_only
+        if build_only or (complete and remaining_work)
         else "results"
         if complete and not permission_revoked
         else "trajectory_settings"
-        if (capture is None and not live_job) or not trajectory_capture_resolved(value)
+        if (capture is None and not live_job and not selected_runs) or not trajectory_capture_resolved(value)
         else "execution_settings"
         if not settings_shown or execution_setup_needed
         else "remaining_progress"

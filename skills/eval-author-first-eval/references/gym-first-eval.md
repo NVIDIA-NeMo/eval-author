@@ -78,7 +78,8 @@ inspecting native startup and capture/export settings. `observability_enabled`
 captures only model calls through the rollout-prefixed Gym Model Server; direct-provider
 calls can bypass it. Retain complete Responses input/history and outputs in native
 rollout JSONL, including `ng_trajectory` attachments; aggregates or attachments
-alone are not audit-ready ATIF. Preserve the configured Gym–Harbor bridge and
+alone do not establish a complete audit input. Native Gym JSONL is loaded directly;
+do not convert it to ATIF. Preserve the configured Gym–Harbor bridge and
 original ATIF artifacts when selected.
 
 Propose one attempt per selected example for the initial baseline unless the
@@ -134,24 +135,23 @@ native execution of the actual agent and recorded rewards, even when scores are
 low.
 
 Match retained evidence to each selected attempt's native rollout/task/repeat
-identities. Prefer an identified original ATIF for a bridged run and validate it
-read-only with [Harbor's audit parser](harbor-first-eval.md#9-evaluate-the-agent);
-do not copy it merely to verify usability.
+identities. Apply the shared [audit-usability check](../../eval-author/references/conversations/first-eval.md#check-audit-usability)
+with `--source-kind gym` for native rollouts, selecting the attempt's one-based
+physical JSONL `--row`. For a bridged run, prefer the identified original ATIF
+with `--source-kind atif`. Native Gym JSONL is already a supported audit input;
+never convert it to ATIF.
 
-Check the saved `execution_settings.trajectory_capture` before creating conversion
-artifacts. When capture is enabled (`mode: automatic`, or `mode: optional` with
-`choice: true`), use the existing [`gym-to-atif` converter](../../gym-to-atif/SKILL.md),
-selecting the attempt's one-based physical JSONL row under its projection rules.
-Preserve original native outputs; keep source, ATIF, receipt, and conversion limits
-under fresh per-attempt paths in the saved supported trajectory destination, and
-validate the ATIF with Harbor's audit parser.
-When optional saving is declined or pending, capture is unsupported, or
-the setting is absent, do not invoke the converter or create optional persisted
-trajectory copies. Retain required native results and inspect existing ATIF
-read-only; otherwise explain that conversion was not performed and audit usability
-remains unverified.
+Check the saved `execution_settings.trajectory_capture` before creating optional
+persisted trajectory copies. When capture is enabled (`mode: automatic`, or
+`mode: optional` with `choice: true`), retain the native source and any normalized
+Trace and `loading.json` receipt under fresh per-attempt paths in the saved
+supported trajectory destination. Preserve original native outputs.
+When optional saving is declined or pending, capture is unsupported, or the
+setting is absent, do not create optional persisted trajectory copies or loading
+outputs. Retain required native results and use the shared in-memory check on
+existing sources; report unavailable or rejected evidence as unverified usability.
 
-Record missing history, unsupported content, and conversion failures under the
+Record missing history, unsupported content, and loading failures under the
 shared procedure; do not rerun the agent or replace its baseline result to repair capture.
 Return to the parent skill for reconciliation and linked rerun instructions. Report NeMo Gym
 control results in their own terms, without labeling them Harbor NOP/Oracle jobs.

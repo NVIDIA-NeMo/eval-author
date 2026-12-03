@@ -485,6 +485,7 @@ def trajectory_settings(record: dict) -> str:
                 copy.TRAJECTORY_DETAILS.format(
                     directory=literal(capture["directory"], "trajectory directory"),
                     implications=literal(capture["implications"], "trajectory implications").rstrip("."),
+                    location_choice=copy.TRAJECTORY_LOCATION_CHOICE if capture["mode"] == "optional" else "",
                 )
             )
         if capture["mode"] == "automatic":
