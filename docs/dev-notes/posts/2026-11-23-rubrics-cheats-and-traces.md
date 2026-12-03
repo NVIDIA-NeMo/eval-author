@@ -9,7 +9,7 @@ What a refund task can tell us about the evaluations we build for agents.
 
 ## How hard could it be to issue a refund?
 
-We're building Eval Author to help developers create varied tasks that cover the work their agents do, as captured in detail within our [first dev note](https://github.com/NVIDIA-NeMo/eval-author/blob/main/docs/dev-notes/posts/2026-10-08-introducing-eval-author.md). However, before we can rely on those generated tasks, we must first be able to trust that the evaluations themselves are valid. In other words, the tasks and its environment must be designed such that the verifiers actually test the expected behavior while also preventing agents from taking shortcuts.
+We're building Eval Author to help developers create varied tasks that cover the work their agents do, as captured in detail within our [first dev note](https://github.com/NVIDIA-NeMo/eval-author/blob/main/docs/dev-notes/posts/2026-10-08-introducing-eval-author.md). However, before we can rely on those generated tasks, we must first be able to trust that the evaluations themselves are valid. In other words, the tasks and their environments must be designed such that the verifiers actually test the expected behavior while also preventing agents from taking shortcuts.
 
 In our example, a customer wants to return an order subject to a refund policy. The agent calculated the right refund amount according to the policy, but was marked as wrong when compared to the reference amount. It turns out the policy itself was missing information about a special shipping rule, so the policy provided to the agent precluded it from ever getting the right answer!
 
