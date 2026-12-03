@@ -15,7 +15,7 @@ In our example, a customer wants to return an order subject to a refund policy. 
 
 Alternatively, suppose the agent calculate the correct refund amount by following the correct policy including the rules around shipping, discounted merchandise, plus eligible tax, but sent the money back to the wrong credit card! If the task in our evaluation suite only checked for the amount of the refund without considering the payment method, we would have a misleading signal about whether the agent was actually capable of issuing refunds.
 
-As it turns out, creating invalid tasks are surprisingly common when trying to generate evaluations at scale. In addition to the two cases above, there are still several other ways a task can report a passing score while secretly failing, which we found through our experiments and analysis. Ultimately, we found that naively generating tasks without careful consideration of all aspects of task design easily leads to unreliable evaluations.
+As it turns out, creating invalid tasks is surprisingly common when trying to generate evaluations at scale. In addition to the two cases above, there are still several other ways a task can report a passing score while secretly failing, which we found through our experiments and analysis. Ultimately, we found that naively generating tasks without careful consideration of all aspects of task design easily leads to unreliable evaluations.
 
 ## Building Environments from Production Traces
 
@@ -64,7 +64,7 @@ Lastly, after removing all exposure to solutions, we observed no cheating in tha
 
 Moving forward, we plan to develop methods to strengthen these checks and expand the tasks they support:
 
-1. **Validate the rubric on mult-turn defects.** Sometimes, defects only manifest over multiple turns, so a single-turn evaluation might miss them. While producing a wide variety of realistic user personas is outside our scope, there are already other packages at Nvidia will tackle this exact problem. To catch these more complex scenarios, we can leverage user simulators with Data Designer to generate multi-turn interactions that expose these hidden defects.
+1. **Validate the rubric on multi-turn defects.** Sometimes, defects only manifest over multiple turns, so a single-turn evaluation might miss them. While producing a wide variety of realistic user personas is outside our scope, there are already other packages at Nvidia will tackle this exact problem. To catch these more complex scenarios, we can leverage user simulators with Data Designer to generate multi-turn interactions that expose these hidden defects.
 2. **Build deterministic tools that are harder to game.** Our current guardrails are largely enforced as instructions within agent skills. We plan to harden our defenses by providing the agent with scripts and other code-based verifiers that consistently reject invalid submissions and accept valid ones.
 3. **Measure difficulty as we expand coverage.** Check whether the tasks separate stronger agents from weaker ones.[^difficulty] Vary inputs, tool sequences, and boundary cases while testing that each harder task remains valid.[^taste]
 
