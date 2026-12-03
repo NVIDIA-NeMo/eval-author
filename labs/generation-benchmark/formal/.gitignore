@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# fizz writes the compiled spec next to each .fizz file
+# fizz writes the compiled spec next to each .fizz file and its runs under out/
 *.json
+out/

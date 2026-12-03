@@ -1,0 +1,333 @@
+---
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Concurrency model of HarborSidecar.submit / _work / job / stop (generator/sidecar.py).
+# Every `with self._lock:` block is one atomic action; every unlocked filesystem or wait
+# step is separate so BFS explores all thread interleavings.
+# Check: fizz labs/generation-benchmark/formal/sidecar_submit_concurrency.fizz
+# Shutdown path (large; simulate): fizz -x --max_runs 500 --preinit-hook "STOP_ENABLED = True" <this file>
+# Old behavior (each fails an invariant; put the flag before the file name):
+#   --preinit-hook "RESERVE_NAME = False"
+#   --preinit-hook "STOP_ENABLED = True\nDRAIN_SUBMITS_ON_STOP = False"
+deadlock_detection: false
+liveness: "false"
+options:
+  max_actions: 80
+  max_concurrent_actions: 1
+---
+
+RESERVE_NAME = True
+DRAIN_SUBMITS_ON_STOP = True
+STOP_ENABLED = False
+NAMES = ["j1", "j2"]
+DIGESTS = ["d1", "d2"]
+NUM_REQS = 2
+
+symmetric role Request:
+    action Init:
+        self.pc = "init"
+        self.name = ""
+        self.digest = ""
+        self.valid = True
+        self.wait_ev = None
+        self.reserved = False
+        self.queued = False
+        self.http_status = 0
+        self.unhandled_500 = False
+
+    # Handler checks authorized(), then enters submit() (under _lock when DRAIN_SUBMITS_ON_STOP).
+    atomic action EnterSubmit:
+        require self.pc == "init"
+        name = oneof NAMES
+        digest = oneof DIGESTS
+        valid = oneof [True, False]
+        self.name = name
+        self.digest = digest
+        self.valid = valid
+        if revoked:
+            self.http_status = 401
+            self.pc = "done"
+            return
+        if DRAIN_SUBMITS_ON_STOP:
+            if stopping:
+                self.http_status = 503
+                self.pc = "done"
+                return
+            active_submits = active_submits + 1
+        self.pc = "mkdtemp"
+
+    # Unlocked mkdtemp + extract_tar + bundle_digest.
+    atomic action MkdtempAndExtract:
+        require self.pc == "mkdtemp"
+        if not work_root_alive:
+            self.unhandled_500 = True
+            self.http_status = 500
+            self.pc = "leave_submit"
+            return
+        events[self.__id__] = False
+        workdirs[self.__id__] = True
+        self.pc = "loop_lock"
+
+    # First `with self._lock:` inside the `while True:` loop of submit().
+    atomic action LoopLock:
+        require self.pc == "loop_lock"
+        if stopping:
+            self.http_status = 503
+            self.pc = "cleanup_workdir"
+            return
+        if self.name in jobs:
+            if jobs[self.name].digest == self.digest:
+                self.http_status = 200
+            else:
+                self.http_status = 409
+            self.pc = "cleanup_workdir"
+            return
+        if RESERVE_NAME and self.name in pending:
+            self.wait_ev = pending[self.name]
+            self.pc = "wait_event"
+            return
+        if RESERVE_NAME:
+            pending[self.name] = self.__id__
+            self.reserved = True
+        active_validating[self.name] = active_validating.get(self.name, 0) + 1
+        self.pc = "validate"
+
+    # Unlocked `inflight.wait()`.
+    atomic action WaitEvent:
+        require self.pc == "wait_event"
+        require events.get(self.wait_ev, False) == True
+        self.pc = "loop_lock"
+
+    # Unlocked `check_bundle` and `HarborTask`.
+    atomic action Validate:
+        require self.pc == "validate"
+        active_validating[self.name] = active_validating[self.name] - 1
+        if not work_root_alive or not workdirs.get(self.__id__, False):
+            self.unhandled_500 = True
+            self.http_status = 500
+            self.pc = "finally_lock" if self.reserved else "cleanup_workdir"
+            return
+        if not self.valid:
+            self.http_status = 400
+            self.pc = "finally_lock" if self.reserved else "cleanup_workdir"
+            return
+        valid_validations[self.name] = valid_validations.get(self.name, 0) + 1
+        self.pc = "commit_lock"
+
+    # Second `with self._lock:` committing JobRecord to _jobs and _queue.
+    atomic action CommitLock:
+        require self.pc == "commit_lock"
+        if stopping:
+            self.http_status = 503
+            self.pc = "finally_lock" if self.reserved else "cleanup_workdir"
+            return
+        if not work_root_alive or not workdirs.get(self.__id__, False):
+            self.unhandled_500 = True
+            self.http_status = 500
+            self.pc = "finally_lock" if self.reserved else "cleanup_workdir"
+            return
+        if self.name in jobs:
+            overwritten = True
+        jobs[self.name] = record(digest=self.digest, valid=self.valid, status="queued", req_id=self.__id__)
+        if self.name in pending:
+            pending.pop(self.name)
+        queue.append(self.name)
+        self.queued = True
+        self.http_status = 202
+        self.pc = "finally_lock" if self.reserved else "cleanup_workdir"
+
+    # `with self._lock:` inside inner `finally:`.
+    atomic action FinallyLock:
+        require self.pc == "finally_lock"
+        if pending.get(self.name, None) == self.__id__:
+            pending.pop(self.name)
+        self.pc = "finally_set"
+
+    # Unlocked `done.set()` after releasing _lock in inner `finally:`.
+    atomic action FinallySet:
+        require self.pc == "finally_set"
+        events[self.__id__] = True
+        self.pc = "cleanup_workdir"
+
+    # Outer `finally: if not queued: shutil.rmtree(workdir, ignore_errors=True)`.
+    atomic action CleanupWorkdir:
+        require self.pc == "cleanup_workdir"
+        if not self.queued and self.__id__ in workdirs:
+            workdirs[self.__id__] = False
+        self.pc = "leave_submit"
+
+    # End of outer `finally:` decrementing _active_submits under _lock.
+    atomic action LeaveSubmit:
+        require self.pc == "leave_submit"
+        if DRAIN_SUBMITS_ON_STOP:
+            active_submits = active_submits - 1
+        self.pc = "done"
+
+action Init:
+    jobs = {}
+    pending = {}
+    events = {}
+    queue = []
+    stopping = False
+    revoked = False
+    work_root_alive = True
+    active_submits = 0
+    workdirs = {}
+    active_validating = {}
+    valid_validations = {}
+    overwritten = False
+    runs = {}
+    polled_during_validate = False
+
+    worker_pc = "idle"
+    worker_job = None
+
+    stop_pc = "up"
+    stop_pending = []
+
+    reqs = bag()
+    for _ in range(NUM_REQS):
+        reqs.add(Request())
+
+atomic action PollWhileValidating:
+    require not revoked and not polled_during_validate
+    validating_any = len([n for n in active_validating if active_validating[n] > 0]) > 0
+    require validating_any
+    target = oneof NAMES
+    require target in jobs
+    polled_during_validate = True
+
+atomic action WorkerDequeue:
+    require worker_pc == "idle" and len(queue) > 0
+    item = queue.pop(0)
+    if item == "STOP":
+        worker_pc = "stopped"
+        return
+    if stopping:
+        jobs[item].status = "failed"
+        return
+    jobs[item].status = "running"
+    worker_job = item
+    worker_pc = "running"
+
+atomic action WorkerFinish:
+    require worker_pc == "running"
+    name = worker_job
+    runs[name] = runs.get(name, 0) + 1
+    jobs[name].status = "completed"
+    worker_job = None
+    worker_pc = "idle"
+
+atomic action StopRevoke:
+    require STOP_ENABLED and stop_pc == "up"
+    revoked = True
+    stop_pc = "revoked"
+
+atomic action StopLock:
+    require stop_pc == "revoked"
+    stopping = True
+    stop_pending = [pending[k] for k in pending]
+    stop_pc = "locked"
+
+atomic action StopWakePending:
+    require stop_pc == "locked"
+    for ev in stop_pending:
+        events[ev] = True
+    stop_pc = "woke"
+
+atomic action StopEnqueueSentinel:
+    require stop_pc == "woke"
+    queue.append("STOP")
+    stop_pc = "enqueued"
+
+atomic action StopJoinThreads:
+    require stop_pc == "enqueued" and worker_pc == "stopped"
+    require (not DRAIN_SUBMITS_ON_STOP) or active_submits == 0
+    stop_pc = "joined"
+
+atomic action StopDrainQueue:
+    require stop_pc == "joined"
+    while len(queue) > 0:
+        item = queue.pop(0)
+        if item != "STOP":
+            jobs[item].status = "failed"
+    stop_pc = "drained"
+
+atomic action StopRmtree:
+    require stop_pc == "drained"
+    work_root_alive = False
+    for k in workdirs:
+        workdirs[k] = False
+    stop_pc = "done"
+
+always assertion NoConcurrentValidationSameName:
+    for n in active_validating:
+        if active_validating[n] > 1:
+            return False
+    return True
+
+always assertion ValidBundleValidatedAtMostOncePerName:
+    for n in valid_validations:
+        if valid_validations[n] > 1:
+            return False
+    return True
+
+always assertion NeverOverwriteExistingJob:
+    return not overwritten
+
+always assertion InvalidBundleNeverAdmitted:
+    for n in jobs:
+        if not jobs[n].valid:
+            return False
+    return True
+
+transition assertion AdmittedDigestNeverChanges(before, after):
+    for n in before.jobs:
+        if after.jobs[n].digest != before.jobs[n].digest:
+            return False
+    return True
+
+always assertion RunsAtMostOncePerName:
+    for n in runs:
+        if runs[n] > 1:
+            return False
+    return True
+
+always assertion SerialWorker:
+    return len([n for n in jobs if jobs[n].status == "running"]) <= 1
+
+always assertion NoStrandedWaiter:
+    for r in reqs:
+        if r.pc == "wait_event" and not events.get(r.wait_ev, False):
+            ev_owner_active = len([
+                o for o in reqs
+                if o.__id__ == r.wait_ev and o.pc in ["validate", "commit_lock", "finally_lock", "finally_set"]
+            ]) > 0
+            stop_waking = (stop_pc == "locked" and r.wait_ev in stop_pending)
+            if not ev_owner_active and not stop_waking:
+                return False
+    return True
+
+always assertion StopLeavesNoActiveJobs:
+    if stop_pc == "done":
+        for n in jobs:
+            if jobs[n].status in ["queued", "running"]:
+                return False
+    return True
+
+always assertion NoUnhandled500OnStop:
+    for r in reqs:
+        if r.unhandled_500:
+            return False
+    return True
+
+always assertion NoLeakedWorkdirsAfterStop:
+    if stop_pc == "done":
+        for k in workdirs:
+            if workdirs[k]:
+                return False
+    return True
+
+exists assertion StatusPollSucceedsDuringValidation:
+    return len(NAMES) < 2 or polled_during_validate
