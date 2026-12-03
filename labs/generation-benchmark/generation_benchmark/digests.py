@@ -96,8 +96,14 @@ def path_digest(path: Path) -> str:
     raise ValueError(f"missing or special input path: {path}")
 
 
+def _strip_dot_slash(pattern: str) -> str:
+    while pattern.startswith("./"):
+        pattern = pattern[2:]
+    return pattern
+
+
 def _glob_to_regex(pattern: str) -> re.Pattern[str]:
-    norm = pattern.lstrip("./")
+    norm = _strip_dot_slash(pattern)
     parts: list[str] = ["^"]
     i = 0
     n = len(norm)
@@ -140,7 +146,7 @@ def _is_excluded(rel_posix: str, excludes: list[str]) -> bool:
             continue
         if norm.endswith("/"):
             norm = norm + "**"
-        if "/" not in norm.lstrip("./"):
+        if "/" not in _strip_dot_slash(norm):
             if _glob_to_regex(norm).match(name) or _glob_to_regex(norm).match(rel_posix):
                 return True
         else:

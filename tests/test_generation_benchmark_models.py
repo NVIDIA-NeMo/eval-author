@@ -320,6 +320,30 @@ def test_directory_hash_skips_git_pycache_pyc_and_ds_store(tmp_path: Path) -> No
     assert directory_digest(clean) == directory_digest(dirty)
 
 
+def test_glob_excludes_keep_leading_dots(tmp_path: Path) -> None:
+    src = tmp_path / "src"
+    (src / ".venv").mkdir(parents=True)
+    (src / "venv").mkdir()
+    (src / "keep.py").write_text("v = 1\n", encoding="utf-8")
+    (src / ".venv/lib.py").write_text("hidden\n", encoding="utf-8")
+    (src / "venv/lib.py").write_text("visible\n", encoding="utf-8")
+
+    d1 = glob_digest(["src/**"], ["src/.venv/"], tmp_path)
+    assert d1 == glob_digest(["src/**"], ["./src/.venv/"], tmp_path)
+    (src / ".venv/lib.py").write_text("changed hidden\n", encoding="utf-8")
+    assert glob_digest(["src/**"], ["src/.venv/"], tmp_path) == d1
+    (src / "venv/lib.py").write_text("changed visible\n", encoding="utf-8")
+    assert glob_digest(["src/**"], ["src/.venv/"], tmp_path) != d1
+
+    (src / ".env").write_text("secret\n", encoding="utf-8")
+    (src / "env").write_text("plain\n", encoding="utf-8")
+    d2 = glob_digest(["src/**"], [".env"], tmp_path)
+    (src / ".env").write_text("changed\n", encoding="utf-8")
+    assert glob_digest(["src/**"], [".env"], tmp_path) == d2
+    (src / "env").write_text("changed\n", encoding="utf-8")
+    assert glob_digest(["src/**"], [".env"], tmp_path) != d2
+
+
 def test_glob_command_and_implementation_digests(tmp_path: Path) -> None:
     src = tmp_path / "src"
     (src / "nested").mkdir(parents=True)
