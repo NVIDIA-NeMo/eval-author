@@ -64,13 +64,13 @@
     "generation": {
       "path": "generation-experiment-reference.yml",
       "selector": "generation",
-      "sha256": "sha256:08df0de0c5d815fd880965ad0b4b7857dab568379a97274a9770532e6712d490",
+      "sha256": "sha256:5151447f5ffdd48ade03f4a1f9096e00f5916332fcca6503733709e19e27192d",
       "type": "block"
     },
     "generation.digest": {
       "path": "generation-experiment-reference.yml",
       "selector": "generation.digest",
-      "sha256": "sha256:151cf9516e70f1b4cda7eebe1241c0b8f190c96e4e782e8c3736dc1671cf1f34",
+      "sha256": "sha256:fe48f46e01cc2527ab2fda1aae09d4290bab0afbb92729e9577f1f66e7b8d2f0",
       "type": "digest"
     },
     "generation.settings.operator_answers": {
