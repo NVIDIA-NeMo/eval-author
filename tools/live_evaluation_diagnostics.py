@@ -9,6 +9,8 @@ import os
 import re
 from urllib.parse import quote
 
+from run_pinned_evaluator import CONTEXT_CHUNK_LIMIT, CONTEXT_SCALAR_LIMIT
+
 LIMIT = 12000
 FIELDS = {
     "check_name",
@@ -21,6 +23,21 @@ FIELDS = {
     "line_number",
     "details",
     "location",
+}
+
+
+# Bounds cover the wrapper's chunk allowance and upstream 65,536-value vectors,
+# including rejected work above the CI allowance. Never infer missing values.
+MAX_CONTEXT_PAIRS = CONTEXT_CHUNK_LIMIT * (CONTEXT_CHUNK_LIMIT - 1) // 2
+GUARD_METADATA_BOUNDS = {
+    "scalar_comparison_limit": {
+        "pair_count": (0, MAX_CONTEXT_PAIRS),
+        "vector_dimension": (1, 65536),
+        "scalar_work": (0, MAX_CONTEXT_PAIRS * 65536),
+        "limit": (1, CONTEXT_SCALAR_LIMIT),
+    },
+    # 65,536 is a diagnostic sanity cap, not a supported chunk count; omit larger actuals.
+    "chunk_count_limit": {"actual": (0, 65536), "limit": (1, CONTEXT_CHUNK_LIMIT)},
 }
 
 
@@ -66,6 +83,16 @@ def diagnostics(report, target):
                     for finding in child[:20]:
                         if isinstance(finding, dict):
                             selected = {k: v for k, v in finding.items() if k in FIELDS}
+                            bounds = GUARD_METADATA_BOUNDS.get(str(finding.get("check_name")), {})
+                            metadata = finding.get("metadata")
+                            if isinstance(metadata, dict):
+                                safe = {
+                                    field: metadata[field]
+                                    for field, (minimum, maximum) in bounds.items()
+                                    if type(metadata.get(field)) is int and minimum <= metadata[field] <= maximum
+                                }
+                                if safe:
+                                    selected["metadata"] = safe
                             entries.append(f"{path}.finding: {json.dumps(selected, ensure_ascii=True)}")
                 elif key in ("agents", "conditions", "results") or path != "report":
                     walk(child, f"{path}.{key}", depth + 1)

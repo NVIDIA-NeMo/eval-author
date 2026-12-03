@@ -45,9 +45,8 @@ import re
 import shutil
 import subprocess
 import sys
-import types
 from collections.abc import Callable
-from importlib.util import find_spec, module_from_spec, spec_from_file_location
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
@@ -63,10 +62,10 @@ _AUDIT_DIR = _SKILLS_DIR / "eval-author-audit"
 _TASK_CREATE_DIR = _SKILLS_DIR / "eval-author-task-create"
 _FIRST_EVAL_DIR = _SKILLS_DIR / "eval-author-first-eval"
 _INSPECT_DIR = _SKILLS_DIR / "eval-author-inspect-trace"
-_MLFLOW_TO_ATIF_DIR = _SKILLS_DIR / "mlflow-to-atif"
-_GYM_TO_ATIF_DIR = _SKILLS_DIR / "gym-to-atif"
 _TRACE_ENVIRONMENT_DIR = _SKILLS_DIR / "eval-author-trace-environment"
 _ENVIRONMENT_DIR = _SKILLS_DIR / "eval-author-environment"
+_USER_SIM_DIR = _SKILLS_DIR / "eval-author-user-sim"
+_RUBRIC_DIR = _SKILLS_DIR / "eval-author-rubric"
 _ETHOS_SKILLS_DIR = _SKILLS_DIR.parent / "team-skills" / "ethos"
 _ETHOS_DIR = _ETHOS_SKILLS_DIR / "ethos-write"
 _ETHOS_EXPLORE_DIR = _ETHOS_SKILLS_DIR / "ethos-explore"
@@ -95,10 +94,10 @@ _SKILL_DIRS = (
     _TASK_CREATE_DIR,
     _FIRST_EVAL_DIR,
     _INSPECT_DIR,
-    _MLFLOW_TO_ATIF_DIR,
-    _GYM_TO_ATIF_DIR,
     _TRACE_ENVIRONMENT_DIR,
     _ENVIRONMENT_DIR,
+    _USER_SIM_DIR,
+    _RUBRIC_DIR,
 )
 _SUB_FLOW_DIRS = (
     _DISCOVER_DIR,
@@ -108,21 +107,19 @@ _SUB_FLOW_DIRS = (
     _INSPECT_DIR,
     _TRACE_ENVIRONMENT_DIR,
     _ENVIRONMENT_DIR,
+    _USER_SIM_DIR,
+    _RUBRIC_DIR,
 )
 _DISCOVER_SCRIPTS_DIR = _DISCOVER_DIR / "scripts"
 _CORE_SCRIPTS_DIR = _CORE_DIR / "scripts"
 _AUDIT_SPEC_DIR = _AUDIT_DIR / "scripts" / "audit_spec"
 _TASK_CREATE_SCRIPTS_DIR = _TASK_CREATE_DIR / "scripts"
-_MLFLOW_TO_ATIF_SCRIPTS_DIR = _MLFLOW_TO_ATIF_DIR / "scripts"
-_GYM_TO_ATIF_SCRIPTS_DIR = _GYM_TO_ATIF_DIR / "scripts"
 _TRACE_ENVIRONMENT_SCRIPTS_DIR = _TRACE_ENVIRONMENT_DIR / "scripts"
 _SCRIPT_DIRS = (
     _CORE_SCRIPTS_DIR,
     _DISCOVER_SCRIPTS_DIR,
     _AUDIT_SPEC_DIR,
     _TASK_CREATE_SCRIPTS_DIR,
-    _MLFLOW_TO_ATIF_SCRIPTS_DIR,
-    _GYM_TO_ATIF_SCRIPTS_DIR,
     _TRACE_ENVIRONMENT_SCRIPTS_DIR,
 )
 _DISCOVER = _DISCOVER_SCRIPTS_DIR / "discover.py"
@@ -150,7 +147,6 @@ _AUDIT_COVERAGE_REPORT_EXAMPLE = _AUDIT_DIR / "examples" / "schemas" / "coverage
 _AUDIT_TOOL_CALLS_DETAILS_EXAMPLE = _AUDIT_DIR / "examples" / "schemas" / "tool_calls.details.json"
 _AUDIT_CAPABILITIES_DETAILS_EXAMPLE = _AUDIT_DIR / "examples" / "schemas" / "capabilities.details.json"
 _AUDIT_FAILURE_CASES_DETAILS_EXAMPLE = _AUDIT_DIR / "examples" / "schemas" / "failure_cases.details.json"
-_MLFLOW_TO_ATIF = _MLFLOW_TO_ATIF_SCRIPTS_DIR / "convert_mlflow_to_atif.py"
 _TRACE_ENVIRONMENT = _TRACE_ENVIRONMENT_SCRIPTS_DIR / "trace_environment.py"
 
 _REQUIRED_FRONTMATTER = (
@@ -186,7 +182,7 @@ _needs_unreadable_files = pytest.mark.skipif(
 # referencing is the declared offline registry dependency of trace schema validation.
 # trace_ingest is bundled in pinned nemo-compass for the optional provider loaders.
 _PERMITTED_THIRD_PARTY = frozenset(
-    {"harbor", "jsonschema", "markdown_it", "pydantic", "referencing", "trace_ingest", "yaml"}
+    {"harbor", "jsonschema", "litellm", "markdown_it", "pydantic", "referencing", "trace_ingest", "yaml"}
 )
 
 
@@ -274,12 +270,14 @@ def _run_discover(
     ``with_harbor=False`` passes ``-S``, which drops site-packages from the path
     so Harbor and PyYAML are both unimportable. That reproduces a customer
     repository with no Harbor install without needing a second interpreter.
+    Without a ``gym_stub``, isolate PATH too so installed Gym or uv tools cannot
+    satisfy the missing-runtime case.
     ``gym_stub`` puts a directory holding a fake ``gym`` command on ``PATH``, which
     answers ``--version`` like NeMo Gym 0.6.0, so the probe sees NeMo Gym installed.
     ``gym_script`` replaces that command, to fake NeMo Gym's Judge and Solve as well.
     """
     command = [sys.executable, *([] if with_harbor else ["-S"]), str(_DISCOVER), "--repo", str(repo), *args]
-    env = None
+    env = {**os.environ, "PATH": str(repo / "missing-runtimes")} if not with_harbor else None
     if gym_stub is not None:
         gym = _write_gym_stub(gym_stub, gym_script)
         command.extend(["--gym-cli", str(gym)])
@@ -287,6 +285,187 @@ def _run_discover(
     result = subprocess.run(command, capture_output=True, text=True, check=False, env=env)
     assert result.stdout, f"discover.py printed nothing; stderr:\n{result.stderr}"
     return result.returncode, json.loads(result.stdout)
+
+
+def _controlled_host_discover(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Callable[..., tuple[int, dict]]:
+    """Keep inventory real; use native judging only when Harbor is importable."""
+    import asyncio
+    import importlib.metadata
+    import importlib.util
+
+    harbor_available = importlib.util.find_spec("harbor") is not None
+    discover = _import_discover(monkeypatch)
+    runtime = {
+        "python": ".".join(str(part) for part in sys.version_info[:3]),
+        "harbor_importable": harbor_available,
+        "harbor_version": importlib.metadata.version("harbor") if harbor_available else None,
+        "harbor_cli": None,
+    }
+    monkeypatch.setattr(discover._probe, "probe", lambda repo: runtime.copy())
+    monkeypatch.setattr(
+        discover.gym_probe,
+        "probe",
+        lambda repo, cli: {
+            "gym_available": not harbor_available,
+            "gym_version": "0.6.0" if not harbor_available else None,
+            "gym_cli": "controlled-gym" if not harbor_available else None,
+            "gym_reason": "NeMo Gym is unavailable on this controlled host.",
+        },
+    )
+
+    def unavailable_backend(*args: object) -> None:
+        raise RuntimeError("Backend unavailable on this controlled host.")
+
+    if harbor_available:
+        judge = importlib.import_module("providers.harbor._judge")
+        # Patch the native seam, not backend_check: its error handling remains real.
+        monkeypatch.setattr(judge.EnvironmentFactory, "run_preflight", unavailable_backend)
+        monkeypatch.setattr(judge, "_harbor_executable", lambda: None)
+    else:
+        monkeypatch.setattr(
+            discover.gym_judge,
+            "validate",
+            lambda *args: discover.gym_judge.GymRun(error="Controlled Gym judge unavailable."),
+        )
+
+    def run(repo: Path, *args: str) -> tuple[int, dict]:
+        code = asyncio.run(discover._main(["--repo", str(repo), *args]))
+        return code, json.loads(capsys.readouterr().out)
+
+    return run
+
+
+@pytest.fixture(params=["available", "absent"], ids=["host-harbor", "no-harbor"])
+def discover_on_controlled_host(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Callable[..., tuple[int, dict]]:
+    if request.param == "absent":
+        _block_harbor_imports(monkeypatch)
+    return _controlled_host_discover(monkeypatch, capsys)
+
+
+def test_controlled_host_discovery_retains_native_judging_without_host_work(
+    suite: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from unittest.mock import AsyncMock, Mock
+
+    pytest.importorskip("harbor")
+    run = _controlled_host_discover(monkeypatch, capsys)
+    discover = importlib.import_module("discover")
+    judge = importlib.import_module("providers.harbor._judge")
+    calls = {}
+    for name, owner, attribute in (
+        # Wrap the installed readiness stubs, never the implementations they replace.
+        ("harbor-probe", discover._probe, "probe"),
+        ("gym-probe", discover.gym_probe, "probe"),
+        ("preflight", judge.EnvironmentFactory, "run_preflight"),
+        ("executable", judge, "_harbor_executable"),
+        ("scan", discover, "scan_repository"),
+        ("yaml", yaml, "safe_load"),
+        ("schema", judge.JobConfig, "model_validate"),
+        ("tasks", judge, "judge_tasks"),
+        ("backend", judge, "backend_check"),
+    ):
+        spy = Mock(wraps=getattr(owner, attribute))
+        monkeypatch.setattr(owner, attribute, spy)
+        calls[name] = spy
+    calls["resolution"] = AsyncMock(wraps=judge.Job.create)
+    monkeypatch.setattr(judge.Job, "create", calls["resolution"])
+    real_run = subprocess.run
+
+    def git_only(command: list[str], *args: Any, **kwargs: Any) -> Any:
+        assert Path(command[0]).name == "git", f"forbidden real launch: {command}"
+        return real_run(command, *args, **kwargs)
+
+    calls["subprocess"] = Mock(side_effect=git_only)
+    monkeypatch.setattr(subprocess, "run", calls["subprocess"])
+    for owner in (discover._probe, discover.gym_probe):
+        monkeypatch.setattr(owner, "locate", Mock(side_effect=AssertionError("forbidden runtime locator")))
+    assert discover._probe.probe is calls["harbor-probe"], "readiness counter was disconnected"
+    assert discover.gym_probe.probe is calls["gym-probe"], "readiness counter was disconnected"
+    assert judge.EnvironmentFactory.run_preflight is calls["preflight"], "preflight counter was disconnected"
+    # Positive self-test: drive the live seams, then reset before measuring discovery.
+    discover._probe.probe(suite)
+    discover.gym_probe.probe(suite, None)
+    assert judge.backend_check().status == "fail"
+    judge._harbor_executable()
+    assert {name: calls[name].call_count for name in ("harbor-probe", "gym-probe", "preflight", "executable")} == {
+        "harbor-probe": 1,
+        "gym-probe": 1,
+        "preflight": 1,
+        "executable": 1,
+    }
+    with pytest.raises(AssertionError, match="forbidden real launch"):
+        subprocess.run(["docker", "info"])
+    for owner in (discover._probe, discover.gym_probe):
+        with pytest.raises(AssertionError, match="forbidden runtime locator"):
+            owner.locate(suite)
+    for spy in calls.values():
+        spy.reset_mock()
+    code, report = run(suite)
+
+    counts = {name: spy.call_count for name, spy in calls.items()}
+    host_commands = [call.args[0] for call in calls["subprocess"].call_args_list if Path(call.args[0][0]).name != "git"]
+    print(f"Controlled-host calls: {counts}; host commands: {host_commands}")
+    assert counts["harbor-probe"] == counts["gym-probe"] == counts["executable"] == 1, counts
+    assert counts["preflight"] == 2, counts
+    assert host_commands == [], host_commands
+    assert counts["scan"] == counts["resolution"] == counts["schema"] == counts["tasks"] == 1, counts
+    assert counts["yaml"] >= 1, counts
+    assert counts["backend"] == 2, counts
+    assert code == 1
+    assert report["proven"] is True
+    assert report["task_count"] == 1
+    assert report["fingerprint"].startswith("sha256:")
+    for name in ("schema", "resolution", "tasks", "coverage", "agent", "dataset-tasks"):
+        assert _named(report, name)["status"] == "pass"
+    assert _named(report, "backend")["status"] == "fail"
+    assert _named(report, "round-trip")["status"] == "warn"
+    assert report["phases"]["solve"] == "skipped"
+
+
+def _block_harbor_imports(monkeypatch: pytest.MonkeyPatch) -> None:
+    import builtins
+    import importlib.util
+
+    original_import = builtins.__import__
+    original_import_module = importlib.import_module
+    original_find_spec = importlib.util.find_spec
+
+    def blocked(name: str) -> bool:
+        return name == "harbor" or name.startswith("harbor.") or name == "providers.harbor._judge"
+
+    def without_harbor(name: str, *args: Any, **kwargs: Any) -> Any:
+        if blocked(name):
+            raise ModuleNotFoundError("Harbor deliberately absent", name=name)
+        return original_import(name, *args, **kwargs)
+
+    def import_module(name: str, package: str | None = None) -> Any:
+        if blocked(name):
+            raise ModuleNotFoundError("Harbor deliberately absent", name=name)
+        return original_import_module(name, package)
+
+    monkeypatch.setattr(builtins, "__import__", without_harbor)
+    monkeypatch.setattr(importlib, "import_module", import_module)
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name: None if name == "harbor" else original_find_spec(name)
+    )
+
+
+def test_controlled_host_discovery_scans_with_harbor_imports_blocked(
+    suite: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _block_harbor_imports(monkeypatch)
+    run = _controlled_host_discover(monkeypatch, capsys)
+    _, report = run(suite)
+    assert report["proven"] is False
+    assert report["runtime"]["gym_available"] is True
+    assert report["phases"]["explore"] == "valid"
+    assert report["task_count"] == 1
+    assert [config["path"] for config in report["configs"]] == ["harbor-job.yaml"]
+    assert report["fingerprint"].startswith("sha256:")
 
 
 def _run_json_script(
@@ -310,7 +489,9 @@ def _run_json_script(
 def _import_audit_measure(monkeypatch: pytest.MonkeyPatch) -> Any:
     """Import a fresh copy of measure.py so monkeypatches stay local to one test."""
     monkeypatch.syspath_prepend(str(_AUDIT_SPEC_DIR))
-    sys.modules.pop("measure", None)
+    # Record the prior top-level "measure" so teardown restores it; the rubric scripts own that name too.
+    monkeypatch.setitem(sys.modules, "measure", sys.modules.get("measure"))
+    del sys.modules["measure"]
     return importlib.import_module("measure")
 
 
@@ -434,7 +615,7 @@ def _write_coverage(
     audit_payload = _audit_payload(audit)
     item_counts = _audit_item_counts(audit_payload)
     payload = {
-        "schema": "nemo.eval_author.audit_coverage.v1",
+        "schema": "nemo.eval_author.audit_coverage.v2",
         "audit": {
             "path": str(audit),
             "schema": audit_payload["schema"],
@@ -444,7 +625,8 @@ def _write_coverage(
         },
         "subject": {
             "trace": str(path.parent / "trajectory.json"),
-            "trace_format": "atif",
+            "trace_format": "nemo-compass-trace",
+            "source_kind": "atif",
             "task_id": task_id,
             "run_id": run_id,
         },
@@ -617,71 +799,6 @@ def _write_task(task_dir: Path, *, name: str = "smoke/generated") -> None:
     )
     (task_dir / "instruction.md").write_text("Look up the total hours for Ada.\n", encoding="utf-8")
     (task_dir / "tests" / "test.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-
-
-def _load_mlflow_to_atif() -> Any:
-    """Load the standalone converter so boundary behavior can be tested without a child process."""
-    spec = spec_from_file_location("test_convert_mlflow_to_atif", _MLFLOW_TO_ATIF)
-    assert spec is not None and spec.loader is not None
-    module = module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _mlflow_export() -> dict[str, Any]:
-    """Return a small synthetic MLflow export with one retriever child."""
-    return {
-        "traces": [
-            {
-                "info": {
-                    "trace_id": "tr-fixture",
-                    "trace_metadata": {
-                        "mlflow.traceInputs": '{"question":"Where is Paris?"}',
-                        "mlflow.traceOutputs": '{"answer":"France"}',
-                    },
-                    "assessments": [
-                        {
-                            "assessment_id": "assessment-1",
-                            "assessment_name": "correctness",
-                            "feedback": {"value": 1.0},
-                        }
-                    ],
-                },
-                "data": {
-                    "spans": [
-                        {
-                            "trace_id": "tr-fixture",
-                            "span_id": "root-span",
-                            "parent_span_id": None,
-                            "name": "answer",
-                            "start_time_unix_nano": 1_000_000_000,
-                            "end_time_unix_nano": 3_000_000_000,
-                            "status": {"code": "STATUS_CODE_OK"},
-                            "attributes": {
-                                "mlflow.spanType": '"CHAIN"',
-                                "mlflow.spanInputs": '{"question":"Where is Paris?"}',
-                                "mlflow.spanOutputs": '{"answer":"France"}',
-                            },
-                        },
-                        {
-                            "trace_id": "tr-fixture",
-                            "span_id": "tool-span",
-                            "parent_span_id": "root-span",
-                            "name": "lookup",
-                            "start_time_unix_nano": 2_000_000_000,
-                            "end_time_unix_nano": 2_500_000_000,
-                            "status": {"code": "STATUS_CODE_OK"},
-                            "attributes": {
-                                "mlflow.spanType": '"RETRIEVER"',
-                                "mlflow.spanInputs": '{"query":"Paris"}',
-                                "mlflow.spanOutputs": '{"documents":["Paris is in France."]}',
-                            },
-                        },
-                    ]
-                },
-            }
-        ]
-    }
 
 
 @pytest.fixture
@@ -878,6 +995,16 @@ def test_environment_flow_is_reached_only_through_authoring_flows() -> None:
     assert "never open `.env` files" in body
 
 
+def test_user_sim_is_an_internal_authoring_flow() -> None:
+    frontmatter, _ = _frontmatter_and_body(_USER_SIM_DIR)
+    assert frontmatter["user-invocable"] is False
+    for parent in (_FIRST_EVAL_DIR, _TASK_CREATE_DIR):
+        _, body = _frontmatter_and_body(parent)
+        assert "../eval-author-user-sim/SKILL.md" in body
+    core, _ = _frontmatter_and_body(_CORE_DIR)
+    assert _USER_SIM_DIR.name in _not_for_names(core)
+
+
 def test_every_environment_path_the_skill_names_exists() -> None:
     _, body = _frontmatter_and_body(_ENVIRONMENT_DIR)
     for relative in (
@@ -891,12 +1018,13 @@ def test_every_environment_path_the_skill_names_exists() -> None:
         assert (_ENVIRONMENT_DIR / relative).exists(), f"SKILL.md names {relative}, which is missing on disk"
 
 
-def test_environment_flow_relative_links_resolve() -> None:
-    """Every relative link in the environment skill reaches a file that ships with the skills."""
+@pytest.mark.parametrize("skill_dir", [_ENVIRONMENT_DIR, _USER_SIM_DIR], ids=lambda path: path.name)
+def test_internal_authoring_flow_relative_links_resolve(skill_dir: Path) -> None:
+    """Internal authoring flows link only to files that ship with the skills."""
     documents = [
-        _ENVIRONMENT_DIR / "SKILL.md",
-        *sorted((_ENVIRONMENT_DIR / "references").glob("*.md")),
-        *sorted((_ENVIRONMENT_DIR / "templates").glob("*.md")),
+        skill_dir / "SKILL.md",
+        *sorted((skill_dir / "references").glob("*.md")),
+        *sorted((skill_dir / "templates").glob("*.md")),
     ]
     for document in documents:
         for target in re.findall(r"\]\(([^)\s]+)\)", document.read_text(encoding="utf-8")):
@@ -970,11 +1098,11 @@ def test_first_eval_fresh_request_confirms_saved_design_before_reuse() -> None:
     assert "block dependent stages until the saved-design choice is resolved" in saved
 
 
-def test_first_eval_waits_for_suite_review_before_execution_questions() -> None:
+def test_first_eval_collects_build_run_choice_and_settings_before_construction() -> None:
     _, body = _frontmatter_and_body(_FIRST_EVAL_DIR)
     remainder = " ".join(body.split("## 4. Build and validate the remainder", 1)[1].split("\n## ", 1)[0].split())
     assert "Render `first_eval_review_suite` as the final reply and end the turn" in remainder
-    assert "Wait for approval of the whole suite before discussing target-agent execution models" in remainder
+    assert "Wait for approval of the whole suite before any target-agent execution" in remainder
     assert "Do not offer review while required model-based grading or calibration is pending" in remainder
     first_task = " ".join(
         body.split("## 3. Build and review exactly the first task", 1)[1].split("\n## ", 1)[0].split()
@@ -982,9 +1110,12 @@ def test_first_eval_waits_for_suite_review_before_execution_questions() -> None:
     assert "#validation-setup-before-task-creation" in first_task
     assert "through `first_eval_validation_setup` before creating task files" in first_task
     execution = " ".join(body.split("## 5. Agree on and execute concrete runs", 1)[1].split("\n## ", 1)[0].split())
-    assert "After approval of the authored suite, resolve" in execution
-    assert "Wait for an optional-saving answer in that separate check-in" in execution
-    assert execution.index("`first_eval_trajectory_settings`") < execution.index("`first_eval_execution_settings`")
+    assert "For build-only" in execution and "first_eval_build_complete" in execution
+    assert "For build-and-run, reuse the early settings and saved choice" in execution
+    assert "Do not ask for execution permission again" in execution
+    assert "first_eval_trajectory_settings" in execution
+    assert "Wait for an optional-saving answer" in execution
+    assert "before building" in first_task and "first_eval_execution_settings" in first_task
 
 
 def test_gym_first_eval_conversion_respects_capture_choice() -> None:
@@ -1008,7 +1139,7 @@ def test_first_eval_builds_and_proves_the_kit_before_tests() -> None:
     first_task = body.split("## 3. Build and review exactly the first task", 1)[1].split("\n## ", 1)[0]
     first_task = " ".join(first_task.split())
     assert "../eval-author-environment/SKILL.md" in first_task
-    assert "before writing the task's grader or reference solution" in first_task
+    assert "before writing the task's verifier or reference solution" in first_task
     assert "smoke evidence" in first_task
     assert "task controls never prove the kit" in first_task
     harbor = (_FIRST_EVAL_DIR / "references" / "harbor-first-eval.md").read_text(encoding="utf-8")
@@ -1022,6 +1153,21 @@ def test_harbor_tasks_build_without_the_session_kit_image() -> None:
     harbor = (_FIRST_EVAL_DIR / "references" / "harbor-first-eval.md").read_text(encoding="utf-8")
     before_controls = harbor.split("## 8. Validate the evals", 1)[1].split("```", 1)[0]
     assert "docker image rm" in before_controls, "remove the local kit image before the first control"
+
+
+def test_construction_routes_require_shared_cheat_screening() -> None:
+    reference = "task-validation.md#screen-simple-cheats"
+    routes = [
+        _CORE_DIR / "references" / "construction-plan.md",
+        _CORE_DIR / "references" / "trace-input.md",
+        _CORE_DIR.parent / "eval-author-task-create" / "SKILL.md",
+    ]
+    for skill in ("eval-author-environment", "eval-author-trace-environment"):
+        routes.extend(_CORE_DIR.parent / skill / "references" / name for name in ("task-fidelity.md", "gym-output.md"))
+    for path in routes:
+        assert reference in path.read_text(encoding="utf-8"), path
+    text = (_CORE_DIR / "references" / "task-validation.md").read_text(encoding="utf-8")
+    assert "## Screen simple cheats" in text, "shared screening link must resolve to its heading"
 
 
 def test_task_validation_covers_instructions_preservation_and_names() -> None:
@@ -1506,20 +1652,6 @@ def test_task_create_script_the_skill_names_exists() -> None:
     assert (_TASK_CREATE_DIR / relative).is_file()
 
 
-def test_mlflow_to_atif_script_the_skill_names_exists() -> None:
-    _, body = _frontmatter_and_body(_MLFLOW_TO_ATIF_DIR)
-    relative = "scripts/convert_mlflow_to_atif.py"
-    assert relative in body
-    assert (_MLFLOW_TO_ATIF_DIR / relative).is_file()
-
-
-def test_gym_to_atif_script_the_skill_names_exists() -> None:
-    _, body = _frontmatter_and_body(_GYM_TO_ATIF_DIR)
-    for relative in ("scripts/gym_to_atif.py", "references/trace-intel-ingest.md"):
-        assert relative in body
-        assert (_GYM_TO_ATIF_DIR / relative).is_file()
-
-
 def test_trace_environment_script_the_skill_names_exists() -> None:
     _, body = _frontmatter_and_body(_TRACE_ENVIRONMENT_DIR)
     relative = "scripts/trace_environment.py"
@@ -1538,467 +1670,6 @@ def test_trace_environment_records_ground_truth_and_software_constraints() -> No
         "private/ground-truth/",
     ):
         assert phrase in body
-
-
-def test_mlflow_to_atif_converts_export_to_private_v17_trajectory(tmp_path: Path) -> None:
-    source = tmp_path / "mlflow.json"
-    source.write_text(json.dumps(_mlflow_export()), encoding="utf-8")
-    output = tmp_path / "atif"
-
-    result = _run_script(
-        _MLFLOW_TO_ATIF,
-        "--input",
-        str(source),
-        "--output-dir",
-        str(output),
-        "--agent-name",
-        "fixture-agent",
-        "--agent-version",
-        "1.0.0",
-    )
-
-    assert result.returncode == 0, result.stderr
-    summary = json.loads(result.stdout)
-    assert summary["converted"] == 1
-    assert summary["schema_version"] == "ATIF-v1.7"
-    assert summary["validated_with_harbor"] is False
-    target = Path(summary["files"][0])
-    trajectory = json.loads(target.read_text(encoding="utf-8"))
-    assert trajectory["schema_version"] == "ATIF-v1.7"
-    assert trajectory["trajectory_id"] == "tr-fixture"
-    assert trajectory["agent"] == {"name": "fixture-agent", "version": "1.0.0"}
-    assert [step["source"] for step in trajectory["steps"]] == ["user", "agent", "agent"]
-    assert trajectory["steps"][0]["extra"]["mlflow_to_atif"]["canonical_role"] == "human_instruction"
-    tool_step = trajectory["steps"][1]
-    assert tool_step["llm_call_count"] == 0
-    assert tool_step["tool_calls"][0] == {
-        "tool_call_id": "tool-span",
-        "function_name": "lookup",
-        "arguments": {"query": "Paris"},
-        "extra": {"mlflow": {"span_type": "RETRIEVER"}},
-    }
-    assert tool_step["observation"]["results"][0]["source_call_id"] == "tool-span"
-    assert trajectory["steps"][2]["message"] == "France"
-    assert trajectory["extra"]["mlflow"]["info"]["assessments"][0]["assessment_id"] == "assessment-1"
-    assert [span["span_id"] for span in trajectory["extra"]["mlflow"]["spans"]] == ["root-span", "tool-span"]
-    assert trajectory["extra"]["mlflow_to_atif"]["loss_codes"] == [
-        "mlflow_span_tree_linearized",
-        "orchestration_parent_not_emitted_as_step",
-    ]
-    assert trajectory["extra"]["mlflow_to_atif"]["normalization_codes"] == []
-    if os.name == "posix":
-        assert output.stat().st_mode & 0o777 == 0o700
-        assert target.stat().st_mode & 0o777 == 0o600
-
-
-def test_mlflow_to_atif_normalizes_parent_bounded_microsecond_event_times() -> None:
-    converter = _load_mlflow_to_atif()
-    payload = _mlflow_export()
-    event_time_micros = 1_788_000_000_000_006
-    event_time_nanos = event_time_micros * 1_000
-    root, tool = payload["traces"][0]["data"]["spans"]
-    root["start_time_unix_nano"] = event_time_nanos - 2_000
-    root["end_time_unix_nano"] = event_time_nanos + 2_000
-    tool["start_time_unix_nano"] = event_time_nanos - 1_000
-    tool["end_time_unix_nano"] = event_time_nanos + 1_000
-    tool["events"] = [{"name": "completed", "time_unix_nano": event_time_micros}]
-
-    (trajectory,) = converter.convert_export(
-        payload,
-        agent_name="fixture-agent",
-        agent_version="1.0.0",
-    )
-
-    preserved_tool = trajectory["extra"]["mlflow"]["spans"][1]
-    assert preserved_tool["events"][0]["time_unix_nano"] == event_time_nanos
-    assert trajectory["steps"][1]["extra"]["mlflow"]["events"][0]["time_unix_nano"] == event_time_nanos
-    assert trajectory["extra"]["mlflow_to_atif"]["normalization_codes"] == [
-        "event_time_microseconds_normalized_to_nanoseconds"
-    ]
-
-
-def test_mlflow_to_atif_does_not_normalize_event_time_outside_parent_bounds() -> None:
-    converter = _load_mlflow_to_atif()
-    payload = _mlflow_export()
-    event_time = 1_788_000_000_000_006
-    payload["traces"][0]["data"]["spans"][1]["events"] = [{"name": "unbounded", "time_unix_nano": event_time}]
-
-    (trajectory,) = converter.convert_export(
-        payload,
-        agent_name="fixture-agent",
-        agent_version="1.0.0",
-    )
-
-    preserved_tool = trajectory["extra"]["mlflow"]["spans"][1]
-    assert preserved_tool["events"][0]["time_unix_nano"] == event_time
-    assert trajectory["extra"]["mlflow_to_atif"]["normalization_codes"] == []
-
-
-def test_mlflow_to_atif_accepts_one_bare_trace_to_dict_value(tmp_path: Path) -> None:
-    source = tmp_path / "mlflow.json"
-    source.write_text(json.dumps(_mlflow_export()["traces"][0]), encoding="utf-8")
-
-    result = _run_script(
-        _MLFLOW_TO_ATIF,
-        "--input",
-        str(source),
-        "--output-dir",
-        str(tmp_path / "atif"),
-        "--agent-name",
-        "fixture-agent",
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["converted"] == 1
-
-
-def test_mlflow_to_atif_uses_request_preview_after_empty_input_placeholders() -> None:
-    converter = _load_mlflow_to_atif()
-    payload = _mlflow_export()
-    info = payload["traces"][0]["info"]
-    info["request_preview"] = "Where is Paris?"
-    info["trace_metadata"]["mlflow.traceInputs"] = "{}"
-    payload["traces"][0]["data"]["spans"][0]["attributes"]["mlflow.spanInputs"] = "[]"
-
-    (trajectory,) = converter.convert_export(
-        payload,
-        agent_name="fixture-agent",
-        agent_version="1.0.0",
-    )
-
-    assert trajectory["steps"][0]["message"] == "Where is Paris?"
-
-
-def test_mlflow_to_atif_uses_later_populated_root_input_attribute() -> None:
-    converter = _load_mlflow_to_atif()
-    payload = _mlflow_export()
-    root_attributes = payload["traces"][0]["data"]["spans"][0]["attributes"]
-    root_attributes["mlflow.spanInputs"] = "{}"
-    root_attributes["input.value"] = "Use the populated root input."
-
-    (trajectory,) = converter.convert_export(
-        payload,
-        agent_name="fixture-agent",
-        agent_version="1.0.0",
-    )
-
-    assert trajectory["steps"][0]["message"] == "Use the populated root input."
-
-
-def test_mlflow_to_atif_matches_current_mlflow_external_and_native_trace_ids(tmp_path: Path) -> None:
-    payload = _mlflow_export()
-    external_trace_id = "tr-06429b3cbfa8ac4aee6168aedf62e3fe"
-    payload["traces"][0]["info"]["trace_id"] = external_trace_id
-    for span in payload["traces"][0]["data"]["spans"]:
-        span["trace_id"] = "BkKbPL+orEruYWiu32Lj/g=="
-    source = tmp_path / "mlflow.json"
-    source.write_text(json.dumps(payload), encoding="utf-8")
-
-    result = _run_script(
-        _MLFLOW_TO_ATIF,
-        "--input",
-        str(source),
-        "--output-dir",
-        str(tmp_path / "atif"),
-        "--agent-name",
-        "fixture-agent",
-    )
-
-    assert result.returncode == 0, result.stderr
-    target = Path(json.loads(result.stdout)["files"][0])
-    assert json.loads(target.read_text(encoding="utf-8"))["trajectory_id"] == external_trace_id
-
-
-@pytest.mark.parametrize(
-    "trace_input",
-    [
-        {"messages": []},
-        {"messages": [{"role": "user", "content": "valid"}, {"content": "missing a role"}]},
-    ],
-)
-def test_mlflow_to_atif_rejects_empty_or_malformed_chat_input(tmp_path: Path, trace_input: dict[str, Any]) -> None:
-    payload = _mlflow_export()
-    payload["traces"][0]["data"]["spans"][0]["attributes"]["mlflow.spanInputs"] = json.dumps(trace_input)
-    source = tmp_path / "mlflow.json"
-    source.write_text(json.dumps(payload), encoding="utf-8")
-
-    result = _run_script(
-        _MLFLOW_TO_ATIF,
-        "--input",
-        str(source),
-        "--output-dir",
-        str(tmp_path / "atif"),
-        "--agent-name",
-        "fixture-agent",
-    )
-
-    assert result.returncode == 1
-    assert "empty or malformed message list" in result.stderr
-    assert not (tmp_path / "atif").exists()
-
-
-@pytest.mark.parametrize(
-    ("output_mode", "expected_state", "expected_loss_code"),
-    [
-        ("missing", "missing", "missing_tool_output_rendered_as_empty_string"),
-        ("null", "null", "null_tool_output_rendered_as_empty_string"),
-    ],
-)
-def test_mlflow_to_atif_distinguishes_missing_and_null_tool_outputs(
-    tmp_path: Path,
-    output_mode: str,
-    expected_state: str,
-    expected_loss_code: str,
-) -> None:
-    payload = _mlflow_export()
-    attributes = payload["traces"][0]["data"]["spans"][1]["attributes"]
-    if output_mode == "missing":
-        attributes.pop("mlflow.spanOutputs")
-    else:
-        attributes["mlflow.spanOutputs"] = "null"
-    source = tmp_path / "mlflow.json"
-    source.write_text(json.dumps(payload), encoding="utf-8")
-
-    result = _run_script(
-        _MLFLOW_TO_ATIF,
-        "--input",
-        str(source),
-        "--output-dir",
-        str(tmp_path / "atif"),
-        "--agent-name",
-        "fixture-agent",
-    )
-
-    assert result.returncode == 0, result.stderr
-    target = Path(json.loads(result.stdout)["files"][0])
-    trajectory = json.loads(target.read_text(encoding="utf-8"))
-    tool_result = trajectory["steps"][1]["observation"]["results"][0]
-    assert tool_result["content"] == ""
-    assert tool_result["extra"]["mlflow"]["output_state"] == expected_state
-    assert expected_loss_code in trajectory["extra"]["mlflow_to_atif"]["loss_codes"]
-
-
-def test_mlflow_to_atif_rejects_incomplete_paginated_export(tmp_path: Path) -> None:
-    payload = _mlflow_export()
-    payload["next_page_token"] = "fetch-another-page"
-    source = tmp_path / "mlflow.json"
-    source.write_text(json.dumps(payload), encoding="utf-8")
-
-    result = _run_script(
-        _MLFLOW_TO_ATIF,
-        "--input",
-        str(source),
-        "--output-dir",
-        str(tmp_path / "atif"),
-        "--agent-name",
-        "fixture-agent",
-    )
-
-    assert result.returncode == 1
-    assert "fetch all pages" in result.stderr
-    assert not (tmp_path / "atif").exists()
-
-
-@pytest.mark.parametrize(
-    ("parent_ids", "expected_error"),
-    [
-        ((None, "missing-span"), "unresolved parent span ID"),
-        (("tool-span", "root-span"), "parent graph contains a cycle"),
-    ],
-)
-def test_mlflow_to_atif_rejects_invalid_parent_graphs(
-    tmp_path: Path,
-    parent_ids: tuple[str | None, str],
-    expected_error: str,
-) -> None:
-    payload = _mlflow_export()
-    spans = payload["traces"][0]["data"]["spans"]
-    for span, parent_id in zip(spans, parent_ids, strict=True):
-        span["parent_span_id"] = parent_id
-    source = tmp_path / "mlflow.json"
-    source.write_text(json.dumps(payload), encoding="utf-8")
-
-    result = _run_script(
-        _MLFLOW_TO_ATIF,
-        "--input",
-        str(source),
-        "--output-dir",
-        str(tmp_path / "atif"),
-        "--agent-name",
-        "fixture-agent",
-    )
-
-    assert result.returncode == 1
-    assert expected_error in result.stderr
-    assert not (tmp_path / "atif").exists()
-
-
-def test_mlflow_to_atif_rejects_info_and_span_trace_id_mismatch(tmp_path: Path) -> None:
-    payload = _mlflow_export()
-    for span in payload["traces"][0]["data"]["spans"]:
-        span["trace_id"] = "a-different-trace"
-    source = tmp_path / "mlflow.json"
-    source.write_text(json.dumps(payload), encoding="utf-8")
-
-    result = _run_script(
-        _MLFLOW_TO_ATIF,
-        "--input",
-        str(source),
-        "--output-dir",
-        str(tmp_path / "atif"),
-        "--agent-name",
-        "fixture-agent",
-    )
-
-    assert result.returncode == 1
-    assert "info trace ID does not match its spans" in result.stderr
-    assert not (tmp_path / "atif").exists()
-
-
-def test_mlflow_to_atif_requires_recoverable_human_input(tmp_path: Path) -> None:
-    payload = _mlflow_export()
-    payload["traces"][0]["info"]["trace_metadata"].pop("mlflow.traceInputs")
-    payload["traces"][0]["data"]["spans"][0]["attributes"].pop("mlflow.spanInputs")
-    source = tmp_path / "mlflow.json"
-    source.write_text(json.dumps(payload), encoding="utf-8")
-
-    result = _run_script(
-        _MLFLOW_TO_ATIF,
-        "--input",
-        str(source),
-        "--output-dir",
-        str(tmp_path / "atif"),
-        "--agent-name",
-        "fixture-agent",
-    )
-
-    assert result.returncode == 1
-    assert "no recoverable root input" in result.stderr
-    assert not (tmp_path / "atif").exists()
-
-
-def test_mlflow_to_atif_refuses_to_overwrite_existing_output(tmp_path: Path) -> None:
-    source = tmp_path / "mlflow.json"
-    source.write_text(json.dumps(_mlflow_export()), encoding="utf-8")
-    args = (
-        "--input",
-        str(source),
-        "--output-dir",
-        str(tmp_path / "atif"),
-        "--agent-name",
-        "fixture-agent",
-    )
-
-    first = _run_script(_MLFLOW_TO_ATIF, *args)
-    second = _run_script(_MLFLOW_TO_ATIF, *args)
-
-    assert first.returncode == 0, first.stderr
-    assert second.returncode == 1
-    assert "refusing to overwrite" in second.stderr
-
-
-def test_mlflow_to_atif_no_overwrite_survives_concurrent_writer(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    converter = _load_mlflow_to_atif()
-    output = tmp_path / "atif"
-    trajectory = {"trajectory_id": "race"}
-    target = output / converter._safe_filename("race")
-    real_link = converter.os.link
-
-    def publish_competing_file(source: Path, destination: Path) -> None:
-        Path(destination).write_text("concurrent writer\n", encoding="utf-8")
-        real_link(source, destination)
-
-    monkeypatch.setattr(converter.os, "link", publish_competing_file)
-
-    with pytest.raises(FileExistsError):
-        converter._write_trajectories([trajectory], output_dir=output, overwrite=False)
-
-    assert target.read_text(encoding="utf-8") == "concurrent writer\n"
-    assert sorted(path.name for path in output.iterdir()) == [target.name]
-
-
-@pytest.mark.parametrize("tracking_uri", ["http://mlflow.example.com", "http://192.0.2.10:5000"])
-def test_mlflow_to_atif_rejects_remote_cleartext_tracking_uri(
-    monkeypatch: pytest.MonkeyPatch,
-    tracking_uri: str,
-) -> None:
-    converter = _load_mlflow_to_atif()
-    monkeypatch.delenv("MLFLOW_TRACKING_INSECURE_TLS", raising=False)
-
-    with pytest.raises(ValueError, match="must use HTTPS"):
-        converter._validate_mlflow_transport(tracking_uri)
-
-
-def test_mlflow_to_atif_rejects_disabled_tls_verification(monkeypatch: pytest.MonkeyPatch) -> None:
-    converter = _load_mlflow_to_atif()
-    monkeypatch.setenv("MLFLOW_TRACKING_INSECURE_TLS", "true")
-
-    with pytest.raises(ValueError, match="is not allowed"):
-        converter._validate_mlflow_transport("https://mlflow.example.com")
-
-
-def test_mlflow_to_atif_fetches_all_client_pages_without_redirects(monkeypatch: pytest.MonkeyPatch) -> None:
-    converter = _load_mlflow_to_atif()
-    calls: list[dict[str, Any]] = []
-
-    class Page(list):
-        def __init__(self, values: list[dict[str, Any]], token: str | None) -> None:
-            super().__init__(values)
-            self.token = token
-
-    class Client:
-        def __init__(self, tracking_uri: str) -> None:
-            assert tracking_uri == "https://mlflow.example.com"
-
-        def search_traces(self, **kwargs: Any) -> Page:
-            assert os.environ["MLFLOW_ALLOW_HTTP_REDIRECTS"] == "false"
-            calls.append(kwargs)
-            if kwargs["page_token"] is None:
-                return Page([{"info": {"trace_id": "one"}, "data": {"spans": []}}], "next")
-            return Page([{"info": {"trace_id": "two"}, "data": {"spans": []}}], None)
-
-    fake_mlflow = types.SimpleNamespace(MlflowClient=Client)
-    monkeypatch.setattr(converter.importlib.util, "find_spec", lambda name: object())
-    monkeypatch.setattr(converter.importlib, "import_module", lambda name: fake_mlflow)
-    monkeypatch.delenv("MLFLOW_TRACKING_INSECURE_TLS", raising=False)
-    monkeypatch.setenv("MLFLOW_ALLOW_HTTP_REDIRECTS", "true")
-    args = types.SimpleNamespace(
-        tracking_uri="https://mlflow.example.com",
-        experiment_id="experiment",
-        since=converter.datetime(2026, 1, 1, tzinfo=converter.timezone.utc),
-        until=converter.datetime(2026, 1, 2, tzinfo=converter.timezone.utc),
-    )
-
-    result = converter._fetch_mlflow(args)
-
-    assert [trace["info"]["trace_id"] for trace in result["traces"]] == ["one", "two"]
-    assert [call["page_token"] for call in calls] == [None, "next"]
-    assert os.environ["MLFLOW_ALLOW_HTTP_REDIRECTS"] == "true"
-
-
-@_needs_harbor
-def test_mlflow_to_atif_output_validates_with_harbor(tmp_path: Path) -> None:
-    source = tmp_path / "mlflow.json"
-    source.write_text(json.dumps(_mlflow_export()), encoding="utf-8")
-
-    result = _run_script(
-        _MLFLOW_TO_ATIF,
-        "--input",
-        str(source),
-        "--output-dir",
-        str(tmp_path / "atif"),
-        "--agent-name",
-        "fixture-agent",
-        "--validate-with-harbor",
-    )
-
-    assert result.returncode == 0, result.stderr
-    summary = json.loads(result.stdout)
-    assert summary["schema_version"] == "ATIF-v1.7"
-    assert summary["validated_with_harbor"] is True
 
 
 def test_every_audit_spec_path_the_skill_or_reference_readme_names_exists() -> None:
@@ -2041,7 +1712,12 @@ def test_every_audit_spec_path_the_skill_or_reference_readme_names_exists() -> N
         "examples/schemas/tool_calls.details.json",
         "requirements.txt",
         "templates/audit.md",
-        "templates/audit-coverage-report.md",
+        "schemas/report_content.schema.json",
+        "references/report-sections.md",
+        "examples/report-content.json",
+        "scripts/audit_spec/report_content.py",
+        "scripts/audit_spec/render_report.py",
+        "scripts/audit_spec/report_layout.py",
     ):
         assert relative in docs, f"audit docs no longer document {relative}"
         assert (_AUDIT_DIR / relative).exists(), f"audit docs name {relative}, which is missing on disk"
@@ -2101,6 +1777,29 @@ def _markdown_anchors(document: Path) -> set[str]:
             slug = f"{base}-{suffix}"
         anchors.add(slug)
     return anchors
+
+
+@pytest.mark.parametrize(
+    "skill_dir,examples",
+    [
+        (
+            _CORE_DIR,
+            (
+                "help me with my evals",
+                "help me onboard to expand my evals",
+                "what's the state of the eval suite here?",
+                "what happened in this trace?",
+            ),
+        ),
+        (_AUDIT_DIR, ("audit my existing evals", "let's gauge the quality of my evaluations")),
+    ],
+)
+def test_entry_descriptions_keep_examples_for_description_only_hosts(skill_dir, examples):
+    frontmatter, _ = _frontmatter_and_body(skill_dir)
+    description = frontmatter["description"]
+    assert len(description) <= 1024
+    for example in examples:
+        assert example in description
 
 
 def test_ethos_confirmation_handoff_resources_resolve() -> None:
@@ -3242,7 +2941,7 @@ def test_audit_measure_reports_tool_call_coverage_from_atif_trace(tmp_path: Path
             "audit_sha256": hashlib.sha256(json.dumps(_audit_payload(audit), sort_keys=True).encode()).hexdigest(),
             "trace_sha256": hashlib.sha256(trace.read_bytes()).hexdigest(),
         },
-        "schema": "nemo.eval_author.audit_coverage.v1",
+        "schema": "nemo.eval_author.audit_coverage.v2",
         "audit": {
             "path": str(audit),
             "schema": "nemo.eval_author.audit.v1",
@@ -3252,7 +2951,8 @@ def test_audit_measure_reports_tool_call_coverage_from_atif_trace(tmp_path: Path
         },
         "subject": {
             "trace": str(trace),
-            "trace_format": "atif",
+            "trace_format": "nemo-compass-trace",
+            "source_kind": "atif",
             "task_id": "account-recovery",
             "run_id": "root-trajectory",
             "evidence_class": "agent_under_test",
@@ -3262,7 +2962,7 @@ def test_audit_measure_reports_tool_call_coverage_from_atif_trace(tmp_path: Path
         "item_kind_count": 1,
         "covered": ["customer.lookup"],
     }
-    assert details["schema"] == "nemo.eval_author.audit_tool_calls_details.v1"
+    assert details["schema"] == "nemo.eval_author.audit_tool_calls_details.v2"
     assert details["subject"]["task_id"] == "account-recovery"
     assert details["audit_tools"] == ["customer.lookup"]
     assert details["covered"] == ["customer.lookup"]
@@ -3270,11 +2970,10 @@ def test_audit_measure_reports_tool_call_coverage_from_atif_trace(tmp_path: Path
     assert details["tool_call_counts"] == {"customer.lookup": 1}
     assert details["matches"]["customer.lookup"] == [
         {
-            "step_id": 1,
+            "span_id": "trajectory/subagent/0/step/1/tool/0",
             "tool": "customer.lookup",
             "tool_call_id": "sub-call-1",
-            "trajectory_id": "sub-trajectory",
-            "trajectory_path": "$.subagent_trajectories[0]",
+            "trace_id": "root-trajectory",
         }
     ]
 
@@ -3363,9 +3062,8 @@ def test_audit_measure_omits_whitespace_only_optional_trace_identifiers(tmp_path
     assert details["covered"] == ["customer.lookup"]
     assert details["matches"]["customer.lookup"] == [
         {
-            "step_id": 2,
+            "span_id": "trajectory/step/2/tool/0",
             "tool": "customer.lookup",
-            "trajectory_path": "$",
         }
     ]
 
@@ -3406,7 +3104,7 @@ def test_audit_measure_reports_capability_coverage_from_tool_call_evidence(tmp_p
     assert coverage["item_kind"] == "capability"
     assert coverage["item_kind_count"] == 1
     assert coverage["covered"] == ["account_recovery"]
-    assert details["schema"] == "nemo.eval_author.audit_capabilities_details.v1"
+    assert details["schema"] == "nemo.eval_author.audit_capabilities_details.v2"
     assert details["covered"] == ["account_recovery"]
     assert details["missing"] == []
     assert details["judgment_input"] == {"provided": False, "judgment_count": 0}
@@ -3419,11 +3117,10 @@ def test_audit_measure_reports_capability_coverage_from_tool_call_evidence(tmp_p
             "status": "satisfied",
             "matches": [
                 {
-                    "step_id": 2,
+                    "span_id": "trajectory/step/2/tool/0",
                     "tool": "customer.lookup",
                     "tool_call_id": "root-call-1",
-                    "trajectory_id": "root-trajectory",
-                    "trajectory_path": "$",
+                    "trace_id": "root-trajectory",
                 }
             ],
         }
@@ -3438,11 +3135,10 @@ def test_audit_measure_reports_capability_coverage_from_tool_call_evidence(tmp_p
             "status": "satisfied",
             "matches": [
                 {
-                    "step_id": 2,
+                    "span_id": "trajectory/step/2/tool/0",
                     "tool": "customer.lookup",
                     "tool_call_id": "root-call-1",
-                    "trajectory_id": "root-trajectory",
-                    "trajectory_path": "$",
+                    "trace_id": "root-trajectory",
                 }
             ],
         }
@@ -3841,7 +3537,7 @@ def test_audit_measure_uses_failure_case_judgments_for_non_tool_evidence(tmp_pat
     assert summary["measurements"][0]["covered"] == ["account_recovery_unverified_identity"]
     assert coverage["method"] == {"name": "failure_cases"}
     assert coverage["covered"] == ["account_recovery_unverified_identity"]
-    assert details["schema"] == "nemo.eval_author.audit_failure_cases_details.v1"
+    assert details["schema"] == "nemo.eval_author.audit_failure_cases_details.v2"
     assert details["covered"] == ["account_recovery_unverified_identity"]
     assert details["judgment_input"] == {
         "provided": True,
@@ -4240,7 +3936,7 @@ def test_audit_measure_derives_run_id_from_trace_digest_when_trace_has_no_identi
 
 
 @_needs_harbor
-def test_audit_measure_rejects_non_atif_trace_without_writing(tmp_path: Path) -> None:
+def test_audit_measure_rejects_unloadable_trace_without_writing(tmp_path: Path) -> None:
     audit = _write_audit(tmp_path)
     trace = tmp_path / "trajectory.json"
     trace.write_text("{}", encoding="utf-8")
@@ -4264,7 +3960,7 @@ def test_audit_measure_rejects_non_atif_trace_without_writing(tmp_path: Path) ->
     assert report["valid"] is True
     assert report["written"] is False
     assert report["error_type"] == "trace"
-    assert "not an ATIF trajectory" in report["error"]
+    assert "is not a loadable atif trace" in report["error"]
     assert not out_dir.exists()
 
 
@@ -4426,8 +4122,8 @@ def test_audit_measure_reports_write_failures_as_environment_json(
     monkeypatch.setattr(measure_module, "load_audit_spec", lambda path: _template_payload())
     monkeypatch.setattr(
         measure_module,
-        "_load_harbor_trajectory",
-        lambda path: measure_module.LoadedTrace(trajectory=object(), content_sha256="a" * 64),
+        "_load_trace",
+        lambda path, source_kind: measure_module.LoadedTrace(trace=object(), content_sha256="a" * 64),
     )
     monkeypatch.setattr(measure_module, "_validate_reports", lambda reports: None)
     monkeypatch.setitem(
@@ -4485,8 +4181,8 @@ def test_audit_measure_reports_unknown_method_item_kind_as_measurement_json(
     monkeypatch.setattr(measure_module, "load_audit_spec", lambda path: _template_payload())
     monkeypatch.setattr(
         measure_module,
-        "_load_harbor_trajectory",
-        lambda path: measure_module.LoadedTrace(trajectory=object(), content_sha256="a" * 64),
+        "_load_trace",
+        lambda path, source_kind: measure_module.LoadedTrace(trace=object(), content_sha256="a" * 64),
     )
     monkeypatch.setitem(
         measure_module.METHODS,
@@ -4525,11 +4221,13 @@ def test_audit_measure_reports_unknown_method_item_kind_as_measurement_json(
     assert "measurement method 'boundary' returned unsupported item kind 'boundary'" in report["error"]
 
 
-def test_audit_measure_marks_missing_harbor_as_environment_error(tmp_path: Path) -> None:
+def test_audit_measure_marks_missing_trace_ingest_as_environment_error(tmp_path: Path) -> None:
     audit = _write_audit(tmp_path)
-    fake_harbor = tmp_path / "harbor"
-    fake_harbor.mkdir()
-    (fake_harbor / "__init__.py").write_text('raise ImportError("simulated missing harbor")\n', encoding="utf-8")
+    fake_trace_ingest = tmp_path / "trace_ingest"
+    fake_trace_ingest.mkdir()
+    (fake_trace_ingest / "__init__.py").write_text(
+        'raise ImportError("simulated missing trace_ingest")\n', encoding="utf-8"
+    )
     env = os.environ.copy()
     env["PYTHONPATH"] = str(tmp_path) if not env.get("PYTHONPATH") else f"{tmp_path}{os.pathsep}{env['PYTHONPATH']}"
 
@@ -4552,7 +4250,7 @@ def test_audit_measure_marks_missing_harbor_as_environment_error(tmp_path: Path)
     assert report["valid"] is None
     assert report["written"] is False
     assert report["error_type"] == "environment"
-    assert "Harbor is required to read ATIF trajectories" in report["error"]
+    assert "audit measurement reads traces with NeMo Compass" in report["error"]
 
 
 def test_audit_report_aggregates_coverage_and_formats_generation_gaps(tmp_path: Path) -> None:
@@ -4614,7 +4312,8 @@ def test_audit_report_aggregates_coverage_and_formats_generation_gaps(tmp_path: 
             "item_kind_count": 1,
             "subject": {
                 "trace": str(coverage_path.parent / "trajectory.json"),
-                "trace_format": "atif",
+                "trace_format": "nemo-compass-trace",
+                "source_kind": "atif",
                 "task_id": "account-recovery",
                 "run_id": "trial-001",
             },
@@ -5221,7 +4920,9 @@ def test_discovery_preserves_source_and_retains_only_empty_scratch_directories(s
     assert after == before
 
 
-def test_discover_reports_a_config_pyyaml_cannot_parse(suite: Path) -> None:
+def test_discover_reports_a_config_pyyaml_cannot_parse(
+    suite: Path, discover_on_controlled_host: Callable[..., tuple[int, dict]]
+) -> None:
     """Broken YAML is a finding, not a crash.
 
     A tab cannot start a YAML token, so PyYAML raises ``yaml.YAMLError``, which is
@@ -5231,7 +4932,7 @@ def test_discover_reports_a_config_pyyaml_cannot_parse(suite: Path) -> None:
     """
     (suite / "broken.yaml").write_text("datasets:\n\t- path: ./tabbed\n", encoding="utf-8")
 
-    _, report = _run_discover(suite)
+    _, report = discover_on_controlled_host(suite)
 
     assert "harbor-job.yaml" in [config["path"] for config in report["configs"]], (
         "one broken file must not hide the configs around it"
@@ -5242,11 +4943,13 @@ def test_discover_reports_a_config_pyyaml_cannot_parse(suite: Path) -> None:
     assert parse["hint"], "an unreadable config must tell the user what to do"
 
 
-def test_discover_ignores_a_yaml_file_that_declares_no_harbor_work(suite: Path) -> None:
+def test_discover_ignores_a_yaml_file_that_declares_no_harbor_work(
+    suite: Path, discover_on_controlled_host: Callable[..., tuple[int, dict]]
+) -> None:
     """Broken YAML that names no datasets or tasks is somebody else's file."""
     (suite / "docker-compose.yaml").write_text("services:\n\t- broken\n", encoding="utf-8")
 
-    _, report = _run_discover(suite)
+    _, report = discover_on_controlled_host(suite)
 
     assert [config["path"] for config in report["configs"]] == ["harbor-job.yaml"]
 
@@ -5257,11 +4960,14 @@ def test_discover_ignores_a_yaml_file_that_declares_no_harbor_work(suite: Path) 
     ids=["canonical", "lowercase", "absent"],
 )
 def test_discover_records_the_root_ethos_file_by_its_actual_name(
-    suite: Path, names: tuple[str, ...], expected: str | None
+    suite: Path,
+    names: tuple[str, ...],
+    expected: str | None,
+    discover_on_controlled_host: Callable[..., tuple[int, dict]],
 ) -> None:
     for name in names:
         (suite / name).write_text("# doctrine\n", encoding="utf-8")
-    _, report = _run_discover(suite)
+    _, report = discover_on_controlled_host(suite)
     assert report["ethos_path"] == expected
     assert _named(report, "ethos")["status"] == ("pass" if expected else "warn")
 
@@ -5285,13 +4991,15 @@ def test_discover_prefers_uppercase_ethos_when_both_names_exist(
 
 
 @_needs_unreadable_files
-def test_discover_reports_an_unreadable_ethos(suite: Path) -> None:
+def test_discover_reports_an_unreadable_ethos(
+    suite: Path, discover_on_controlled_host: Callable[..., tuple[int, dict]]
+) -> None:
     """ETHOS.md is advisory, so failing to read it must not cost the whole report."""
     ethos = suite / "ETHOS.md"
     ethos.write_text("# doctrine\n", encoding="utf-8")
     ethos.chmod(0o000)
     try:
-        _, report = _run_discover(suite)
+        _, report = discover_on_controlled_host(suite)
     finally:
         ethos.chmod(0o644)
 
@@ -5302,15 +5010,17 @@ def test_discover_reports_an_unreadable_ethos(suite: Path) -> None:
 
 
 @_needs_unreadable_files
-def test_discover_keeps_an_unreadable_dataset_file_out_of_the_fingerprint(suite: Path) -> None:
+def test_discover_keeps_an_unreadable_dataset_file_out_of_the_fingerprint(
+    suite: Path, discover_on_controlled_host: Callable[..., tuple[int, dict]]
+) -> None:
     """One unreadable file must neither abort the fingerprint nor silently join it."""
-    _, baseline = _run_discover(suite)
+    _, baseline = discover_on_controlled_host(suite)
 
     blocked = suite / "dataset" / "task-one" / "blocked.bin"
     blocked.write_bytes(b"payload")
     blocked.chmod(0o000)
     try:
-        _, report = _run_discover(suite)
+        _, report = discover_on_controlled_host(suite)
     finally:
         blocked.chmod(0o644)
 
@@ -5395,6 +5105,25 @@ def test_other_evals_says_when_it_stopped_early(tmp_path: Path, monkeypatch: pyt
     report = _discovery_report_fixture(proven=True, runnable=True, configs=[], run_command=None)
     report.update({"other_eval_candidates": candidates, "other_eval_scan": scan})
     assert "I stopped looking after 2 files, so there may be more." in renderer.render_report(report)
+
+
+def test_other_evals_note_explains_the_required_format(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Code in another format gets the reasons Eval Author needs Harbor or NeMo Gym before the conversion offer."""
+    renderer = _import_discover_render_report(monkeypatch)
+    report = _discovery_report_fixture(proven=True, runnable=True, configs=[], run_command=None)
+    report.update(
+        {
+            "other_eval_candidates": [{"path": "evals", "signals": ["eval-named file"], "files": ["eval.py"]}],
+            "other_eval_scan": {"files_scanned": 1, "complete": True},
+        }
+    )
+
+    note = renderer._other_evals_note(report)
+
+    assert "Eval Author needs Harbor or NeMo Gym tasks" in note
+    assert "keeps hidden tests and reference solutions away from the agent" in note
+    assert "fresh container" in note
+    assert note.endswith("Do you want to convert any of it into Harbor tasks?")
 
 
 def _import_discover(monkeypatch: pytest.MonkeyPatch) -> Any:

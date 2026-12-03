@@ -22,10 +22,20 @@ import stat
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import audit_state  # noqa: E402
+import expansion_state  # noqa: E402
 import first_eval_state  # noqa: E402
-from conversation_templates import CHECKLIST_LABELS, JOURNEYS  # noqa: E402
+from conversation_templates import (  # noqa: E402
+    CHECKLIST_LABELS,
+    ETHOS_CHANGED_QUESTION,
+    ETHOS_DRAFT_CHANGED_QUESTION,
+    ETHOS_SELECTED_QUESTION,
+    JOURNEYS,
+)
+from interaction_types import user_simulation_enabled, validate_user_simulation  # noqa: E402
 from runtime_policy import load as runtime_policy  # noqa: E402
 from working_paths import (  # noqa: E402
     atomic_write_json,
@@ -264,9 +274,23 @@ def validate(state: dict, *, check_size: bool = True) -> None:
     for field in ("scopes", "journey_status"):
         if not isinstance(state[field], dict) or set(state[field]) - set(JOURNEYS):
             raise ValueError(f"Invalid {field}")
+    for journey in ("create", "expand"):
+        user_simulation_enabled(state, journey)
     creation_scope = state["scopes"].get("create", {})
     if isinstance(creation_scope, dict) and "first_eval" in creation_scope:
         first_eval_state.validate(creation_scope["first_eval"])
+    audit_scope = state["scopes"].get("audit", {})
+    expansion_scope = state["scopes"].get("expand", {})
+    if isinstance(expansion_scope, dict) and "entry_choice" in expansion_scope:
+        expansion_state.validate_entry_choice(expansion_scope["entry_choice"])
+    if isinstance(expansion_scope, dict) and "lifecycle" in expansion_scope:
+        expansion_state.validate(expansion_scope["lifecycle"])
+    if isinstance(expansion_scope, dict) and "audit_handoff" in expansion_scope:
+        audit_state.validate_handoff(expansion_scope["audit_handoff"])
+    if isinstance(audit_scope, dict) and "mode" in audit_scope:
+        audit_state.validate_mode(audit_scope["mode"])
+    if isinstance(audit_scope, dict) and "lifecycle" in audit_scope:
+        audit_state.validate(audit_scope["lifecycle"])
     if any(value not in ("pending", "in_progress", "complete") for value in state["journey_status"].values()):
         raise ValueError("Invalid journey completion status")
     _validate_tasks(state.get("tasks", {}))
@@ -357,11 +381,21 @@ def draft_digest(repo: Path, draft: dict) -> str:
 def invalidate_scopes(state: dict) -> None:
     # Keep selected cases/traces and user priorities available for review. Only
     # their agreement is stale; a change to intent is not a request to forget them.
+    if state["journey"] == "audit":
+        for journey in ("create", "expand"):
+            if state["journey_status"].get(journey) == "complete":
+                scope = state["scopes"].setdefault(journey, {})
+                if not isinstance(scope, dict):
+                    state["scopes"][journey] = {"legacy_context": scope}
     for scope in state["scopes"].values():
         if isinstance(scope, dict):
             scope["needs_review"] = True
             scope["confirmed"] = False
-    state["journey_status"] = {}
+    state["journey_status"] = {
+        journey: status
+        for journey, status in state["journey_status"].items()
+        if state["journey"] == "audit" and journey in {"create", "expand"}
+    }
 
 
 def load_state(repo: Path, *, state_only: bool = False) -> dict:
@@ -395,7 +429,7 @@ def load_state(repo: Path, *, state_only: bool = False) -> dict:
             )
             invalidate_scopes(state)
             state["next_handoff"] = "ethos-orchestrate"
-            state["pending_question"] = "ETHOS.md changed or is unavailable; review its intended behavior again."
+            state["pending_question"] = ETHOS_CHANGED_QUESTION
     if (
         state["ethos"]["draft_confirmed"]
         and state["ethos"]["stage"] != "complete"
@@ -409,7 +443,7 @@ def load_state(repo: Path, *, state_only: bool = False) -> dict:
         if current != draft["digest"]:
             state["ethos"].update(stage="draft", draft_confirmed=False, draft_source=None)
             state["next_handoff"] = "ethos-orchestrate"
-            state["pending_question"] = "The agreed draft changed or is unavailable; review the draft before writing."
+            state["pending_question"] = ETHOS_DRAFT_CHANGED_QUESTION
     if (
         state["journey"] != "audit"
         and state["ethos"]["stage"] == "complete"
@@ -418,6 +452,7 @@ def load_state(repo: Path, *, state_only: bool = False) -> dict:
         creation = first_eval_state.progress(repo, state)
         if creation is not None and not creation["complete"]:
             state["journey_status"]["create"] = "in_progress"
+    expansion_state.reconcile_question(repo, state)
     return state
 
 
@@ -430,15 +465,17 @@ def _task_local_path(repo: Path, relative: str) -> Path:
     return path
 
 
-def _file_digest(path: Path, remaining: int) -> tuple[str, int]:
-    """Read bounded regular files only; never follow a final-component symlink."""
+def _file_digest(path: Path, remaining: int | None) -> tuple[str, int]:
+    """Hash regular files with an optional byte limit; never follow a final-component symlink."""
     if not stat.S_ISREG(path.lstat().st_mode):
         raise ValueError("Task content or evidence must be a regular file")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     with os.fdopen(os.open(path, flags), "rb") as stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > remaining:
+        if not stat.S_ISREG(info.st_mode) or (remaining is not None and info.st_size > remaining):
             raise ValueError("Task content or evidence is not a bounded regular file")
+        if remaining is None:
+            return hashlib.file_digest(stream, "sha256").hexdigest(), info.st_size
         payload = stream.read(remaining + 1)
         if len(payload) > remaining:
             raise ValueError("Task content or evidence exceeds the byte limit")
@@ -476,6 +513,27 @@ def task_digest(repo: Path, task: str) -> str:
                     raise ValueError("Task content must contain only regular files and directories, no symlinks")
                 entries.append([relative, info.st_mode & 0o777, checksum])
     return digest(json.dumps(sorted(entries)).encode())
+
+
+class ArtifactObservations(TypedDict):
+    tasks: dict[str, str | None]
+    files: dict[str, str | None]
+
+
+def observe_artifacts(repo: Path, tasks: dict[str, str], files: set[str]) -> ArtifactObservations:
+    """Read declared task trees and evidence without interpreting native results."""
+    observed: ArtifactObservations = {"tasks": {}, "files": {}}
+    for key, path in tasks.items():
+        try:
+            observed["tasks"][key] = task_digest(repo, path)
+        except (OSError, ValueError):
+            observed["tasks"][key] = None
+    for path in sorted(files):
+        try:
+            observed["files"][path] = _file_digest(_task_local_path(repo, path), MAX_TASK_BYTES)[0]
+        except (OSError, ValueError):
+            observed["files"][path] = None
+    return observed
 
 
 def record_task(repo: Path, *, task: str, status: str, source: str, evidence: list[str] | None = None) -> dict:
@@ -527,13 +585,20 @@ def task_lifecycle(repo: Path, state: dict, task_path: str) -> dict:
     return {"status": "unknown", "reason": "No task acceptance decision is recorded"}
 
 
-def checklist(state: dict, *, state_only: bool = False) -> list[dict]:
+def checklist(
+    state: dict,
+    *,
+    state_only: bool = False,
+    audit: dict | None = None,
+    expansion: expansion_state.ExpansionProgress | None = None,
+) -> list[dict]:
     """Project reconciled saved facts; never inspect artifacts from a renderer."""
-    blocked = {item["phase"] for item in state["blockers"]}
+    blocked = {item["phase"] for item in state["blockers"] if not _unused_audit_traces(state, item)}
     journey = state["journey"]
     # Readiness for Ethos differs from readiness for later execution.
-    # Audit needs completed-run traces, not an authoring provider or runner.
-    required = COMMON_PREREQUISITES | {"data" if journey == "audit" else "runtime"}
+    required = COMMON_PREREQUISITES | (
+        {"runtime"} if journey != "audit" else set() if audit_state.traces_unused(state) else {"data"}
+    )
     setup_done = (
         bool(state["agent"])
         and (journey == "audit" or bool(state["setup"]))
@@ -542,6 +607,12 @@ def checklist(state: dict, *, state_only: bool = False) -> list[dict]:
     )
     ethos_done = not state_only and state["ethos"]["stage"] == "complete" and "ethos" not in blocked
     completed = state["journey_status"].get(journey) == "complete" and journey not in blocked
+    if journey == "audit":
+        completed = bool(completed and audit and audit["complete"])
+    elif journey == "expand" and expansion_state.record(state) is not None:
+        completed = bool(completed and expansion and expansion["complete"])
+    elif isinstance(state["scopes"].get(journey), dict):
+        completed = completed and not state["scopes"][journey].get("needs_review")
     rows = [
         {
             "label": CHECKLIST_LABELS[0],
@@ -569,6 +640,51 @@ def checklist(state: dict, *, state_only: bool = False) -> list[dict]:
     return rows
 
 
+def _unused_audit_traces(state: dict, blocker: dict) -> bool:
+    return audit_state.traces_unused(state) and blocker["id"] == "data" and blocker["phase"] in {"setup", "audit"}
+
+
+def downstream_started(state: dict) -> bool:
+    expansion = expansion_state.record(state) if state["journey"] == "expand" else None
+    return state["journey_status"].get(state["journey"]) in {"in_progress", "complete"} or bool(
+        expansion and expansion.get("execution")
+    )
+
+
+def active_blockers(state: dict, *, state_only: bool = False, ethos_optional: bool = False) -> list[dict]:
+    """Present dependencies at the action they block, retaining all saved evidence."""
+    shared_done = all(row["complete"] for row in checklist(state, state_only=state_only)[: 1 if ethos_optional else 2])
+    if not state_only and expansion_state.trace_ethos_optional(state):
+        shared_done = shared_done or checklist(state)[0]["complete"]
+    started = downstream_started(state)
+    later_requirements = {"environment", "services", "data", *DEFERRED}
+    return [
+        item
+        for item in state["blockers"]
+        if not _unused_audit_traces(state, item)
+        and (
+            item["phase"] in {"setup", "ethos"}
+            or (shared_done and item["phase"] == state["journey"] and (started or item["id"] not in later_requirements))
+        )
+    ]
+
+
+def audit_presentation_state(state: dict, audit: dict | None) -> dict:
+    if state["journey"] != "audit" or audit is None or not all(row["complete"] for row in checklist(state)[:2]):
+        return state
+    pending = audit["pending_checkpoint"]
+    recorded = (audit_state.record(state) or {}).get("pending")
+    if any(item["phase"] == "audit" for item in active_blockers(state)):
+        if recorded and state["pending_question"] == recorded["question"]:
+            return {**state, "pending_question": None}
+        return state
+    if pending:
+        return {**state, "pending_question": pending["question"]}
+    if recorded and state["pending_question"] == recorded["question"]:
+        return {**state, "pending_question": None}
+    return state
+
+
 def view(state: dict, *, state_only: bool = False) -> dict:
     policy = runtime_policy()
     provider = policy["providers"].get(state["setup"])
@@ -582,6 +698,17 @@ def view(state: dict, *, state_only: bool = False) -> dict:
     authoring_checks = not state_only and state["journey"] != "audit"
     observations = first_eval_state.observe(Path(state["repository"]), state) if authoring_checks else None
     creation = first_eval_state.derive(state, observations) if authoring_checks else None
+    audit_checks = not state_only and state["journey"] == "audit"
+    audit_observations = audit_state.observe(Path(state["repository"]), state) if audit_checks else None
+    audit = audit_state.derive(state, audit_observations) if audit_observations is not None else None
+    expansion_observations = (
+        expansion_state.observe(Path(state["repository"]), state)
+        if not state_only and state["journey"] == "expand"
+        else None
+    )
+    expansion = expansion_state.derive(state, expansion_observations) if expansion_observations is not None else None
+    state = audit_presentation_state(state, audit)
+    state = expansion_state.presentation_state(state, expansion)
     if (
         creation is not None
         and not creation["complete"]
@@ -597,11 +724,17 @@ def view(state: dict, *, state_only: bool = False) -> dict:
             if not authoring_checks
             else {task: task_lifecycle(Path(state["repository"]), state, task) for task in state.get("tasks", {})}
         ),
-        "checklist": checklist(state, state_only=state_only) if state["journey"] else [],
+        "checklist": checklist(state, state_only=state_only, audit=audit, expansion=expansion)
+        if state["journey"]
+        else [],
         "runtime_requirements": requirements,
         "confirmation_is_runtime_evidence": False,
         "first_eval_observations": observations,
         "first_eval": creation,
+        "audit_observations": audit_observations,
+        "audit": audit,
+        "expansion_observations": expansion_observations,
+        "expansion": expansion,
     }
 
 
@@ -628,6 +761,22 @@ def initialize(
     with working_lock(working_path(repo, "journey-state.lock")):
         state = load_state(repo, state_only=state_only) if state_path(repo).exists() else new_state(repo)
         previous_agent = state["agent"]
+        previous_journey = state["journey"]
+        if (
+            journey == "audit"
+            and previous_journey in {"create", "expand"}
+            and (state["pending_question"] or state["next_handoff"])
+        ):
+            # Identity and setup changes below may clear the outgoing decision.
+            scope = state["scopes"].setdefault(previous_journey, {})
+            if not isinstance(scope, dict):
+                raise ValueError("Saved authoring scope must be a mapping to retain its audit-entry context")
+            scope["audit_entry"] = {
+                "agent": previous_agent,
+                "revision": state["revision"],
+                "pending_question": state["pending_question"],
+                "next_handoff": state["next_handoff"],
+            }
         agent_changed = agent is not None and previous_agent is not None and agent != previous_agent
         if agent is not None and agent != previous_agent:
             state["agent"] = agent
@@ -677,6 +826,17 @@ def initialize(
                 f"Agent changed from {previous_agent!r} to {agent!r}; review which saved context and decisions still apply."
             )
             state["next_handoff"] = "eval-author"
+        if state["journey"] != "audit":
+            for selected in ("create", "expand"):
+                scope = state["scopes"].get(selected)
+                if (
+                    state["journey_status"].get(selected) == "complete"
+                    and isinstance(scope, dict)
+                    and scope.get("needs_review")
+                ):
+                    state["journey_status"][selected] = "in_progress"
+        if not state_only:
+            expansion_state.reconcile_question(repo, state)
         save(repo, state)
         return state
 
@@ -731,17 +891,50 @@ def update(repo: Path, patch: dict, *, expected_revision: int | None = None, sta
         or ("ethos" in patch and patch["ethos"] != {"stage": "review"})
     ):
         raise ValueError("State-only updates accept prerequisites, blockers, routing, and ethos.stage=review only")
+    simulation_scope: str | None = None
+    scopes = patch.get("scopes")
+    if isinstance(scopes, dict):
+        for selected in ("create", "expand"):
+            scope = scopes.get(selected)
+            if isinstance(scope, dict) and "user_simulation" in scope:
+                if simulation_scope is not None:
+                    raise ValueError("Update user simulation for one authoring journey at a time")
+                validate_user_simulation(scope["user_simulation"])
+                simulation_scope = selected
+                if expected_revision is None:
+                    raise ValueError("User simulation updates require --expected-revision from the latest show")
     if state_only and "scopes" in patch:
         scopes = patch["scopes"]
         if (
-            not isinstance(scopes, dict)
-            or set(scopes) != {"audit"}
-            or not isinstance(scopes["audit"], dict)
-            or set(scopes["audit"]) != {"framework", "framework_source"}
+            simulation_scope is not None
+            and set(scopes) == {simulation_scope}
+            and set(scopes[simulation_scope]) == {"user_simulation"}
         ):
-            raise ValueError("State-only updates accept only audit framework and framework_source scope observations")
-        for field, value in scopes["audit"].items():
-            _text(value, f"scopes.audit.{field}")
+            pass
+        elif (
+            isinstance(scopes, dict)
+            and set(scopes) == {"expand"}
+            and isinstance(scopes["expand"], dict)
+            and set(scopes["expand"]) == {"entry_choice"}
+        ):
+            expansion_state.validate_entry_choice(scopes["expand"]["entry_choice"])
+        else:
+            if (
+                not isinstance(scopes, dict)
+                or set(scopes) != {"audit"}
+                or not isinstance(scopes["audit"], dict)
+                or set(scopes["audit"])
+                not in ({"framework", "framework_source"}, {"mode"}, {"framework", "framework_source", "mode"})
+            ):
+                raise ValueError(
+                    "State-only updates accept only audit framework and framework_source observations or mode decisions, "
+                    "or expansion entry_choice or a user_simulation decision"
+                )
+            for field, value in scopes["audit"].items():
+                if field == "mode":
+                    audit_state.validate_mode(value)
+                else:
+                    _text(value, f"scopes.audit.{field}")
     if "ethos" in patch:
         if (
             not isinstance(patch["ethos"], dict)
@@ -762,11 +955,28 @@ def update(repo: Path, patch: dict, *, expected_revision: int | None = None, sta
     with working_lock(working_path(repo, "journey-state.lock")):
         state = load_state(repo, state_only=state_only)
         previous = copy.deepcopy(state)
+        if simulation_scope is not None and state["journey"] != simulation_scope:
+            raise ValueError("Select the authoring journey before changing user simulation")
         create_patch = patch.get("scopes", {}).get("create") if isinstance(patch.get("scopes"), dict) else None
-        if state["journey"] == "audit" and any(
-            isinstance(patch.get(field), dict) and "create" in patch[field] for field in ("scopes", "journey_status")
+        scope_patch = patch.get("scopes", {})
+        expand_patch = scope_patch.get("expand") if isinstance(scope_patch, dict) else None
+        existing_audit_choice = (
+            state_only
+            and set(patch) == {"scopes"}
+            and set(scope_patch) == {"expand"}
+            and isinstance(expand_patch, dict)
+            and set(expand_patch) == {"entry_choice"}
+            and expand_patch["entry_choice"]["kind"] == "existing_audit"
+        )
+        if (
+            state["journey"] == "audit"
+            and not existing_audit_choice
+            and any(
+                isinstance(patch.get(field), dict) and {"create", "expand"} & patch[field].keys()
+                for field in ("scopes", "journey_status")
+            )
         ):
-            raise ValueError("Select an authoring journey before updating creation progress")
+            raise ValueError("Select an authoring journey before updating creation progress or expansion progress")
         prior_create = state["scopes"].get("create", {})
         if (
             isinstance(patch.get("scopes"), dict)
@@ -781,6 +991,62 @@ def update(repo: Path, patch: dict, *, expected_revision: int | None = None, sta
         )
         if typed_create and expected_revision is None:
             raise ValueError("Creation scope updates require --expected-revision from the latest show")
+        prior_expand = state["scopes"].get("expand", {})
+        if (
+            isinstance(prior_expand, dict)
+            and "audit_handoff" in prior_expand
+            and isinstance(scope_patch, dict)
+            and "expand" in scope_patch
+        ):
+            if not isinstance(expand_patch, dict):
+                raise ValueError("Retain the selected audit handoff when updating expansion scope")
+            if expected_revision is None:
+                raise ValueError("Audit handoff scope updates require --expected-revision from the latest show")
+        if isinstance(expand_patch, dict) and "entry_choice" in expand_patch:
+            expansion_state.validate_entry_choice(expand_patch["entry_choice"])
+            if state["journey"] != "expand" and not existing_audit_choice:
+                raise ValueError("Expansion entry choices require the expansion journey")
+            if expected_revision is None:
+                raise ValueError("Expansion entry choices require --expected-revision from the latest show")
+        retained_expansion = expansion_state.record(state) is not None
+        typed_expansion = isinstance(expand_patch, dict) and ("lifecycle" in expand_patch or retained_expansion)
+        expansion_status = isinstance(patch.get("journey_status"), dict) and "expand" in patch["journey_status"]
+        if retained_expansion and isinstance(scope_patch, dict) and "expand" in scope_patch:
+            if not isinstance(expand_patch, dict):
+                raise ValueError("Retain structured expansion progress when updating its scope")
+        if not existing_audit_choice and (
+            typed_expansion
+            or retained_expansion
+            and (expansion_status or state["journey"] == "expand" and "pending_question" in patch)
+        ):
+            if state["journey"] != "expand":
+                raise ValueError("Select the expansion journey before updating expansion progress")
+            if expected_revision is None:
+                raise ValueError("Expansion updates require --expected-revision from the latest show")
+        if isinstance(expand_patch, dict) and "audit_handoff" in expand_patch:
+            if expand_patch["audit_handoff"] != (
+                prior_expand.get("audit_handoff") if isinstance(prior_expand, dict) else None
+            ):
+                raise ValueError("Select audit recommendations through the reviewed audit next action")
+        audit_patch = scope_patch.get("audit") if isinstance(scope_patch, dict) else None
+        prior_audit = state["scopes"].get("audit", {})
+        retained_audit = isinstance(prior_audit, dict) and "lifecycle" in prior_audit
+        retained_mode = isinstance(prior_audit, dict) and "mode" in prior_audit
+        if (
+            isinstance(scope_patch, dict)
+            and "audit" in scope_patch
+            and (retained_audit or retained_mode)
+            and not isinstance(audit_patch, dict)
+        ):
+            raise ValueError("Retain structured audit progress and its chosen approach when updating its scope")
+        typed_audit = isinstance(audit_patch, dict) and (
+            "lifecycle" in audit_patch or "mode" in audit_patch or retained_audit or retained_mode
+        )
+        audit_status = isinstance(patch.get("journey_status"), dict) and "audit" in patch["journey_status"]
+        if (typed_audit or audit_status) and state["journey"] != "audit":
+            raise ValueError("Select the audit journey before updating audit progress")
+        if (typed_audit or audit_status) and expected_revision is None:
+            raise ValueError("Audit scope and completion updates require --expected-revision from the latest show")
         if expected_revision is not None and expected_revision != state["revision"]:
             raise ValueError("State changed; reload before updating")
         selected_path = patch.get("ethos", {}).get("path", state["ethos"]["path"])
@@ -788,25 +1054,65 @@ def update(repo: Path, patch: dict, *, expected_revision: int | None = None, sta
         if path_changed and expected_revision is None:
             raise ValueError("Selecting ETHOS.md requires --expected-revision from the latest show")
         if state_only and "scopes" in patch:
-            if state["journey"] != "audit":
-                raise ValueError("State-only framework observations require the audit journey")
-            if not isinstance(state["scopes"].get("audit", {}), dict):
-                raise ValueError("Saved audit scope must be a mapping; preserve it for review before updating")
+            if "audit" in patch["scopes"]:
+                if state["journey"] != "audit":
+                    raise ValueError("State-only framework observations require the audit journey")
+                if not isinstance(state["scopes"].get("audit", {}), dict):
+                    raise ValueError("Saved audit scope must be a mapping; preserve it for review before updating")
         prior_draft = copy.deepcopy(state["ethos"]["draft"])
         for field, value in patch.items():
             if state_only and field == "scopes":
-                # These are prerequisite observations, not a new scope agreement.
-                # Preserve every existing trace, selection, approval, and source.
-                state["scopes"].setdefault("audit", {}).update(copy.deepcopy(value["audit"]))
+                # Metadata changes preserve source selections and historical decisions.
+                selected = next(iter(value))
+                prior_scope = state["scopes"].get(selected, {})
+                if not isinstance(prior_scope, dict):
+                    prior_scope = {"legacy_context": prior_scope}
+                state["scopes"][selected] = {**copy.deepcopy(prior_scope), **copy.deepcopy(value[selected])}
             elif field in {"prerequisites", "ethos", "scopes", "journey_status"}:
                 if not isinstance(value, dict):
                     raise ValueError(f"{field} must be a mapping")
                 changes = copy.deepcopy(value)
-                if field == "scopes" and typed_create:
+                if field == "scopes" and isinstance(create_patch, dict) and isinstance(prior_create, dict):
                     changes["create"] = {**copy.deepcopy(prior_create), **changes["create"]}
+                if field == "scopes" and isinstance(audit_patch, dict) and isinstance(prior_audit, dict):
+                    changes["audit"] = {**copy.deepcopy(prior_audit), **changes["audit"]}
+                if (
+                    field == "scopes"
+                    and isinstance(expand_patch, dict)
+                    and isinstance(prior_expand, dict)
+                    and (typed_expansion or "entry_choice" in expand_patch or "user_simulation" in expand_patch)
+                ):
+                    changes["expand"] = {**copy.deepcopy(prior_expand), **changes["expand"]}
+                if (
+                    field == "scopes"
+                    and isinstance(expand_patch, dict)
+                    and (typed_expansion or "entry_choice" in expand_patch or "user_simulation" in expand_patch)
+                    and not isinstance(prior_expand, dict)
+                ):
+                    changes["expand"] = {"legacy_context": copy.deepcopy(prior_expand), **changes["expand"]}
+                if (
+                    field == "scopes"
+                    and not typed_expansion
+                    and isinstance(expand_patch, dict)
+                    and isinstance(prior_expand, dict)
+                    and "audit_handoff" in prior_expand
+                ):
+                    changes["expand"] = {
+                        "audit_handoff": copy.deepcopy(prior_expand["audit_handoff"]),
+                        **changes["expand"],
+                    }
                 state[field].update(changes)
             else:
                 state[field] = copy.deepcopy(value)
+        if audit_state.mode(previous) != audit_state.mode(state):
+            lifecycle = audit_state.record(state)
+            if lifecycle is not None:
+                for key in ("checks_approval", "findings_review", "findings_final", "next_action", "pending"):
+                    lifecycle[key] = None
+            if "audit" in state["journey_status"]:
+                state["journey_status"]["audit"] = "in_progress"
+            if lifecycle is not None and state["ethos"]["stage"] == "complete":
+                state["pending_question"] = None
         proposed = patch.get("ethos", {})
         if path_changed:
             state["ethos"].update(
@@ -820,7 +1126,7 @@ def update(repo: Path, patch: dict, *, expected_revision: int | None = None, sta
             )
             invalidate_scopes(state)
             if "pending_question" not in patch:
-                state["pending_question"] = "Review the selected ETHOS.md and confirm its intended behavior."
+                state["pending_question"] = ETHOS_SELECTED_QUESTION
             if "next_handoff" not in patch:
                 state["next_handoff"] = "ethos-orchestrate"
         revising_intent = proposed.get("stage", "complete") not in {"complete", "review"}
@@ -837,9 +1143,39 @@ def update(repo: Path, patch: dict, *, expected_revision: int | None = None, sta
         validate(state, check_size=state_only)
         if not state_only and state["journey"] != "audit":
             first_eval_state.transition(repo, previous, state)
+            expansion_state.transition(repo, previous, state)
+            if patch.get("journey_status", {}).get("expand") == "complete":
+                expansion = expansion_state.derive(state, expansion_state.observe(repo, state))
+                if expansion is not None:
+                    if not expansion["complete"]:
+                        raise ValueError("Expansion completion requires current user acceptance of every agreed task")
+                    checkpoint = expansion_state.checkpoint(state, expansion)["stage"]
+                    if checkpoint != "expansion_completion":
+                        raise ValueError(
+                            f"Use {checkpoint} to resolve the current expansion checkpoint before finishing"
+                        )
+        if (simulation_scope == "create" or user_simulation_enabled(previous) != user_simulation_enabled(state)) and (
+            not user_simulation_enabled(previous) or not user_simulation_enabled(state)
+        ):
+            creation = first_eval_state.record(state)
+            if creation is not None and (
+                first_eval_state.user_sim_tasks(creation) or (creation["selection"] or {}).get("user_sim")
+            ):
+                first_eval_state.revoke_execution(creation)
+        if not state_only and state["journey"] != "audit":
             creation = first_eval_state.progress(repo, state)
             if patch.get("journey_status", {}).get("create") == "complete" and creation and not creation["complete"]:
-                raise ValueError("Creation completion requires current selected native runs and their exact review")
+                raise ValueError(
+                    "Creation completion requires approved validated build-only tasks or current selected native runs and their exact review"
+                )
+        if not state_only and state["journey"] == "audit":
+            audit = audit_state.transition(repo, previous, state)
+            audit_state.retain_handoff(previous, state)
+            if patch.get("journey_status", {}).get("audit") == "complete":
+                if audit is None:
+                    audit = audit_state.progress(repo, state)
+                if not audit or not audit["complete"]:
+                    raise ValueError("Audit completion requires current typed progress and reviewed findings")
         if (
             not state_only
             and state["ethos"]["draft_confirmed"]
@@ -874,9 +1210,13 @@ def confirm_ethos(
             raise ValueError("The reviewed ETHOS.md path must match the selected document; supply --ethos")
         if reviewed_digest != ethos_digest(repo, ethos_path):
             raise ValueError("ETHOS.md differs from the reviewed content; review the saved file")
+        if state["ethos"]["remaining_questions"]:
+            raise ValueError("Resolve the saved intent questions before confirming ETHOS.md")
+        review_pending = state["ethos"]["stage"] != "complete"
         state["ethos"].update(
             stage="complete", confirmed_digest=reviewed_digest, confirmation_source=source, validation=validation
         )
+        expansion_state.reconcile_question(repo, state, answered_ethos_review=review_pending)
         save(repo, state)
         return state
 
@@ -927,6 +1267,28 @@ def import_legacy(repo: Path) -> dict:
         return state
 
 
+def existing_audit_available(repo: Path, state: dict) -> bool:
+    """Inspect only retained report references, without reconciling upstream audit evidence."""
+    lifecycle = audit_state.record(state)
+    findings = lifecycle.get("findings") if lifecycle else None
+    if not findings or "content" not in findings:
+        return False
+    try:
+        for key in ("report", "content"):
+            ref = findings[key]
+            path = _task_local_path(repo, ref["path"])
+            if _file_digest(path, MAX_BYTES)[0] != ref["digest"]:
+                return False
+        content = read_json(_task_local_path(repo, findings["content"]["path"]))
+        recommendations = content.get("recommendations") if isinstance(content, dict) else None
+        if not isinstance(recommendations, list) or not recommendations:
+            return False
+        audit_state.recommendation_ids([row["id"] for row in recommendations])
+        return True
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
@@ -941,6 +1303,9 @@ def main() -> int:
     init.add_argument("--journey", choices=JOURNEYS)
     init.add_argument("--setup", choices=("gym", "harbor"))
     commands.add_parser("show", help="Read state and derive checklist without writing")
+    commands.add_parser(
+        "improvement-entry", help="Detect usable saved audit findings without writes or other evidence reads"
+    )
     relocation = commands.add_parser(
         "rebind", help="Recover relocated state and reopen approvals; preserve prior context"
     )
@@ -966,6 +1331,15 @@ def main() -> int:
         if args.state_only and args.command not in {"init", "show", "update"}:
             raise ValueError("--state-only supports prerequisite init, show, and update only")
         repo = repository_root(args.repo)
+        if args.command == "improvement-entry":
+            try:
+                state_path(repo).stat()
+            except FileNotFoundError:
+                available = False
+            else:
+                available = existing_audit_available(repo, load_state(repo, state_only=True))
+            print(json.dumps({"existing_audit": available}))
+            return 0
         if args.command == "init":
             state = initialize(
                 repo, agent=args.agent, journey=args.journey, setup=args.setup, state_only=args.state_only
@@ -993,6 +1367,12 @@ def main() -> int:
         elif args.command == "import-legacy":
             state = import_legacy(repo)
         else:
+            if args.state_only:
+                try:
+                    state_path(repo).stat()
+                except FileNotFoundError:
+                    print(json.dumps({"state": None, "persisted": False}))
+                    return 0
             state = load_state(repo, state_only=args.state_only)
         print(json.dumps(view(state, state_only=args.state_only), indent=2))
         return 0

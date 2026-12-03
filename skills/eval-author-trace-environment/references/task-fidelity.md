@@ -34,7 +34,7 @@ from satisfying a final, consolidated instruction. Claim multi-turn behavior
 only when the selected runtime delivers the evidenced turns in order, preserves
 state between them, and retains checks that depend on the later turn. Otherwise
 report the narrower final-state capability or the unsupported runtime need.
-Do not hide an essential correction in the grader, invent follow-ups, or add a
+Do not hide an essential correction in the verifier, invent follow-ups, or add a
 random turn count to create difficulty.
 
 ## Check setup before interpreting baseline failures
@@ -88,6 +88,10 @@ result. Use trusted runtime events for behavior checks; an agent-written log is
 not independent execution evidence. Keep prerequisite and preservation checks
 with their scored outcome so the untouched task still fails every scored check.
 
+Apply the shared [simple-cheat screen](../../eval-author/references/task-validation.md#screen-simple-cheats)
+to the reachable grading path before qualification, retaining task-specific
+controls and unresolved trust boundaries alongside this review.
+
 ## Try both incorrect and equivalent solutions
 
 The required no-action, reference, and negative controls remain unchanged.
@@ -113,7 +117,7 @@ alone establishes neither fairness nor difficulty.
 
 ## Inspect the delivered environment and retain evidence honestly
 
-Keep reference patches, hidden tests, grader helpers, and expected outputs out
+Keep reference patches, hidden tests, verifier helpers, and expected outputs out
 of agent-visible images, mounts, package assets, and histories. Encoding them or
 deleting them in a later image layer does not establish absence. Inspect the
 actual runtime visibility as well as source layout. Rebuild and rerun affected

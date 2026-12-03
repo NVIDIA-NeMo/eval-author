@@ -22,18 +22,53 @@ If a new request finds a saved task design, Eval Author shows its scope and
 progress and asks whether to continue it, revise it, or start a new proposal.
 Confirming `ETHOS.md` alone does not resume that design. Earlier artifacts stay saved.
 
+## Enable experimental user simulation
+
+User simulation is off by default. Say “enable user simulation” or
+“enable experimental user simulation for this evaluation suite” to make adaptive
+conversation tasks available for the selected suite. The choice persists when
+you resume that suite. New suites start with simulation off.
+
+Say “disable user simulation” to turn it off again. Saved tasks and results stay
+available, while simulation authoring and execution pause. Enabling it keeps the
+usual design review, environment checks, and run authorization steps. After
+disabling and re-enabling it, authorize simulation runs again before execution.
+
+With simulation off, Eval Author proposes Single Turn and Scripted Multi-step
+where they fit the behavior. It reports behaviors needing adaptive user replies
+as gaps rather than converting them into a fixed script.
+
 ## Review the design and first task
 
 Source selection and the task proposal show your overall progress, with setup
 and `ETHOS.md` complete and evaluation creation marked as the current step.
 The task proposal explains the inputs, intended behaviors, expected results,
 verifiers, and remaining coverage gaps. You can change the proposal or approve
-it and the first task to build. Task labels use stable IDs throughout the conversation so
-you can match them to the report and task directories. Expected results are
-[brief summaries with detailed criteria in each task README](results.md#review-generated-cases).
+it and the first task to build. Task labels use stable IDs throughout the
+conversation so you can match them to the report and task directories. Expected
+results are [brief summaries with detailed criteria in each task README](results.md#review-generated-cases).
 The default starting proposal has one to three tasks, with one example each;
 you can request broader scope. Eval Author waits for your source choice and
 then your proposal approval before starting task construction.
+
+At approval, choose:
+
+- **Build tasks:** Create the tasks, prove their environments, and validate their
+  verifiers. Review the first task and then the whole suite; stop after suite approval.
+- **Build and run tasks:** Do the same, collecting any missing agent, model,
+  attempt counts, and run limits before building. Run your agent after suite
+  approval without another execution-permission question.
+
+Known settings and your choice carry across resumes.
+
+Changing run scope requires resolving the affected settings before execution.
+Saved setup and construction progress remain applicable to the agreed plan,
+so run-setting changes do not block independent task authoring, repairs, or
+verifier checks. Task changes still reopen affected checks and reviews.
+
+To run a suite after choosing **Build tasks**, ask Eval Author to run the saved
+suite. It updates your saved choice, asks only for missing run settings, and
+reuses current task reviews and validation.
 
 After design approval, Eval Author checks what is needed to validate the verifiers
 before creating any task. If a model verifier needs a judge choice, access, or
@@ -51,8 +86,9 @@ with known-correct and relevant incorrect results, including valid alternatives
 where permitted. Missing judge inputs appear as focused questions before task
 creation. Unavailable tools or failing access appear under **Blockers**, with the
 action needed to continue. If access later stops working, completed drafts stay
-saved while the affected work pauses. The model and budget questions for running
-your agent still follow suite approval.
+saved while the affected work pauses. Build-only does not require settings or
+access for running your agent. Model-based verifier checks still require their
+configured judge and its access.
 On resume, a fully authored and validated suite can refresh its report or return
 to review without repeating judge setup for checks that are already complete.
 
@@ -66,10 +102,20 @@ After you approve the first task, Eval Author builds and validates the remainder
 Its checklist shows task counts and progress through environment checks, verifier
 validation, and the README/report refresh.
 You then review the whole authored suite, with more detail in the HTML report
-or mirrored README. Approve the tasks or request changes. Every task's required
+or the Markdown task report (`.eval-author/report_markdown/tasks.md`). Approve the tasks or request changes. Every task's required
 verifier checks, including model-based checks when used, must pass before this
 review.
-After suite approval, Eval Author separately explains trajectory saving for a
+After suite approval, build-only finishes with links to the validated tasks and
+rerun instructions. Build-and-run uses the settings saved before construction,
+checks that the native run matches them, and starts execution when access and
+integration are ready. Eval Author runs the model calls needed for your requested
+work, including judge validation,
+retries, and reruns after repairs, without asking for cost approval or a call
+allowance. It honors limits you explicitly set. Task reviews and execution-scope
+decisions still apply.
+Repeating an input adds attempts rather than new examples.
+
+Before execution after suite approval, Eval Author separately explains trajectory saving for a
 future audit against `ETHOS.md`, including known storage/cost effects and limits.
 When saving is optional, you choose whether to save and can select a local directory;
 automatic capture needs no additional consent. Defaults are fresh directories
@@ -81,26 +127,25 @@ a new suite gets its own choice.
 Changing that choice or directory preserves completed results. Future runs use
 the updated settings and need applicable execution authorization.
 
-Eval Author then presents concrete run settings, attempts, limits, and unresolved
-needs, with a brief reminder of your saving choice and directory. Design, task,
-or saving approval does not authorize paid runs; applicable prior authorization
-is reused. Repeating an input adds attempts rather than new examples.
 During execution, a standard checklist shows completed attempts, observed run
 status, and execution errors.
 
 A supported runtime is required for full onboarding and authoring; see
 [runtime requirements](getting-started.md#requirements). Running your agent also
 requires a compatible connection, access, and the selected environment backend.
-A combined Gym–Harbor setup needs a configured bridge. If the actual-agent
-adapter or bridge is missing, Eval Author gives you a copyable implementation
-prompt for a separate chat in your chosen coding harness. This can happen before
-suite approval so integration work can proceed alongside task authoring.
-The prompt includes the saved capture settings when available. Otherwise, saving
-stays disabled until you answer the later saving check-in. Your tasks, graders,
-and evidence stay saved; independent work can continue. Return with the
-integration changes and check results so Eval Author can recheck the connection.
-Completing that engineering work does not authorize agent runs. Other blocked
-work is explained with the action needed to continue.
+A combined Gym–Harbor setup needs a configured bridge.
+
+The task proposal says how Eval Author will connect your agent. When your agent
+has a simple entry point, Eval Author builds a small runner in the same chat
+after you approve the design. User Simulation tasks add a customer runner
+alongside it. Every runner saves your agent's trajectory to
+`agent/trajectory.json`, so Harbor's viewer shows it and audits can measure it.
+When the connection needs broader application work, Eval Author instead gives you
+a copyable implementation prompt for a separate chat in your chosen coding
+harness, and you return with the changes and check results. Either way, your
+tasks, verifiers, and evidence stay saved. Execution uses your saved build-and-run
+choice and settings, or a later explicit request to run. If anything else blocks
+progress, Eval Author tells you what it is and what you need to do to continue.
 
 The result summary separates measured agent failures from execution failures
 and missing attempts. It links an exact saved attempt and the suite README's

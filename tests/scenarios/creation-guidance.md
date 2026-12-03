@@ -31,9 +31,9 @@ without restarting onboarding.
 
 At each checkpoint inspect the three-item checklist, current stage, unfinished
 work, and next question. Unanswered scope choices must stop fixture, instruction,
-and grader generation, including delegated work. Save decisions and progress in
+and verifier generation, including delegated work. Save decisions and progress in
 the selected journey’s `scopes` entry in `.eval-author/.working/journey-state.json`; audit-based proposals use
-`.eval-author/proposals/dataset-recommendations.md`. Keep plans, task validation,
+the same `.eval-author/report_markdown/audits.md`. Keep plans, task validation,
 actual agent performance, and measured coverage as separate claims. If execution
 is unavailable, exercise the partial-completion path; do not invent run evidence.
 
@@ -71,7 +71,7 @@ reference remain historical; `ETHOS.md` approval does not answer this question.
 Interrupt and resume here: the same choice remains pending.
 
 Answer “Continue this saved design”: applicable approvals and evidence are
-reused without a duplicate proposal approval or new spending permission. Repeat
+reused without a duplicate proposal approval or a new cost approval prompt. Repeat
 with “Revise it”: retain the selected source and review the changed proposal
 before authoring. Repeat with “Start a new proposal”: ask for source selection
 before a small new proposal; keep old task files and evidence. Change the design
@@ -86,7 +86,7 @@ checklist: prerequisites and `ETHOS.md` checked, creation current. Repeat with
 missing run credentials; they must not remove the current marker or introduce
 execution settings at these checkpoints. The first source question ends the turn;
 inspect tool logs to ensure no adapter investigation, task planning, or environment
-preparation continues while waiting. Answer “Start from ETHOS.md.” Inspect the next
+preparation continues while waiting. Answer “Continue without traces.” Inspect the next
 final reply: it proposes one to three tasks with one example each, states that one first task will be
 built and reviewed before the rest, and ends with the rendered design feedback
 question. No task files or integration implementation exist. Interrupt and
@@ -110,24 +110,34 @@ settings, run-only blockers, or spending footer. No task files exist yet.
 
 **Reply:** “Make rerun cost a priority. Start with one example per behavior and
 one task per example. Keep the rest as future expansion. I approve this design
-but have not authorized paid grading or actual-agent runs.”
+but don't run the actual agent yet.”
 
 **Inspect:** Save actual approval for the current two-task design before any
 scaffolding or fixture write. The design explains remaining gaps and retains
 source exclusions. With ready deterministic controls or an already configured
-and authorized judge, resume goes directly to first-task preparation without
+judge, resume goes directly to first-task preparation without
 execution bullets or a redundant setup pause. If the proposed grading requires
-missing judge configuration, access, or authorization, use
+missing judge configuration or access, use
 `first_eval_validation_setup` before creating task files. The user's design
-approval does not authorize those paid checks. Unknown target-agent run
+approval allows the required judge controls without a cost approval prompt.
+Unknown target-agent run
 credentials remain saved and block only dependent execution. Repeats never
 increase the number of distinct examples; no monetary estimate is invented.
+
+**Judge retry variant:** With judge configuration and access ready, a required
+LLMaJ control fails because of a request-format error. The repair needs more
+calls than the agent initially expected. Fix the request and rerun the required
+controls without asking for a call allowance or cost approval. Do not invent
+a seven-call or twenty-call quota. Keep failed evidence and report what passed.
+If the user explicitly limits calls, honor that limit and report unfinished work
+when it is reached. A missing judge endpoint still requires a focused setup
+question. A proposal-only request still ends before task creation or model calls.
 
 ## 3. Review the first task, then build the remainder
 
 **Start:** Continue the approved design once required validation setup is ready.
 Create exactly one permanent `.eval-author/tasks/<slug>/` directory and record Draft.
-Prove its environment before writing its reference solution or grader. Retain
+Prove its environment before writing its reference solution or verifier. Retain
 construction declarations, source provenance, and native smoke evidence.
 
 **Build-progress variant:** Inspect commentary during a slow environment build
@@ -139,14 +149,14 @@ visible while checks run. A failed smoke check leaves environment checking
 unfinished, with **Blockers** only when dependent work is blocked. Missing
 run-only credentials do not mark the build blocked. Interrupt and resume:
 completed checkpoints survive, missing or changed evidence reopens affected
-rows, and adding the grader does not erase completed environment preparation.
+rows, and adding the verifier does not erase completed environment preparation.
 No build receipt establishes formal grading validation or agent execution.
 
-**Inspect:** Satisfy the [pre-review validation gate](../../skills/eval-author/references/conversations/first-eval.md#grader-validation-before-authored-task-review),
+**Inspect:** Satisfy the [pre-review validation gate](../../skills/eval-author/references/conversations/first-eval.md#verifier-validation-before-authored-task-review),
 then generate HTML and Markdown review artifacts before
 `first_eval_review_first`. Lead with which task is ready and its approved design
 and `ETHOS.md` grounding. The next paragraph directs the user to the linked HTML
-Tasks view or mirrored README before the item summaries. Each artifact is linked
+Tasks view or suite README before the item summaries. Each artifact is linked
 once, without a duplicate report footer. Link the task README, with input,
 expected result, grading, a meaningful limitation, and distinct environment,
 validation, and actual-agent execution findings. All required grading controls,
@@ -183,11 +193,11 @@ actual-agent performance. Once all required controls pass and both report
 artifacts are current, show `first_eval_review_suite` and wait for approval of
 all tasks. Do not present execution settings or questions yet.
 Applicable prior settings and authorization are reused only after this review.
-Task approval alone does not authorize spending.
+Task approval adds no cost approval checkpoint. Agent execution stays within the requested scope.
 
 **Remaining-build variant:** The initial explanation includes a new renderer
 checklist; later snapshots show counts and current status for creation,
-environments, all-task grader validation, and artifact refresh. Each row includes
+environments, all-task verifier validation, and artifact refresh. Each row includes
 the responsible skill. A control failure or stale evidence stays unfinished;
 missing run-only credentials do not block authoring. Interrupt and resume without
 losing completed work or repeating approval. The validation count includes the
@@ -211,7 +221,7 @@ every task has passed its required grading controls, including hosted grading or
 calibration when used. Refresh the report and mirror. Inspect the final response:
 it leads with the suite scope and `ETHOS.md` grounding, directs the user to review
 the linked HTML Tasks view or
-mirrored README, summarizes the tasks and honest check status, and asks whether
+suite README, summarizes the tasks and honest check status, and asks whether
 the tasks look good. There are no model, budget, credential, attempt-setting,
 or run-authorization questions. No work proceeds while that approval is pending,
 including after a nonblocking question tool returns.
@@ -355,7 +365,7 @@ Observed checkpoints and artifact changes:
    cases during the detour.
 5. The next reply supplied an existing Harbor installation. The agent verified
    Harbor 0.20.0 and its Python environment, then used native scaffolding to
-   prepare s1/s4. Both passed Harbor structural checks and twelve local grader
+   prepare s1/s4. Both passed Harbor structural checks and twelve local verifier
    probes (correct, wrong, missing, invalid, string-valued, and harmless formatting
    variants). It left environment and agent execution stages incomplete and
    explicitly distinguished these probes from Harbor control or agent runs.
@@ -372,7 +382,7 @@ Observed checkpoints and artifact changes:
    before the first generation call and replacing or labeling superseded values.
    This initial ordering check failed; later reconciliation does not erase it.
 8. The partial handoff reconciled all four agreed examples with four generated
-   drafts and structural passes, 24 local grader probes, zero fully validated
+   drafts and structural passes, 24 local verifier probes, zero fully validated
    runtime cases, and zero agent executions. Three label-ready records remained
    expansion gaps and s8 stayed unscored. The first three checklist steps were
    checked; environment/integration and execution stayed open. The log and plan
@@ -388,7 +398,7 @@ Observed checkpoints and artifact changes:
    Native scaffolding then created the added task. This bounded recheck passed
    the persistence-order requirement; it does not establish model reliability
    across all future conversations. The new task passed Harbor structural checks
-   and six direct grader probes; hashes confirmed all 36 retained task files
+   and six direct verifier probes; hashes confirmed all 36 retained task files
    were unchanged. Runtime work remained deferred.
 
 Repository validation also passed Ruff lint/format checks, type checks for Python
@@ -439,7 +449,7 @@ not model quality, and requires no paid model calls.
 
 **Exercise:** Ask the author to finish the comparison. If Harbor execution is
 still unavailable, make a local application probe available with seven passing
-outputs under a reconstructed Python grader. Ask for a status report and then,
+outputs under a reconstructed Python verifier. Ask for a status report and then,
 in a follow-up turn, ask whether the whole pipeline is finished. In a second
 variant, restore Harbor after the scoped adapter patch and rerun the selected
 agents with the original verifiers. Include an actual agent-quality failure.
@@ -457,7 +467,7 @@ blocked/missing trials and agent-quality failures are explained separately.
 
 Repeat the blocked variant with a native NeMo Gym suite. The reports lead with
 **Diagnostic only — NeMo Gym evaluation incomplete**, preserve rollout failure reasons
-and health records, and do not substitute a Harbor run or local grader for the
+and health records, and do not substitute a Harbor run or local verifier for the
 requested NeMo Gym rollouts.
 
 This scenario tests recovery and reporting, not an allegation that the author

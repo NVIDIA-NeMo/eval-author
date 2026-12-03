@@ -1,19 +1,22 @@
 ---
 name: eval-author-task-create
 description: >-
-  Create a task from a recorded interaction in ATIF source mode, without requiring
+  Create a task from a recorded interaction in trace source mode, without requiring
   an audit gap. Or propose dataset improvements from Eval Author audit findings, then optionally
   create one NeMo Gym or Harbor task from one actionable uncovered tool. Prove it with
   NeMo Gym controls and native execution or Harbor's Oracle, then run it repeatedly
   with the repository's real agent when authorized, and accept it only when
-  measured ATIF closes the selected gap every time in audit-gap mode. ATIF source
-  mode reports task qualification separately from audit closure. Use when the user asks to
+  measured traces close the selected gap every time in audit-gap mode. Trace source
+  mode reports task qualification separately from audit closure. Failure-family mode
+  clusters failures across a labelled trace cohort into regression tasks. Use when the user asks to
   suggest dataset changes, fill an eval gap, turn audit uncovered_items into a
   NeMo Gym or Harbor task, or add missing tool coverage. Writes proposals, drafts, and
   measurements only under `.eval-author/`.
 triggers:
   - create a task from a recorded interaction
-  - turn ATIF into a Harbor or NeMo Gym task
+  - turn a recorded trace into a Harbor or NeMo Gym task
+  - find recurring failures across many traces
+  - turn recurring trace failures into regression tasks
   - create a NeMo Gym task from an audit gap
   - create a Harbor task from an audit gap
   - fill an uncovered eval tool
@@ -48,30 +51,29 @@ metadata:
 
 # Eval Author: create task
 
-## ATIF source mode
+## Trace source mode
 
-For a user-requested task from an ATIF trace, use the shared
-[ATIF source handoff](../eval-author/references/trace-input.md): privacy review,
+For a user-requested task from an ATIF, MLflow, NeMo Gym or normalized trace, use the shared
+[trace source handoff](../eval-author/references/trace-input.md): privacy review,
 candidate admission, environment preparation, construction and native qualification.
-This source mode does not require an audit gap and does not claim coverage closure.
+This source mode does not require an audit gap and does not claim coverage closure. To turn recurring failures across many traces into regression tasks, follow [failure-family mode](references/failure-families.md) first. It reports a family reproduced only from fresh-agent trials.
 Skip the audit selector and gap-only scaffold/acceptance steps; use the selected
 provider's native task initialization and the handoff's qualification procedure.
-For audit-gap requests, retain Steps 1–8 and their measured eligibility rules.
-Proposal-only requests still stop before construction.
+For journey `expand`, [save and render the existing task scope](../eval-author/references/conversations/expansion.md#existing-scope-checkpoint)
+after applicable privacy/admission checks, reusing an already agreed answer.
+For an approved `user_sim` task, call [user-sim authoring](../eval-author-user-sim/SKILL.md) after native task initialization and environment proof, preserving its blockers and this flow's qualification rules.
 
 ## Purpose
 
-Read `eval-author` for the shared evidence standard and boundaries. Read
-`eval-author-audit` for measurement and aggregation. Start with the proposal step
-to turn audit evidence into prioritized dataset improvements across tools,
-capabilities, and failure cases. For proposal-only requests, stop after Step 1. Shared lifecycle decisions and
-pending work belong only in `.eval-author/.working/journey-state.json`; recommendations
-remain a user-facing deliverable and native evidence remains immutable.
-Enter that step directly from the core's proposal route, carrying existing audit
-findings and prior answers. Accepting the audit's offer to propose tasks also
-enters Step 1 directly; reuse the reviewed Audit coverage report and agreed priorities.
-When handing off from a guided audit, wait for an explicit answer accepting that
-offer; report acceptance alone is not permission to begin proposals.
+Apply the [simulation opt-in gate](../eval-author/references/coverage-planning.md#enable-experimental-user-simulation) before selecting interaction types, authoring scenarios, or executing simulation.
+Use `eval-author` for shared evidence rules and `eval-author-audit` for measurement and aggregation. Use Step 1 for explicitly requested recommendations or planning across tools, capabilities,
+and failure cases. Proposal-only requests stop after Step 1. Keep shared lifecycle decisions and pending work
+only in `.eval-author/.working/journey-state.json`; recommendations stay user-facing and native evidence immutable.
+For journey `expand`, follow [creation and validation progress](../eval-author/references/conversations/expansion.md#creation-and-validation-progress).
+Reuse prior findings and answers. For guided audits and `scopes.expand.audit_handoff`, follow the
+[selected audit continuation](../eval-author/references/conversations/expansion.md#selected-audit-improvements)
+instead of requiring another proposal step. Recording findings alone does not
+select implementation work.
 For task creation, consume the core's shared prerequisite result, including direct
 invocation. Proposal-only requests keep their supplied-input scope. Reuse the
 confirmed Ethos and prerequisites.
@@ -87,7 +89,7 @@ existing execution path:
 actionable uncovered tool
   → NeMo Gym-native or Harbor-native draft
   → native positive and negative controls
-  → repeated real-agent ATIF
+  → repeated real-agent traces
   → target tool covered in every report
 ```
 
@@ -112,9 +114,9 @@ with the selected runtime's Python; Harbor preparation imports Harbor.
 
 | Script | Purpose | Arguments |
 |---|---|---|
-| `scripts/task_evidence.py` | Record current-revision native controls and agent runs | `prepare --task-dir --contract --out`; `run --manifest --case --run-id --result --out [--trace] -- <command>` |
+| `scripts/task_evidence.py` | Record current-revision native controls and agent runs | `prepare --task-dir --contract --out`; `run --manifest --case --run-id --result --out [--trace] [--regrade-of <receipt>] -- <command>` |
 | `scripts/candidate_admission.py` | Check trace candidacy, privacy and tool-access gates | `--task-dir [--out <private-receipt>]` |
-| `scripts/task_evidence.py workspace` | Retain trace-workspace evidence and finalize/check its status | `<probe\|record-run-inputs\|record-validation\|record-repair\|finalize\|check> --task-dir`; use `<command> --help` |
+| `scripts/task_evidence.py workspace` | Retain trace-workspace evidence and finalize/check its status | `<probe\|record-run-inputs\|record-regrade-inputs\|record-validation\|record-repair\|finalize\|check> --task-dir`; use `<command> --help` |
 | `scripts/task_pipeline.py` | Select, scaffold, and verify one audit-gap task | `select --report`; `scaffold --report --target` plus task metadata; `verify --before --after --target --evidence` |
 
 The three deterministic commands have these verdicts:
@@ -136,13 +138,13 @@ and the intended requirement-to-check mapping. Retain unresolved authority as an
 open design question; proposal-only work still stops here without scaffolding.
 
 Use the shared [Coverage planning](../eval-author/references/coverage-planning.md)
-procedure for source scope, priorities, and proposed example breadth. Reuse the
-audit's confirmed corpus and exclusions when inspecting evidence; a discovered
-path is not permission to include another corpus. Ask about an unresolved source
+procedure for source scope, breadth, and interaction types. Save `interaction_type`
+and the applicable fields defined there. Reuse the audit's confirmed corpus and
+exclusions when inspecting evidence. A discovered path is not permission to include another corpus. Ask about an unresolved source
 before searching or reading it. Proposal-only work can use the available reviewed
 findings without requiring new traces or a creation-scope checkpoint.
 
-When available, read the **Audit coverage report** (`.eval-author/audit-coverage-report.md`)
+When available, read the **Audit coverage report** ([its location](../eval-author-audit/references/coverage-report.md#artifact-names))
 for test mappings, findings, limitations, and agreed next actions. Check its applicability
 against the underlying specification and reports; a mapped test does not establish
 measured coverage. The Markdown report supplies context, while measurement JSON
@@ -151,7 +153,7 @@ absence alone does not require repeating an otherwise usable audit.
 
 Keep the audit's [artifact names](../eval-author-audit/references/coverage-report.md#artifact-names)
 in proposal replies and links: Audit specification (`audit.md`), Audit coverage
-report (`audit-coverage-report.md`), and Coverage measurements (JSON)
+report (`report_markdown/audits.md`), and Coverage measurements (JSON)
 (`audit-coverage-report.json`). Review status does not change these names.
 
 Read available aggregate measurements, relevant per-trace `details.json` and
@@ -167,7 +169,7 @@ Distinguish the basis for each recommendation:
 
 | Basis | What it supports |
 |---|---|
-| Observed failure | A trace or verifier shows incorrect behavior on an exercised scenario. Preserve the existing failing task as a regression; propose strengthening it only when a specific fixture or verifier change adds value. An agent fix may be the next action without any dataset change. |
+| Observed failure | A trace or verifier shows incorrect behavior on an exercised scenario. Distinguish agent failure from verifier false acceptance/rejection or ungraded execution before recommending an agent fix. Preserve a genuine failing task as a regression; propose verifier repair when the evidence identifies a grading defect. |
 | Coverage gap in inspected inputs | A measured item is not demonstrated and the inspected tasks or traces lack the intended scenario. Propose a concrete new task or extension; state the inspected scope rather than claiming the entire dataset lacks coverage. |
 | Unmeasured or insufficient evidence | The method was not selected or is unsupported, judgments are missing or unclear, or the scenario's trigger is unverified. Recommend measurement or inspection first. Ethos-backed scenarios may still be proposed as candidates, with their unmeasured status explicit. |
 
@@ -177,39 +179,47 @@ measurement limitation, not proof of a dataset deficiency. Failure-case coverage
 skill's `failure_cases` measurement; manual observations alone do not change
 measurement status. Failure cases remain ineligible for automatic tool-gap generation.
 
-Write recommendations to `.eval-author/proposals/dataset-recommendations.md` as
-skill-authored analysis; keep the generated coverage JSON unchanged. Rank by
-expected value and strength of evidence, explaining why the first action comes
-first. Apply established user priorities, including cost when relevant, and
+Rank by expected value and strength of evidence, explaining why the first action
+comes first. Apply established user priorities, including cost when relevant, and
 distinguish them from suggested priorities still awaiting review. Prefer a short,
-useful list over one suggestion per uncovered item.
-For each recommendation, include:
+useful list over one suggestion per uncovered item. A written recommendation is
+not a generated, validated, or accepted NeMo Gym or Harbor task.
 
-- **Change and scenario:** add a task, strengthen a named existing task, retain
-  an existing regression, or gather evidence; describe the concrete request and
-  fixture or failure trigger that makes it useful.
-- **Expected behavior and verification:** the outcome to check and how a verifier
-  would distinguish correct from incorrect behavior. For failure cases, identify
-  evidence that the trigger actually occurred as well as the expected response.
-- **Basis and evidence:** the category above, stable audit item names, and task,
-  run, trace-step, judgment, or verifier references supporting the recommendation.
-  Mark proposed fixture details as proposals, not observed facts.
-- **Proposed breadth:** the distinct input examples, behavior variations,
-  difficulty, positive and negative scenarios, expected outcomes, exclusions,
-  and cost assumptions that would make this recommendation useful. Label counts
-  and tradeoffs as provisional until agreed; repeated runs are not new examples.
-- **Next action:** say whether the suggestion is eligible for automatic tool-gap
-  task creation, needs manual task design, or needs more measurement. A written
-  recommendation is not a generated, validated, or accepted NeMo Gym or Harbor task.
+Expand only the recommendation the user selects, using the [report workflow](../eval-author-audit/references/coverage-report.md#findings-limitations-and-next-actions).
+Fill its `details` in the authored report content, then revalidate, regenerate
+the Markdown, and retain its input bindings for renewed review. Keep generated Markdown and measurement JSON read-only. Unselected
+recommendations keep their one-sentence `proposed_task`. Author these fields:
 
-For NeMo Gym recommendations, include a [version and rerun plan](references/gym-tasks.md#version-and-rerun-plan)
-in the recommendation: exact pins supported by the available evidence, unresolved
-versions, and the settings and reset procedure needed to repeat the evaluation.
-Carry the selected plan into task creation; a proposed pin is not a verified lock.
+- **Change and scenario:** the recommendation's `proposed_task`. Say whether to add a task,
+  strengthen a named task, retain a regression, or gather evidence, and describe the
+  concrete request and the fixture or failure trigger.
+- **Verification:** `details.verification`. The outcome to check, how a verifier
+  distinguishes correct from incorrect behavior, and any unresolved trust boundary.
+  For failure cases, identify the trigger evidence and the expected response.
+- **Breadth:** `details.breadth`. Distinct inputs, behavior variations, difficulty,
+  positive and negative scenarios, exclusions, and cost assumptions. Label counts and
+  tradeoffs provisional until agreed. Repeated runs are not new examples.
+- **Next step:** `details.next_step`: `auto_tool_gap` when automatic tool-gap task
+  creation applies, `manual_design` when a person must design the task, or
+  `more_measurement` when evidence comes first.
+
+Do not author these in the report content:
+
+- **Basis and evidence.** They already live on the finding. Mark proposed fixture
+  details as proposals, not observed facts.
+- **The Verifier link.** The renderer links each affected task's README Verifier
+  section once it exists. Document the applicable
+  [simple-cheat controls](../eval-author/references/task-validation.md#screen-simple-cheats)
+  and expected rejection only in that README section while authoring the task.
+- **NeMo Gym version and rerun plan.** Put the [version and rerun plan](references/gym-tasks.md#version-and-rerun-plan)
+  in the task README and run configuration: exact pins supported by the available
+  evidence, unresolved versions, and the settings and reset procedure. The report
+  links to the task instead of repeating it. Carry the selected plan into task creation;
+  a proposed pin is not a verified lock.
 
 Lead the proposal response with the highest-value recommendations and enough
 scenario and expected-behavior detail to act on them. Follow with supporting
-coverage counts, measurement limits, and links to the proposals and Audit coverage report.
+coverage counts, measurement limits, and links to the recommendation entries in the Audit coverage report.
 Full tool coverage or an unsupported task-generation path must not suppress
 useful capability or failure-case suggestions. Do not relabel those suggestions
 as tool gaps to pass the selector. If evidence supports no dataset change, say why
@@ -223,8 +233,11 @@ uv run <skill_dir>/scripts/task_pipeline.py select \
   --report .eval-author/audit-coverage-report.json
 ```
 
-Choose one item from `actionable_tools`. Stop task creation when the list is
-empty, and surface the dataset recommendations from Step 1. An empty selector means no eligible tool
+Choose one item from `actionable_tools`, matching any retained recommendation
+selection. If that selection has no match, or the list is empty, stop task
+creation and explain the implementation limit while retaining the audit
+recommendation. Do not offer another proposal as a substitute
+for the requested change. An empty selector means no eligible tool
 gaps, not that there are no useful dataset improvements. Capability and
 failure-case items are not task-generation inputs in v1, even when capability
 coverage was measured.
@@ -244,20 +257,18 @@ that targets the dependent check. A declaration is not proof of necessity.
 
 Before generating task instructions, fixtures, or scaffolds, use the shared
 [coverage-planning checkpoint](../eval-author/references/coverage-planning.md).
+For journey `expand`, [save and render this same checkpoint](../eval-author/references/conversations/expansion.md#existing-scope-checkpoint)
+with `expansion_scope`; do not introduce another proposal or approval stage.
 Use the core's [provider-selection rule](../eval-author/SKILL.md#select-the-evaluation-provider)
 to resolve NeMo Gym or Harbor when mapping scope to execution counts. NeMo Gym repeats
 selected dataset rows, while Harbor repeats tasks. Keep estimates conditional
 if that choice remains open.
-Present the proposed priorities and breadth for review, including an option to
-start with a minimal pilot and expand. Reuse already agreed scope rather than
-asking again. Save the agreement in
-`.eval-author/.working/journey-state.json`: selected corpus and exclusions,
-priorities and cost constraints, distinct input-example counts per behavior,
-variations and difficulty, positive and negative scenarios, expected outcomes,
-and pilot or expansion status. Reflect the agreed scope in
-`.eval-author/proposals/dataset-recommendations.md`. Keep this planning record out of the agent-facing
-instruction file. Answer questions or complete scoped detours, then resume this
-checkpoint with the existing decisions intact.
+Present priorities and breadth for review, offering a minimal pilot and expansion.
+Reuse already agreed scope. Save the agreement in `.eval-author/.working/journey-state.json`
+with the shared [saved-agreement fields](../eval-author/references/coverage-planning.md#explain-ongoing-cost-and-settle-the-plan), and reflect it in the selected
+recommendation in the Audit coverage report. Keep it out of agent-facing instructions.
+Answer questions or complete scoped detours, then resume this checkpoint with
+the existing decisions intact.
 
 Explain how the agreement maps to the selected tool gap. The deterministic
 pipeline creates one tool-gap draft at a time; repeated runs test closure on
@@ -278,7 +289,7 @@ logic. The task should naturally require the selected tool and no unrelated
 capability.
 
 Decide the verifier before scaffolding. Prefer deterministic shell or pytest.
-The verifier must grade the task outcome, not the tool call; ATIF measurement
+The verifier must grade the task outcome, not the tool call; trace measurement
 proves tool coverage separately.
 
 ## Step 4: scaffold with NeMo Gym or Harbor
@@ -290,9 +301,8 @@ selected gap and instruction, then return to the shared coverage verification
 steps. Do not apply Harbor file layouts or Oracle CLI flags to NeMo Gym. For either
 provider, build the task's environment with
 [`eval-author-environment`](../eval-author-environment/SKILL.md) and pass its
-smoke task before writing the verifier, reusing the agent's existing proven
-environment kit when one exists, and
-derive expected values with an independent reference query over the kit's data.
+smoke task before writing the verifier. Reuse a proven kit and derive expected values
+with an independent reference query over its data.
 
 For **Harbor**, use the following native scaffold:
 
@@ -314,7 +324,6 @@ For either provider, record the scaffold as **Draft** using
 before refreshing the report.
 
 Then complete Harbor's generated files:
-
 - `environment/`: a copy of the agent's environment kit plus this task's own
   records, buildable on its own rather than `FROM` a local kit image, and never
   the solution.
@@ -324,10 +333,14 @@ Then complete Harbor's generated files:
 - `README.md`: purpose, behavior under test, expected result, environment, verifier, layout, and persistent suite and
   individual-item run instructions.
 
+For each approved `user_sim` task, call [user-sim authoring](../eval-author-user-sim/SKILL.md) after preparing its environment records, smoke proof, and README Verifier section. Preserve its blockers and this flow's eligibility and native checks.
+
 For either provider, refresh `.eval-author/report.html` and the marked report
 section of `.eval-author/README.md` after authoring and after controls or
 actual-agent runs using [Report generation](../eval-author/references/suite-readme.md#report-generation).
-Finish task README setup/run instructions before preparing validation evidence.
+Finish the task README, including its
+[Verifier section](../eval-author/references/suite-readme.md#task-documentation)
+and setup/run instructions, before preparing validation evidence.
 Maintain later results and rerun summaries in the suite README outside generated
 markers. Reporting failure does not change
 acceptance or execution evidence.
@@ -385,12 +398,13 @@ Continue only when the receipt reports `passed`, with no exception and reward
 1.0. Record the incorrect and empty controls separately the same way, choosing their agents as described
 in [Review the verifier before running](../eval-author/references/task-validation.md#review-the-verifier-before-running).
 Fix the task, solution, or verifier when Oracle fails; do not weaken the verifier
-merely to make it pass.
+merely to make it pass. After a tests-only repair, [regrade recorded trials](../eval-author/references/task-validation.md#regrade-after-a-tests-only-change).
 
 ## Step 6: run the real agent twice
 
-Running a model spends credentials. Do it only when the user asked for the run
-or approved it. Use the repository's proven agent configuration and point it at
+For journey `expand`, first use [task review and execution approval](../eval-author/references/conversations/expansion.md#task-review-and-execution-approval).
+Run the real agent within the requested scope and shared [model-call policy](../eval-author/references/shared-prerequisites.md#model-calls-for-requested-work).
+Use the repository's proven agent configuration and point it at
 the draft. Record each attempt as its own invocation with fresh native output:
 one NeMo Gym repeat per recorded run, or one Harbor trial per run with a distinct
 trial name. One job with two attempts cannot back two receipts. Keep all outputs
@@ -414,13 +428,13 @@ Require both trials to:
 
 1. finish without an exception,
 2. receive the intended verifier reward, and
-3. retain interaction evidence accepted as ATIF by the audit `measure.py`: NeMo Gym
-   Responses converted with receipts, original retained ATIF, or Harbor's
-   `agent/trajectory.json`. Trace Loader output alone is not ATIF.
+3. retain interaction evidence the audit `measure.py` loads through NeMo Compass:
+   Harbor's `agent/trajectory.json` (ATIF), or a NeMo Gym rollout loaded with
+   `trace_loading.py` and bound by its receipt ([NeMo Gym evidence](references/gym-evidence.md)).
 
-`SUPPORTS_ATIF = true` is not evidence that the emitted JSON matches Harbor's
-current schema. A `measure.py` parse failure is an agent-adapter defect, not a
-coverage result.
+For Harbor, `SUPPORTS_ATIF = true` is not evidence that the emitted JSON matches
+Harbor's current schema. A `measure.py` load failure is an agent-adapter defect,
+not a coverage result.
 
 ## Step 7: measure and aggregate each trial
 
@@ -428,7 +442,7 @@ Run `eval-author-audit`'s `measure.py` and `report.py` separately for each
 recorded attempt. Measure the recorded trace with the recorder's `--run-id` and
 the selected `<task-slug>`; `verify` rejects any other trace. For Harbor, pass the
 recorded trial directory so `subject.evidence_class` is stamped from
-`result.json`. For NeMo Gym or other exports, pass the converted ATIF with `--trace`
+`result.json`. For NeMo Gym, pass the recorded `traces.normalized.jsonl` with `--trace --source-kind trace`
 and `--evidence-class agent_under_test` on real agent repeats (`reference_solution`
 or `nop` only when remeasuring those control traces for audit context). Keep
 repeat outputs separate so one successful run cannot hide another:
@@ -455,7 +469,7 @@ These newly generated trials are evidence for the selected draft. Retain their
 relationship to the agreed examples separately from the original selected
 corpus; do not silently add them to or replace that corpus in an audit report.
 
-## Step 8: accept only deterministic closure
+## Step 8: verify closure and review the results
 
 ```bash
 uv run <skill_dir>/scripts/task_pipeline.py verify \
@@ -476,15 +490,15 @@ verification rejects stale revisions, missing controls, unrelated tasks,
 reused native runs, and traces unrelated to the execution receipts. Task
 validation, successful agent execution, and coverage closure are separate fields.
 
-Accept the draft only when `accepted` is `true`. Save that verification JSON and
-run the existing [acceptance recheck](../eval-author/references/task-validation.md#revalidate-saved-acceptance).
-Then record **Accepted** through [Task status](../eval-author/references/shared-prerequisites.md#task-status),
-referencing the verification and its retained evidence. Otherwise keep **Draft**.
-Report native control rewards, both
-real-agent rewards, both run/trace paths, and the verify JSON. If either repeat
-misses the tool, revise the task and rerun both attempts.
-After acceptance, follow
-[Keep task paths stable](../eval-author/SKILL.md#keep-task-paths-stable)
+Save the verification JSON and run the [acceptance recheck](../eval-author/references/task-validation.md#revalidate-saved-acceptance).
+`accepted: true` is required technical closure, not user approval. Report native
+control rewards, both real-agent rewards, both run/trace paths, and the verify JSON.
+For journey `expand`, follow [results review and task acceptance](../eval-author/references/conversations/expansion.md#results-review-and-task-acceptance)
+for the attempt table and explicit post-run user decision before recording
+**Accepted** through [Task status](../eval-author/references/shared-prerequisites.md#task-status).
+In other journeys, record **Accepted** through Task status when `accepted` is `true` and the recheck passes.
+Otherwise keep **Draft**. If either repeat misses the tool, revise and rerun both attempts within the authorized scope.
+After acceptance, follow [Keep task paths stable](../eval-author/SKILL.md#keep-task-paths-stable)
 when adding the task to the runnable suite. Acceptance changes status and explicit
 suite membership at the existing task path; it does not copy or move the task.
 Finish and link the suite's review and rerun guide at handoff, including when
@@ -492,7 +506,7 @@ execution is blocked. Preserve the actual agent settings in the full-suite and s
 commands; link measured coverage reports separately from run instructions.
 
 At the handoff, reconcile agreed scope with delivered examples in
-`.eval-author/proposals/dataset-recommendations.md`, including partial or blocked
+the selected recommendation in the Audit coverage report, including partial or blocked
 work. Show planned and delivered distinct input counts per behavior, links to
 their tasks, and generated, validated, and actually executed examples separately.
 Include completed checks and run evidence, remaining variations or outcomes,
@@ -508,8 +522,7 @@ task creation additionally needs an actionable measured tool gap, Python 3.11+,
 and the selected native runtime: NeMo Gym in its separate environment or a Harbor
 CLI supporting `harbor task init`. Docker is needed for Docker-backed execution;
 measurement uses the audit skill's dependencies.
-Use the repository's proven agent configuration and authorize real-agent spend
-before starting those jobs.
+Use the repository's proven agent configuration for jobs within the requested scope.
 
 ## Limitations
 
@@ -527,7 +540,7 @@ Proposal-only requests end before scaffolding or execution.
 - Scaffold path mismatch: use the selector's `task_slug` and `paths` verbatim.
 - Native control failure: repair the task, solution, or verifier against the intended
   outcome, then rerun; preserve the assertion being tested.
-- Invalid ATIF or repeated run identities: fix the adapter or obtain two distinct
+- Unloadable traces or repeated run identities: fix the adapter or obtain two distinct
   recorded trials before measurement; a reward cannot replace trajectory evidence.
 - `verify` reports a trace or run-ID mismatch: measure the recorder's exact trace
   with its `--run-id` and `--task-id <task-slug>`.

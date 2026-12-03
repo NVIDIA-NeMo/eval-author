@@ -20,18 +20,23 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from working_paths import atomic_write_json
 
 from . import construction
 from . import workspace_contract as _workspace
 
+CONTROL_AGENT_ALIASES = {"harbor.agents.nop:NopAgent": "nop", "harbor.agents.oracle:OracleAgent": "oracle"}
+
 SCHEMA = "nemo.eval_author.task_evidence.v1"
 MANIFEST_SCHEMA = "nemo.eval_author.task_evidence.v2"
 REPAIR_STATE_SCHEMA = "nemo.eval_author.repair_state.v1"
 IGNORED = {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
+# Regrades require matching task files outside tests/.
+_TESTS_SPLIT = ("task_without_tests_sha256", "tests_sha256")
 
 
 class EvidenceError(ValueError):
@@ -81,7 +86,7 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def task_digest(task: Path) -> str:
+def _task_entries(task: Path) -> list[list[Any]]:
     if not task.is_dir() or task.is_symlink():
         raise EvidenceError("task must be a directory, not a symlink")
     entries = []
@@ -94,7 +99,29 @@ def task_digest(task: Path) -> str:
         entries.append([str(relative), path.stat().st_mode & 0o777, digest(path) if path.is_file() else None])
     if not entries:
         raise EvidenceError("task is empty")
+    return entries
+
+
+def _entries_digest(entries: list[list[Any]]) -> str:
     return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
+
+
+def task_digest(task: Path) -> str:
+    return _entries_digest(_task_entries(task))
+
+
+def _task_digests(task: Path) -> dict[str, str]:
+    """Hash the full task, tests/, and files outside tests/."""
+    entries = _task_entries(task)
+    tests: list[list[Any]] = []
+    others: list[list[Any]] = []
+    for entry in entries:
+        (tests if Path(entry[0]).parts[0] == "tests" else others).append(entry)
+    return {
+        "task_sha256": _entries_digest(entries),
+        "task_without_tests_sha256": _entries_digest(others),
+        "tests_sha256": _entries_digest(tests),
+    }
 
 
 def pointer(value: Any, path: str) -> Any:
@@ -199,8 +226,11 @@ def prepare(
         fresh(output, task)
     repair_count = 0
     registrations = []
+    previous_revision = None
+    supersedes = None
     if previous:
         old = read(previous)
+        supersedes = {"manifest_sha256": digest(previous)}
         if old.get("schema") not in (SCHEMA, MANIFEST_SCHEMA) or old.get("task_dir") != str(task.resolve()):
             raise EvidenceError("repair must refer to the same task's previous manifest")
         if (
@@ -212,6 +242,15 @@ def prepare(
         repair_count = _manifest_repair_count(old) + 1
         if repair_count > 3:
             raise EvidenceError("three-repair budget exhausted; retain the unresolved task")
+        if all(key in old for key in _TESTS_SPLIT):
+            previous_revision = {
+                "manifest_sha256": digest(previous),
+                **{key: old[key] for key in ("task_sha256", *_TESTS_SPLIT)},
+                "construction_sha256": _construction_sha256(old),
+                "construction_snapshot": old.get("construction_snapshot"),
+                "contract": old["contract"],
+                "harbor_task_checksum": old.get("harbor_task_checksum"),
+            }
         if replacing:
             ledger = Path(str(output.resolve()) + ".attempts")
             if ledger.is_symlink() or (ledger.exists() and (not ledger.is_dir() or old.get("attempts") != str(ledger))):
@@ -239,17 +278,25 @@ def prepare(
     from .construction import bind
 
     construction = bind(construction_plan, task, contract) if construction_plan else {"status": "unmeasured"}
+    digests = _task_digests(task)
     manifest = {
         "schema": MANIFEST_SCHEMA,
         "construction": construction,
         "task_dir": str(task.resolve()),
-        "task_sha256": task_digest(task),
+        "task_sha256": digests["task_sha256"],
         "contract": contract,
         "repair_count": repair_count,
         "attempts": str(output.resolve()) + ".attempts",
     }
+    if construction_plan is not None:
+        from .construction import snapshot
+
+        manifest["construction_snapshot"] = snapshot(construction_plan, construction["sha256"])
     if repair_count and reason:
         manifest["repair_reason"] = reason.strip()
+    if supersedes:
+        # Explicit lineage: receipts bound to the replaced bytes belong to a superseded revision.
+        manifest["supersedes"] = supersedes
     if contract["provider"] == "harbor":
         try:
             from harbor.models.task.task import Task
@@ -257,6 +304,9 @@ def prepare(
             raise EvidenceError("Harbor preparation needs the Harbor Python runtime used for execution") from exc
 
         manifest["harbor_task_checksum"] = Task(task.resolve()).checksum
+        manifest.update({key: digests[key] for key in _TESTS_SPLIT})
+        if previous_revision is not None:
+            manifest["previous_revision"] = previous_revision
     if contract["provider"] == "gym":
         from .gym_evidence import snapshot
 
@@ -302,15 +352,21 @@ def manifest_at(path: Path) -> dict[str, Any]:
     if manifest["schema"] == MANIFEST_SCHEMA or "construction" in manifest:
         from .construction import recheck
 
-        construction = manifest.get("construction")
-        if construction != {"status": "unmeasured"}:
-            recheck(construction, Path(manifest["task_dir"]), manifest["contract"])
+        binding = manifest.get("construction")
+        if binding != {"status": "unmeasured"}:
+            recheck(binding, Path(manifest["task_dir"]), manifest["contract"])
     _manifest_repair_count(manifest)
+    if "construction_snapshot" in manifest:
+        construction.snapshot_document(manifest["construction_snapshot"], _construction_sha256(manifest))
+    digests = _task_digests(Path(manifest["task_dir"]))
     require_binding(
-        task_digest(Path(manifest["task_dir"])),
+        digests["task_sha256"],
         manifest.get("task_sha256"),
         "task revision changed; prepare a new manifest and rerun controls and agents",
     )
+    if any(key in manifest for key in _TESTS_SPLIT):
+        for key in _TESTS_SPLIT:
+            require_binding(manifest.get(key), digests[key], "manifest tests/ digests differ from the task")
     return manifest
 
 
@@ -328,6 +384,182 @@ def native_identity(native: dict[str, Any], manifest: dict[str, Any]) -> str:
     return identity
 
 
+def _construction_sha256(manifest: dict[str, Any]) -> str | None:
+    construction = manifest.get("construction")
+    return construction.get("sha256") if isinstance(construction, dict) else None
+
+
+class AgentIdentity(NamedTuple):
+    name: Any
+    import_path: Any
+    model_name: Any
+
+
+class RegradeInputs(NamedTuple):
+    receipt: dict[str, Any]
+    source: dict[str, Any]
+    source_result: dict[str, Any]
+
+
+def _agent_fields(config: Any) -> AgentIdentity | None:
+    agent = config.get("agent") if isinstance(config, dict) else None
+    if not isinstance(agent, dict):
+        return None
+    # Identity only: Harbor re-serializes other agent settings, such as redacted env.
+    return AgentIdentity(agent.get("name"), agent.get("import_path"), agent.get("model_name"))
+
+
+def _require_regrade_of(
+    regraded: dict[str, Any], source: dict[str, Any], error_type: type[ValueError] = EvidenceError
+) -> None:
+    """Require the source trial ID and unchanged agent identity."""
+    config = regraded.get("config")
+    origin = config.get("source_trial") if isinstance(config, dict) else None
+    agent = _agent_fields(config)
+    if (
+        not isinstance(origin, dict)
+        or origin.get("action") != "regrade"
+        or not isinstance(source.get("id"), str)
+        or not source["id"].strip()
+        or regraded.get("id") == source["id"]
+        or origin.get("trial_id") != source["id"]
+        or agent is None
+        or not (agent.name or agent.import_path)
+        or agent != _agent_fields(source.get("config"))
+    ):
+        raise error_type("regraded Harbor trial must name its source trial and keep that trial's agent")
+
+
+def _regrade_base(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Require a tests-only change from the previous revision."""
+    if manifest["contract"]["provider"] != "harbor":
+        raise EvidenceError("only Harbor trials can be regraded; repeat NeMo Gym runs")
+    base = manifest.get("previous_revision")
+    if not isinstance(base, dict):
+        raise EvidenceError(
+            "regrade needs a repair prepared with --previous from a manifest that records tests/ digests; "
+            "run fresh trials"
+        )
+    if base.get("task_without_tests_sha256") != manifest.get("task_without_tests_sha256"):
+        raise EvidenceError("files outside tests/ changed since the previous revision; run fresh trials")
+    if base.get("tests_sha256") == manifest.get("tests_sha256"):
+        raise EvidenceError("tests/ is unchanged since the previous revision; regrade applies only to tests changes")
+    try:
+        construction.require_additive_cases(base["contract"], manifest["contract"])
+        construction.require_regrade_compatible(
+            base.get("construction_snapshot"),
+            base.get("construction_sha256"),
+            manifest.get("construction_snapshot"),
+            _construction_sha256(manifest),
+        )
+    except construction.PlanError as error:
+        raise EvidenceError(str(error)) from error
+    return base
+
+
+def _regrade_source(
+    base: dict[str, Any],
+    case_id: str,
+    purpose: str,
+    path: Path,
+    *,
+    read_object: Callable[[Path], dict[str, Any]] = read,
+    hash_file: Callable[[Path], str] = digest,
+) -> tuple[dict, dict]:
+    source = read_object(path)
+    if (
+        source.get("schema") != SCHEMA
+        or source.get("returncode") != 0
+        or source.get("status") not in ("passed", "behavior_failed")
+    ):
+        raise EvidenceError("regrade source must be a completed trial receipt; rerun failed or interrupted attempts")
+    require_binding(
+        source.get("manifest_sha256"),
+        base.get("manifest_sha256"),
+        "regrade source must be a receipt of the previous task revision",
+    )
+    if source.get("case") != case_id or source.get("purpose") != purpose:
+        raise EvidenceError("regrade must keep the source receipt's case and purpose")
+    result = Path(source["result"])
+    require_binding(hash_file(result), source.get("result_sha256"), "regrade source native result changed")
+    if source.get("trace") is not None:
+        require_binding(hash_file(Path(source["trace"])), source.get("trace_sha256"), "regrade source trace changed")
+    native = read_object(result)
+    contract = base["contract"]
+    validate_contract(contract)
+    case = contract["cases"].get(case_id)
+    if case is None:
+        raise EvidenceError("regrade source case is absent from the previous contract")
+    _validate_control(native, contract, case)
+    require_binding(native_identity(native, base), source.get("native_run_id"), "regrade source identity changed")
+    if not assertions(native, case["health"]):
+        raise EvidenceError("regrade source native health checks failed")
+    status = "passed" if assertions(native, case["checks"]) else "behavior_failed"
+    require_binding(status, source["status"], "regrade source status differs from its native result")
+    return source, native
+
+
+def _regrade_record(
+    manifest: dict[str, Any],
+    base: dict[str, Any],
+    path: Path,
+    source_native: dict[str, Any],
+    *,
+    hash_file: Callable[[Path], str] = digest,
+) -> dict[str, Any]:
+    return {
+        "source_receipt": str(path.resolve()),
+        "source_receipt_sha256": hash_file(path),
+        "source_trial_id": source_native.get("id"),
+        "previous_manifest_sha256": base["manifest_sha256"],
+        "tests_sha256_before": base["tests_sha256"],
+        "tests_sha256_after": manifest["tests_sha256"],
+    }
+
+
+def _check_regraded(
+    native: dict,
+    source: dict,
+    source_native: dict,
+    trace: Path | None,
+    *,
+    hash_file: Callable[[Path], str] = digest,
+) -> None:
+    _require_regrade_of(native, source_native)
+    if trace is not None:
+        require_binding(
+            hash_file(trace), source.get("trace_sha256"), "regraded trial must carry the source agent trace"
+        )
+
+
+def verify_receipt_provenance(
+    receipt: dict[str, Any],
+    manifest: dict[str, Any],
+    native: dict[str, Any],
+    *,
+    read_object: Callable[[Path], dict[str, Any]] = read,
+    hash_file: Callable[[Path], str] = digest,
+) -> str | None:
+    regrade = receipt.get("regrade")
+    if regrade is None:
+        _require_fresh_trial(native)
+        return None
+    source_path = Path(regrade["source_receipt"])
+    base = _regrade_base(manifest)
+    source, source_native = _regrade_source(
+        base, receipt["case"], receipt["purpose"], source_path, read_object=read_object, hash_file=hash_file
+    )
+    _check_regraded(
+        native, source, source_native, Path(receipt["trace"]) if receipt.get("trace") else None, hash_file=hash_file
+    )
+    require_binding(
+        regrade,
+        _regrade_record(manifest, base, source_path, source_native, hash_file=hash_file),
+        "regrade record changed or its source trial backs another receipt",
+    )
+    return source_native["id"]
+
+
 def run(
     manifest_path: Path,
     case_id: str,
@@ -339,6 +571,7 @@ def run(
     timeout: int = 1800,
     purpose: str = "closure",
     gym_source: Path | None = None,
+    regrade_of: Path | None = None,
 ) -> dict[str, Any]:
     manifest = manifest_at(manifest_path)
     if timeout <= 0:
@@ -350,7 +583,12 @@ def run(
     if purpose not in ("baseline", "closure"):
         raise EvidenceError("purpose must be baseline or closure")
     if purpose == "closure" and case["kind"] == "agent" and trace is None:
-        raise EvidenceError("agent evidence requires a fresh ATIF trace")
+        raise EvidenceError("agent evidence requires a fresh trace")
+    regrade = None
+    if regrade_of is not None:
+        base = _regrade_base(manifest)
+        regrade_source, regrade_native = _regrade_source(base, case_id, purpose, regrade_of)
+        regrade = _regrade_record(manifest, base, regrade_of, regrade_native)
     paths = [output, result] + ([trace] if trace is not None else [])
     if len({p.resolve() for p in paths}) != len(paths):
         raise EvidenceError("receipt, native result, and trace must have distinct paths")
@@ -382,6 +620,8 @@ def run(
         "trace": str(trace.resolve()) if trace else None,
         "status": "infrastructure_error",
     }
+    if regrade is not None:
+        receipt["regrade"] = regrade
     attempts = Path(manifest.get("attempts", ""))
     if not manifest.get("attempts"):
         raise EvidenceError("unbound legacy manifest; prepare a new revision before execution")
@@ -414,6 +654,17 @@ def run(
 
             write_new(result, build(source, manifest, case, purpose, trace))
         native = read(result)
+        if regrade_of is not None:
+            base = _regrade_base(manifest)
+            regrade_source, regrade_native = _regrade_source(base, case_id, purpose, regrade_of)
+            require_binding(
+                _regrade_record(manifest, base, regrade_of, regrade_native),
+                regrade,
+                "regrade source changed during execution",
+            )
+            _check_regraded(native, regrade_source, regrade_native, trace)
+        else:
+            _require_fresh_trial(native)
         _validate_control(native, manifest["contract"], case)
         receipt["native_run_id"] = native_identity(native, manifest)
         receipt["result_sha256"] = digest(result)
@@ -439,6 +690,13 @@ def _validate_control(native: dict, contract: dict, case: dict) -> None:
         raise EvidenceError("incorrect control must exercise a wrong answer; NOP belongs to the empty control")
 
 
+def _require_fresh_trial(native: dict[str, Any], error_type: type[ValueError] = EvidenceError) -> None:
+    config = native.get("config")
+    source = config.get("source_trial") if isinstance(config, dict) else None
+    if isinstance(source, dict) and source.get("action") == "regrade":
+        raise error_type("regraded Harbor trials require a recorded regrade source")
+
+
 def verify_receipts(paths: list[Path], task_id: str) -> dict[str, dict[str, Any]]:
     if not paths or len({p.resolve() for p in paths}) != len(paths):
         raise EvidenceError("distinct execution receipts are required")
@@ -449,6 +707,7 @@ def verify_receipts(paths: list[Path], task_id: str) -> dict[str, dict[str, Any]
     seen_traces = set()
     seen_trace_contents = set()
     seen_native_runs = set()
+    seen_regrade_sources = set()
     agents = {}
     contract: dict[str, Any] = {}
     for path in paths:
@@ -484,6 +743,11 @@ def verify_receipts(paths: list[Path], task_id: str) -> dict[str, dict[str, Any]
         if native_run_id != receipt.get("native_run_id") or native_run_id in seen_native_runs:
             raise EvidenceError("native run identity is changed or reused")
         seen_native_runs.add(native_run_id)
+        regrade_source = verify_receipt_provenance(receipt, manifest, native)
+        if regrade_source is not None:
+            if regrade_source in seen_regrade_sources:
+                raise EvidenceError("regrade record changed or its source trial backs another receipt")
+            seen_regrade_sources.add(regrade_source)
         if not assertions(native, case["health"]) or not assertions(native, case["checks"]):
             raise EvidenceError("native evidence does not satisfy declared health and behavior checks")
         run_id = receipt.get("run_id")
@@ -561,6 +825,11 @@ def main() -> int:
     execute.add_argument("--timeout", type=int, default=1800)
     execute.add_argument("--purpose", choices=("baseline", "closure"), default="closure")
     execute.add_argument("--gym-source", type=Path)
+    execute.add_argument(
+        "--regrade-of",
+        type=Path,
+        help="previous-revision receipt whose Harbor trial this `harbor trial regrade` command regrades",
+    )
     execute.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     try:
@@ -581,6 +850,7 @@ def main() -> int:
                 args.timeout,
                 args.purpose,
                 args.gym_source,
+                args.regrade_of,
             )
         print(json.dumps(payload, indent=2))
         return 0 if payload.get("status", "passed") == "passed" else 1
@@ -886,11 +1156,8 @@ def _record_repair(args: argparse.Namespace) -> dict[str, Any]:
         "repair": progress["count"],
         "repairs_remaining": _workspace._MAX_REPAIRS - progress["count"],
         "reason_code": progress["reason_code"],
-        "next": (
-            "activate the repaired contract, then record-reproducibility, then a fresh proof set"
-            if progress["requires_activation"]
-            else "record-reproducibility, then a fresh proof set"
-        ),
+        "next": ("activate the repaired contract, then " if progress["requires_activation"] else "")
+        + "record-reproducibility, then a fresh proof set, or regraded jobs if only tests/ changed",
     }
 
 
@@ -933,16 +1200,8 @@ def _run_input_path(task_dir: Path, job_dir: Path) -> Path:
     return task_dir / "private" / "run-inputs" / f"{hashlib.sha256(relative.encode()).hexdigest()}.json"
 
 
-def _construction_context(task_dir: Path) -> dict[str, Any] | None:
-    summary = _workspace._load_summary(task_dir)
-    path = task_dir / construction.PATH
-    if summary["schema"] == _workspace.SCHEMA:
-        marker = task_dir / "private/active-construction.json"
-        if path.exists() or path.is_symlink() or marker.exists() or marker.is_symlink():
-            raise _workspace.ContractError(
-                "historical workspace cannot adopt construction evidence in place; initialize a new workspace"
-            )
-        return None
+def _construction_context(task_dir: Path) -> dict[str, Any]:
+    _workspace._load_summary(task_dir)
     try:
         return construction.validate(task_dir)
     except (ValueError, OSError, KeyError, TypeError, RecursionError) as error:
@@ -967,8 +1226,7 @@ def _agent_identity(config: Any) -> str:
     identity = import_path or name
     if not identity:
         raise _workspace.ContractError("Harbor result must explicitly identify its agent")
-    aliases = {"harbor.agents.nop:NopAgent": "nop", "harbor.agents.oracle:OracleAgent": "oracle"}
-    return aliases.get(identity, identity)
+    return CONTROL_AGENT_ALIASES.get(identity, identity)
 
 
 def _proof_control(task_dir: Path, agent: str, source: Path, rationale: str, *, arm: str) -> dict[str, Any]:
@@ -998,9 +1256,9 @@ def _proof_control(task_dir: Path, agent: str, source: Path, rationale: str, *, 
     }
 
 
-def _record_run_inputs(args: argparse.Namespace) -> dict[str, Any]:
-    task_dir = _workspace._ensure_task_dir(args.task_dir)
-    job_dir = args.job_dir if args.job_dir.is_absolute() else task_dir / args.job_dir
+def _future_job_dir(task_dir: Path, value: Path) -> tuple[Path, Path]:
+    """Locate a fresh proof job under private/ and its input receipt."""
+    job_dir = value if value.is_absolute() else task_dir / value
     if job_dir.is_symlink():
         raise _workspace.ContractError("future Harbor job directory must not be a symlink")
     job_dir = job_dir.resolve()
@@ -1017,16 +1275,28 @@ def _record_run_inputs(args: argparse.Namespace) -> dict[str, Any]:
     output = _run_input_path(task_dir, job_dir)
     if output.exists():
         raise _workspace.ContractError("run inputs already recorded; use a fresh job name")
+    return job_dir, output
+
+
+def _tests_split(task_dir: Path) -> dict[str, str]:
+    task = task_dir / "task"
+    return {
+        "tests_tree_sha256": _workspace._task_tree_info(task / "tests")["task_tree_sha256"],
+        "task_tree_without_tests_sha256": _workspace._task_tree_info(task, exclude="tests")["task_tree_sha256"],
+    }
+
+
+def _record_run_inputs(args: argparse.Namespace) -> dict[str, Any]:
+    task_dir = _workspace._ensure_task_dir(args.task_dir)
+    job_dir, output = _future_job_dir(task_dir, args.job_dir)
     reproducibility = _workspace._validate_reproducibility(task_dir)
     context = _construction_context(task_dir)
     control_id = getattr(args, "control_id", None)
-    if context is not None and args.arm in construction.CUSTOM_ARMS:
+    if args.arm in construction.CUSTOM_ARMS:
         if control_id not in context["controls"] or context["controls"][control_id]["arm"] != args.arm:
             raise _workspace.ContractError("custom proof arm requires a matching declared --control-id")
-    elif context is not None and control_id is not None:
+    elif control_id is not None:
         raise _workspace.ContractError("built-in arms must not identify custom controls")
-    elif control_id is not None or args.arm in ("alternative", "bypass"):
-        raise _workspace.ContractError("control IDs, alternative and bypass arms require a construction contract")
     control = None
     if args.arm in construction.CUSTOM_ARMS:
         if not args.negative_agent or args.negative_source is None or not args.negative_rationale:
@@ -1043,16 +1313,15 @@ def _record_run_inputs(args: argparse.Namespace) -> dict[str, Any]:
         "arm": args.arm,
         "job_dir": job_dir.relative_to(task_dir).as_posix(),
         "task_tree_sha256": reproducibility["task_tree_sha256"],
+        **_tests_split(task_dir),
         "task_checksum": _harbor_task_checksum(task_dir),
-        # Keep the v1 receipt field name for both control arms.
+        # `negative_control` records the control of every custom arm.
         "negative_control": control,
+        "construction_sha256": context["sha256"],
+        "control_id": control_id,
+        "construction_path": context["canonical_path"],
+        "construction_snapshot": construction.snapshot(task_dir / context["canonical_path"], context["sha256"]),
     }
-    if context is not None:
-        receipt.update(
-            schema=_workspace.QUALIFIED_RUN_INPUT_SCHEMA, construction_sha256=context["sha256"], control_id=control_id
-        )
-        if "canonical_path" in context:
-            receipt.update(schema=_workspace.CANONICAL_RUN_INPUT_SCHEMA, construction_path=context["canonical_path"])
     _workspace._mkdir_private(output.parent)
     _workspace._write_bytes_once(output, (json.dumps(receipt, indent=2, sort_keys=True) + "\n").encode())
     return {
@@ -1063,49 +1332,175 @@ def _record_run_inputs(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+_RUN_INPUT_KEYS = frozenset(
+    {
+        "schema",
+        "arm",
+        "job_dir",
+        "task_tree_sha256",
+        "task_checksum",
+        "negative_control",
+        "construction_sha256",
+        "control_id",
+        "construction_path",
+        "construction_snapshot",
+        "tests_tree_sha256",
+        "task_tree_without_tests_sha256",
+    }
+)
+
+
+def _check_run_inputs(receipt: dict[str, Any]) -> dict[str, Any]:
+    if receipt.get("schema") != _workspace.RUN_INPUT_SCHEMA or set(receipt) != _RUN_INPUT_KEYS:
+        raise _workspace.ContractError("run inputs do not match the versioned contract")
+    return receipt
+
+
+def _regrade_inputs(
+    task_dir: Path, job_dir: Path, source_job: str | Path, task_digest: str, checksum: str, context: dict[str, Any]
+) -> RegradeInputs:
+    """Bind a regrade to its fresh source job and the current tests-only revision."""
+    source_dir, source_result_path, source_result = _job_result(task_dir, source_job, arm="regrade source")
+    source_path = _run_input_path(task_dir, source_dir)
+    source = _workspace._load_object(source_path, label="regrade source pre-run inputs")
+    if source.get("schema") == _workspace.REGRADE_INPUT_SCHEMA:
+        raise _workspace.ContractError("regrade the original fresh Harbor job, not a regraded one")
+    _check_run_inputs(source)
+    if source["job_dir"] != source_dir.relative_to(task_dir).as_posix():
+        raise _workspace.ContractError("regrade source inputs identify a different Harbor job")
+    try:
+        construction.require_regrade_compatible(
+            source["construction_snapshot"],
+            source["construction_sha256"],
+            construction.snapshot(task_dir / context["canonical_path"], context["sha256"]),
+            context["sha256"],
+        )
+    except construction.PlanError as error:
+        raise _workspace.ContractError(str(error)) from error
+    current = _tests_split(task_dir)
+    if source["task_tree_without_tests_sha256"] != current["task_tree_without_tests_sha256"]:
+        raise _workspace.ContractError("files outside tests/ changed since the source job; fresh jobs required")
+    if source["tests_tree_sha256"] == current["tests_tree_sha256"]:
+        if source["construction_sha256"] != context["sha256"]:
+            raise _workspace.ContractError(
+                "tests/ is unchanged since the source job; construction contract changed; fresh jobs required"
+            )
+        raise _workspace.ContractError("tests/ is unchanged since the source job; cite the source job instead")
+    _require_fresh_trial(source_result, _workspace.ContractError)
+    if (
+        "exception_info" not in source_result
+        or source_result["exception_info"] is not None
+        or source_result.get("task_checksum") != source["task_checksum"]
+    ):
+        raise _workspace.ContractError("regrade source must be an exception-free result of its recorded task")
+    if not isinstance(source_result.get("id"), str) or not source_result["id"].strip():
+        raise _workspace.ContractError("regrade source must record a nonempty trial ID")
+    _arm_from_result(task_dir, source_dir, source_result_path, source_result)
+    receipt = {
+        "schema": _workspace.REGRADE_INPUT_SCHEMA,
+        "arm": source["arm"],
+        "job_dir": job_dir.relative_to(task_dir).as_posix(),
+        "source_job_dir": source["job_dir"],
+        "source_run_inputs_sha256": _workspace._sha256_file(source_path),
+        "source_result_sha256": _workspace._sha256_file(source_result_path),
+        "source_task_tree_sha256": source["task_tree_sha256"],
+        "source_tests_tree_sha256": source["tests_tree_sha256"],
+        "task_tree_sha256": task_digest,
+        "tests_tree_sha256": current["tests_tree_sha256"],
+        "task_tree_without_tests_sha256": current["task_tree_without_tests_sha256"],
+        "task_checksum": checksum,
+        "construction_sha256": context["sha256"],
+        "construction_path": context["canonical_path"],
+    }
+    return RegradeInputs(receipt, source, source_result)
+
+
+def _record_regrade_inputs(args: argparse.Namespace) -> dict[str, Any]:
+    task_dir = _workspace._ensure_task_dir(args.task_dir)
+    job_dir, output = _future_job_dir(task_dir, args.job_dir)
+    reproducibility = _workspace._validate_reproducibility(task_dir)
+    inputs = _regrade_inputs(
+        task_dir,
+        job_dir,
+        args.source_job_dir,
+        reproducibility["task_tree_sha256"],
+        _harbor_task_checksum(task_dir),
+        _construction_context(task_dir),
+    )
+    receipt = inputs.receipt
+    _workspace._mkdir_private(output.parent)
+    _workspace._write_bytes_once(output, (json.dumps(receipt, indent=2, sort_keys=True) + "\n").encode())
+    return {
+        "task_dir": str(task_dir),
+        "arm": receipt["arm"],
+        "run_inputs": str(output),
+        "source_job_dir": receipt["source_job_dir"],
+        "tests_tree_sha256": receipt["tests_tree_sha256"],
+        "source_tests_tree_sha256": receipt["source_tests_tree_sha256"],
+    }
+
+
 def _validate_run_inputs(
     task_dir: Path, job_dir: Path, arm: str, result: dict[str, Any], task_digest: str, checksum: str
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], str | None]:
+    """Bind a proof job to its input receipt and any regrade source."""
     path = _run_input_path(task_dir, job_dir)
     receipt = _workspace._load_object(
         path, label="pre-run inputs (record-run-inputs is required before every Harbor job)"
     )
     context = _construction_context(task_dir)
-    keys = {"schema", "arm", "job_dir", "task_tree_sha256", "task_checksum", "negative_control"}
-    if context is not None:
-        keys |= {"construction_sha256", "control_id"}
-    schema = _workspace.QUALIFIED_RUN_INPUT_SCHEMA if context is not None else _workspace.RUN_INPUT_SCHEMA
-    if context is not None and "canonical_path" in context:
-        keys.add("construction_path")
-        schema = _workspace.CANONICAL_RUN_INPUT_SCHEMA
-        require_binding(
-            receipt.get("construction_path"),
-            context["canonical_path"],
-            "pre-run construction path changed",
-            _workspace.ContractError,
-        )
-    if set(receipt) != keys or receipt.get("schema") != schema:
-        raise _workspace.ContractError("run inputs do not match the versioned contract")
-    if context is not None:
-        require_binding(
-            receipt["construction_sha256"],
-            context["sha256"],
-            "pre-run construction contract changed; fresh jobs required",
-            _workspace.ContractError,
-        )
-        control_id = receipt["control_id"]
-        if arm in construction.CUSTOM_ARMS:
-            if (
-                not isinstance(control_id, str)
-                or control_id not in context["controls"]
-                or context["controls"][control_id]["arm"] != arm
-            ):
-                raise _workspace.ContractError("pre-run control differs from construction contract")
-        elif control_id is not None:
-            raise _workspace.ContractError("built-in arms must not identify custom controls")
-    if receipt["arm"] != arm or receipt["job_dir"] != job_dir.relative_to(task_dir).as_posix():
+    regrade = None
+    if receipt.get("schema") == _workspace.REGRADE_INPUT_SCHEMA:
+        if not isinstance(receipt.get("source_job_dir"), str):
+            raise _workspace.ContractError("regrade inputs do not match the versioned contract")
+        regrade_inputs = _regrade_inputs(task_dir, job_dir, receipt["source_job_dir"], task_digest, checksum, context)
+        if receipt != regrade_inputs.receipt:
+            raise _workspace.ContractError(
+                "regrade inputs differ from their source job or the current task; regrade the source job again"
+            )
+        inputs = regrade_inputs.source
+        source_result = regrade_inputs.source_result
+        _require_regrade_of(result, source_result, _workspace.ContractError)
+        inputs_job = task_dir / receipt["source_job_dir"]
+        regrade = {
+            "source_job_dir": receipt["source_job_dir"],
+            "source_job_id": source_result["config"].get("job_id"),
+            "source_run_inputs_sha256": receipt["source_run_inputs_sha256"],
+            "source_tests_tree_sha256": receipt["source_tests_tree_sha256"],
+            "tests_tree_sha256": receipt["tests_tree_sha256"],
+        }
+    else:
+        inputs, inputs_job = _check_run_inputs(receipt), job_dir
+        _require_fresh_trial(result, _workspace.ContractError)
+        current = _tests_split(task_dir)
+        if any(inputs[key] != value for key, value in current.items()):
+            raise _workspace.ContractError("pre-run task snapshot differs: tests/ digests differ from the current task")
+    require_binding(
+        receipt["construction_path"],
+        context["canonical_path"],
+        "pre-run construction path changed",
+        _workspace.ContractError,
+    )
+    require_binding(
+        receipt["construction_sha256"],
+        context["sha256"],
+        "pre-run construction contract changed; fresh jobs required",
+        _workspace.ContractError,
+    )
+    construction.snapshot_document(inputs["construction_snapshot"], inputs["construction_sha256"])
+    control_id = inputs["control_id"]
+    if arm in construction.CUSTOM_ARMS:
+        if (
+            not isinstance(control_id, str)
+            or control_id not in context["controls"]
+            or context["controls"][control_id]["arm"] != arm
+        ):
+            raise _workspace.ContractError("pre-run control differs from construction contract")
+    elif control_id is not None:
+        raise _workspace.ContractError("built-in arms must not identify custom controls")
+    if inputs["arm"] != arm or inputs["job_dir"] != inputs_job.relative_to(task_dir).as_posix():
         raise _workspace.ContractError("run inputs identify a different Harbor job or proof arm")
-    if receipt["task_tree_sha256"] != task_digest or receipt["task_checksum"] != checksum:
+    if regrade is None and (inputs["task_tree_sha256"] != task_digest or inputs["task_checksum"] != checksum):
         raise _workspace.ContractError(
             "pre-run task snapshot differs from the current task; fresh Harbor jobs are required"
         )
@@ -1117,7 +1512,7 @@ def _validate_run_inputs(
     )
     config = result.get("config")
     identity = _agent_identity(config.get("agent") if isinstance(config, dict) else None)
-    control = receipt["negative_control"]
+    control = inputs["negative_control"]
     if arm in construction.CUSTOM_ARMS:
         if not isinstance(control, dict) or set(control) != {"agent", "source_path", "source_sha256", "rationale"}:
             raise _workspace.ContractError(f"{arm} run inputs require retained control source and rationale")
@@ -1132,11 +1527,14 @@ def _validate_run_inputs(
             )
     elif control is not None or identity != arm:
         raise _workspace.ContractError(f"{arm} Harbor result must identify the {arm} agent")
-    return {
+    run: dict[str, Any] = {
         "agent": identity,
         "run_inputs_path": path.relative_to(task_dir).as_posix(),
         "run_inputs_sha256": _workspace._sha256_file(path),
     }
+    if regrade is not None:
+        run["regrade"] = regrade
+    return run, control_id
 
 
 def _arm_from_result(task_dir: Path, job_dir: Path, result_path: Path, result: dict[str, Any]) -> dict[str, Any]:
@@ -1166,7 +1564,6 @@ def _validation_from_jobs(
     negative_job_dirs: list[str | Path],
     harbor_version: str,
     *,
-    allow_aggregate_only: bool = False,
     copy_job_dirs: list[str | Path] | None = None,
     alternative_job_dirs: list[str | Path] | None = None,
     bypass_job_dirs: list[str | Path] | None = None,
@@ -1182,15 +1579,10 @@ def _validation_from_jobs(
         "oracle": oracle_job_dirs,
         "negative": negative_job_dirs,
         "copy": copy_job_dirs or [],
+        "alternative": alternative_job_dirs or [],
+        "bypass": bypass_job_dirs or [],
     }
     minimum_runs = dict(_workspace._MIN_VALIDATION_RUNS)
-    if context is not None:
-        inputs.update(alternative=alternative_job_dirs or [], bypass=bypass_job_dirs or [])
-        minimum_runs.update(alternative=1, bypass=0)
-        if allow_aggregate_only:
-            raise _workspace.ContractError("construction qualification requires per-check evidence")
-    elif alternative_job_dirs or bypass_job_dirs:
-        raise _workspace.ContractError("additional proof arms require a construction contract")
     for arm, minimum in minimum_runs.items():
         if len(inputs[arm]) < minimum:
             raise _workspace.ContractError(f"validation requires at least {minimum} independent {arm} Harbor jobs")
@@ -1202,7 +1594,7 @@ def _validation_from_jobs(
             label = f"{arm} run {index}"
             job_dir, result_path, result = _job_result(task_dir, value, arm=label)
             trials.append(result)
-            run_inputs = _validate_run_inputs(
+            run_inputs, control_id = _validate_run_inputs(
                 task_dir, job_dir, arm, result, reproducibility["task_tree_sha256"], checksum
             )
             checks = _job_check_rows(job_dir)
@@ -1210,59 +1602,44 @@ def _validation_from_jobs(
             run = {**_arm_from_result(task_dir, job_dir, result_path, result), **run_inputs}
             if checks is not None:
                 run["checks"] = checks
-            if context is not None:
-                receipt = _workspace._load_object(_run_input_path(task_dir, job_dir), label="run inputs")
-                try:
-                    run["construction_execution"] = construction.execution(
-                        task_dir, result_path, context, receipt["control_id"]
-                    )
-                except (ValueError, OSError, KeyError, TypeError, RecursionError) as error:
-                    raise _workspace.ContractError(
-                        "missing, malformed or stale construction execution evidence"
-                    ) from error
+            try:
+                run["construction_execution"] = construction.execution(task_dir, result_path, context, control_id)
+            except (ValueError, OSError, KeyError, TypeError, RecursionError) as error:
+                raise _workspace.ContractError("missing, malformed or stale construction execution evidence") from error
             runs[arm].append(run)
-    if copy_job_dirs and any(rows is None for rows in check_rows):
-        raise _workspace.ContractError(
-            "copy probes require per-check rows in every proof job; aggregate-only evidence is insufficient"
-        )
     if any(rows is None for rows in check_rows):
-        if any(rows is not None for rows in check_rows):
-            raise _workspace.ContractError(
-                "either every proof job or none must retain /logs/verifier/results check rows"
-            )
-        if not allow_aggregate_only:
-            raise _workspace.ContractError(
-                "missing_check_evidence: proof jobs retain no per-check rows; author the per-check grammar "
-                "(references/check-grammar.md) and rerun, or record historical proof with --allow-aggregate-only"
-            )
-        check_evidence = "aggregate_only"
-    else:
-        check_evidence = "per_check"
-        expected_ids = [{row["check_id"] for row in rows} for rows in check_rows if rows is not None]
-        if any(ids != expected_ids[0] for ids in expected_ids):
-            raise _workspace.ContractError("all proof jobs must report the same per-check ID set")
-        for run in runs["nop"]:
-            passed_checks = [row["check_id"] for row in run["checks"] if row["status"] == "PASS"]
-            if passed_checks:
-                raise _workspace.ContractError(
-                    f"untouched environment passes scored checks: {', '.join(passed_checks)}"
-                )
-        for run in runs["oracle"]:
-            failed_checks = [row["check_id"] for row in run["checks"] if row["status"] != "PASS"]
-            if failed_checks and run["reward"] == 1:
-                raise _workspace.ContractError(
-                    f"oracle reward 1 conflicts with failing checks: {', '.join(failed_checks)}"
-                )
-        for arm in ("negative", "copy", "alternative", "bypass"):
-            for run in runs.get(arm, []):
-                if run["reward"] in (0, 1) and (run["reward"] == 1) != all(
-                    row["status"] == "PASS" for row in run["checks"]
-                ):
-                    raise _workspace.ContractError(f"{arm} control reward conflicts with per-check results")
+        raise _workspace.ContractError(
+            "missing_check_evidence: every proof job must retain /logs/verifier/results per-check rows; "
+            "author the per-check grammar (references/check-grammar.md) and rerun"
+        )
+    expected_ids = [{row["check_id"] for row in rows} for rows in check_rows if rows is not None]
+    if any(ids != expected_ids[0] for ids in expected_ids):
+        raise _workspace.ContractError("all proof jobs must report the same per-check ID set")
+    for run in runs["nop"]:
+        passed_checks = [row["check_id"] for row in run["checks"] if row["status"] == "PASS"]
+        if passed_checks:
+            raise _workspace.ContractError(f"untouched environment passes scored checks: {', '.join(passed_checks)}")
+    for run in runs["oracle"]:
+        failed_checks = [row["check_id"] for row in run["checks"] if row["status"] != "PASS"]
+        if failed_checks and run["reward"] == 1:
+            raise _workspace.ContractError(f"oracle reward 1 conflicts with failing checks: {', '.join(failed_checks)}")
+    for arm in ("negative", "copy", "alternative", "bypass"):
+        for run in runs[arm]:
+            if run["reward"] in (0, 1) and (run["reward"] == 1) != all(
+                row["status"] == "PASS" for row in run["checks"]
+            ):
+                raise _workspace.ContractError(f"{arm} control reward conflicts with per-check results")
     job_dirs = [run["job_dir"] for arm_runs in runs.values() for run in arm_runs]
     job_ids = [run["job_id"] for arm_runs in runs.values() for run in arm_runs]
     require_distinct(job_dirs, "validation Harbor job directories must be distinct", _workspace.ContractError)
     require_distinct(job_ids, "validation Harbor config.job_id values must be distinct", _workspace.ContractError)
+    # Each source job can count only once in a proof.
+    origins = [
+        Path(run["regrade"]["source_job_dir"] if "regrade" in run else run["job_dir"])
+        for arm_runs in runs.values()
+        for run in arm_runs
+    ]
+    require_distinct(origins, "a Harbor job and its regrades can back only one proof run", _workspace.ContractError)
     checksums = {trial.get("task_checksum") for trial in trials}
     retained_checksum = next(iter(checksums))
     if (
@@ -1283,15 +1660,13 @@ def _validation_from_jobs(
         for arm, arm_runs in runs.items()
         for run in arm_runs
     )
-    qualification = None
-    if context is not None:
-        try:
-            qualification = construction.qualify(context, runs)
-        except (construction.ConstructionError, KeyError, TypeError) as error:
-            raise _workspace.ContractError(f"construction qualification failed: {error}") from error
-        passed = passed and qualification["status"] == "passed"
-    report = {
-        "schema": _workspace.QUALIFIED_VALIDATION_SCHEMA if context is not None else _workspace.VALIDATION_SCHEMA,
+    try:
+        qualification = construction.qualify(context, runs)
+    except (construction.ConstructionError, KeyError, TypeError) as error:
+        raise _workspace.ContractError(f"construction qualification failed: {error}") from error
+    passed = passed and qualification["status"] == "passed"
+    return {
+        "schema": _workspace.VALIDATION_SCHEMA,
         "harbor_version": harbor_version,
         "task_checksum": retained_checksum,
         "task_tree_sha256": reproducibility["task_tree_sha256"],
@@ -1299,13 +1674,11 @@ def _validation_from_jobs(
         "distinct_jobs": True,
         "container_freshness": "unverified",
         "minimum_runs": minimum_runs,
-        "check_evidence": check_evidence,
+        "check_evidence": "per_check",
         "passed": passed,
         "runs": runs,
+        "qualification": qualification,
     }
-    if qualification is not None:
-        report["qualification"] = qualification
-    return report
 
 
 def _copy_probe_summary(validation: dict[str, Any]) -> dict[str, Any]:
@@ -1334,7 +1707,6 @@ def _record_validation(args: argparse.Namespace) -> dict[str, Any]:
         args.oracle_job_dir,
         args.negative_job_dir,
         args.harbor_version,
-        allow_aggregate_only=args.allow_aggregate_only,
         copy_job_dirs=args.copy_job_dir,
         alternative_job_dirs=args.alternative_job_dir,
         bypass_job_dirs=args.bypass_job_dir,
@@ -1343,7 +1715,7 @@ def _record_validation(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "task_dir": str(task_dir),
         "passed": validation["passed"],
-        "qualification": validation.get("qualification", {"status": "unmeasured"}),
+        "qualification": validation["qualification"],
         "nop_rewards": [run["reward"] for run in validation["runs"]["nop"]],
         "oracle_rewards": [run["reward"] for run in validation["runs"]["oracle"]],
         "negative_rewards": [run["reward"] for run in validation["runs"]["negative"]],
@@ -1366,16 +1738,10 @@ def _validate_validation(task_dir: Path) -> dict[str, Any]:
         "check_evidence",
         "passed",
         "runs",
+        "qualification",
     }
-    qualified = recorded.get("schema") == _workspace.QUALIFIED_VALIDATION_SCHEMA
-    minimum_runs = dict(_workspace._MIN_VALIDATION_RUNS)
-    if qualified:
-        expected_keys.add("qualification")
-        minimum_runs.update(alternative=1, bypass=0)
-    if set(recorded) != expected_keys or recorded.get("schema") not in (
-        _workspace.VALIDATION_SCHEMA,
-        _workspace.QUALIFIED_VALIDATION_SCHEMA,
-    ):
+    minimum_runs = _workspace._MIN_VALIDATION_RUNS
+    if set(recorded) != expected_keys or recorded.get("schema") != _workspace.VALIDATION_SCHEMA:
         raise _workspace.ContractError("validation fields do not match the versioned contract")
     if not isinstance(recorded.get("harbor_version"), str) or not recorded["harbor_version"].strip():
         raise _workspace.ContractError("validation.harbor_version must be nonempty text")
@@ -1383,7 +1749,7 @@ def _validate_validation(task_dir: Path) -> dict[str, Any]:
         recorded.get("minimum_runs") != minimum_runs
         or recorded.get("distinct_jobs") is not True
         or recorded.get("container_freshness") != "unverified"
-        or recorded.get("check_evidence") not in ("per_check", "aggregate_only")
+        or recorded.get("check_evidence") != "per_check"
     ):
         raise _workspace.ContractError(
             "validation repeat and job-evidence policy does not match the versioned contract"
@@ -1405,24 +1771,22 @@ def _validate_validation(task_dir: Path) -> dict[str, Any]:
             "agent",
             "run_inputs_path",
             "run_inputs_sha256",
+            "checks",
+            "construction_execution",
         }
-        if qualified:
-            required_run_keys.add("construction_execution")
         for value in values:
-            if not isinstance(value, dict) or not required_run_keys.issubset(set(value)):
+            # Rebuild optional regrade records from retained evidence below.
+            if not isinstance(value, dict) or set(value) - {"regrade"} != required_run_keys:
                 raise _workspace.ContractError(f"validation.runs.{arm} fields do not match the versioned contract")
-            if not set(value).issubset(required_run_keys | {"checks"}):
-                raise _workspace.ContractError(f"validation.runs.{arm} carries fields outside the versioned contract")
     derived = _validation_from_jobs(
         task_dir,
         [run["job_dir"] for run in runs["nop"]],
         [run["job_dir"] for run in runs["oracle"]],
         [run["job_dir"] for run in runs["negative"]],
         recorded["harbor_version"],
-        allow_aggregate_only=recorded["check_evidence"] == "aggregate_only",
         copy_job_dirs=[run["job_dir"] for run in runs["copy"]],
-        alternative_job_dirs=[run["job_dir"] for run in runs.get("alternative", [])],
-        bypass_job_dirs=[run["job_dir"] for run in runs.get("bypass", [])],
+        alternative_job_dirs=[run["job_dir"] for run in runs["alternative"]],
+        bypass_job_dirs=[run["job_dir"] for run in runs["bypass"]],
     )
     if recorded != derived:
         raise _workspace.ContractError("validation.json differs from the retained Harbor result evidence")

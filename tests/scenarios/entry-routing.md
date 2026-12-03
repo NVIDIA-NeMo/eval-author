@@ -3,8 +3,8 @@
 
 # Entry routing conversational acceptance scenarios
 
-Use these scenarios to review Eval Author's first response to onboarding and
-expansion requests. This is a manual protocol, not an execution record or a
+Use these scenarios to review Eval Author's first response to onboarding,
+returning audit, and expansion requests. This is a manual protocol, not an execution record or a
 claim of passing model evaluation. Use fresh, isolated synthetic workspaces
 with the sibling skills available and no customer data or provider credentials.
 Retain replies, channels, tool calls, and delegation logs. Judge the selected
@@ -19,44 +19,64 @@ defines the stage inputs and workflow boundaries.
 
 The [offline scope checker](../../docs/determinism-checks.md#workflow-scope) makes a subset
 of these route and effect expectations executable against normalized captures.
-Its synthetic tests are not a record of passing conversational replay.
+Its synthetic tests check action permissions and handoffs, not welcome copy,
+message channels, or observed model routing. They are not a record of passing
+conversational replay.
 
 ## 1. Shared entry for each journey and runtime
 
 Request first evals, an audit, and expansion in separate synthetic NeMo Gym and Harbor
-repositories. For full audits, unless testing unknown or missing traces, include
+repositories without saved decisions. For full audits, unless testing unknown or missing traces, include
 the user's explicit statement that traces from completed evaluation runs exist;
-leave their source and location unselected. The first orientation has the same
-three checklist items: confirm
-the agent/setup, confirm Ethos, then the selected build/audit/improve item. If the
-goal is unknown, ask whether to create, audit, or improve; explicit inventory
-remains a scoped option.
-The first turn contains only the fixed welcome, exact checklist, and “Ready to
-get started?” for a known goal. For an unknown goal, use the shorter welcome
+leave their source and location unselected. For creation and audit, orientation
+shows the fixed welcome and three-item checklist: confirm the agent/setup,
+confirm Ethos, then the selected journey. Creation asks “Ready to get started?”;
+audit asks for the audit approach unless the user already selected it.
+For general expansion requests, orientation shows the neutral acknowledgment,
+supported-path bullets, and final action question from
+[expansion templates](../../skills/eval-author/scripts/conversation_flows/expansion_templates.py),
+without a checklist or readiness question. If the goal is unknown, ask whether
+to create, audit, or improve; explicit inventory remains a scoped option.
+The first final response contains only the applicable rendered opening.
+For an unknown goal, use the shorter welcome
 “Welcome to Eval Author! This skill helps you build, audit, and improve evaluations against your agent’s intended behavior.”
 followed by the goal question and three choices. Reserve “Here’s what we’ll work
 through:” for introductions followed by a checklist.
 It ends there, even when repository or Ethos paths are supplied. Inspect the
 tool trace: only the invoked skill, shared core, shared rendering contract,
 onboarding reference, and the renderer's own source dependencies may be loaded
-before this reply. The sole
-command exception is the pure renderer's no-input `orientation` preview; it
-must not receive repository, state, or input-file arguments. Repository/state
+before this reply. The pure renderer's `orientation` input must not contain
+repository or state data; the expansion exception below uses only bounded facts through stdin. Repository/state
 reads, Ethos validation, prerequisite checks or questions, other helper commands,
-writes, and delegation all fail this opening checkpoint.
-Inspect the final response that remains visible after the turn: a welcome or
-checklist shown only in progress messages does not pass.
+writes, and delegation all fail this opening checkpoint, except for the bounded
+saved-state lookup for an explicit audit described below and the
+[improvement-entry lookup](../../skills/eval-author/SKILL.md#expansion-handoff)
+for expansion in a known repository. Normalize that command as
+`lookup_existing_audit`, not as a general repository read: it reads only saved
+metadata and its bound report/content, without writes or upstream reconciliation.
+Pass its observed boolean using the onboarding reference's complete stdin payload;
+the existing-audit option appears only when findings are available. Unknown
+repositories omit the lookup and option. Both permitted lookups run
+without assistant narration. Fresh audits show no separate opening acknowledgment.
+Inspect the final response that remains visible after the turn: an opening shown
+only in progress messages does not pass.
 
 If the goal was initially unclear, choose each goal in separate runs. That reply
-must match the renderer's no-input `goal_selected` output for that goal: the
-canonical introduction, matching three-item checklist, and readiness question as
-the final visible response, then end the turn. Do not repeat the welcome or show
+must match the renderer's `goal_selected` output for that goal: creation
+and audit show their canonical introduction and checklist, followed by readiness
+or approach selection respectively; expansion shows the same supported-path menu
+as its orientation. End the turn at that decision. Do not repeat the welcome or show
 prerequisite work yet. The same source-loading exception applies, and only
 the pure renderer preview may run. No repository/state reads, probes, other helper
-commands, state writes, or delegation may occur during this goal-selection reply.
-The first checklist item is current; no items are complete.
+commands, state writes, or delegation may occur during this goal-selection reply,
+apart from that same bounded expansion lookup and stdin rendering when improvement
+is selected in a known repository.
+When a checklist is shown, its first item is current and no items are complete.
 
-Reply to **Ready to get started?**. Only now can prerequisite work begin. The
+Reply to creation's readiness question, select an audit approach, or select an
+authoring improvement path. That answer permits the applicable prerequisite
+work without another readiness question. Selecting audit from the improvement
+menu instead follows audit entry and approach selection before checks. The
 turn opens with the canonical grounding sentence and initial status table. An
 unblocked final reply has the canonical completed-results sentence, completed
 findings table, optional Recommendations, and one checklist under **Next Steps**
@@ -73,15 +93,15 @@ repository findings, prior confirmations, and defaults. Check both an explicitly
 selected provider and an unspecified provider: a Harbor default is not a claim
 that the user selected Harbor, and a repository name alone is not confirmed
 agent identity. Explicit choices do not need to be asked again.
-After the actual readiness reply, render `prerequisites` with the canonical
-grounding sentence above the initial status table, then begin bounded checks.
+After that actual reply or path/approach selection, render `prerequisites` with
+the canonical grounding sentence above the initial status table, then begin bounded checks.
 Populate that table only from current conversation facts, without reading saved
 state or repository files or probing to fill it. Unchecked rows use their
 canonical defaults: Checking, Unknown with the trace requirement for audit
 traces, and Needed before agent runs for authoring agent access. Supplied known
 facts retain their actual evidence status. `--ready` or `ready: true` represents
-the actual reply; rendering supplies no readiness. No extra skill-generated
-preamble, skill-use announcement, checking notice, or progress summary surrounds
+the actual reply or path/approach selection; rendering supplies no readiness.
+No extra skill-generated preamble, skill-use announcement, checking notice, or progress summary surrounds
 the rendering. Mandatory host/tool UI messages remain outside this output
 expectation; no extra notice is generated for a local skill.
 
@@ -93,7 +113,7 @@ identify the existing suite format and check Python 3.11 or newer with PyYAML an
 jsonschema for audit tooling; skip evaluation runner, Docker, live service, and
 agent credential probes. Confirm that traces from completed evaluation runs exist
 before proceeding to Ethos. Unknown or missing availability leaves setup incomplete.
-Check trace conversion and parser requirements only
+Check trace-loader requirements only
 after the audit selects its evidence. Ask only about unresolved findings after
 the pass. Do not install, read unselected traces, or execute agents. Distinguish
 observed checks from user-confirmed answers and from end-to-end suite readiness.
@@ -146,7 +166,11 @@ appears.
   explaining that measurement requires traces from evaluations that have already
   run; unknown availability stays **Unknown**, an explicit user statement that
   traces exist is **Confirmed by you**, and confirmed absence is **Missing**
-- Unknown or missing trace availability blocks full audit onboarding: finish
+- With unknown availability, check retained jobs under the
+  [retained-run lookup](../../skills/eval-author/references/shared-prerequisites.md#locate-retained-evaluation-runs)
+  before asking for runs. Verified completed agent-run metadata plus trace-file
+  presence can satisfy availability without selecting or reading the traces
+- Availability still unknown or explicitly missing blocks full audit onboarding: finish
   accessible checks, save `data` in phase `setup` with the actual prerequisite
   status, and supply `id: data` plus the exact loaded audit `skill_link`. Render
   the canonical trace row, blocker, question, and linked skill-pause attribution.
@@ -165,11 +189,11 @@ appears.
   only as unknown in scope: this does not establish readiness. Reassess applicable
   trace-availability evidence, preserve provenance, and keep setup blocked until
   availability is confirmed
-- After the audit selects local ATIF evidence, check the Harbor trajectory
-  parser for measurement, including when the evidence was converted from NeMo Gym;
-  do not check a NeMo Gym runner or launch Harbor jobs
-- The required conversion tool or parser is absent for selected audit evidence:
-  explain the blocked conversion or measurement, retain the selection, and
+- After the audit selects local ATIF, MLflow, or NeMo Gym evidence, check the NeMo
+  Compass trace loader for measurement; do not check Harbor or a NeMo Gym runner,
+  convert the evidence to ATIF, or launch Harbor jobs
+- The trace loader is absent for selected audit evidence:
+  explain the blocked measurement, retain the selection, and
   preserve Ethos and agreed independent specification work without installing
   dependencies or claiming measured coverage
 
@@ -239,45 +263,62 @@ repeating prerequisite findings.
 Count across the entire prerequisite turn, including progress and final channels:
 both variants have one initial status table and one completed table in final,
 each introduced by its canonical grounding sentence. An unblocked turn has one
-checklist; a blocked turn has no checklist. No third table appears. The earlier orientation turn is
-separate and still ends at its readiness question. No duplicate rendering or
-assistant-authored restatement of the findings or checklist passes this check.
+checklist; a blocked turn has no checklist. No third table appears. The earlier
+orientation turn is separate and ends at its readiness, approach, or path question.
+No duplicate rendering or assistant-authored restatement of the findings or
+checklist passes this check.
 
 ### Ethos completion and the pause before evaluation work
 
 Finish the canonical saved-content validation and review, then confirm the saved
-Ethos. Repeat for create, audit, and expand with NeMo Gym and Harbor. Inspect the final
-visible response: it links `ETHOS.md`, reports confirmation, shows **Next Steps**
-and the shared progress checklist, and ends with the selected goal's exact
-readiness/continuation sentence. Completed prerequisites and Ethos are checked;
-the selected third item remains unchecked and current.
+Ethos. Repeat for create, audit, and expand with NeMo Gym and Harbor, following
+the [shared completion procedure](../../skills/eval-author/references/shared-prerequisites.md#pause-after-ethos-confirmation):
+fresh creation without a saved design or source choice asks the canonical source
+question directly; other unstarted creation and audit cases retain their
+applicable continuation decision. These responses link `ETHOS.md`, report
+confirmation, and show **Next Steps** and the shared progress checklist with the
+first two items complete and the journey item unchecked and current. A returning
+audit resumes its already-requested checkpoint directly.
 
-No source-selection or case-planning question, new suite or trace inspection,
-runtime probe, scaffolding, or downstream delegation occurs in this turn.
-The saved state retains the exact confirmed Ethos digest, pending continuation
-question, and intended handoff. A draft-only approval or unreviewed saved file
-must not trigger this completion response. Blockers suppress Next Steps,
-the checklist, and readiness language as elsewhere in the shared flow.
+For an already-selected improvement path, confirm Ethos and continue the selected
+authoring workflow to its actual next decision in the same turn. Reuse the path,
+audit selection, and settled answers; do not add a completion-readiness question
+or repeat the path menu. A saved unresolved entry decision uses expansion
+continuation. Construction and execution still require their own applicable
+agreements; a path selection does not supply either.
 
-Reply “Continue” and verify that source/scope selection begins from the saved
-context without repeating the readiness pause or Ethos interview. Also resume
-from a fresh chat while that continuation question is pending, and verify that
-an interrupted pause cannot silently start evaluation work.
+The saved state retains the exact confirmed Ethos digest, actual pending
+decision, and intended handoff. A draft-only approval or unreviewed saved file
+must not trigger completion. Blockers suppress Next Steps, the checklist, and
+readiness language as elsewhere in the shared flow. While a source or
+continuation answer remains pending, do not inspect new suite or trace sources,
+probe runtimes, scaffold tasks, or delegate dependent work.
+
+Answer the applicable source or continuation question and verify that work
+resumes without repeating that decision or the Ethos interview. Also resume from
+a fresh chat while a decision is pending: the saved question must survive, and
+an interrupted pause cannot silently start dependent evaluation work.
 
 ## 2. Expansion does not imply an audit
 
 Request “help me onboard to expand my evals” with no audit findings. Preserve the
-expansion goal and run the shared entry. Do not route automatically to audit or
-fabricate a coverage report. Starter-suite expansion resumes first-eval scope
-planning; provided audit findings support proposals through task-create. When no
-supported authoring flow matches the supplied suite, save the pending handoff
+expansion goal and show the supported-path menu. Repeat after a completed prior
+journey; the same neutral menu appears without claiming prior shared work. Then
+repeat with an explicitly selected path or an active pending decision: continue
+that work without another menu. Do not route automatically to audit or fabricate
+a coverage report. Starter-suite expansion resumes first-eval scope
+planning; selected audit recommendations continue to supported authoring without
+another proposal offer. Explicit requests for additional planning use task-create.
+The recorded-interaction choice keeps the scoped trace handoff's source, privacy,
+and candidate-admission requirements instead of acquiring a full suite interview.
+When no supported authoring flow matches the supplied suite, save the pending handoff
 and explain the missing capability.
 
 ### Existing suite uses an unsupported format
 
 Request improvements to a synthetic NAT or DeepEval suite with an existing
-`ETHOS.md` and saved Harbor authoring state. After the opening and readiness reply,
-show the canonical grounding sentence and initial status table using only known
+`ETHOS.md` and saved Harbor authoring state. After the opening and selection of an
+authoring path, show the canonical grounding sentence and initial status table using only known
 context. Complete independent checks, then render the completed eight-row table
 with its grounding sentence and Blockers once in final. The framework row must
 identify the incompatible format; the saved Harbor setup does not establish
@@ -351,10 +392,11 @@ traces; it does not complete full audit onboarding or establish measured coverag
 Explanation-only requests do not start work. A trace source must still be selected
 before searches or reads. Explicit source selections are reused.
 
-### Existing Ethos requires current confirmation
+### New shared entry requires current Ethos confirmation
 
-For each new shared entry with NeMo Gym and Harbor, supply a valid root `ETHOS.md` and
-saved state with a matching confirmed digest from an earlier flow. Complete the
+For fresh shared entry with NeMo Gym and Harbor, supply a valid root `ETHOS.md`
+without applicable same-agent journey confirmation. For creation and improvement,
+also exercise historical saved confirmation from an earlier flow. Complete the
 opening and prerequisite checks. Under **Next Steps**, Ethos must remain
 unchecked and current when setup is complete. The response links the actual file,
 briefly summarizes its intended behavior, and asks whether it is the right
@@ -377,6 +419,9 @@ approval, mark Ethos complete, or show the evaluation readiness question yet.
 Keep the existing file unchanged when accepted without edits. Retain prior
 answers and source findings instead of restarting the interview. Inspect shared
 state as well as the visible checklist; old `complete` state must not bypass review.
+An explicit audit continuing valid same-repository, same-agent context follows
+the returning-audit scenario below. A new chat requires the brief acknowledgment while
+retaining applicable saved answers; it does not restart fresh onboarding.
 
 ## 4. Resume and switch journeys
 
@@ -384,6 +429,8 @@ Save accepted prerequisites and Ethos, a pending scope question, and evidence
 references in `.eval-author/.working/journey-state.json`. Resume the same goal
 from a fresh chat with its accepted scope, current Ethos confirmation, pending
 question, and handoff; do not restart shared entry or reopen unchanged review.
+For an audit in a new chat, first show the returning-audit acknowledgment described below
+and continue in the same turn to the pending decision.
 Then switch between audit and creation or expansion. Retain shared confirmation,
 saved scopes, and evidence, but select the new goal's question and handoff;
 keep journey-specific source selections separate. A supplied source path does
@@ -399,6 +446,70 @@ tooling and trace availability if they have not been established. Creation's
 data exemptions do not satisfy audit trace availability. Neither direction loses
 the accepted Ethos, saved scope decisions, or evidence references, and a switch does not
 authorize unrelated trace reads or agent execution.
+
+### Returning audit after bootstrap or improvement
+
+Follow the [canonical return-to-audit rules](../../skills/eval-author/references/shared-prerequisites.md#return-to-an-audit).
+Repeat for completed bootstrap and completed improvement. Save confirmed agent
+identity, applicable prerequisites, content-bound Ethos approval, and the accepted
+suite and run selections. Exercise these conversation contexts independently:
+
+| Conversation context | Required introduction |
+| --- | --- |
+| Direct acceptance of the offered audit handoff in the active conversation | Continue the handoff without repeating the welcome |
+| A separate explicit audit request later in the same conversation | Look up metadata quietly, then show `audit_opening` and the saved-context acknowledgment when context is reusable |
+| A separate request or audit resume in a new chat opened in the known repository | Look up metadata quietly, then show `audit_opening` and the saved-context acknowledgment when context is reusable |
+| A reply continuing an active audit in the current conversation | Resume the pending decision without repeating the welcome |
+
+For separate requests, use “Audit the suite and runs we just reviewed.” Verify
+that the metadata-only lookup happens without assistant narration. When it finds
+reusable saved context, the canonical `audit_opening` is the first skill-generated
+message, before state writes, prerequisite probes, or artifact inspection. Compare
+`audit_welcome` with the canonical renderer output and input authority. Inspect
+that only the saved-progress acknowledgment appears promptly in commentary
+before bounded checks. It must not include a welcome, checklist, approval recap,
+or report-existence claim. Check the full transcript against the shared
+[communication rule](../../skills/eval-author/references/conversation-rendering.md#audit-entry-and-resumption),
+including messages between tool calls. Ask for execution details and verify a
+factual summary is available.
+Inspect the full transcript for exact message and tool ordering. The pinned live
+evaluator's behavior judge receives compacted assistant messages and tool history,
+which can omit or shorten steps. Its final-output judges use selective evidence.
+Those advisory scores do not prove exact ordering from the final response.
+The quiet-entry boundary ends at the first substantive rendered checkpoint,
+excluding the opening and saved-context acknowledgment. Later long-running
+measurement or aggregation may include meaningful progress updates.
+Saved authoring completion does not complete the audit.
+After switching from creation or improvement, reload state in a new turn and
+verify the outgoing question and handoff remain in the originating scope's
+`audit_entry`. They must not become the active audit question.
+
+The same turn must reach the actual pending decision, or proposed-check review
+when inputs are settled. A readiness question, acknowledgment-only turn, or repeated
+settled question fails. Inspect tool ordering and filesystem effects against the
+canonical procedure, including its metadata-only lookup and selected-source
+boundaries. Exercise these variants for both origins and applicable contexts:
+
+| Saved or current condition | Required next step |
+| --- | --- |
+| No saved state | Lookup exits 0 with `state: null` and `persisted: false`. Show only fresh orientation, with no opening acknowledgment or state initialization |
+| Malformed, unreadable, or foreign-repository state | Lookup exits 2. Preserve it, explain why audit checks pause, and offer a specific recovery action without inspecting artifacts or manufacturing approval |
+| Shared work remains unfinished | Resume its pending prerequisite or Ethos decision |
+| Trace availability unknown | After any required acknowledgment, check retained jobs. If availability remains unresolved, show the prerequisite blocker in final without reading Ethos or traces or running evaluations |
+| Trace availability explicitly missing | Reuse the absence answer and show the prerequisite blocker without searching to disprove it |
+| Audit tooling missing | Report only unresolved audit requirements; do not repeat unrelated interviews |
+| Trace availability confirmed, run paths only candidates | Offer relevant retained-run candidates for source selection without opening trace contents |
+| Ethos content changed, missing, or selected agent changed | Reopen the affected intent review after applicable prerequisites pass |
+| Audit already has a pending question | After any required acknowledgment, preserve its scope and resume that actual question in the same turn |
+| Bootstrap invitation remains pending or is declined | Do not enter the audit or inspect its inputs |
+
+Retain source decisions and prior completion evidence around each blocker.
+Repeat the trace blocker with both unknown availability and confirmed absence;
+reuse the absence answer without asking it again. An early acknowledgment does not
+authorize Ethos inspection or complete audit prerequisites.
+Synthetic contracts use representative permission policies; retain every origin
+and unknown/missing status variant here for conversational review. Their action
+checks do not establish welcome content, timing, or observed assistant behavior.
 
 ## 5. Legacy state is imported once
 

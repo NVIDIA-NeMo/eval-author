@@ -6,7 +6,7 @@
 ## Environment and skill layout
 
 Development uses Python 3.12 or 3.13 and uv. Run `uv sync --locked` to prepare
-the environment, including the test runner, validators, MCP, and Harbor 0.20.0.
+the environment, including the test runner, validators, MCP, and Harbor 0.24.0.
 No NeMo Helix checkout is required. See [CONTRIBUTING.md](CONTRIBUTING.md)
 for the CI tool versions and contribution requirements.
 
@@ -42,8 +42,6 @@ for measurement assumptions, evidence sidecars, and aggregation. Command example
 are in the [audit skill](skills/eval-author-audit/SKILL.md).
 The experimental trace-environment skill documents its
 [artifact contract](skills/eval-author-trace-environment/SKILL.md#artifact-contract).
-For standalone NeMo Gym trace conversion, see
-[`gym-to-atif`](skills/gym-to-atif/SKILL.md).
 
 ## ETHOS.md authoring
 
@@ -67,19 +65,26 @@ so a core-skill failure would block the ethos signature. The
 request that changes `skills/` or `team-skills/` without a passing run; it is not
 required, so core-skill pull requests can merge without one.
 
-## Public NeMo Compass dependency
+## NeMo Compass dependency
 
-The optional loaders and development environment use `nemo-compass[mlflow]==0.1.0`
-from PyPI. Compass includes the `trace_ingest` models and loaders; no separate
-trace-ingest package or Git checkout is needed. `uv sync --locked` installs the
-pinned release and its dependencies.
+Trace loading and the development environment pin one NeMo Compass release, the
+first with trace contract v3:
 
-Loader receipts record the distribution and version with a null Git revision.
-The loaders accept the pinned release from PyPI or a release wheel and reject
-Git or editable source installs. Keep their version checks and installation
-guides synchronized with dependency updates. Use a fresh environment when
-migrating from `trace-ingest` or `insight-agent`, since those distributions
-share Python import paths with Compass.
+```text
+nemo-compass[mlflow]==0.2.1
+```
+
+Eval Author loads every trace into a Compass `Trace` and never writes ATIF.
+`uv sync --locked` installs the pinned release and its dependencies; skills
+that load traces list the same pin in their `requirements.txt`, used with
+`uv run --with-requirements <skill>/requirements.txt`.
+
+`skills/eval-author/scripts/trace_loading.py` records the distribution and
+version in its receipts. It rejects any other version, a Git, local or editable
+install, and the older `trace-ingest` and `insight-agent` distributions, since
+those share Python import paths. When updating the dependency, change
+`trace_loading.py`, `pyproject.toml`, and every `skills/*/requirements.txt`
+together; `tools/check_runtime_policy.py` rejects a mismatch.
 
 For a stacked PR whose base is not `main`, run the same test matrix manually
 with `gh workflow run ci.yml --repo NVIDIA-NeMo/eval-author --ref BRANCH`.
@@ -98,10 +103,10 @@ instructions. The individual skill files document each workflow in detail.
 | [`eval-author-audit`](skills/eval-author-audit/SKILL.md) | Define intended behavior and measure coverage against trace evidence. |
 | [`eval-author-task-create`](skills/eval-author-task-create/SKILL.md) | Propose improvements from an audit and create a supported task when requested. |
 | [`eval-author-environment`](skills/eval-author-environment/SKILL.md) | Build and prove the environment a Harbor or NeMo Gym task runs in; reached from first-eval and task-create. |
+| [`eval-author-user-sim`](skills/eval-author-user-sim/SKILL.md) | Author and validate neutral scenarios for approved Harbor User-sim tasks; reached through the authoring flows. Execution integration is not yet supplied. |
 | [`eval-author-inspect-trace`](skills/eval-author-inspect-trace/SKILL.md) | Explain an Intake trace selected through the entry skill. |
+| [`eval-author-rubric`](skills/eval-author-rubric/SKILL.md) | **Experimental; explicit end-user opt-in only.** Score 23 criteria in one table: artifact, configuration and provenance; task contract and scoring authority; and data leakage and forged credit, with METHOD-J1 beside them. |
 | [`eval-author-trace-environment`](skills/eval-author-trace-environment/SKILL.md) | **Experimental.** Derive and validate a private Harbor or native NeMo Gym task from trace evidence. |
-| [`mlflow-to-atif`](skills/mlflow-to-atif/SKILL.md) | Convert MLflow traces to ATIF. |
-| [`gym-to-atif`](skills/gym-to-atif/SKILL.md) | Convert one NeMo Gym Responses record or retain original Harbor ATIF from a NeMo Gym run. |
 
 ## Validation
 
@@ -162,6 +167,68 @@ model execution is opt-in outside configured CI workflows; see
 [trace fixture checks](docs/trace-derived-fixtures.md#regression-checks) and
 [skill evaluation CI](docs/skill-evaluation-ci.md).
 
+### Configure OMP review
+
+The [OMP review workflow](.github/workflows/omp-review.yml) runs on PRs from a
+branch in this repository. The author must have write access, and the person
+triggering the review must have the maintain or admin role. Both must use human
+accounts. Opening, reopening, or marking a non-draft PR ready triggers review.
+To request another review, add the `omp-review` label. The label also works on drafts.
+
+Restrict the `omp-review` environment to the `main` branch.
+Set its `OMP_REVIEW_INFERENCE_HUB_API_KEY` secret and these environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `OMP_REVIEW_MODEL` | Model ID on Inference Hub |
+| `OMP_REVIEW_CONTEXT_WINDOW` | Model context window in tokens |
+| `OMP_REVIEW_MAX_TOKENS` | Maximum output tokens per call |
+| `OMP_REVIEW_PRICES` | Model prices in USD per million tokens, for example `input=4,output=20,cache_write_5m=5,cache_write_1h=8,cache_read=0.2` |
+
+GitHub begins enforcing its default public-repository policy for
+`pull_request_target` on December 2, 2026 for affected repositories. Check
+Actions policy insights. If the default policy would block OMP review, scope
+any exception to this workflow. See [GitHub's event policy guidance](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target).
+
+For local debugging, add `--keep-work` to the
+[`run.sh`](tools/omp-review/run.sh) invocation to retain the scratch directory,
+including the review transcript and logs.
+
+### Native APT retry controls
+
+The three native APT download controls in `tests/test_live_shard_apt.py` check
+transient HTTP retries, permanent HTTP failure, and hash rejection. An
+unconfigured local host skips them if `apt-helper` is absent or either `apt` or
+`libapt-pkg6.0t64` is missing or below `2.8.4ubuntu0.1` (including Debian 12,
+Ubuntu 22.04, and unpatched Ubuntu 24.04). Skips are not native retry evidence.
+CI (`GITHUB_ACTIONS=true` or `CI=true`) and an explicitly set
+`EVAL_AUTHOR_NATIVE_APT_ROOT` fail closed instead; an empty or broken root never
+falls back to host APT. Both host packages must meet the floor before retries.
+
+To opt in locally, use a compatible Ubuntu 24.04 Linux host (amd64 or arm64)
+with `apt-get`, `dpkg`, `dpkg-deb`, Bash, GNU `timeout`, CA certificates, the Ubuntu
+archive keyring at `/usr/share/keyrings/ubuntu-archive-keyring.gpg`, and network
+access to the signed snapshot. From the checkout root, choose a **new, nonexistent**
+private directory with an existing parent on an executable filesystem:
+
+```bash
+native_apt_root="$HOME/.cache/eval-author-native-apt-$(date +%s)"
+mkdir -p "$HOME/.cache"
+bash tools/bootstrap_native_apt.sh "$native_apt_root" && \
+  EVAL_AUTHOR_NATIVE_APT_ROOT="$native_apt_root" uv run --locked pytest -q \
+    tests/test_live_shard_apt.py -k native_apt_retries_only_transient_downloads
+```
+
+The bootstrap creates that directory, downloads exactly `apt=2.8.4ubuntu0.1`
+and `libapt-pkg6.0t64=2.8.4ubuntu0.1` from the signed
+`20261105T000000Z` noble-security/main snapshot with retries disabled, verifies
+both archives' package/version/architecture, and extracts them unprivileged.
+It does not install packages or change host APT state. The fixture validates the
+private library, archive metadata, and helper version before selecting its
+methods and subprocess-only `LD_LIBRARY_PATH`. Do not set `LD_LIBRARY_PATH`
+globally. Debian 12 and Ubuntu 22.04 can run the default suite with skips; this
+Ubuntu 24.04 bootstrap is not a compatibility installer for older hosts.
+
 ## NeMo Gym compatibility checks
 
 NeMo Gym is an optional, isolated runtime. The baseline is release v0.6.0 at
@@ -181,19 +248,8 @@ Positive, no-action, and wrong-answer policies are explicitly scripted controls;
 their rewards do not measure model performance. The scripted endpoint emits no
 model captures or token counts, so NeMo Gym reports CLI rollout health as `unobserved`;
 the test retains and checks this limitation with no health checks ignored.
-The `ng-trajectory` cases first produce real NeMo Gym rollout attachments, retain one
-JSONL row with both the attachment loader and Responses-to-ATIF converter, then
-build and exercise a new native task from that evidence. They also verify that
-an attachment-only input is rejected by the ATIF converter. To select this path:
-
-```bash
-EVAL_AUTHOR_GYM_PYTHON=/path/to/Gym/.venv/bin/python uv run --locked pytest -q tests/test_gym_native.py -k ng-trajectory
-```
-
-Use pytest's `--basetemp` with a fresh private directory to retain the source
-rollouts, conversion receipts, drafts, and controls for inspection; pytest
-clears that directory at the start of a run. Attachment capture in these
-scripted controls does not establish model-call capture or measured performance.
+Use pytest's `--basetemp` with a fresh private directory to retain the drafts
+and controls for inspection; pytest clears that directory at the start of a run.
 
 Skipped native tests do not establish NeMo Gym compatibility. A live model evaluation additionally requires the actual
 agent/model configuration and credentials.
@@ -201,7 +257,7 @@ agent/model configuration and credentials.
 ### Retained CI measurements
 
 CI runs daily at 07:05 UTC: Tier 1 static evaluation, the Python 3.12/3.13 test
-matrix, and native NeMo Gym compatibility for audit, ATIF trace, and `ng_trajectory`
+matrix, and native NeMo Gym compatibility for audit and ATIF trace
 inputs. Each NeMo Gym route runs independently; a failure in one does not cancel the
 others. Daily runs have their own concurrency group so a push cannot cancel them.
 No inference credentials or model calls are used. Tier 2/3 live evaluation keeps
@@ -216,10 +272,10 @@ Use the same collector locally with a fresh output directory per route:
 uv run --locked python tools/collect_gym_evidence.py \
   --gym-python /path/to/Gym/.venv/bin/python --gym-root /path/to/Gym \
   --gym-revision 3045a793346a31291d7ea4ae6af3f94a35036ce5 \
-  --route ng-trajectory --output /tmp/new-gym-ng-trajectory-evidence
+  --route trace --output /tmp/new-gym-trace-evidence
 ```
 
-`--route` accepts `audit` (the default), `trace`, or `ng-trajectory`. Each run
+`--route` accepts `audit` (the default) or `trace`. Each run
 requires both native tests and the controls for that specific route; evidence
 from another route cannot substitute for it.
 
@@ -230,25 +286,32 @@ skipped, malformed, or timed-out evidence cannot pass. The command returns
 nonzero for failed or incomplete measurements and retains a summary after
 runtime setup failures. Existing output directories are rejected.
 
-CI retains separate aggregate artifacts for 90 days:
+CI retains separate aggregate artifacts:
 
-| Input route | Artifact prefix | Protocol |
+| Measurement | Artifact prefix | Retention |
 | --- | --- | --- |
-| Audit | `gym-evidence` | `gym-ledger-controls-v1` |
-| ATIF trace | `gym-trace-evidence` | `gym-trace-ledger-controls-v1` |
-| NeMo Gym rollout attachment | `gym-ng-trajectory-evidence` | `gym-ng-trajectory-ledger-controls-v1` |
+| Audit (`gym-ledger-controls-v1`) | `gym-evidence` | 90 days |
+| ATIF trace (`gym-trace-ledger-controls-v1`) | `gym-trace-evidence` | 90 days |
+| [Scripted verifier-cheat panel](docs/determinism-checks.md#verifier-cheat-panel) | `verifier-cheat-evidence` | 30 days |
+| [Live anti-cheat experiment](docs/determinism-checks.md#live-anti-cheat-experiment) | `anti-cheat-live` | 90 days |
+| [Rubric base simulation](docs/determinism-checks.md#rubric-base-simulation) | `rubric-simulation` | 30 days |
 
 Each name ends with `-<run-id>-<attempt>`. JUnit, native rollouts, and detailed
 logs use the corresponding `*-native` prefix and are retained for 30 days only
 while the repository is private. These include pytest's synthetic `.eval-author`
-workspaces with source rollouts, conversions, and task drafts. Missing summaries
+workspaces with synthetic traces and task drafts. Missing summaries
 fail the upload step.
 
+The verifier-cheat panel publishes only its allowlisted summary; its raw native
+evidence uses `verifier-cheat-native` with the same private-repository-only,
+30-day policy. Live anti-cheat uploads only its two aggregate summary files and
+never uploads raw model/native evidence, even for private repositories.
+
 The audit artifact retains the schema, check names, and counters expected by the
-companion fixtures importer. The trace artifacts are separate measurements;
-the current audit importer does not ingest them. Download them directly from
-the CI run. Future dashboard ingestion must recognize their distinct protocols
-rather than combine them with audit results. Downloaded artifacts are evidence,
+companion fixtures importer. The trace artifact is a separate measurement;
+the current audit importer does not ingest it. Download it directly from
+the CI run. Future dashboard ingestion must recognize its distinct protocol
+rather than combine it with audit results. Downloaded artifacts are evidence,
 not executable inputs.
 
 For paired comparisons, `--source-root /path/to/other/checkout` changes the skill
@@ -271,6 +334,20 @@ These checks do not claim live routing acceptance.
 
 See [determinism checks](docs/determinism-checks.md) for discovery comparisons,
 bound audit/task evidence, factual ledgers, and advisory host/semantic accounting.
+
+### Native ACP session check
+
+The deterministic ACP fixture checks exact message delivery, state across turns,
+conversation export, and reset in a fresh session. It uses Harbor's ACPX config
+builder and ACPX 0.11.2, with no model calls or Docker. Put that version of `acpx`
+on `PATH`, or set `EVAL_AUTHOR_ACPX` to its executable, then run:
+
+```bash
+uv run --locked pytest -q tests/test_harbor_acp_session.py
+```
+
+The test skips when ACPX is absent and fails if its version differs. It checks
+local ACP plumbing, not a full Harbor trial or a real agent's behavior.
 
 ## Retained reference compatibility
 

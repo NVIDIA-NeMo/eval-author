@@ -12,7 +12,7 @@ and existing suite.
 ## Version and rerun plan
 
 During proposal work, include this plan in the NeMo Gym recommendation in
-`.eval-author/proposals/dataset-recommendations.md`. Use the repository's existing
+the existing Audit coverage report. Use the repository's existing
 versions and lockfiles when available. Record the intended consumer: native
 NeMo Gym, Helix Evaluator, or another explicitly selected runner. For each item, give the exact pin or
 artifact identity, its evidence source, and whether it is observed, proposed, or
@@ -69,7 +69,7 @@ uv run scripts/task_pipeline.py scaffold --provider gym \
 The wrapper uses NeMo Gym's native `scaffold_environment`, puts the proposed
 instruction into its example dataset, and records `draft.json`. Hyphenated task
 slugs map to underscored NeMo Gym module names. **This is a draft, not a verified task.**
-The generated example grader, rewards, and verifier cases are placeholders for
+The generated example verifier, rewards, and verifier cases are placeholders for
 the proposed scenario. Replace them; passing template tests does not prove the
 proposal works or exercises its selected tool.
 
@@ -124,7 +124,7 @@ environments. Its Helix export section applies only when that consumer is select
 Apply [Task validation and execution evidence](../../eval-author/references/task-validation.md)
 for the shared control contract and recorder. Prepare the revision manifest after
 completing native files. Use the maintained [native evidence adapter](gym-evidence.md) to retain native
-verifier cases, rollout and health records, and verified ATIF conversion receipts. Keep job outputs outside the hashed draft. Report unverified
+verifier cases, rollout and health records, and verified trace loading receipts. Keep job outputs outside the hashed draft. Report unverified
 service deployment identity explicitly; the local digest does not attest a
 running remote service. Verifier fixtures alone do not establish task-gap closure.
 

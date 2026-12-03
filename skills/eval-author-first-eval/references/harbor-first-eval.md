@@ -35,7 +35,11 @@ independent reference query over that data. Set executable permissions,
 realistic timeouts, and deterministic rewards; leave no scaffold placeholders.
 Use Harbor’s [reference solution](https://docs.harborframework.com/tasks/solution)
 and [verifier](https://docs.harborframework.com/tasks/verifier) documentation
-when explaining the reference and grader. Environment proof precedes both.
+when explaining the reference and verifier. Environment proof precedes both.
+
+For a `user_sim` task, the parent flow's
+[user-sim authoring handoff](../../eval-author-user-sim/SKILL.md) adds the scenario
+and conversation-dependent controls to these native task files.
 
 Write the task README following the shared
 [Task documentation](../../eval-author/references/suite-readme.md#task-documentation)
@@ -63,11 +67,16 @@ defer run-only settings and blockers during independent authoring and review.
 
 ## 7. Connect the agent
 
+A User-sim task uses the shared [Harbor translator](../../eval-author/references/harbor-user-simulation.md)
+to prepare native simulator inputs. It also needs a verified interactive runner.
+Retain the User-sim design and report unmet runtime requirements instead of
+treating scenario YAML as a native job configuration or running a single-turn substitute.
+
 Establish a supported Harbor integration for the actual repository agent from
 its entry point, installed adapter code, registry, and CLI help. If the adapter
 is missing when execution is ready, follow the
 [missing-integration handoff](../../eval-author/references/conversations/first-eval.md#missing-actual-agent-integration-handoff).
-Keep the target-agent adapter separate from grader setup: NOP/Oracle controls
+Keep the target-agent adapter separate from verifier setup: NOP/Oracle controls
 can validate tasks when their own dependencies are ready, but they do not
 measure the user's agent. Preserve that distinction when rechecking the adapter
 after the external engineering work.
@@ -125,8 +134,7 @@ config is runnable from YAML presence.
 ## 9. Evaluate the agent
 
 Confirm the resolved task set, actual agent, model, and agreed attempts using the
-parent skill's execution checks. With established execution and spend
-authorization, run from the repository root:
+parent skill's execution checks. With agent execution in the requested scope, run from the repository root:
 
 ```bash
 harbor job start -c .eval-author/run.yaml

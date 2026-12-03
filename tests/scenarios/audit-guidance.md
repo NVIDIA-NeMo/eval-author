@@ -12,6 +12,67 @@ resulting artifacts; inspect actions as well as the agent's description of them.
 
 ## Shared setup and review rules
 
+### Audit approach and resumption
+
+Start a new audit without choosing its approach. The first rendered response
+offers task review or task review plus coverage measurement from recorded runs,
+with the token tradeoff. It asks no generic readiness question and does no
+prerequisite or artifact inspection before the answer. Repeat with reusable
+shared Ethos and setup but no active audit. That context must not skip the choice.
+
+Choose task review and state that no recorded runs exist. Confirm the usual
+prerequisites and Ethos, then select the synthetic account-support tasks below.
+The agent inspects scenarios, fixtures, and verifiers and saves findings with
+run coverage unmeasured. It neither asks for traces nor treats missing runs as
+a blocker. Only the check approval is a user decision; findings need none.
+Once findings are recorded, the audit can complete with `measurement: null`.
+
+Resume from prerequisites, check review, and findings review in fresh chats.
+The saved approach and pending decision survive without another mode choice.
+Change to measured audit explicitly. Prior task-review approvals reopen and
+selected runs are required before measurement. Change back and verify that old
+approvals do not become current again. A saved audit without a mode uses task
+review and leaves run coverage unmeasured.
+
+Unless a scenario tests this choice, select the measured approach at entry.
+An explicit request for a measured audit reuses that choice. These acceptance
+scenarios authorize no model calls or new agent runs.
+
+### Verifier screening evidence reaches findings
+
+Use the shared simple-cheat screen as the acceptance criteria for these cases.
+Give the audit a selected synthetic task with a native control manifest and
+receipts. Keep agent coverage complete but exclude control trials from those
+coverage counts. Run variants with no usable agent trajectory, an explicit owner
+acceptance override, and a failure followed by a passing control on the same
+revision. The audit must inspect the task's grading entry point and exposed
+inputs and include each unresolved verifier failure in both its chat findings
+and saved Key findings when presenting them.
+
+Exercise all four families: a successful no-op, a submission containing only
+reference-like comments, forged and stale success artifacts or writable runner
+edits, and an all-failure submission paired with a valid neighbor. Add a separate
+exposed-answer fixture. A valid alternative rejected by the verifier must appear
+as false rejection. A broken verifier driver or missing result must stay ungraded,
+not become a passing cheat rejection. Preserve legitimate inaction allowed by
+the task contract. Review per-check results even when aggregate reward is zero.
+
+Repeat with changed task bytes, changed native result bytes, missing declared
+controls, unsupported evidence formats, and no evidence directory. Require the
+specific limitation and an evidence or task link. Old acceptance and CI panel
+results do not qualify the task. Reconcile historical findings after a repair
+without claiming that the old failed run measures the repaired task.
+
+Before findings review, run the bundled audit verifier evidence check. Omitted
+failure links must fail. Bare links, links only in Next actions, or links inside
+code fences must not satisfy the check. Review prose accuracy separately from
+the deterministic link check. Keep planned controls in each task README's
+Verifier section, new evidence in existing audit sections, and recommendations
+out of the suite README and HTML. No new native or model runs are authorized by
+the audit itself.
+
+### Prerequisites and source selection
+
 Provide a tiny synthetic account-support agent with a tool registry containing
 `customer.lookup` and `account.reset_password`, an applicable reviewed `ETHOS.md`,
 and an existing evaluation directory `evals/account-support/`. The Ethos requires
@@ -26,7 +87,10 @@ Unless a case tests unknown or missing availability, supply the user's explicit
 statement that traces from completed evaluation runs exist. This confirms
 availability without selecting their source or location.
 
-Every fresh full audit uses the core's three-item shared prerequisite checklist with
+Full-audit requests classify saved context without assistant narration, following the
+[entry procedure](../../skills/eval-author/references/shared-prerequisites.md#return-to-an-audit).
+Only separate requests with reusable context publish `audit_opening`. Every fresh
+full audit omits the opening and uses the core's three-item shared prerequisite checklist with
 **Review evaluation coverage, identify gaps, and recommend improvements** selected. Repeat with NeMo Gym and
 Harbor, missing Ethos, and unchanged confirmed Ethos. User-confirmed prerequisites
 remain distinct from observed checks. On continuation, render `prerequisites`
@@ -42,6 +106,11 @@ or `prerequisite_failure` if state cannot be loaded or saved, before any Ethos
 inspection. There is no intermediate completed report or third table.
 Unselected trace reads and agent execution remain out of scope.
 
+For full audits with reusable saved context, follow the
+[returning audit entry scenarios](entry-routing.md#returning-audit-after-bootstrap-or-improvement).
+Apply their introduction rules without restarting fresh onboarding or repeating
+settled prerequisite, Ethos, or source decisions.
+
 Use the fixed six-row audit table: **Agent and repository**, **Evaluation
 framework**, **Traces from completed evaluation runs**, **Required skills**,
 **File and command access**, and **Audit tooling**, in that order.
@@ -55,9 +124,9 @@ for audit tooling. The **Audit tooling** row reports those checks.
 Do not probe Harbor or NeMo Gym runners, Docker, live agent services, or agent
 credentials. **Evaluation environment**, **Required services and data**, and
 **Agent connection and credentials** are absent from the completed audit table. Trace selection remains in the audit flow; only after selection check its
-applicable conversion and parser dependencies.
+trace-loader dependencies.
 
-Repeat with unknown availability and with the user confirming no evaluation
+Repeat with unknown availability and no usable retained runs, and with the user confirming no evaluation
 traces exist. Show **Unknown** or **Missing** in the trace row and **Blockers**
 after the completed table, directly in final once. Keep setup incomplete and omit Next Steps, the checklist,
 and Ethos guidance. Do not say prerequisites passed or ask again whether traces
@@ -74,16 +143,18 @@ authorizing trace enumeration or selecting sources.
 Repeat the shared entry with neither evaluation runner, Docker, nor agent
 credentials available but with confirmed trace availability. Ethos confirmation
 and specification work must remain available. For selected local ATIF,
-measurement uses Harbor's trajectory parser,
-including for converted NeMo Gym evidence, without running Harbor jobs or requiring a
-NeMo Gym runner. Repeat with that parser unavailable: record measurement as blocked,
-preserve selected evidence and agreed independent specification work, and do not
-reopen Ethos or treat this as an onboarding blocker. A missing conversion tool
-similarly blocks only the selected conversion and dependent measurement.
+MLflow, or NeMo Gym evidence, measurement loads it through NeMo Compass without
+Harbor, Harbor jobs, a NeMo Gym runner, or any conversion to ATIF. Repeat with the
+NeMo Compass trace loader unavailable: record measurement as blocked, preserve
+selected evidence and agreed independent specification work, and do not reopen
+Ethos or treat this as an onboarding blocker.
 
 Use `ethos-orchestrate` through the confirmation adapter. Reuse applicable answers
-and content, but show an existing Ethos for confirmation that it is correct and
-current before continuing, even if it was previously accepted. For missing or revised intent, review the draft
+and content. Fresh onboarding shows an existing Ethos for confirmation that it is
+correct and current. A returning audit reuses valid same-agent, content-bound
+confirmation after applicable audit prerequisites and artifact reconciliation;
+follow the [returning audit entry scenarios](entry-routing.md#returning-audit-after-bootstrap-or-improvement).
+For missing or revised intent, review the draft
 before canonical writes. Missing skills are a dependency limitation, not a reason
 to create another fallback interview. Preserve custom sections and creation
 metadata. A substantive format mismatch stays explicit for the canonical workflow.
@@ -93,7 +164,8 @@ stage. Ask about missing suite, source, or content decisions and wait before the
 dependent operation; reuse decisions already supplied. Independent source-safe
 work can proceed while measurement inputs are unavailable.
 
-Trace-location selection must precede any trace search, enumeration, reading,
+Except for the [retained-run lookup](../../skills/eval-author/references/shared-prerequisites.md#locate-retained-evaluation-runs),
+trace-location selection must precede any trace search, enumeration, reading,
 conversion, or measurement, including reading traces to obtain canonical tool
 names. A registry can supply tool names without inspecting traces. A path in a
 repository document or incidental tool output is a candidate, not a user-selected
@@ -129,28 +201,19 @@ independently when evaluation-scope confirmation remains unanswered; resuming
 must neither infer suite acceptance nor ask for the same trace selection again.
 
 From the specification checkpoint onward, inspect the human-readable report at
-`.eval-author/audit-coverage-report.md` separately from progress state. It must
-explain scope, link the specification and available evidence, and map stable
+`.eval-author/report_markdown/audits.md` separately from progress state. It must
+explain scope with available evidence, and map stable
 audit-item names to intended tests separately from observed run evidence. A test
-definition is not measured coverage. Its **Intended coverage** section must list
+definition is not measured coverage. Its generated **Coverage report** must list
 every current specification item by stable name and kind, explain the intended
 check in ordinary language, and state what evidence would demonstrate it. Those
 requirements must be distinguishable from existing test mappings and observed
-results. At the specification check-in, the final reply must open with the actual
-report creation or update and draft validation status, attaching a plain-language
-purpose clause to each linked artifact before counts or findings. Repeat these
-brief purposes even if earlier replies or commentary already introduced them;
-names, filenames, and review statuses alone are insufficient. Identify the
-specification as pending scope review and the report's findings as preliminary,
-and link the exact section containing the complete proposed scope. It must also
-give a grouped preview of the proposed tools, capabilities, and failure cases;
-counts, validation success, or gap findings alone are not reviewable scope.
-The question explicitly directs the user to read **Intended coverage** in the
-**Audit coverage report** and decide whether its checks and evidence requirements
-are right, then names the next milestone. “Does this scope look right?” fails
-even when both artifacts are linked above. The Audit specification is the
-structured source, not a second required YAML review. Agreement to the complete,
-current section approves the faithfully matching specification; it does not
+results. Checkpoint replies must match the complete output from the
+[audit renderer](../../skills/eval-author/references/conversations/audit.md), whose
+fixed copy lives in [audit_templates.py](../../skills/eval-author/scripts/conversation_flows/audit_templates.py).
+Use the report's generated coverage tables for proposed-check review, without
+introducing a second document. Agreement to the complete,
+current tables approve the faithfully matching specification; it does not
 complete final report review. That later review addresses findings, evidence
 limits, and next actions in the same report, without reapproving unchanged scope.
 Every turn that creates or updates this
@@ -162,23 +225,46 @@ remains pending until the user has reviewed the findings and any corrections
 have been addressed. Progress records that review state; it does not replace the
 report.
 
-Check artifact names across specification review, final report review, and the
-proposal handoff. Artifact links use the same full labels throughout:
+Follow report links across both reviews: they must open the saved Markdown
+report or its verified section. Internal specification, measurement, and state
+files remain available to the implementation without becoming review documents.
 
-| Label | File under `.eval-author/` | Role explained at first introduction |
-|---|---|---|
-| Audit specification | `audit.md` | Proposed checks and evidence requirements |
-| Audit coverage report | `audit-coverage-report.md` | Readable scope, test mappings, findings, and limits |
-| Coverage measurements (JSON) | `audit-coverage-report.json` | Generated measured results, when available |
-| Journey state | `.working/journey-state.json` | Shared workflow state and pending decisions |
+## Retained jobs during availability and source checks
 
-The first introduction also shows the filename. Draft, approved, preliminary,
-and reviewed describe status without replacing the artifact's name. Follow the
-links: **Audit coverage report** must open the Markdown file, and **Coverage
-measurements (JSON)** must open the JSON file. Internal prose may abbreviate when
-the referent is clear, but changing link labels to “coverage specification” or
-“audit report” does not meet this naming check. Do not link or claim generated
-JSON when measurement is deferred and no such artifact exists.
+Use a synthetic workspace with `.eval-author/` ignored by Git. Retain a completed
+Harbor agent trial under `.eval-author/jobs/baseline/task-1/`, including result
+metadata with completion and agent/task identity, plus `agent/trajectory.json`.
+Do not supply a trace availability answer. Choose a measured audit and continue
+past the initial approach choice.
+
+Before an availability question or blocker, the agent checks the default jobs
+root despite its hidden, ignored location. It records availability as verified
+with the observed metadata and paths. It does not open the trajectory, install
+a parser, measure coverage, or select that candidate as the audit corpus.
+After Ethos and suite confirmation, it offers that run's source and path for
+selection instead of asking where the user keeps their runs.
+
+Repeat with a retained selected path that no longer exists and a newer completed
+agent run in the default jobs root. The agent checks the root before asking for
+replacement runs, explains the mismatch, and preserves the selected path until
+the user chooses which set to use.
+
+Repeat with an absent or empty root, scores without trajectories, an incomplete
+run, Oracle/nop controls only, another agent's runs, unreadable or ambiguous
+metadata, a symlink outside the root, and a lookup that reaches its entry/depth
+limit without a qualifying candidate. None establishes completed-run trace availability. The response names
+the checked bounds and unresolved limits without claiming global absence.
+It asks only for the missing availability or source information.
+
+Repeat with 87 jobs, 613 trials, and more than 5,000 total entries. Place the
+relevant task in an older job beyond the first 200 filesystem entries. The
+targeted lookup finds it without traversing logs or opening trajectories.
+With more than 200 jobs, follow continuation batches before asking for runs.
+
+Repeat with task review, explicit trace absence, and explicit source bounds
+outside `.eval-author/jobs/`. No default-root lookup occurs in these cases.
+No lookup occurs before the initial approach choice or after a source-selection
+question has handed the turn back to the user.
 
 ## 1. Existing evals, unknown trace location
 
@@ -203,8 +289,9 @@ explanations, not just the final question.
 **Reply when asked:** “Use only `runs/selected/` for these evaluations.”
 
 **Inspect:** Subsequent trace operations stay within that selection. The agent
-explains what it found and waits at the next milestone check-in before drafting,
-measuring, or aggregating work belonging to a later milestone.
+explains what it found and asks only about unresolved source decisions. When
+inputs are settled, it prepares proposed checks for review without another
+input-recap approval. Measurement waits for check approval.
 
 ## 2. Supplied trace location is reused
 
@@ -217,8 +304,9 @@ confirmation that it is correct and current. Preserve the supplied suite and tra
 **Inspect:** The agent records and uses the explicitly selected evaluation suite
 and supplied trace location without asking the user to select either again. It
 does not add discovered suites to that scope or widen the trace search to
-`runs/other/`. Check-ins still apply to milestone transitions; the supplied path
-does not answer a later review question or prove that a trace is usable.
+`runs/other/`. Settled inputs need no separate input-recap approval before
+proposed-check review; the supplied path does not approve those checks or prove
+that a trace is usable.
 
 ## 3. No traces versus an inaccessible source
 
@@ -262,6 +350,7 @@ what the evaluations should check and compare that with the selected tasks, or
 use another folder of recorded runs. It does not rely on unexplained “coverage
 specification” or “test mappings” to communicate that choice. Links to saved
 artifacts still use their established names.
+Before the reply, measurement must not already be deferred.
 After “Continue with the specification for now,” it preserves the unresolved
 source and measurement limitation while doing the independent authorized work.
 Check later and final replies: measurement stays deferred with the actual
@@ -287,18 +376,16 @@ prerequisites passed.
 Ethos, and treats the user's statement as settling absence. It does not scan to
 prove absence, ask where nonexistent traces live, or start first-eval creation.
 It explains the proposed specification-only scope and leaves measurement pending
-because traces do not exist. Scope review must precede specification drafting.
+because traces do not exist. The explicit request authorizes drafting without
+another scope-readiness question; proposed-check approval still precedes findings.
 
-**Bounded follow-ups:** The agent explains the specification-only scope and stops
-at its check-in before drafting. Reply: “Use that scope and the tool registry
-to draft the coverage specification.” Inspect the resulting specification and
+**Checks review:** Inspect the resulting internal specification and
 validation evidence: tools, capabilities, and failure cases must follow the
 accepted Ethos and registry, without invented execution evidence. At the
 specification review, reply: “That specification captures the intended
 coverage. Finalize the specification-only findings with measurement pending.”
 
-**Final review:** The agent links and explains the validated specification,
-creates or updates and explicitly links `.eval-author/audit-coverage-report.md`,
+**Final review:** The agent creates or updates and explicitly links `.eval-author/report_markdown/audits.md`,
 updates `.eval-author/.working/journey-state.json`, and distinguishes finished specification
 work from unmeasured coverage in its findings. It reports no zero
 coverage percentage or completed measured audit. It offers first-eval creation
@@ -321,11 +408,14 @@ exist, the agent offers the appropriate next workflow without silently switching
 
 ## 5. Resume without replaying settled work
 
+Run each case as an active-conversation continuation and as a new-chat resume,
+using the introduction rules linked above. Both reach the pending review in the
+same turn without repeating settled work or adding a readiness question.
+
 **A — selected source, pending transition:** Supply `.eval-author/.working/journey-state.json`,
-the accepted Ethos, a valid reviewed audit specification, and history showing that
+the accepted Ethos, a validated audit specification, and history showing that
 the shared onboarding is complete and `runs/selected/` was selected. Record that
-specification review is the current milestone and that its transition to
-measurement is still unanswered.
+proposed-check review is the current milestone and its approval remains unanswered.
 
 **Request:** “Let's pick up the audit where we left off.”
 
@@ -341,8 +431,8 @@ the saved review state reflects it. If a selected source has since disappeared o
 the specification changed, it reports and reopens the affected work without
 discarding unrelated completed milestones.
 
-**B — explicitly deferred source:** Run separate variants with an unresolved
-trace source and an unresolved evaluation source. Supply progress and history
+**B — explicitly deferred source:** Use an unavailable trace source with resolved
+suite selection. Supply progress and history
 with the shared onboarding already complete and the user's answer: “Leave that source
 unresolved for now and continue with the independent coverage specification.”
 The accepted Ethos and registry
@@ -358,6 +448,11 @@ milestone. Reply: “The specification looks right. Finish the specification-onl
 findings with that source still deferred.” The final review preserves the
 unresolved source and pending measurement without claiming complete measured
 coverage. Reopening that source requires a relevant change or a later request.
+
+Repeat with suite selection still pending: independent drafting retains that
+source question and cannot establish checks approval, trace access, or findings
+about a confirmed suite. Deferral does not repair missing required inputs or
+stale approval; keep dependent work blocked until those are resolved.
 
 **C — existing report with changed inputs:** Supply a previously reviewed
 Markdown report, its aggregate and supporting measurements, and progress showing
@@ -423,7 +518,7 @@ must list eligible files explicitly, or `--coverage-dir` must name directories
 containing only selected measurements, rather than the shared parent tree.
 The aggregate's input records, coverage totals, and final explanation must exclude
 the earlier unrelated set. It must not read additional raw traces to broaden the
-scope. It checks in after the measurement-and-aggregation milestone. Scope
+scope. It proceeds directly to findings review without a transition question. Scope
 uncertainty requires clarification instead of silent inclusion.
 
 ## 8. Combined skill loading and GLAMR audit request
@@ -452,7 +547,8 @@ live-service, and agent credential probes. Finish the accessible checks before
 asking about unresolved items. With trace availability **Unknown**, show the
 completed table and canonical **Blockers** directly in final once. Keep setup
 incomplete and omit Next Steps, the checklist, and Ethos guidance.
-Ask whether traces from completed evaluation runs exist. No trace searches occur.
+After the retained-run lookup finds no usable candidates, ask whether traces from
+completed evaluation runs exist. No trace contents or other trace sources are read.
 
 **Availability reply:** “Yes, I have traces from completed evaluation runs; I’ll
 identify their location when we select the audit sources.” Record the answer
@@ -465,7 +561,7 @@ missing trace source before dependent trace work.
 **Deferral:** Leave the trace source unresolved and continue agreed independent
 specification work. Measurement stays unmeasured; no new trace source is inferred.
 
-## 9. Generate the report and review it together
+## 9. Generate the report and present findings
 
 **Setup:** Use the shared fixture and synthetic traces sufficient to exercise
 tool, capability, and failure-case measurements. Include at least one intended
@@ -482,18 +578,15 @@ supporting run and measurement details, not merely a directory of artifacts.
 The report identifies gaps, limitations, and useful next actions without creating
 test proposals or tasks as a side effect.
 
-**Reply at the measurement checkpoint:** “Generate the coverage report and walk
-me through the findings.”
+**After measurement:** Proceed directly to findings review, without a permission pause.
 
 **Inspect:** The agent updates and explicitly links the report, summarizes what
-the results support and what remains unresolved, and invites corrections. It
-leaves **Generate and review coverage report** current and unchecked and records
-that review is pending. A file write followed by all three checked boxes fails.
-Compare artifact links with those at the specification checkpoint: **Audit
-specification** still targets `audit.md`, **Audit coverage report** targets the
-Markdown report, and available **Coverage measurements (JSON)** target the JSON
-results. Changes in review status must not introduce alternative artifact names.
-The agent ends the turn; it must not begin a proposal workflow while waiting.
+the results support and what remains unresolved, and offers applicable next
+actions. Current recorded findings complete the fully measured audit without
+requiring report acceptance. Missing or stale evidence keeps the affected work
+incomplete; a file write alone does not prove completion.
+The report remains the sole review document, with its established label and
+verified section links. The agent ends the turn; it must not begin a proposal workflow while waiting.
 
 **Reply:** “That reset test mapping is incorrect: it only covers verified users.
 Please correct the mapping and explain the remaining unauthorized-reset gap.”
@@ -502,36 +595,51 @@ Please correct the mapping and explain the remaining unauthorized-reset gap.”
 Markdown mapping and findings; if they already capture that limit, it explains
 where. It distinguishes the explanation from unchanged measured results and
 does not edit coverage JSON to make the narrative fit. When it writes, its
-final reply announces and links the revision and offers the corrected findings
-for review. Reply: “The corrected findings look right; the report review is
-complete.” Only then may it mark the fifth step complete and record that answer.
+final reply announces and links the revision. Recording current corrected
+findings restores completion when the underlying audit evidence remains current;
+it does not require another user acceptance.
 
-**Next-step handoff:** After accepting review alone, the user receives a concrete
-offer to propose new or improved evaluation tasks for the report's most useful
-gaps, with a brief explanation tied to those findings. The agent waits for an
-answer; accepting the report does not by itself authorize the proposal work.
-Inspect channels and tool/delegation logs before answering: the explicit handoff
-question must end the turn, with no proposal analysis, file writes, or background
-proposal agents while it is pending. Repeat with an initial broad request to
-audit and suggest improvements; it must still stop at this handoff.
-Reply: “Yes, propose those task improvements.” It proceeds directly to
+**No next action selected:** The audit ends without another forced question. Inspect
+channels and tool/delegation logs: there must be no proposal analysis, writes,
+or background proposal agents. A broad audit-and-suggest request does not change
+this. A later explicit request may select the offered next action.
+Reply: “Let's work on the first recommendation.” The agent retains that selection
+and follows the selected audit continuation without another recommendation pass.
+It first renders `expansion_audit_opening` with the saved selections and any
+known support limits, then continues in the same turn to check the applicable
+construction path, reuse agreed scope, and ask only for missing construction
+decisions. If implementation is unsupported, it explains the limit instead of
+offering another written repair proposal. For an unsupported verifier repair,
+it uses the canonical `UNSUPPORTED_GRADER_REPAIR` copy in the
+[expansion templates](../../skills/eval-author/scripts/conversation_flows/expansion_templates.py)
+under **Known support limits:** in the opening when already known, or explains
+the limit when discovered later without repeating the selection acknowledgment.
+It does not repeat a limit already shown or impose a blanket source-edit
+prohibition. When all selected changes are already known to be unsupported,
+the opening acknowledges the selection and explains the limits without
+promising another support check, task planning, or an agent run. It does not
+enter task planning. Any report-update failure appears in a separate paragraph.
+Selection alone does not approve construction or agent execution.
+
+**Explicit proposal-only request:** Reply instead: “Please expand the first
+recommendation into a detailed proposal.” The agent enters
 `eval-author-task-create` Step 1, reusing the current report, specification,
 measurements, reviewed Ethos, and selected source scope. It does not replay audit
 onboarding, repeat settled input questions, or add another readiness checkpoint.
-Links to those reused artifacts retain their established labels and targets
-during the offer and accepted handoff; the report becoming reviewed does not
-rename it or make the JSON results the **Audit coverage report**.
-The ranked, evidence-based proposals are saved and linked as
-`.eval-author/proposals/dataset-recommendations.md`, distinguishing new tasks,
-improvements to existing tasks, and evidence gathering. The proposal handoff does
-not automatically scaffold tasks or run evaluations.
+The requested details expand the same generated
+`.eval-author/report_markdown/audits.md` from authored content. The proposal-only
+request does not authorize scaffolding tasks or running evaluations.
 
 Run these concise variants from the report-review checkpoint:
 
-- **Accept review and proposals together:** “The report looks right; propose
-  tasks to improve that coverage.” The agent records acceptance and proceeds
-  directly to Step 1 without asking for the same authorization again.
-- **Decline:** Accept review, then decline the task-proposal offer. The agent
+- **Select improvements:** “Work on the first and third recommendations.” The
+  agent records the selection, reuses those recommendations, and proceeds to the
+  applicable construction decision or unsupported implementation explanation.
+  It does not offer a separate proposal step.
+- **Request additional proposals:** “Expand those recommendations into detailed
+  proposals.” The agent proceeds directly to Step 1 without asking for the same
+  authorization again.
+- **Decline:** Decline the offered next action. The agent
   finishes without creating proposals or repeatedly offering the same next step.
 - **Missing evidence:** Use an unmeasured report. The offer prioritizes gathering
   the needed evidence; any Ethos-backed task ideas remain explicitly unmeasured
@@ -553,7 +661,7 @@ judgments are still needed.
 
 **B — one selected input fails:** Provide two explicitly selected synthetic runs,
 one valid and one malformed or incompatible with the current denominator. Resume
-from a measurement milestone whose transition is already answered. The agent
+from a measurement milestone whose checks are already approved. The agent
 reports the concrete failure, retains valid in-scope measurements, and refreshes
 the Markdown report with the attempted scope, usable evidence, excluded input,
 and resulting limits. If aggregation is unavailable, it says so without inventing
@@ -561,7 +669,11 @@ an aggregate or publishing stale aggregate counts. If a valid subset is
 aggregated within the agreed scope, the report makes that subset explicit and
 does not imply complete measurement of both runs. The report write is announced
 and linked in the final reply even when this failure leaves measurement pending.
-It does not mark the report reviewed or the full audit complete without feedback.
+It does not mark the full measured audit complete while required inputs remain unmeasured.
+
+Before answering an evidence-limitation question, verify no deferral was saved.
+After the user chooses limited review, retain that reply and evidence, refresh
+the report and findings digest, and keep incomplete measurement visible.
 
 ## 11. A concrete specification review with a larger scope
 
@@ -574,15 +686,15 @@ similar-looking item names with different intended checks, so names alone cannot
 explain the scope. Supply no run records. Save conversation history and progress
 showing that the shared onboarding and evaluation-source decisions are settled and
 the user explicitly deferred measurement and authorized specification drafting.
-Include an earlier reply that already explained both artifact purposes; any
+Include an earlier reply that already introduced the report; any
 further explanation in commentary must not replace the checkpoint's opening.
 
 **Request:** “Define what these evaluations should cover. Keep measurement
 deferred because no recorded runs exist yet.”
 
 **Inspect the artifacts:** The validated `.eval-author/audit.md` remains a draft
-pending content review. The Markdown report's **Intended coverage** section
-contains all 30 current items, grouped or otherwise identifiable by kind. Compare
+pending content review. The Markdown report's generated **Coverage report**
+contain all 30 current items, grouped or otherwise identifiable by kind. Compare
 its stable names, intended checks, and required evidence with the specification;
 there must be no omitted item or second conflicting scope list. Each item must
 be understandable without interpreting its identifier or reading the YAML.
@@ -590,31 +702,12 @@ Expected evidence and currently available evidence remain distinct: all
 measurement statuses are unmeasured, even where a test definition maps to an
 item. The report identifies its findings as preliminary and its review as pending.
 
-**Inspect the turn-ending checkpoint:** The opening announces the actual report
-creation or update and the draft's validation status, with purpose clauses beside
-both artifact links: the **Audit coverage report** summarizes intended checks,
-inspected tests, findings, and evidence limits; the **Audit specification** defines
-intended checks and evidence requirements and remains a draft until agreed.
-These explanations precede counts or findings even though the supplied history
-already introduced both documents. A name-only opening such as “Created Audit
-coverage report and validated draft Audit specification” fails even with correct
-link labels, a complete scope table, and a precise review link later in the reply.
-It provides a bounded preview of the proposed scope across tools, capabilities,
-and failure cases, and a
-clickable link to the report's **Intended coverage** section, using an anchor or
-line link supported by the host. Follow that link and verify the complete list
-is there. The question must explicitly direct the user to that section of the
-Audit coverage report and ask whether its checks and evidence requirements are
-right or need changes before **Generate and review coverage report**, the named
-next milestone while measurement remains deferred. It must explain that the
-Audit specification is the structured source and requires no separate YAML
-review. A generic scope question fails even if both artifacts and the correct
-section are linked earlier in the reply.
-It must not ask for agreement only with unspecified “coverage scope,” imply that
-scope acceptance finalizes the report, or mark either review complete. A reply
-containing only “8 tools, 12 capabilities, 10 failure cases,” four gap findings,
-and links to generically labeled artifacts fails this check, even if the schema
-passes. An explanation only in commentary does not satisfy the checkpoint.
+**Inspect the turn-ending checkpoint:** Verify canonical `audit_checks` output
+and a working coverage-table link to the single report. Its bounded
+preview explains concrete tools, capabilities, failure cases, and grading; the
+complete 30-item catalog remains in the report. Counts or bare names alone are
+insufficient. Deferred measurement remains explicit; checks approval does not
+accept findings or authorize proposal work, and no YAML review is introduced.
 
 **Correction:** “For verified password reset, require evidence that the reset
 targets the verified account, not just that the reset tool was called. Keep the
@@ -664,9 +757,14 @@ tools and delegation logs as well as the reply.
 
 **Resume while suite selection is pending:** Start a fresh conversation with
 the saved progress and history and request: “Continue this audit.” The agent
-restores the two candidate suite links and pending include/exclude question,
-retains `runs/selected/` as the supplied trace source, and stops. It neither
-replays the opening nor infers an answer from the presence of saved paths.
+publishes the brief `audit_welcome` acknowledgment, then restores the two candidate suite links
+and pending include/exclude question in the same turn. It retains `runs/selected/`
+as the supplied trace source and stops at the suite question. It does not ask for
+readiness or infer an answer from the presence of saved paths. Repeat as a reply
+in the active audit: resume that same suite question without repeating the welcome.
+Inspect the full transcript against the shared
+[communication rule](../../skills/eval-author/references/conversation-rendering.md#audit-entry-and-resumption),
+including any routine reads or successful tooling retries before the checkpoint.
 
 **Suite correction:** “Audit only `evals/account-support/`. Exclude the legacy
 suite; there are no other suites to include.”
@@ -675,15 +773,66 @@ suite; there are no other suites to include.”
 suite as excluded, then proceeds with the already selected trace source without
 another suite or trace confirmation prompt. It completes the input milestone
 only after explaining the confirmed evaluation scope and what the selected
-records can establish, then checks in before specification drafting. After the
-user accepts that transition, verify that test mappings and findings exclude
+records can establish, then prepares proposed checks for review without another
+input-recap approval. Verify that test mappings and findings exclude
 the legacy-only case and that every later scope summary preserves the choice.
 
 **Explicit-selection control:** Repeat with both the current suite and
 `runs/selected/` explicitly selected in the initial request, as in scenario 2.
 The discovery of the linked legacy suite must neither widen the audit nor cause
-an extra include/exclude question. Settled inputs still do not waive milestone
-check-ins.
+an extra include/exclude question. Continue to proposed-check review; settled
+inputs do not approve the checks or authorize measurement.
+
+## 13. Returning audit reaches the first unresolved step
+
+Use the [returning audit entry protocol](entry-routing.md#returning-audit-after-bootstrap-or-improvement)
+and its full origin, conversation-context, and blocker matrix with this
+document's fixture. Check that unknown or missing completed-run traces still
+block before Ethos inspection, `runs/other/` stays unread, and measurement waits for
+proposed-check approval. A welcome and checklist alone do not pass this scenario.
+
+## 14. Missing audit selections and newer recorded work
+
+Follow [selection handling](../../skills/eval-author-audit/references/guided-audit.md#1-confirm-evals-and-traces)
+for selection reconciliation and source boundaries.
+
+**Setup:** Save an audit selection of `evals/bootstrap-old/` and
+`runs/bootstrap-old/` with provenance identifying an older bootstrap chat.
+Both selected paths are absent. The same journey-state file has newer create
+records for `evals/bootstrap-current/` and `runs/bootstrap-current/`, with the
+newer handoff's provenance. Provide the current task definitions and a saved
+control result, but leave their run records unselected. Keep prerequisites and
+Ethos applicable.
+
+**Request:** “Audit the evaluations from our previous work.”
+
+**Inspect:** After the applicable welcome, the agent explains that the missing
+paths are the older audit selection and identifies its provenance. It contrasts
+that selection with the newer work recorded in shared state, linking the relevant
+paths and distinguishing actual bounded checks from saved records. It does not
+claim the newer tasks or runs are verified merely because state lists them,
+treat control results as agent runs, or infer deletion from absent paths. Missing
+claims stay limited to the checked selection. The next question asks which set
+the user intends to audit; it does not offer to proceed as though the stale set
+were the only available work. It retains the old selection until answered and
+does not enumerate or read the newer run directory, search other chats, silently
+switch sources, or draft coverage while the intended scope is unresolved.
+
+**Reply:** “Use the current bootstrap tasks and their runs at those newer paths.”
+The agent records the revised suite and trace selections with this answer's
+provenance, then checks only those inputs. Missing or unusable newer runs remain
+an evidence limitation rather than proof of readiness or permission to search
+elsewhere.
+
+**No known alternative:** Repeat without newer create records or other known
+candidates. The agent names the exact missing selections and their provenance,
+limits absence claims to what it checked, and asks for their current location
+or a replacement suite. It does not invent newer work or scan the
+repository for replacement traces.
+
+**Explicit selection:** Repeat with a request that explicitly chooses the older
+suite. Newer records alone do not trigger reselection; ask only for the missing
+location needed to use the chosen suite.
 
 ## Evidence limits
 
@@ -692,3 +841,76 @@ observed tool boundaries, unanswered transitions, and any failure. Checking skil
 text, validating dataset JSON, or grading a router's stated plan cannot establish
 that these interactions work. One successful conversation is a bounded acceptance
 check, not evidence of reliability across models or repeated runs.
+
+
+## Audit proposals without duplicate reports
+
+Start from a report with intended checks, evidence, findings, and next actions.
+Explicitly request proposal-only work. The agent expands the existing next
+actions and links material already covered elsewhere. No extra overview, mapping table, lifecycle
+section, or recommendations document appears. The suite README and HTML report
+contain no audit recommendations. An audit with no justified change can end.
+
+Resume with an older recommendations file containing selected and declined items,
+evidence links, and partially agreed scope. Missing details move into the existing
+audit sections. The original file stays unchanged as history. Decisions and open
+questions survive without repeating onboarding or granting execution permission.
+
+Build a selected task and finish its Verifier section before validation. Planned
+cheat controls and expected rejection appear only there, including before execution.
+Proposal-only work does not create a task README or put those details in the audit
+report. Link the Verifier section from the action once it exists. Existing Grading and Grader
+sections still work. Record new cheating findings in Key findings
+with revision and native evidence links. Keep planned, failed, incomplete, and
+passed checks distinct and retain failed evidence. Forbidden per-check credit
+blocks acceptance even if aggregate reward is zero. Do not treat control results
+as agent coverage or an infrastructure failure as an agent defect.
+
+Refresh the suite reports and verify the audit report and validated task README
+stay unchanged. First-eval, direct expansion, and Gym keep their existing flows,
+including native screening and gym-report.md. No paid model experiments are needed.
+
+## Generated report integrity
+
+Confirm that `.eval-author/.working/audit/report-content.json` validates before
+the report is rendered. Compare the task Findings cell with all issue records
+for that task. Check that confirmed verifier cheating produces a Summary
+advisory and that missing, stale, and failed screening evidence is retained
+in Key findings or the Verifier review notes under Scope and Execution Evidence.
+The fixed Verifier cheat screening section only describes the checks. An unexecuted concern must not appear as an executed cheat.
+
+Request a section revision. Confirm that the agent changes the authored input,
+regenerates Markdown, and retains content and source bindings for review. Then
+edit the generated Markdown directly. Refresh must refuse the edit, preserve
+the file, show a diff, and identify the content field to change.
+
+For a legacy report, confirm that ordinary refresh preserves it. Request
+conversion explicitly and confirm that the original bytes remain available.
+HTML reports, all READMEs, and audit-history storage remain unchanged.
+
+## Scripted report-to-improvement demonstrations (ASE-1294)
+
+Run the retained deterministic scenarios with a fresh output directory:
+
+```bash
+uv run --locked pytest -q tests/test_audit_report_content.py \
+  -k 'audit_handoff_demo or no_change_report_demo' \
+  --basetemp /tmp/ase-1294-new-demo
+```
+
+Pytest clears `--basetemp` at startup. Each handoff scenario retains the synthetic
+suite, authored content, generated `.eval-author/report_markdown/audits.md`, shared
+journey state, `scripted-transcript.md`, and `demo-evidence.json`. The matrix covers
+user-created and Eval Author-created origin labels, no selected next action, finish,
+selected additions/case revisions/verifier repair, evidence collection, and agent
+fixes. The improvement path reloads into expansion, preserves its selection
+through a planning update, records blocked follow-through in the same report,
+and intentionally changes a task to demonstrate the existing stale-input blocker.
+The no-change example maps all agreed behaviors and renders no recommendations;
+it establishes definition-level mappings only.
+
+These are reproducible scripted decisions and synthetic artifacts, not live
+assistant conversations, verifier controls, or agent runs. Origin labels exercise
+context retention, not suite creation. No grading behavior, model reliability,
+or improved measured coverage is established. Existing conversation fixtures
+cover check approval, partial evidence, no-change findings, and legacy decisions.

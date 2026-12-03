@@ -1,0 +1,258 @@
+[
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 1361,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "lookup_item",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 900,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-screws-00"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 1301,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "lookup_item",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 900,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-screws-01"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 1308,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "lookup_item",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 900,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-screws-02"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 1299,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "lookup_item",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 900,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-screws-03"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 1295,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "lookup_item",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 900,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-screws-04"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 1291,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "lookup_item",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 900,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-screws-05"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 1333,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "lookup_item",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 900,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-screws-06"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 1321,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "lookup_item",
+    {
+     "sku": "SCREW-3"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 900,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-screws-07"
+ }
+]

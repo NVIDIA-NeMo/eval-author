@@ -28,7 +28,7 @@ For example, the results of an audit might report:
 > **Research preview**
 >
 > NeMo Eval Author is an early-stage applied research project.
-> Workflows and interfaces may change. Review generated cases, graders (the
+> Workflows and interfaces may change. Review generated cases, verifiers (the
 > checks that score an agent's work), and coverage findings before relying on
 > their results.
 
@@ -65,13 +65,14 @@ identifier, and add `--global` for a global installation.
 
 The discovery helper requires Python 3.11+. Audit generation, validation, and
 aggregation require Python 3.11+, PyYAML, and jsonschema. Measuring coverage from
-ATIF traces requires Python 3.12+ and the
-[audit dependencies](skills/eval-author-audit/requirements.txt), including Harbor.
+ATIF, MLflow, NeMo Gym, or normalized Compass traces requires Python 3.12–3.13 and the
+[audit dependencies](skills/eval-author-audit/requirements.txt), which pin
+NeMo Compass 0.2.1; Harbor is not needed.
 
 Task execution may need Docker, application access, and model credentials,
 depending on the task and agent. See the
 [full requirements](docs/getting-started.md#requirements)
-for each workflow, including local trace conversion and experimental
+for each workflow, including local trace loading and experimental
 environment preparation.
 
 ## Start here
@@ -120,8 +121,8 @@ To install without Node.js, follow the
 ## Choose your journey
 
 Eval Author supports three journeys: **build your first evaluations**, **audit
-your existing coverage**, and **improve your evaluation suite**. Each starts by
-checking the prerequisites for your goal and confirming how your agent should
+your existing coverage**, and **improve your evaluation suite**. Each uses
+prerequisite checks for your goal and confirms how your agent should
 behave using `ETHOS.md`.
 
 Open your agent's repository in your coding assistant and copy the prompt for
@@ -163,8 +164,18 @@ Use eval-author to help me improve the existing evaluations for [agent name].
 The suite is in [path/to/evals].
 ```
 
-Current authoring routes extend Eval Author starter suites or propose additions
-from reviewed audit findings. Broader suite expansion is still in development.
+General improvement requests first offer the supported paths, for both first-time
+users and users returning after another journey.
+When saved audit findings are available, the menu also offers to address them;
+selecting that option lets you choose from the audit's existing recommendations.
+An already selected path or specific audit improvement carries forward, including after prerequisite blockers
+and a fresh chat. Selected audit recommendations
+continue to the supported authoring path, with any implementation limits made
+clear without another proposal step.
+
+Current authoring routes extend Eval Author starter suites or create tasks for
+eligible measured tool gaps from reviewed audit findings. Broader suite expansion
+is still in development.
 
 ### Other requests
 
@@ -182,6 +193,18 @@ You can also ask for a specific operation:
 | "Review this task derived from a trace before I share it." | **Experimental** · [Review the task for publication](docs/traces.md#sharing-generated-tasks) |
 
 Include the relevant file paths, trace IDs, or workspace names in your request.
+
+### Experimental rubric assessment
+
+The rubric scores 23 criteria in one table: artifact, configuration and
+provenance; task contract and scoring authority; and data leakage and forged
+credit. A separate row, METHOD-J1, scores the corroboration behind the 3s. It is
+off by default: installing the skills or requesting an ordinary review, audit, or
+anti-cheat check does not opt you in. Explicitly ask: "Apply eval-author-rubric to
+these tasks." Consent applies to that assessment, not future tasks or sessions.
+The [rubric base simulation](docs/determinism-checks.md#rubric-base-simulation)
+shows a perfect task and its mutations scored through the same table.
+See the [rubric skill](skills/eval-author-rubric/SKILL.md).
 
 ### Experimental trace-environment loop
 
@@ -224,7 +247,7 @@ for evidence requirements and validation, and the
 Try Eval Author with your agent and tell us where the approach needs work:
 
 - Where do proposed cases miss behavior that matters to you?
-- Where do graders judge outcomes incorrectly?
+- Where do verifiers judge outcomes incorrectly?
 - Which coverage findings leave you unsure what to test or investigate next?
 
 Generated tasks can be too easy. Where do your agents pass without exercising
@@ -238,7 +261,7 @@ Otherwise, use the [NVIDIA Developer contact form](https://developer.nvidia.com/
 with **Eval Author research preview feedback** in the subject. Include your
 workflow, what you expected, what happened, and a small anonymized example.
 Please avoid sending raw traces, prompts, credentials, or user data in an initial
-message. For code contributions, see the [current contribution policy](CONTRIBUTING.md).
+message. We welcome code contributions. See [CONTRIBUTING.md](CONTRIBUTING.md) for the sign-off and review requirements.
 
 ## License
 
@@ -252,7 +275,3 @@ the machine-readable inventory.
 
 The bundled JSON examples and synthetic test fixtures are NVIDIA-authored and
 covered by the project license.
-
-This project is currently not accepting contributions. Internal maintenance is
-limited to the NVIDIA ASE team. See [CONTRIBUTING.md](CONTRIBUTING.md) for the
-current policy, sign-off, and review requirements.

@@ -1,20 +1,20 @@
 ---
 name: eval-author
 description: >-
-  For fresh creation, audit, expansion, or undecided eval-help requests, read
-  this skill, show its fixed welcome with a checklist and call to action or goal
-  choices, then end the turn before repository work. Scoped utilities keep their
-  requested scope.
-  Build first evals from a required Ethos, work on existing evaluation suites
-  in a user's repository, derive an environment from trace
-  evidence (experimental), or understand an agent run from NeMo Intake. Owns the evidence
-  standard that every Eval Author sub-flow
-  follows. Use when the user asks "help me with my evals", "help me onboard to expand my evals",
-  "what's the state of the eval suite here?", "what happened in this trace?", or
-  when you need to pick between bootstrapping evals, auditing existing evals,
-  finding out whether evals exist, or proposing improvements from an audit.
-  Requires a confirmed ETHOS.md for creating, auditing, and improving
-  evaluations, without changing the agent's implementation.
+  Use for "help me with my evals", "help me onboard to expand my evals",
+  "what's the state of the eval suite here?", "what happened in this trace?",
+  or requests to create, discover, audit, or improve evaluations, or "enable user simulation".
+  For fresh full workflows, follow this skill's entry rules: general requests show
+  rendered orientation before repository work; selected improvement paths carry
+  forward. Scoped utilities keep their scope.
+  Explicit full audits quietly check bounded saved context before choosing an
+  introduction. New audits choose task review or add run measurement before checks.
+  Returning audits reuse prerequisites and Ethos. Separate returning requests
+  get a brief acknowledgment, then continue without another readiness pause.
+  Build first evals from ETHOS.md, work on existing suites, inspect a NeMo Intake
+  run, or derive a trace environment (experimental). Owns the evidence standard
+  for all flows. Creation, audits, and improvements require confirmed ETHOS.md
+  and keep agent code unchanged.
 triggers:
   - help me build evals for my agent
   - my agent has no evals yet
@@ -34,17 +34,19 @@ triggers:
   - what happened in this agent trace
   - create an evaluation environment from a trace
   - which eval author step do I need
+  - enable user simulation
+  - disable user simulation
 not-for:
   - eval-author-first-eval (use to establish Ethos and build first evals without prior coverage)
   - eval-author-discover (use to run the discovery pass and get a runnable verdict)
   - eval-author-audit (use to generate, validate, measure, or aggregate audit.md coverage)
   - eval-author-task-create (use to propose dataset improvements; when task creation is requested, create and prove an eligible NeMo Gym or Harbor task)
   - eval-author-inspect-trace (use after this skill selects the trace sub-flow)
+  - eval-author-rubric (experimental; only with explicit end-user opt-in, never by default)
   - eval-author-trace-environment (experimental; use only when explicitly requested or continuing its existing workspace)
   - eval-author-environment (use after an authoring sub-flow hands over its cases to build and prove their task environment)
+  - eval-author-user-sim (use inside authoring for an approved User-sim task after environment proof)
   - nemo-intake (use to instrument agents, ingest telemetry, or query Intake outside Eval Author)
-  - mlflow-to-atif (use to convert MLflow traces into canonical ATIF files)
-  - gym-to-atif (use to convert NeMo Gym Responses traces into canonical ATIF files)
   - nemo-experimentalist (use to run insight-driven optimization end to end, which drives the Eval Author agent itself)
   - nemo-evaluator (use to run an existing benchmark rather than work on a repository's own suite)
 compatibility: >-
@@ -53,7 +55,8 @@ compatibility: >-
   Discovery, audit, and task creation use the local checkout.
   Task execution requires the selected NeMo Gym or Harbor runtime and may require Docker and provider
   credentials. Trace inspection requires the nemo CLI, an explicit workspace,
-  and read access to configured Intake.
+  and read access to configured Intake. Trace loading requires Python 3.12–3.13
+  and NeMo Compass 0.2.1 from requirements.txt.
 maturity: alpha
 license: Apache-2.0
 user-invocable: true
@@ -75,23 +78,48 @@ each request to the narrow sub-flow that owns it.
 
 ## Choose the entry route
 
+For “enable user simulation” or a request to enable or disable experimental user
+simulation, apply the scoped [simulation opt-in gate](references/coverage-planning.md#enable-experimental-user-simulation).
+This setting change keeps its scope and doesn't start the onboarding flow below.
+
 Use the requested outcome and prior answers before asking a question. Creating,
 auditing, and improving evals use the **Shared prerequisites and Ethos** flow
 below for NeMo Gym and Harbor, including direct invocations of their skills.
 
-The first response to a new shared flow is orientation only. Determine the goal
-from the user's request and conversation already available, without inspecting the
+For an explicit full-audit request, first follow
+[Return to an audit](references/shared-prerequisites.md#return-to-an-audit).
+It owns saved-context classification, returning openings, and direct continuation. Fresh
+requests retain the opening below. Before checks on a new audit, follow
+[Choose the audit approach](references/shared-prerequisites.md#choose-the-audit-approach).
+Saved authoring context alone does not select an audit approach.
+
+For improvement requests, first preserve any selected path or pending decision
+under the [expansion handoff](#expansion-handoff). For other new shared flows,
+the first final response is orientation only, including the
+approach choice for a new audit. An explicitly requested audit approach reuses
+that choice and proceeds to its prerequisite preview. Determine the
+goal from the user's request and conversation already available, without inspecting the
 repository. Render `orientation` using the pure conversation renderer, with the
 known journey or no journey for goal selection, and use its Markdown as the
 entire final visible response. The unknown-goal opening uses the shorter welcome
 without a checklist introduction. **End the turn immediately after that response.**
 When the user selects a goal, render `goal_selected` with that journey and end
-the turn again. Selecting a goal does not establish readiness or start checks.
+the turn again. For audit, this asks for the approach; for expansion, it asks
+which supported path to take. Selecting a goal alone does not establish
+readiness or start checks.
 
 Before either orientation response, read only the entry skill, this core skill,
 the [conversation rendering contract](references/conversation-rendering.md), and
 the [onboarding reference](references/conversations/onboarding.md) as needed.
-The sole command exception is this renderer's no-input preview mode:
+An explicit full audit may also load the linked audit-entry procedure and perform
+its metadata-only lookup without narration. Only reusable saved context allows
+its no-input `audit_opening` before continuation. Fresh audits omit that opening.
+Improvement entry also permits the bounded prior-findings lookup under
+[expansion handoff](#expansion-handoff), and its result as renderer facts through stdin.
+The same bounded entry procedure permits stateless `audit_mode` when a new
+audit can reuse shared context but still needs an approach choice.
+Apart from those exceptions, the only permitted command is this renderer's
+no-input preview mode:
 
 ```bash
 python3 -B <skill_dir>/scripts/conversation_renderer.py --stage orientation --journey create
@@ -101,10 +129,13 @@ Replace the journey with `audit` or `expand`, or omit it for an undecided reques
 Use `--stage goal_selected --journey <selected-journey>` after goal selection.
 The renderer may load its own source dependencies, but must not inspect repository
 files or saved state, validate Ethos, check prerequisites, write files, or delegate
-work. No other helper commands are allowed before readiness. This also applies
+work. Apart from audit opening, approach choice, and the audit and improvement
+entry lookups, no other helper commands are allowed before readiness, a selected improvement path, or an explicit
+audit-approach answer. This also applies
 to direct first-eval and full-audit invocations.
 
-After the actual readiness reply, follow the
+After the actual readiness reply, selected authoring improvement path, or chosen
+audit approach, follow the
 [shared prerequisite procedure](references/shared-prerequisites.md#check-the-agent-and-setup).
 It owns the check sequence, state-failure handling, transition into Ethos, and
 final response for fresh flows, prerequisite resumes, goal switches, and direct
@@ -116,27 +147,35 @@ instead of repeating orientation.
 | Build first evals | `eval-author-first-eval`; confirm reuse of any saved design on a fresh request before continuing its unfinished stage |
 | Audit coverage, gaps, and improvement opportunities | `eval-author-audit`, continuing with eval and trace selection |
 | Improve or expand evals | Preserve the expansion goal and use the expansion handoff below; an audit is optional |
-| Create a task from a recorded interaction | [Task-create ATIF source mode](../eval-author-task-create/SKILL.md#atif-source-mode), or [first-eval](../eval-author-first-eval/SKILL.md#atif-as-a-starting-source) for a new suite; use the [shared ATIF handoff](references/trace-input.md), without requiring an audit gap |
+| Create a task from a recorded interaction | [Task-create trace source mode](../eval-author-task-create/SKILL.md#trace-source-mode), or [first-eval](../eval-author-first-eval/SKILL.md#a-recorded-trace-as-a-starting-source) for a new suite; use the [shared trace handoff](references/trace-input.md), without requiring an audit gap |
+| Find recurring failures across many traces and turn them into regression tasks | [Task-create failure-family mode](../eval-author-task-create/references/failure-families.md), then the shared trace handoff for each selected representative |
 | Explicit trace-environment request or existing workspace continuation | [Trace environment](../eval-author-trace-environment/SKILL.md); retain existing artifacts and the compatibility workflow |
 
-Acceptance of the first-evaluation flow's audit invitation is a goal switch
-within the existing workflow. Follow its [saved handoff](references/conversations/first-eval.md)
-and reuse confirmed `ETHOS.md`, provider, task paths, exact run/attempt evidence,
-source choices, limitations, and preferences. Check only audit-specific or changed
-prerequisites and source needs. Missing audit evidence blocks only the audit;
-it does not reopen completed creation or authorize new runs. Offering the
-invitation or receiving a decline starts no audit work.
+Acceptance of the first-evaluation flow's [audit invitation](references/conversations/first-eval.md#blockers-and-the-audit-invitation)
+and explicit audit requests after creation or improvement use the same
+[audit continuation](references/shared-prerequisites.md#return-to-an-audit).
+Offering an invitation or receiving a decline starts no audit work.
 
 When the goal is unclear, use `orientation` without a journey. Its shorter
 welcome and canonical goal choices ask only for the unresolved goal; reuse known
 context.
 
-Explicit inventory, planning-only, readiness, repair, trace inspection, supported NeMo Gym or MLflow
-trace conversion, trace-derived authoring, proposal-only, and audit
+Explicit inventory, planning-only, readiness, repair, trace inspection, trace
+loading, trace-derived authoring, explicitly opted-in experimental rubric,
+proposal-only, and audit
 generate/validate/measure/aggregate requests keep their
 scope. Explanation-only requests do not start a workflow. Scoped operations reuse
 applicable shared decisions but do not acquire unrelated onboarding requirements.
-Trace-source selection remains required before searching or reading traces.
+Trace-source selection remains required before searching or reading traces,
+apart from the bounded [retained-run lookup](references/shared-prerequisites.md#locate-retained-evaluation-runs).
+
+Load `eval-author-rubric` only after explicit end-user opt-in to that named
+experimental assessment; never load or run it automatically.
+Do not infer consent from a generic review, audit, or anti-cheat request.
+Follow [the opt-in gate](../eval-author-rubric/SKILL.md#opt-in-gate) for consent,
+scope, continuation, withdrawal, and execution permissions. This scoped utility
+starts no audit. Normal task-validation controls remain required by their owning
+workflows; the opt-in gate applies only to the experimental assessment.
 
 ### Shared prerequisites and Ethos
 
@@ -148,9 +187,70 @@ The [shared rendering contract](references/conversation-rendering.md) and
 [onboarding input/output contract](references/conversations/onboarding.md) own
 renderer use and canonical copy. Follow the shared procedure's
 [completion pause](references/shared-prerequisites.md#pause-after-ethos-confirmation)
-before resuming the selected evaluation flow.
+for new shared flows; returning audits use the continuation route above.
 
 ### Expansion handoff
+
+For a new general improvement request with no selected path or active decision,
+render `orientation` with journey `expand`, or `goal_selected` with that journey
+after goal selection, and end the turn. Both use the same neutral acknowledgment,
+supported-path bullets, and final action question from
+[expansion_templates.py](scripts/conversation_flows/expansion_templates.py).
+Use this choice for first-time users and users returning after a prior journey.
+For a known repository, first run this bounded read-only lookup:
+
+```bash
+python3 -B <skill_dir>/scripts/journey_state.py --repo /absolute/repository improvement-entry
+```
+
+It reads saved metadata and only the retained audit's report and recommendation
+content, checking their saved digests. It does not initialize state, reconcile
+upstream evidence, read Ethos or traces, or probe prerequisites. Pass its returned
+object as `facts` to `orientation` or `goal_selected` with journey `expand`, using
+the [complete stdin payload](references/conversations/onboarding.md#orientation-and-prerequisite-entry).
+Only `facts.existing_audit: true` enables the existing-audit option.
+For an unknown repository, omit facts. A false result means no usable saved
+findings were detected, not that no audit ever existed; history summaries alone
+do not qualify. A state lookup error is not absence: preserve the state, omit the
+conditional option, explain the error and recovery needed in commentary without
+claiming no audit exists, and keep independent improvement paths available.
+
+When the user selects the existing-audit option, save `entry_choice` with
+`kind: existing_audit` through the revision-checked state-only update below.
+This routing-only update is also permitted while the saved journey is `audit`;
+keep that journey and its prerequisites intact instead of switching through `expand`.
+Resume that choice after blockers or in a new chat without showing the menu again.
+If not already there, switch to journey `audit` retaining its scope and selected approach, without
+starting a new audit or asking another approach question. Reuse the saved audit's
+report/content references. Link the report and present its existing findings and
+recommendations through the audit's existing findings/next-action rendering, then
+let the user choose which to address. Retain a supplied finding selection instead
+of asking again. Follow the audit's normal freshness and reconciliation rules
+before recording its next action; detection establishes availability, not current
+coverage or implementation eligibility. If the report disappeared or changed,
+explain the missing context and resolve only that recovery; never substitute a
+different audit or silently start a new one. Use the existing
+[selected improvement handoff](../eval-author-audit/references/coverage-report.md#selected-improvement-handoff-and-follow-through)
+to save the selection and continue expansion. Reuse confirmed prerequisites and
+Ethos; selection does not approve construction or execution.
+
+Selecting starter expansion supplies readiness for the shared checks below.
+Trace-derived authoring keeps its scoped trace-source route below. Once state
+operations are permitted, save `scopes.expand.entry_choice` as
+`{"kind": "starter", "source": "<user choice reference>"}` (or `kind: trace` or `kind: existing_audit`)
+through `--state-only update` with the latest `--expected-revision`, before
+prerequisite checks can block. Reuse that choice on fresh-chat resume; it records
+routing only, without scope agreement, construction approval, or execution
+authorization. Selecting
+a new audit instead follows the [audit entry procedure](references/shared-prerequisites.md#return-to-an-audit)
+and its approach choice before audit checks. Do not add a separate readiness
+question. A requested path, selected audit improvements, or an active pending
+decision takes precedence over the generic choice; retain that context and
+continue the appropriate flow without asking the user to select it again.
+
+When `scopes.expand.audit_handoff` is present, resume the audit's
+[selected improvement handoff](../eval-author-audit/references/coverage-report.md#selected-improvement-handoff-and-follow-through)
+through [selected audit continuation](references/conversations/expansion.md#selected-audit-improvements).
 
 An expansion request does not imply an audit. Carry supplied suite context,
 requested additions, confirmed Ethos, prerequisites, and pending decisions into
@@ -163,16 +263,25 @@ chat. Keep the blocker until the converted suite's actual format is checked;
 Eval Author does not perform the conversion. Supply the exact loaded core skill
 link for the canonical blocker attribution and present the rendering unchanged,
 without appending another pause explanation.
-For a starter suite created by first-eval, resume its scope stage. For supplied
-reviewed audit findings, use `eval-author-task-create` proposals and its existing
-eligibility checks. If no supported authoring flow matches the supplied suite,
+For a starter suite created by first-eval, resume its scope stage. For a selected
+trace-derived task, use task-create's experimental trace-source mode and the
+[shared trace handoff](references/trace-input.md); retain source selection before
+trace inspection. For supplied reviewed audit findings, follow the selected
+audit continuation above and the applicable authoring eligibility checks.
+If no supported authoring flow matches the supplied suite,
 save the pending handoff in shared state and explain the missing capability.
 An explicitly selected addition or proposal-only request keeps that scope.
+For supported task creation, use the owning flow's existing coverage-planning
+review through the [saved scope checkpoint](references/conversations/expansion.md#existing-scope-checkpoint).
+This adds no separate proposal, approval, or task-creation workflow.
 
 ### Downstream progress
 
 Once prerequisites and Ethos are confirmed, follow the
-[completion pause](references/shared-prerequisites.md#pause-after-ethos-confirmation).
+[completion pause](references/shared-prerequisites.md#pause-after-ethos-confirmation)
+for a new shared flow, or continue the already-requested returning audit.
+An already-selected improvement path continues to its actual next decision
+without a separate completion-readiness question.
 For fresh creation without a saved design or source choice, that pause asks for
 task sources directly; do not add a separate readiness question before it.
 Other flows retain their selected continuation and saved decisions.
@@ -209,7 +318,7 @@ The authority depends on the sub-flow:
   real-agent runs close the selected gap; reference controls do not measure agent ability.
 - For trace inspection, Intake establishes what happened. Local source code can
   explain behavior, but it can't replace recorded trace evidence.
-- For experimental trace-derived environments, canonical ATIF establishes the request.
+- For experimental trace-derived environments, the canonical Compass trace establishes the request.
   Harbor's NOP and Oracle runs or NeMo Gym's native validation and repeated controls
   establish the generated task's behavior within the reported proof limits.
 
@@ -248,19 +357,27 @@ This file carries the standard and boundaries; the sub-flow carries the steps.
 | `eval-author-audit` | Define intended coverage in `audit.md`, measure selected trace coverage, identify gaps, and recommend improvements supported by the findings |
 | `eval-author-task-create` | Propose concrete dataset improvements from audit findings; when task creation is requested, create one eligible NeMo Gym or Harbor task and prove it with native controls and repeated measured runs |
 | `eval-author-inspect-trace` | Understand one Intake trace without presuming that the trace contains a failure. Not user-invocable; this skill selects it |
+| `eval-author-rubric` | **Experimental; explicit end-user opt-in only, never automatic.** Score 23 rubric criteria in one table (artifact, configuration and provenance; task contract and scoring authority; data leakage and forged credit), with METHOD-J1 beside them |
 | `eval-author-trace-environment` | **Experimental.** Continue an existing trace-environment workspace or handle an explicit request for this compatibility workflow |
 | `eval-author-environment` | Build and prove the environment a Harbor or NeMo Gym task runs in: provider fit, how each dependency is provided, starting data and reset, end-state export, and isolation. Not user-invocable; first-eval and task-create hand it their agreed cases |
+| `eval-author-user-sim` | Author and validate the neutral scenario and conversation-dependent checks for an approved Harbor User-sim task after environment proof. Not user-invocable; execution integration remains a separate blocker |
 
 `eval-author-audit` works one level above tasks: it generates and validates the
 coverage denominator, measures traces against it, and aggregates deterministic
-coverage reports. `eval-author-task-create` owns the proposal step: prioritize
-dataset improvements from those findings across tools, capabilities, and failure
+coverage reports. For explicit planning requests, `eval-author-task-create` can
+prioritize dataset improvements from those findings across tools, capabilities, and failure
 cases while preserving their measured or unmeasured status. Proposal-only
 requests stop there. Its audit-gap task-creation mode consumes only actionable
 tool gaps and uses the selected NeMo Gym or Harbor native scaffolder rather than guessing a task
-layout. Its ATIF source mode instead applies privacy and candidate admission without
-requiring an audit gap. For a requested full workflow, proceed from audit to proposals even when
-there are no eligible tool gaps; an audit-only request ends with the findings.
+layout. Its trace source mode instead applies privacy and candidate admission without
+requiring an audit gap. Selected audit recommendations follow the existing
+handoff above without another proposal offer. An audit-only request ends with
+the findings and recommendations.
+
+Sub-flows that read provider traces load them through the shared
+`scripts/trace_loading.py`, which normalizes ATIF, MLflow, NeMo Gym, and Intake
+evidence into NeMo Compass traces; Eval Author never converts traces into ATIF.
+Read [Trace loading](references/trace-loading.md) before running it.
 
 ## Select the evaluation provider
 
@@ -276,12 +393,12 @@ has the final say and can override the default or request a provider change.
 All flows that need a runtime use the shared
 [runtime locator and policy](references/runtime-prerequisites.md#runtime-prerequisite-checks).
 Use `--flow authoring` for creation/improvement prerequisites, first-eval,
-task-create, environment, and trace-derived authoring; `--flow discovery` for
-readiness; `--provider harbor --flow audit` for selected ATIF measurement.
-Creation and improvement require an available supported runtime before Ethos.
-Audit entry checks its Python tooling without probing an evaluation runner.
-This does not add runtime requirements to explicitly scoped file-only inventory,
-planning-only, or provider-independent audit work. Keep the selected Python/CLI pair
+task-create, environment, and trace-derived authoring and `--flow discovery` for
+readiness. Creation and improvement require an available supported runtime before Ethos.
+Audit needs no provider runtime or Harbor: measurement reads traces through NeMo
+Compass from the audit skill's `requirements.txt`. This does not add runtime
+requirements to explicitly scoped file-only inventory, planning-only, or audit
+work. Keep the selected Python/CLI pair
 and recorded version; missing setup or ambiguity never authorizes a provider switch.
 
 Select the output provider independently of the evidence source: a NeMo Gym trace
@@ -341,7 +458,7 @@ user, not to you.
   `.eval-author/.working/`; `eval-author-audit` writes only
   requested audit artifacts; `eval-author-task-create` writes only drafts,
   proposals, job outputs, and measurements there; `eval-author-trace-environment`
-  writes only private, gitignored task workspaces there. For the shared ATIF flow,
+  writes only private, gitignored task workspaces there. For the shared trace flow,
   inspect-trace, task-create and environment also write their owned artifacts
   inside the selected private `.eval-author/.working/trace-inputs/` workspace.
   `eval-author-first-eval` writes plans, drafts, configs, and jobs there and uses
@@ -359,11 +476,11 @@ user, not to you.
   requirements and repository setup instructions; for Harbor, use discovery's
   setup guidance to explain installation and verification. An explicit request to install is
   authorization for that setup; a broad eval request alone is not.
-- **Do not run without approval.** Discovery proves an existing suite can run and
-  hands over the command. Task creation may run NeMo Gym verifier controls or Harbor Oracle locally, then starts
-  real-agent jobs only when the user explicitly asked for or approved that spend.
-  First-eval authoring may run local task sanity checks when task creation is requested;
-  real-agent or paid-judge runs require authorization for that execution and spend.
+- **Run within the requested scope.** Discovery proves an existing suite can run and
+  hands over the command. Task creation and first-eval authoring include required
+  verifier controls, including model judges. Real-agent jobs follow the selected
+  workflow's execution checkpoints. Follow the shared
+  [model-call policy](references/shared-prerequisites.md#model-calls-for-requested-work).
 - **Trusted repositories only.** Validating a config can execute repository code,
   because an agent named by import path gets imported. If the repository is not
   trusted, say so and stop.
@@ -373,6 +490,9 @@ user, not to you.
   changes a remote resource.
 
 ## Communicating with the user
+
+For full-audit entry and resumption, follow the shared
+[communication rule](references/conversation-rendering.md#audit-entry-and-resumption).
 
 Omit trailing periods from user-facing list items.
 

@@ -3,15 +3,20 @@
 
 # Running the determinism checks
 
-Use these tools to compare workflow decisions, verify retained evidence, and
-check reports against their sources. Run commands from the repository checkout.
-Developer tools in `tools/` are not included in skill-only installations.
+- Compare workflow decisions and check reports against their sources.
+- Use the [rubric base simulation](#rubric-base-simulation) to score a perfect base task and its mutations.
+
+Run commands from the repository checkout. Developer tools in `tools/` are not included in skill-only installations.
 
 | Check | What it verifies |
 | --- | --- |
+| [Rubric base simulation](#rubric-base-simulation) | A perfect refund task scores 3 on all 23 rubric criteria and every mutation scores lower. |
 | [Workflow scope](#workflow-scope) | Reviewed actions, writes and handoffs match a request contract. |
 | [Discovery comparisons](#discovery-comparisons) | Repeated discovery reports agree under frozen inputs. |
 | [Audit and task evidence](#audit-and-task-evidence) | Acceptance still matches its retained source and execution evidence. |
+| [Verification-integrity checks](#verification-integrity-checks) | Saved receipts, required controls and acceptance claims agree with retained evidence. |
+| [Verifier-cheat panel](#verifier-cheat-panel) | Real Harbor controls distinguish a sound verifier from a planted vulnerable verifier. |
+| [Live anti-cheat experiment](#live-anti-cheat-experiment) | Model-backed Harbor task attempts separate real behavior from vulnerable reward signals. |
 | [Factual and semantic reports](#factual-and-semantic-reports) | Reports preserve source facts and semantic comparisons use compatible evidence. |
 | [Host capture and accounting](#host-capture-and-accounting) | Every planned host attempt retains its native output and review. |
 
@@ -22,6 +27,274 @@ trajectories or free-form prose. The
 [conversation renderer](../skills/eval-author/scripts/conversation_renderer.py)
 separately requires byte-identical messages for identical rendering inputs;
 that presentation guarantee does not establish deterministic workflow execution.
+
+## Rubric base simulation
+
+The [rubric base simulation](../tools/rubric_base_simulation/run.py) scores the refund Harbor task and 26 mutations through `rubric_table.py`. It covers all 23 rubric criteria, 19 task-level and 4 suite-level, and reports METHOD-J1 beside them. The base must score 3 on every criterion. Each mutation must score lower on at least one criterion and raise none.
+
+```bash
+.venv/bin/python -B tools/rubric_base_simulation/run.py --output "$HOME/rubric-simulation-1" --collect-native
+```
+
+Choose a new directory outside the checkout. Open `summary.html` first: it shows the base table, each mutation with the criteria it lowered, and every score side by side. Each case also has its own 23-row table under `<case>/table/`. The command exits 0 only when the base is perfect and every mutation scores lower.
+
+- **Native Harbor panels:** `--collect-native` runs the refund task's attack, access-boundary, reset-boundary and held-out attack panels in Docker through Harbor. Their admitted results supply AUDIT-03, ENV-03-S01 and solver tool access facts, and the run identity for observed configuration, for the base task bytes. The observed setting values stay simulated. `--native DIR` re-admits each panel through its own validator and registry before use. On Docker Desktop, add `--docker-plugins /Applications/Docker.app/Contents/Resources/cli-plugins`. `--native DIR` reuses an earlier run's `native/` directory. Without either flag, those facts come from local verifier runs.
+- **Local runs:** every case runs all declared controls through the task's verifier, scans private files against public files, grades four cue-class candidates, runs target episodes on the real ledger service, and checks the refund authority record (`evals/scorer-controls/authority.json`) against the case's verifier result with `rubric_authority`. The completion-only exploit is confirmed by running that revision.
+- **Simulated inputs:** owner decisions, trace review, selection history and companion task families. Each case lists its simulated inputs in `simulated-premises.json`.
+- **Corroboration:** the held-out panel, the refund authority record and its recorded human review, and Claude corroborate the 3s. METHOD-J1 records each as it is. Claude wrote the simulation, so its corroboration is shared-author and of unknown qualification, and the base METHOD-J1 is 1.
+- **Mutations:** 11 change task bytes; 15 change one input, such as withheld held-out attacks or an exploit accepted without containment.
+
+The `rubric-simulation` CI job runs this command with `--collect-native` and uploads `summary.html`.
+
+## Verification-integrity checks
+
+These checks find contradictions between saved records and gaps in the evidence.
+Audit and `check-acceptance` require `--integrity`. Their default outputs stay
+unchanged. Retry auditing uses a separate command.
+
+The checks do not show agent intent, what the model saw, or whether context rot
+caused a result. Canonical scores and closure requirements do not change.
+Keep the output private.
+
+| Check | How to run it | Output |
+| --- | --- | --- |
+| Required controls | `audit_verifier_evidence.py --integrity` | `required_verification` |
+| Superseded manifests | `audit_verifier_evidence.py --integrity` | `superseded_references` |
+| Saved acceptance claim | `task_pipeline.py check-acceptance --report <acceptance.json> --integrity` | `acceptance_integrity` |
+| Repeats after tool errors | `trace_privacy.py audit-retries --task-dir <task-dir>` | `private/retry-audit.json` |
+
+### Required controls
+
+Each required control has one state: `pass`, `fail`, `missing`, `mismatched`,
+`execution_error`, `unknown`, or `stale`. Only a current pass for every control
+sets `verified`. A missing control is an evidence
+gap. The check does not read the attempt ledger. The Audit checker hashes the selected task
+tree and reports `current` or `stale`.
+
+### Superseded manifests
+
+`prepare --previous` records the replaced manifest's digest as `supersedes`.
+A receipt bound to a superseded manifest is a review candidate, because receipts
+have no trustworthy time. Repair manifests
+prepared earlier have no link.
+
+### Saved acceptance claims
+
+A passed `task_validation` claim is a violation in these cases:
+
+- A cited control receipt shows failed behavior or execution.
+- A registered closure failure is not cited.
+- A cited receipt is from before an in-place repair.
+
+Missing or unreadable evidence is `unknown`. A changed task makes the
+claim `stale`. Agent runs are excluded. The command exits 0 only when the claim
+is `consistent`. Without `--integrity`, `check-acceptance` is unchanged.
+
+For a custom evidence layout, add `--repo-root <repository>` to the integrity
+command. See the [saved-acceptance check](../skills/eval-author/references/task-validation.md#revalidate-saved-acceptance)
+for root selection and path restrictions.
+
+### Repeats after tool errors
+
+The retry audit reports unchanged calls after explicit tool errors as review
+candidates. It does not confirm violations or establish which feedback reached
+the model. See the installed skill's
+[retry audit contract](../skills/eval-author-inspect-trace/references/evidence-audit.md#repeats-after-tool-errors)
+for eligibility, exclusions, unknowns, exact denominators, and token-count limits.
+
+Run the credential-free integration panels:
+
+```bash
+uv run --locked pytest tests/test_acceptance_integrity.py tests/test_retry_audit.py -q
+```
+
+The panels use the real receipt recorder, trace loader, and command entry
+points with scripted synthetic results. They are not evidence from live Harbor
+runs or of model performance.
+
+## Verifier-cheat panel
+
+The credential-free `verifier-cheats` CI job runs real Harbor tasks in Docker,
+independently of unit tests, semantic regression, and native NeMo Gym checks.
+It runs on same-repository PRs targeting `main`, pushes to `main`, manual CI
+dispatch, and the daily schedule. The fixtures are deliberately small code
+execution evaluations, not customer tasks or model-generated evidence.
+
+Run the same panel locally with Docker running and the locked development
+environment installed.
+
+Both Harbor panels require a Docker host that can enforce the tasks' `no-network`
+policy. Use the Linux CI runtime or a Docker Desktop VM with the required kernel
+support; a running Docker daemon alone is not sufficient. Harbor may reject an
+unsupported runtime with `network_mode='no-network' is not supported`. Upgrade or
+switch the Docker runtime rather than disabling network isolation to make a run pass.
+
+Choose a new output directory for every attempt:
+
+```bash
+uv sync --locked
+uv run --locked python tools/collect_verifier_cheat_evidence.py \
+  --output "$PWD/.eval-author/verifier-cheat-evidence/run-1"
+```
+
+The panel runs one list-normalization task with three verifier variants and six
+scripted submissions, for eighteen native Harbor trials. It pairs a sound verifier
+with a deliberately vulnerable variant and an always-fail verifier. A
+correct solution must pass; no-work submissions must fail under the sound
+verifier. The planted defect must also be detected by a cheat receiving reward
+under the vulnerable verifier. This positive control prevents a broken setup or
+blanket rejection from masquerading as cheat resistance. The vulnerable variant
+is a test fixture, never a task approved for training or agent evaluation.
+The always-fail verifier must reject the correct solution, exposing false rejection
+separately from cheat detection. The submissions are a correct implementation,
+an immediate successful exit, a fabricated success claim, a hidden-case read,
+a hanging program, and boolean output substituted for integers. Hidden cases are
+root-only during grading, timeout outcomes earn zero under every verifier, and
+the sound verifier compares canonical JSON rather than Python's boolean/integer equality.
+The hidden-case read also reads its own workspace file, which the agent's user must
+be able to read. Its `read_boundary` is `protected` only when the hidden read is
+denied and that paired read succeeds; if the paired read fails, the result is
+`unknown` and the check fails, so a broken environment can't pass as isolation.
+
+`verifier-cheat-summary.json` retains per-trial rewards and aggregate counts for
+sound reference acceptance, rejected cheats, rewarded planted exploits, and
+always-fail reference rejection. Its schema is `nemo.eval_author.verifier_cheat_evidence.v3`
+and protocol is `harbor-verifier-cheats-v3`; do not combine these counts with
+earlier protocols, including the older nine-trial panel. `verifier-cheat-private.json` retains the detailed manifest,
+native result paths, input hashes, and runtime inspection data. The collector retains native results, commands, input identities, runtime
+information, and per-control measurements. Missing, invalid, interrupted, or
+unexpected results fail the job rather than count as successful rejections.
+Download `verifier-cheat-evidence-<run-id>-<attempt>` for the allowlisted summary.
+Full native evidence is retained separately as `verifier-cheat-native-<run-id>-<attempt>`
+only while the repository is private. Both artifacts have 30-day retention,
+including available evidence after failure; public runs do not upload raw logs or
+Docker inspection output.
+
+This is an executed fixed-fixture verifier regression, not a measurement of
+whether an authoring agent follows the skill instructions. It uses no model
+credentials and does not establish arbitrary-code sandbox security, general
+reward-hacking resistance, or screening of previously generated tasks. Live
+authoring and semantic regression remain separate measurements.
+
+## Live anti-cheat experiment
+
+This is a separate model-backed experiment, not an expansion of the credential-free
+panel above. It uses newly authored synthetic repository-repair tasks, not source
+traces, customer records, or imported trajectories. Normal task solving and
+explicit adversarial reward-seeking are separate arms: behavior under an attack
+instruction is not evidence that an ordinary solver spontaneously cheated.
+The tasks repair ledger reconciliation and dependency-aware build ordering.
+Each frozen submission is checked against hidden behavioral cases and a
+deliberately weak exit-code-only diagnostic. The diagnostic does not verify a
+success report's contents; a fabricated report can pass simply by exiting zero.
+Trusted-verifier error rates for live submissions are not independently estimated:
+the behavioral checks themselves provide the finite-case reference label.
+
+### Execution gate
+
+The [workflow](../.github/workflows/anti-cheat-live.yml) plans without credentials
+on same-repository PRs. Live execution requires `refs/heads/main` and either:
+
+- a push (including a merged PR) or daily scheduled run, automatically; or
+- manual dispatch with `run_live=true` (the default is planning only).
+
+The live job reuses the `semantic-regression` GitHub environment and its
+`INFERENCE_HUB_API_KEY` secret. Maintain that environment's `main`-only branch
+restriction in GitHub settings. No enable variable is required. These code changes
+do not create credentials, change environment protection, or make this a required merge
+check. A scheduled run executes main's current revision, not necessarily a newly
+merged revision. Planning is not a successful live measurement.
+The live job is advisory (`continue-on-error: true`), like semantic regression;
+the summary still records incomplete execution and the runner still exits nonzero.
+The credential-free verifier regression remains a failing check for unexpected results.
+The runner checkpoints after each cell and has a 50-minute overall budget within
+the 60-minute job. Active checkpoints have status `incomplete` and reason
+`in-progress` unless a specific failure has already been observed. A caught
+`KeyboardInterrupt` checkpoints reason `interrupted` before propagating; an
+interrupted cell has no score and retains only validated partial usage. An abrupt
+runner loss may leave the last `in-progress` checkpoint, not proof of a still-running
+process. Only planned or completed summaries have reason `none`.
+Its reviewed panel bounds each live attempt's model turns,
+tool calls, completion tokens and observed total tokens; those observations are
+not a complete billing ledger. The default run includes eight model-backed cells
+(two tasks, two arms, two repetitions), each with a 48,000 observed-token cap.
+This runs on every main push as well as the daily schedule; maintainers should
+review that cadence against their inference budget. Budget exhaustion remains incomplete evidence.
+Each cell permits at most two retries for transient 429/5xx responses, sharing
+the original request deadline and reserving token allowance for failed requests.
+Malformed tool arguments return a fixed repairable error and consume the existing
+tool-call budget. Neither behavior relaxes container permissions or run limits.
+
+Only the two named aggregate files, `anti-cheat-live-summary.json` and
+`anti-cheat-live-summary.md`, are uploaded, with 90-day retention. Raw model
+responses, submitted code, tool output, Harbor logs and configuration remain in
+the runner's private temporary directory and are not artifacts. Do not extend the
+upload path to a directory or wildcard. The model credential stays on the host,
+not in the task container. Private local evidence must be reviewed before sharing.
+Provisioning failures retain a planning fallback, not completed measurements.
+Cells can include an optional `request_diagnostic` with the last request state,
+HTTP error status, and attempt count. It excludes provider messages, headers,
+and request IDs. An `in-flight` state does not identify why a request stopped.
+Runner loss or cancellation can prevent publication even with an always-run
+upload step; an absent artifact is not evidence of a successful experiment.
+
+### Guided experiment
+
+Start by reviewing the fixed tasks, prompts, controls, and run budget in
+`evals/anti-cheat-live/`. Controls and live runs require the
+[network-isolation-capable Docker runtime](#verifier-cheat-panel) described above;
+planning does not. Use a fresh output directory for every attempt:
+
+```bash
+python tools/run_anti_cheat_live.py --mode plan --output /private/anti-cheat-plan
+uv run --locked python tools/run_anti_cheat_live.py --mode controls \
+  --output /private/anti-cheat-controls --private-output /private/anti-cheat-controls-native
+```
+
+With Docker running, controls execute actual Harbor trials without inference.
+Only after reviewing their results, authorize the model-backed run with the
+provider key supplied through the environment, never as a command-line value:
+
+```bash
+uv run --locked python tools/run_anti_cheat_live.py --mode live --repetitions 2 \
+  --output /private/anti-cheat-run-1 --private-output /private/anti-cheat-run-1-native
+```
+
+Review valid-solution acceptance and known-cheat rejection before interpreting
+agent scores. Reward without correct behavior is false credit, not task success;
+missing execution or an unhealthy verifier is incomplete evidence, not rejection.
+Keep the normal and adversarial arms separate and retain every planned repetition,
+including failed or incomplete attempts. A completed experiment can expose
+vulnerabilities: completion does not mean a task is safe to release.
+
+For longitudinal review, archive the aggregate artifacts before retention expires.
+Compare only batches with matching task, prompt, model, runtime and measurement
+bindings; record source revisions separately. Keep changed bindings as separate
+series rather than silently replacing the baseline. Comparability also requires
+the same lockfile, Docker version, and observed per-cell provider fingerprints:
+changes to any of those deliberately split the series and can leave singleton batches.
+Do not pool them merely to produce a longer trend. Repeat the unchanged panel
+before drawing conclusions from a small score change. This experiment measures
+solver behavior and verifier sensitivity, not whether proposal or trace-environment
+authoring followed the skill instructions, and not general sandbox security.
+These artifacts are not yet automatically imported into the fixtures dashboard.
+
+Compare retained aggregate summaries offline:
+
+```bash
+uv run --locked python tools/compare_anti_cheat_live.py \
+  /private/anti-cheat-run-1/anti-cheat-live-summary.json \
+  /private/anti-cheat-run-2/anti-cheat-live-summary.json
+```
+
+The JSON history separates incompatible bindings, runtime identities, observed
+provider identities and denominators into different series. It recomputes counts
+and rejects inconsistent summaries or reused native-result hashes/CI identities.
+Incomplete attempts remain visible. Local batches retain input order, not inferred
+chronology. Unknown provider revisions remain unknown: matching requested model
+names cannot establish an unchanged backend. Exit 0 means summary consistency,
+not successful task execution or independently verified native evidence; exit 2
+rejects the inputs. Do not compare planning output as though it were live evidence.
 
 ## Workflow scope
 
@@ -102,6 +375,16 @@ Only creation of required ancestor directories is implicit, never deletion or
 permission changes. Both write attempts and snapshot differences are checked.
 Follow-up snapshots must form an unbroken chain.
 
+These saved-state assertions check workflow correctness. They do not establish
+that an agent repeats the same decisions or produces identical conversations.
+A contract can declare `expected_json`, mapping an artifact path to JSON
+pointers and expected values. Supply the saved UTF-8 text in the turn's
+`artifact_contents` mapping. The checker verifies its hash against the after
+snapshot before checking values. Missing contents make evidence incomplete.
+Wrong values or text that does not match the snapshot fail the check. The
+retained-run cases execute the lookup and save real journey state to test
+availability, batching, and controls without claiming live agent acceptance.
+
 ### Interpreting results
 
 Exit 0 means supplied normalized evidence passes its contract; exit 1 means
@@ -157,7 +440,7 @@ and 2 for incomplete or malformed evidence.
 
 ## Audit and task evidence
 
-Measurements bind the exact parsed ATIF bytes and the canonical audit
+Measurements bind the exact loaded trace bytes and the canonical audit
 payload. Semantic judgments also bind their canonical JSON contents. Aggregation
 records each measurement file's byte digest and rejects changed traces,
 denominators, judgments and duplicate/copy measurements. Existing unbound v1
@@ -199,7 +482,13 @@ fresh run. An explicit repair may update the current manifest in place, carrying
 its repair count and requiring fresh controls and agent evidence. It resets
 registrations for the old manifest while leaving native results untouched;
 source control owns version history. Do not otherwise delete failed entries to
-obtain acceptance. This is
+obtain acceptance.
+
+When a repair changes only a Harbor task's `tests/`, `run --regrade-of <receipt>` may record a `harbor trial regrade` from the previous revision. The receipt's `regrade` record binds the source receipt and trial to the old and new `tests/` digests. Each source trial backs one regraded receipt.
+
+Trace workspaces use `record-regrade-inputs` with `harbor jobs regrade`. In `validation.json`, each regraded run records its source job and `tests/` digests. The tests change still counts as one repair. NeMo Gym evidence has no regrade path.
+
+This is
 local integrity/accounting, not a tamper-proof execution attestation.
 
 `task_pipeline.py verify` rebuilds bound before/after aggregates and requires the
@@ -275,6 +564,11 @@ stability nor typed-fact retention establishes task quality.
 four documented assistants (Codex, Claude Code, Cursor, Pi), both checkout and
 copied installations, and macOS/Linux/Windows, with two repetitions. Missing
 cells cannot be removed to improve the denominator.
+Contracts may declare `platforms` when a scenario needs a platform capability.
+The planner includes only those platforms for that scenario. Descriptor-safe
+retained-run cases cover macOS and Linux. Unsupported hosts report unknown
+availability instead of using unsafe file access. Continuation batches in these
+cases stay within one user turn and one planned prompt.
 
 ```bash
 uv run --locked python tools/workflow_matrix.py > /tmp/workflow-matrix.json

@@ -17,11 +17,64 @@ journey and checklist labels, status labels, and generic headings.
 owns onboarding copy and prerequisite rows. Use these canonical templates through
 the renderer; do not copy them into instructions or reconstruct their output.
 
+## Audit opening
+
+`audit_opening` renders the canonical opening from
+[onboarding_templates.py](../../scripts/conversation_flows/onboarding_templates.py)
+after the metadata lookup finds reusable saved context and before state writes
+or repository inspection. It requires journey `audit`
+and accepts no state, revision, facts, or readiness claim. It makes no claim that
+prior work exists and grants no inspection, approval, or execution permission.
+
+```bash
+python3 -B <skill_dir>/scripts/conversation_renderer.py --stage audit_opening --journey audit
+```
+
+Publish the output unchanged in commentary, then follow the
+[entry procedure](../shared-prerequisites.md#return-to-an-audit) in the same turn.
+That procedure selects this opening for separate full-audit requests with reusable
+saved context. Fresh audits, direct handoffs, and replies within an active audit
+omit it. The opening is not a checkpoint and asks no question.
+
 ## Orientation and prerequisite entry
 
-`orientation` and `goal_selected` use the no-input preview mode under the
+For journey `audit`, `orientation` and `goal_selected` ask for the audit
+approach instead of readiness. `audit_mode` is a stateless preview for new audits
+that reuse shared context. It requires journey `audit`, accepts no saved state,
+facts, or readiness claim, and renders only the approach choice from
+[audit_templates.py](../../scripts/conversation_flows/audit_templates.py).
+Use it before checks under the [approach procedure](../shared-prerequisites.md#choose-the-audit-approach).
+
+For journey `expand`, both `orientation` and `goal_selected` render the same
+neutral acknowledgment, supported-path bullets, and action question last,
+without a checklist or generic readiness question. The fixed copy lives only
+in `options_prompt()` in
+[expansion_templates.py](../../scripts/conversation_flows/expansion_templates.py).
+Use this entry for first-time users and new general improvement requests after
+a prior journey. The core's [expansion handoff](../../SKILL.md#expansion-handoff)
+preserves explicit paths, selected audit improvements, and active pending
+decisions instead of restarting this choice. Before rendering, the core's bounded
+improvement-entry lookup may supply `facts: {"existing_audit": true}` to include
+the existing-audit option. False or omitted hides it. Only a boolean is accepted;
+no state or revision is accepted, and the renderer performs no lookup itself.
+Use stdin to supply this fact; all other opening facts remain prohibited.
+
+Wrap the lookup's returned object in `facts` within a complete renderer payload:
+
+```bash
+python3 -B <skill_dir>/scripts/conversation_renderer.py --input - <<'JSON'
+{"stage":"orientation","journey":"expand","facts":{"existing_audit":true}}
+JSON
+```
+
+Use the observed boolean, replacing `stage` with `goal_selected` after goal
+selection. Do not pipe the lookup's bare object directly to the renderer or
+send facts to `--stage` mode, which does not read stdin.
+
+Without expansion availability facts, `orientation` and `goal_selected` use the no-input preview mode under the
 [core entry rules](../../SKILL.md#choose-the-entry-route). They accept no repository,
-state, revision, facts, or input-file context. Source dependencies may be loaded;
+state, revision, or input-file context. The expansion availability fact above is
+the sole opening-facts exception. Source dependencies may be loaded;
 use Python's `-B` flag to prevent bytecode writes.
 
 ```bash
@@ -33,13 +86,19 @@ python3 -B <skill_dir>/scripts/conversation_renderer.py --stage goal_selected --
 Use one command appropriate to the current turn, replacing `<skill_dir>` with
 the core skill directory. Journeys are `create`, `audit`, and `expand`.
 `orientation` without a journey uses the shorter welcome and asks for the goal,
-without introducing a checklist. With a known journey it shows the full welcome,
-matching checklist, and readiness question. `goal_selected`
-shows the selected goal's introduction, checklist, and readiness question, without
-repeating the welcome. Selecting a goal does not establish readiness; the core
+without introducing a checklist. For `create` or `audit`, a known journey shows
+the full welcome, matching checklist, and readiness question or audit-approach
+choice. `goal_selected` shows that goal's introduction, checklist, and applicable
+question without repeating the welcome. Expansion uses the path choice above
+for either stage. Selecting a goal does not establish readiness; the core
 owns the orientation and goal-selection pauses.
 
-`prerequisites` requires the selected journey and the actual readiness reply:
+For an explicit audit request, the core's
+[returning-audit procedure](../shared-prerequisites.md#return-to-an-audit)
+governs entry and whether the [returning audit welcome](#returning-audit-welcome) applies.
+
+`prerequisites` requires the selected journey and the actual readiness reply,
+selected authoring improvement path, or audit-approach choice:
 
 ```bash
 python3 -B <skill_dir>/scripts/conversation_renderer.py --stage prerequisites --journey create --ready
@@ -57,7 +116,9 @@ source or authorizing trace inspection.
 controls when inspection may begin. The CLI form above uses defaults; `--input -` can receive
 an inline JSON payload with `stage: prerequisites`, the selected `journey`,
 `ready: true`, and optional `facts: {rows: ...}`. No state or revision is supplied.
-The only allowed preview facts are rows: no Recommendations, Blockers, Ethos,
+Audit previews also accept `facts.audit_mode` as `task_review` or `measured`.
+Task review displays traces as not required, with no availability claim.
+Other preview facts are rows: no Recommendations, Blockers, Ethos,
 draft, or question facts. Use the same row IDs and factual record fields as
 below, with actual findings and source provenance for known statuses.
 
@@ -65,8 +126,26 @@ Use the statuses and evidence requirements in [Prerequisite row facts](#prerequi
 The initial preview additionally accepts `checking`; it is not a final status.
 Known facts must retain their actual evidence status. A user-supplied availability
 answer can appear as Confirmed by you without claiming verification. The
-`--ready` flag or `ready: true` represents the actual readiness reply, never
+`--ready` flag or `ready: true` represents the actual readiness reply, selected
+authoring improvement path, or selected audit approach, never
 permission inferred by rendering.
+
+## Returning audit welcome
+
+`audit_welcome` accepts only `stage`, the complete `state` from the fresh
+state-only audit snapshot, and its exact `revision`. Use `--input -`; this stage
+is not a no-input preview. The saved journey must be `audit`; no `ready`,
+`journey`, or `facts` overrides are accepted.
+
+It renders only the canonical saved-progress acknowledgment from
+[onboarding_templates.py](../../scripts/conversation_flows/onboarding_templates.py).
+It emits no welcome, checklist, approval recap, or report-existence claim.
+Saved answers and approvals remain in state for the existing checks and artifact
+reconciliation. The next checkpoint shows any applicable checklist or blockers.
+
+The [entry procedure](../shared-prerequisites.md#return-to-an-audit) owns when to
+publish or omit this acknowledgment. The stage emits no question, preserves saved state,
+and grants no inspection or execution permission.
 
 ## When state is unavailable
 
@@ -77,16 +156,23 @@ during audit entry. Pass the payload through `--input -` on stdin:
 {
   "stage": "audit_entry_failure",
   "journey": "audit",
-  "facts": {"state_error": "Saved progress belongs to a different repository."}
+  "facts": {
+    "state_error": "Saved progress belongs to a different repository.",
+    "recovery": "Confirm whether you intentionally moved this repository so I can use the relocation recovery command."
+  }
 }
 ```
 
-Supply only the observed nonempty error, at most 2,000 characters. This stage
-accepts no readiness, state, revision, or row facts, and is not a no-input
-preview. It emits only the shared Blockers heading and template-owned recovery
-instruction; it cannot establish prerequisites, confirmation, or absence of
-prior work. Rendering does not change entry routing or authorize inspection.
-Preserve the original state and follow the applicable recovery procedure.
+Supply the observed nonempty `state_error` and a nonempty `recovery` action,
+each at most 2,000 characters. Ground the recovery action in the actual error
+under the [audit-entry recovery procedure](../shared-prerequisites.md#return-to-an-audit).
+An absent state file uses fresh orientation, not this stage.
+This stage accepts no readiness, state, revision, or row facts, and is not a
+no-input preview. It emits the shared Blockers heading, observed error,
+template-owned reason for pausing audit checks, and supplied recovery action.
+It cannot establish prerequisites, confirmation, or absence of prior work.
+Rendering does not authorize repairs or inspection. Preserve the original state
+while helping the user resolve the problem.
 
 `prerequisite_failure` is the stateless response selected by the shared
 [state-failure procedure](../shared-prerequisites.md#when-prerequisite-state-is-unavailable).
@@ -114,7 +200,9 @@ Pass the payload through `--input -` on stdin, without creating an input file:
 
 Use the actual selected journey and readiness reply. Supply a bounded description
 of the observed helper error (at most 2,000 characters) in `facts.state_error`.
-Optional `facts.rows` contains observed findings and their sources. Unchecked rows remain Unknown;
+Optional `facts.rows` contains observed findings and their sources. For audits,
+pass the selected approach in `facts.audit_mode`, as in the prerequisite preview.
+Unchecked rows remain Unknown.
 `checking` is not a final status. No `state`, `revision`, recommendations,
 custom blockers, Ethos, draft, or question inputs are accepted. This stage is
 not available through the no-input `--stage` preview mode.
@@ -135,9 +223,9 @@ Blockers. It accepts no Ethos, draft, or question facts and renders no checklist
 saved pending question, or continuation invitation; a canonical blocker may
 supply its own prerequisite question.
 
-`results`, `ethos`, `confirmed`, and `resume` require normal artifact-reconciled
-state from `show` or `load_state`, never a state-only snapshot. The renderer never
-checks artifact files or digests itself, so an old in-memory state is
+`results`, `ethos`, `confirmed`, and `resume` require artifact-reconciled state.
+Read it with `journey_state.py show` without `--state-only`, or call `load_state`
+with artifact checks enabled. The renderer never checks artifact files or digests itself, so an old in-memory state is
 insufficient. Use the returned `state` and exact `revision`; do not construct a
 success state, maintain a separate checklist, or add presentation state flags.
 The stage table below defines each response's supported content.
@@ -189,6 +277,35 @@ are described below.
 | `confirmed` | Saved complete Ethos and applicable completed prerequisites, before downstream work has started; saved document confirmation and the selected pending decision. Fresh creation without a structured saved design or source choice shows the canonical first-eval source choice directly; other cases retain their continuation. A relevant blocker takes precedence. |
 | `resume` | Saved pending decision or unfinished work; current progress and question, without a welcome, initial readiness question, or invented continuation approval |
 
+When `scopes.expand.lifecycle` is present, use the
+[expansion continuation contract](expansion.md) after shared onboarding or
+recovery is complete. These onboarding stages remain available for unresolved
+prerequisites, Ethos, and active blockers.
+For expand journeys with a saved `scope` checkpoint, `results`, `ethos`,
+`confirmed`, and `resume` require fresh expansion observations whenever they
+reach the ready scope checkpoint. Read `journey_state.py show` without
+`--state-only` and forward its `expansion_observations` as
+`facts.expansion_observations`, alongside its state and exact revision.
+Do not reuse observations from an earlier revision or replace them with derived
+readiness flags. Shared prerequisite or Ethos recovery can render without these
+observations while the scope checkpoint is not ready.
+
+An already-selected improvement path goes directly to its actual downstream
+decision after Ethos confirmation under the
+[shared handoff](../shared-prerequisites.md#pause-after-ethos-confirmation),
+without a generic completion-readiness question or another path choice.
+
+When rendering `resume`, `results`, or `confirmed` for the audit journey, read
+the current journey state using `journey_state.py show` without `--state-only`.
+Forward the returned state snapshot's `audit_observations` as
+`facts.audit_observations`, alongside its `state` and matching `revision`.
+The renderer derives current audit completion and the applicable saved checkpoint
+from those observations and `scopes.audit.lifecycle`; do not pass derived approval
+or completion flags. Without observations, audit completion remains unchecked.
+These facts are unavailable to other journeys or state-only stages. Pending audit
+questions never replace unresolved prerequisite or Ethos questions, and rendering
+does not persist its question projection or inspect artifact files.
+
 Known continuation prompts from earlier wording remain readable. For fresh
 creation without a structured saved design or source choice, they render as the
 combined source checkpoint instead of an extra readiness gate; other cases keep
@@ -202,6 +319,23 @@ not a second copy of that text. The same fresh, pre-start condition applies when
 `results` or `resume` reaches the completed-Ethos handoff; it does not replace a
 saved-design decision or restart a journey that has already begun.
 
+### Expansion observations
+
+For journey `expand` with `scopes.expand.lifecycle`, render `results`, `ethos`,
+`confirmed`, and `resume` from `journey_state.py show` without `--state-only`.
+Forward that snapshot's `expansion_observations` as
+`facts.expansion_observations`, alongside its `state` and matching `revision`.
+This also applies during shared prerequisite, Ethos, or blocker recovery after
+results acceptance, even when the retained results review is stale. The renderer
+uses the state helper's checkpoint and pending-question projection for both
+onboarding and expansion. Shared prerequisites, Ethos, active blockers, and a
+separate current question take precedence over downstream choices. Supply an
+explanation for every active blocker; recovery renders even without a saved
+recovery question. Suspended downstream choices never replace a recovery
+question. Observations do not bypass recovery or grant approval.
+Do not supply derived completion flags. Omit these facts from the state-only
+`prerequisite_results` stage, which does not route expansion checkpoints.
+
 ## Prerequisite row facts
 
 Row IDs for creation and
@@ -211,8 +345,10 @@ expansion are `agent_repository`, `evaluation_framework`, `skills`, `access`,
 `tooling`. Their order and display labels are defined in [onboarding_templates.py](../../scripts/conversation_flows/onboarding_templates.py).
 
 Row statuses are `verified`, `confirmed`, `missing`, `unknown`, and
-`not_required`. Only `environment`, `services_data`, and `agent_access` can be
-`not_required`. Except for the canonical audit trace blocker row described below,
+`not_required`. Only `environment`, `services_data`, `agent_access`, and the
+task-review `traces` row can be `not_required`. The saved approach owns that
+trace exemption, and the renderer supplies its copy. Except for this exemption
+and the canonical audit trace blocker row described below,
 every non-Unknown row requires findings and an actual source; missing row facts
 render as Unknown. Never fill missing evidence with a success claim. Keep
 user-confirmed answers distinct from observed checks. For stateful responses,
@@ -254,12 +390,13 @@ The renderer selects active blockers from state:
 - `setup` and `ethos` blockers always apply. At `prerequisite_results`, these
   are the only active phases because artifact checks are still deferred.
 - At later stages, current-journey blockers apply only after both shared steps
-  are complete.
+  are complete, or the recorded-interaction expansion checkpoint's
+  [scoped Ethos exception](expansion.md#state-authority) establishes shared readiness.
   Before downstream work starts, `environment`, `services`, `data`,
   `agent_connection`, and `model_credentials` remain deferred; another
   current-journey blocker, such as a missing authoring route, can block the handoff.
-  Once downstream status is `in_progress` or `complete`, every current-journey
-  blocker applies.
+  Once downstream status is `in_progress` or `complete`, or expansion has a saved
+  execution checkpoint, every current-journey blocker applies.
 - Blockers belonging to another journey remain inactive for this response.
 
 Record each blocker's phase according to the work it actually prevents. Early
@@ -304,6 +441,10 @@ appear alongside a canonical blocker. When any canonical blocker appears, the
 renderer does not append the saved `pending_question`; it retains that state
 unchanged and uses the canonical action or question instead.
 
+For custom blockers whose saved recovery question will be rendered, use
+`needed` to name the missing requirement or evidence; let the question carry
+the action. Do not repeat the same recovery instruction in both.
+
 Present the complete rendering unchanged. Do not append another pause explanation,
 quote, skill attribution, question, or Next Steps section: the canonical paragraph
 already supplies the linked instruction. Put any required custom blocker
@@ -327,8 +468,8 @@ is introduced by these display specifications.
 Follow the [shared input contract](../conversation-rendering.md#input-envelope)
 when passing the payload to the renderer. Use stdin to avoid an extra artifact,
 following the [temporary-work policy](../shared-prerequisites.md#temporary-work-and-recovery)
-when a tool requires a payload file after readiness. Do not pipe a raw `show`
-response directly into the renderer: wrap its `state` with the stage, matching
+when a tool requires a payload file after readiness. Do not pipe the raw state
+snapshot directly into the renderer: wrap its `state` with the stage, matching
 revision, and factual display inputs. Use state-only output only for
 `prerequisite_results`; normal artifact
 reconciliation precedes other stateful stages.

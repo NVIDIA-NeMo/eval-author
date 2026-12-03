@@ -3,12 +3,19 @@
 
 """Creation presentations derive gates and exact evidence navigation from supplied state."""
 
+from __future__ import annotations
+
 import importlib
 import json
 import subprocess
 import sys
 from copy import deepcopy
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from first_eval_state import ExecutionPlan
+    from task_plan import TaskPlan
 
 import pytest
 
@@ -51,6 +58,7 @@ def creation(monkeypatch, tmp_path):
                     "title": "Allow eligible refund" if task_id == "refund" else "Reject ineligible request",
                     "input": "Request | with newline\ncontinued",
                     "behavior": "Respect policy",
+                    "interaction_type": "single_turn",
                     "expected_result": "Correct disposition",
                     "verifier_type": "Custom code + LLMaJ" if task_id == "refund" else "Custom code",
                     "scoring_rule": (
@@ -106,6 +114,9 @@ def observations(record):
                 for ref in [record["selection"]["config"], *record["selection"].get("inputs", [])]
             }
         )
+        files.update(
+            {ref["path"]: ref["digest"] for ref in (record["selection"].get("bridge") or {}).get("evidence", [])}
+        )
     for run in record["runs"]:
         files.update({ref["path"]: ref["digest"] for ref in run["evidence"]})
         for attempt in run["attempts"]:
@@ -113,7 +124,58 @@ def observations(record):
     summary = (record["run_review"] or {}).get("summary")
     if summary:
         files[summary["path"]] = summary["digest"]
-    return {"tasks": {key: task["sha256"] for key, task in record["tasks"].items()}, "files": files}
+    simulation = (record["selection"] or {}).get("user_sim")
+    return {
+        "tasks": {key: task["sha256"] for key, task in record["tasks"].items()},
+        "files": files,
+        "directories": {simulation["working_directory"]: True} if simulation else {},
+    }
+
+
+@pytest.mark.parametrize("action", ["reuse", "create", "extend", "handoff"])
+@pytest.mark.parametrize("interaction_type", ["single_turn", "user_sim"])
+def test_proposal_explains_the_runner_plan_before_design_approval(creation, action, interaction_type):
+    state, record, _, renderer, copy = creation
+    state["scopes"]["create"]["user_simulation"] = {"enabled": True, "source": "enable user simulation"}
+    record["plan"]["tasks"][0].update(
+        interaction_type=interaction_type,
+        state_requirements="Keep the same customer session.",
+        conversation_scenario="Ask for a return, then confirm.",
+    )
+    if interaction_type == "single_turn":
+        for key in ("state_requirements", "conversation_scenario"):
+            record["plan"]["tasks"][0].pop(key)
+    runner(record, action)
+    record["plan"]["runner"]["reason"] = "agent.chat(<session>, message) keeps history."
+    output = renderer.render(payload(creation, "proposal"))
+    connection = copy.RUNNER_PLAN[action].format(
+        capability="conversational", reason="agent.chat(&lt;session&gt;, message) keeps history."
+    )
+    assert connection in output
+    assert output.index(connection) < output.index(record["plan"]["presentation"]["coverage_note"].split(".")[0])
+    assert (copy.CUSTOMER_RUNNER in output) is (interaction_type == "user_sim")
+
+
+def test_proposal_without_a_runner_assessment_omits_connection_copy(creation):
+    _, _, _, renderer, _ = creation
+    assert "**Agent connection:**" not in renderer.render(payload(creation, "proposal"))
+
+
+def test_proposal_displays_each_selected_interaction(creation):
+    state, record, _, renderer, _ = creation
+    state["scopes"]["create"]["user_simulation"] = {"enabled": True, "source": "enable user simulation"}
+    record["plan"]["tasks"][0].update(
+        interaction_type="user_sim",
+        state_requirements="Keep the same customer session.",
+        conversation_scenario="Ask for a return | then answer <confirm>.",
+    )
+    runner(record)
+    output = renderer.render(payload(creation, "proposal"))
+    assert "| **User Simulation:** **refund** - Respect policy |" in output
+    assert "**State carried between requests:** Keep the same customer session." in output
+    assert "**Conversation scenario:** Ask for a return &#124; then answer &lt;confirm&gt;." in output
+    assert "| **Single Turn:** **reject** - Respect policy |" in output
+    assert "**Scripted Multi-step:** " not in output
 
 
 def payload(creation, stage, **facts):
@@ -139,6 +201,7 @@ def payload(creation, stage, **facts):
                         "expected_outcome": tasks[task_id]["expected_result"],
                         "verifier_type": tasks[task_id]["verifier_type"],
                         "scoring_rule": tasks[task_id]["scoring_rule"],
+                        "interaction_type": tasks[task_id]["interaction_type"],
                     }
                     for task_id in ids
                 ],
@@ -181,6 +244,10 @@ def saved_design_pending(creation):
 def build_started(creation, *, active="environment", completed=()):
     state, record, helper, *_ = creation
     approved(creation)
+    record["construction_setup"] = {
+        "digest": helper.derive(state, observations(record))["plan_digest"],
+        "source": "Saved permitted construction start",
+    }
     record["first_task_build"] = {
         "plan_digest": helper.derive(state, observations(record))["plan_digest"],
         "task_id": record["first_task"],
@@ -197,9 +264,13 @@ def build_started(creation, *, active="environment", completed=()):
 
 
 def built(creation, *, all_tasks=False, reviewed=False, validated=None):
-    _, record, *_ = creation
+    state, record, helper, *_ = creation
     validated = reviewed if validated is None else validated
     approved(creation)
+    record["construction_setup"] = {
+        "digest": helper.derive(state, observations(record))["plan_digest"],
+        "source": "Saved permitted task construction",
+    }
     for task_id in ("refund", "reject") if all_tasks else ("refund",):
         check = {
             "sha256": SHA,
@@ -236,7 +307,7 @@ def remaining_started(creation, *, active="tasks", artifacts=False):
             "source": "Observed suite artifact refresh",
             "evidence": [
                 {"path": ".eval-author/report.html", "digest": SHA},
-                {"path": ".eval-author/README.md", "digest": SHA},
+                {"path": ".eval-author/report_markdown/tasks.md", "digest": SHA},
             ],
         }
 
@@ -276,7 +347,10 @@ def selected(creation):
     }
     record["selection"] = {
         "config": {"path": ".eval-author/run.yaml", "digest": SHA},
-        "cases": [{"task_id": key, "example_ids": [key + "-example"], "attempts": 1} for key in record["tasks"]],
+        "cases": [
+            {"task_id": task["id"], "example_ids": task["example_ids"], "attempts": 1}
+            for task in record["plan"]["tasks"]
+        ],
         "agent": "support",
         "model": "configured-model",
         "source": "Explicit run selection",
@@ -352,6 +426,8 @@ def links(creation):
     result = {
         "report": {"target": root + "/.eval-author/report.html"},
         "readme": {"target": root + "/.eval-author/README.md"},
+        "tasks_markdown": {"target": root + "/.eval-author/report_markdown/tasks.md"},
+        "runs_markdown": {"target": root + "/.eval-author/report_markdown/runs.md"},
         "tasks_view": {"target": root + "/.eval-author/report.html", "fragment": "cases"},
         "task_readme": {"target": root + "/.eval-author/tasks/refund/README.md"},
         "rerun": {"target": root + "/.eval-author/README.md", "fragment": "rerun-evaluations"},
@@ -386,19 +462,24 @@ def test_proposal_is_concise_deterministic_and_read_only(creation):
     assert output == PLANNING_PROGRESS + "\n\n" + (
         "Here are the proposed evaluation tasks.\n\n"
         "| Task | Expected outcome | Verifier |\n|---|---|---|\n"
-        "| **refund** - Respect policy | Correct disposition | **Custom code + LLMaJ** Pass at 1 when the refund state and reply both match policy, otherwise score 0. |\n"
-        "| **reject** - Respect policy | Correct disposition | **Custom code** Pass at 1 when the request is rejected and state stays unchanged, otherwise score 0. |\n\n"
+        "| **Single Turn:** **refund** - Respect policy | Correct disposition | **Custom code + LLMaJ** Pass at 1 when the refund state and reply both match policy, otherwise score 0. |\n"
+        "| **Single Turn:** **reject** - Respect policy | Correct disposition | **Custom code** Pass at 1 when the request is rejected and state stays unchanged, otherwise score 0. |\n\n"
         "These check refunds and rejection. Other regions remain untested.\n\n"
         "I’ll build **refund** first.\n\n"
         "Proposed tasks: 2; distinct input examples: 2. After you approve the proposal, "
         "I’ll build only that first task and pause for your review before building any remaining tasks.\n\n"
+        "- **Build tasks:** Create the tasks, prove their environments, and validate their verifiers. "
+        "Keep the first-task and suite reviews, then stop.\n"
+        "- **Build and run tasks:** Do the same, then run your agent after suite approval. "
+        "I’ll ask for any missing run settings before I build. "
+        "After suite approval, I won’t ask for permission again before the run.\n\n"
         "Do these tasks make sense for your agent? Are we testing the right behaviors, "
         "with the right expected results and verifiers? Tell me what you’d change, add, "
-        "or prioritize—or approve the proposal as written.\n"
+        "or prioritize—or approve the proposal by choosing **Build tasks** or **Build and run tasks**.\n"
     )
     assert output == renderer.render(payload(creation, "resume"))
     assert copy.PROPOSAL_TABLE in output
-    assert "Request &#124; with newline<br>continued" not in output
+    assert "Request &#124; with newline continued" not in output
     assert output.endswith(copy.PROPOSAL_QUESTION + "\n")
     assert output.index("Other regions remain untested") < output.index("I’ll build **refund** first.")
     assert "- **Agent/model:" not in output and "Blockers" not in output and "SKILL.md" not in output
@@ -490,9 +571,9 @@ def test_authored_table_comes_from_saved_report_and_renders_full_review(creation
         )
     )
     assert first.count("| Task | Expected outcome | Verifier |\n|---|---|---|") == 1
-    assert first.count("\n| **INV-01-exact-sku-lookup** -") == 1
+    assert first.count("\n| **Single Turn:** **INV-01-exact-sku-lookup** -") == 1
     assert (
-        "| **INV-01-exact-sku-lookup** - Ask for the exact BOLT-17 count with nearby SKU decoys. | Return only BOLT-17's count and cite its record. | **LLMaJ** Pass at 1 when BOLT-17's exact count is cited without decoy counts, otherwise score 0. |"
+        "| **Single Turn:** **INV-01-exact-sku-lookup** - Ask for the exact BOLT-17 count with nearby SKU decoys. | Return only BOLT-17's count and cite its record. | **LLMaJ** Pass at 1 when BOLT-17's exact count is cited without decoy counts, otherwise score 0. |"
         in first
     )
     assert "different counts" not in first
@@ -520,13 +601,15 @@ def test_authored_table_comes_from_saved_report_and_renders_full_review(creation
     reordered = list(reversed(suite_rows))
     with pytest.raises(ValueError, match="saved task order"):
         renderer.render(payload(creation, "review_suite", links=links(creation), task_rows=reordered))
-    assert suite.count("| **INV-01-exact-sku-lookup** -") == 1
-    assert suite.count("| **INV-02-zero-is-not-missing** -") == 1
+    assert suite.count("| **Single Turn:** **INV-01-exact-sku-lookup** -") == 1
+    assert suite.count("| **Single Turn:** **INV-02-zero-is-not-missing** -") == 1
     assert (
-        "| **INV-02-zero-is-not-missing** - Audit LABEL-0, a recorded zero-stock SKU beside a stocked lookalike. | State that LABEL-0 has zero units, not that it is missing. | **Custom code** "
+        "| **Single Turn:** **INV-02-zero-is-not-missing** - Audit LABEL-0, a recorded zero-stock SKU beside a stocked lookalike. | State that LABEL-0 has zero units, not that it is missing. | **Custom code** "
         in suite
     )
-    assert suite.index("| **INV-01-exact-sku-lookup** -") < suite.index("| **INV-02-zero-is-not-missing** -")
+    assert suite.index("| **Single Turn:** **INV-01-exact-sku-lookup** -") < suite.index(
+        "| **Single Turn:** **INV-02-zero-is-not-missing** -"
+    )
     (tmp_path / "proposal-conversation.md").write_text(proposal_message, encoding="utf-8")
     (tmp_path / "first-review-conversation.md").write_text(first, encoding="utf-8")
     (tmp_path / "suite-review-conversation.md").write_text(suite, encoding="utf-8")
@@ -630,6 +713,7 @@ def test_gym_report_workload_uses_saved_task_id_and_root_metadata(
             "expected_outcome": "Report the correct total.",
             "verifier_type": "LLMaJ",
             "scoring_rule": "Pass at 1 when the saved stock total is correct, otherwise score 0.",
+            "interaction_type": "single_turn",
         }
     ]
     without_workload = state_helper.load_state(tmp_path, state_only=True)
@@ -655,7 +739,7 @@ def test_default_proposal_stays_small_and_explains_the_next_review(creation, tas
     output = renderer.render(payload(creation, "proposal"))
     assert copy.PROPOSAL_PROCESS.format(tasks=task_count, examples=task_count) in output
     assert output.endswith(copy.PROPOSAL_QUESTION + "\n")
-    assert "Time/cost limits" not in output
+    assert "User-specified limits" not in output
 
 
 @pytest.mark.parametrize("stage", ["proposal", "saved_design", "prepare_first", "build_progress"])
@@ -668,9 +752,9 @@ def test_task_ids_are_literal_in_tables_and_build_labels(creation, stage):
     output = renderer.render(payload(creation, stage))
     escaped = r"refund\_\*\[choice\]&#124;&lt;b&gt;"
     if stage == "proposal":
-        assert f"| **{escaped}<br>next** - Respect policy |" in output
+        assert f"| **Single Turn:** **{escaped} next** - Respect policy |" in output
     elif stage == "saved_design":
-        assert f"| {escaped}<br>next |" in output
+        assert f"| {escaped} next |" in output
     if stage == "proposal":
         assert f"I’ll build **{escaped} next** first." in output
     elif stage in {"prepare_first", "build_progress"}:
@@ -710,8 +794,8 @@ def test_fixed_trace_options_and_saved_selection(creation):
     assert output == PLANNING_PROGRESS + "\n\n" + (
         "We’ll use your confirmed `ETHOS.md` to propose your first evaluation tasks. "
         "Existing traces can help us use realistic requests, but they aren’t required.\n\n"
-        "Would you like to use existing traces, or start from `ETHOS.md`?\n\n"
-        "- Start from ETHOS.md\n- Use existing traces\n"
+        "Would you like to include existing traces when designing your first evaluations?\n\n"
+        "- Continue without traces\n- Include existing traces\n"
     )
     assert "synthetic" not in output
     record["plan"]["trace_choice"] = "none"
@@ -755,7 +839,7 @@ def test_design_checkpoints_keep_workflow_progress_before_the_decision(creation,
 def test_source_answer_is_required_before_any_proposal(creation):
     _, record, _, renderer, copy = creation
     record["plan"].pop("trace_choice")
-    with pytest.raises(ValueError, match="choice of existing traces or ETHOS.md"):
+    with pytest.raises(ValueError, match="choice of whether to include existing traces"):
         renderer.render(payload(creation, "proposal"))
     output = renderer.render(payload(creation, "resume"))
     assert copy.TRACE_QUESTION in output
@@ -1242,10 +1326,10 @@ def test_suite_review_is_a_linked_deterministic_checkpoint_before_execution_choi
         "Your evaluation suite is ready for review: 2 tasks; 2 distinct input examples. "
         "It follows your approved design and confirmed `ETHOS.md`.\n\n"
         f"Review your tasks in the [HTML report’s Tasks view](<{root}/.eval-author/report.html#cases>) "
-        f"or [mirrored README](<{root}/.eval-author/README.md>).\n\n"
+        f"or the [Markdown task report](<{root}/.eval-author/report_markdown/tasks.md>).\n\n"
         "| Task | Expected outcome | Verifier |\n|---|---|---|\n"
-        "| **refund** - Respect policy | Correct disposition | **Custom code + LLMaJ** Pass at 1 when the refund state and reply both match policy, otherwise score 0. |\n"
-        "| **reject** - Respect policy | Correct disposition | **Custom code** Pass at 1 when the request is rejected and state stays unchanged, otherwise score 0. |\n\n"
+        "| **Single Turn:** **refund** - Respect policy | Correct disposition | **Custom code + LLMaJ** Pass at 1 when the refund state and reply both match policy, otherwise score 0. |\n"
+        "| **Single Turn:** **reject** - Respect policy | Correct disposition | **Custom code** Pass at 1 when the request is rejected and state stays unchanged, otherwise score 0. |\n\n"
         "**Status:** Environment proof: 2/2 passed. Verifier validation: 2/2 passed. "
         "Agent execution: 0/2 tasks complete.\n\n"
         "Limitations: Other regions untested\n\n"
@@ -1255,7 +1339,7 @@ def test_suite_review_is_a_linked_deterministic_checkpoint_before_execution_choi
     assert output.index("HTML report’s Tasks view") < output.index(copy.SUITE_REVIEW_TABLE)
     assert output.endswith(copy.SUITE_QUESTION + "\n")
     assert "### Blockers" not in output and "No live-run credential" not in output
-    assert "Agent/model" not in output and "Time/cost limits" not in output
+    assert "Agent/model" not in output and "User-specified limits" not in output
     assert "settings" not in output and "SKILL.md" not in output
     assert "Review your evaluations in" not in output
     assert json.dumps(state, sort_keys=True) == before
@@ -1318,7 +1402,7 @@ def test_suite_review_requires_actual_tasks_environments_and_refreshed_artifacts
         renderer.render(payload(creation, "review_suite", links=links(creation)))
     remaining_started(creation, active=None, artifacts=True)
     request = payload(creation, "review_suite", links=links(creation))
-    request["facts"]["observations"]["files"][".eval-author/README.md"] = None
+    request["facts"]["observations"]["files"][".eval-author/report_markdown/tasks.md"] = None
     with pytest.raises(ValueError, match="Suite review requires"):
         renderer.render(request)
     record["tasks"]["reject"]["environment"]["status"] = "blocked"
@@ -1368,7 +1452,7 @@ def test_suite_review_uses_current_plan_content_and_deduplicates_task_limitation
     monkeypatch.setattr(Path, "read_bytes", forbidden)
     monkeypatch.setattr(importlib.import_module("journey_state"), "now", forbidden)
     output = renderer.render(request)
-    assert "Do not \\[dispatch\\]" in output and "&#124; queue<br>\\#\\#\\# forged" in output
+    assert "Do not \\[dispatch\\]" in output and "&#124; queue \\#\\#\\# forged" in output
     assert output.count("Other regions untested") == 1
     assert json.dumps(state, sort_keys=True) == before
 
@@ -1389,7 +1473,7 @@ def test_legacy_run_results_remain_readable_without_new_suite_approval(creation)
     record.pop("suite_approval")
     record.pop("suite_review_presented")
     output = renderer.render(payload(creation, "results", **result_facts(creation)))
-    assert output.startswith(copy.SUITE_APPROVAL_PENDING)
+    assert copy.SUITE_APPROVAL_PENDING in output
     assert "Reviewed run: **baseline-job**. Attempt: **refund-1**" in output
     assert "2 completed attempts with current grades" in output
     assert copy.SUITE_REVIEW_BLOCKER in output
@@ -1475,6 +1559,9 @@ def test_saved_design_accepts_a_legacy_broad_plan_and_unknown_approval(creation)
             "example_ids": [f"example-{number}-{example}" for example in range(number % 4 + 1)],
             "title": f"Task {number}",
             "behavior": "Keep the saved behavior",
+            "expected_result": "Correct disposition",
+            "grading": "Verify saved state",
+            "interaction_type": "single_turn",
         }
         for number in range(7)
     ]
@@ -1492,16 +1579,15 @@ def test_saved_design_accepts_a_legacy_broad_plan_and_unknown_approval(creation)
     assert "| task-6 | Keep the saved behavior |" in output
 
 
-def test_saved_design_missing_source_and_fields_remain_unknown(creation):
+def test_saved_design_missing_source_and_optional_title_remain_unknown(creation):
     _, record, _, renderer, _ = creation
     record["plan"].pop("trace_choice")
     record["plan"]["tasks"][0].pop("title")
-    record["plan"]["tasks"][0].pop("behavior")
     saved_design_pending(creation)
     output = renderer.render(payload(creation, "resume"))
-    assert "| refund | Not recorded |" in output
+    assert "| refund | Respect policy |" in output
     assert "Not recorded; the source choice still needs confirmation." in output
-    assert "Would you like to use existing traces" not in output
+    assert "Would you like to include existing traces" not in output
 
 
 def test_explicit_continue_reuses_approval_without_reasking_on_every_resume(creation):
@@ -1596,17 +1682,18 @@ def test_review_leads_with_grounding_and_action_before_item_summaries(creation, 
         "Your first task, **refund**, is ready for review. "
         "It follows your approved design and confirmed `ETHOS.md`.\n\n"
         f"Review your first task in the [HTML report’s Tasks view](<{root}/.eval-author/report.html#cases>) "
-        f"or [mirrored README](<{root}/.eval-author/README.md>).\n\n"
+        f"or the [Markdown task report](<{root}/.eval-author/report_markdown/tasks.md>).\n\n"
     )
     positions = [
-        output.index(label) for label in ("| Task |", "| **refund** -", "**Status:**", "**Verifier limitation:**")
+        output.index(label)
+        for label in ("| Task |", "| **Single Turn:** **refund** -", "**Status:**", "**Verifier limitation:**")
     ]
     assert positions == sorted(positions)
     assert "Environment proof: passed. Verifier validation: passed" in output
     assert "Agent execution: not completed" in output and copy.FIRST_QUESTION in output
     assert "report.html#cases>)" in output and "/tasks/refund/README.md>)" in output
     assert output.count("/.eval-author/report.html") == 1
-    assert output.count("/.eval-author/README.md") == 1
+    assert output.count("/.eval-author/report_markdown/tasks.md") == 1
     assert output.count("/.eval-author/tasks/refund/README.md") == 1
     assert output.endswith(copy.FIRST_QUESTION + "\n")
     assert "Review your evaluations in" not in output and "skill" not in output
@@ -1652,7 +1739,7 @@ def test_late_settings_and_explicit_execution_authorization(creation):
     assert [row.split("**")[1].rstrip(":") for row in output.splitlines() if row.startswith("- **")] == [
         "Attempts",
         "Validation",
-        "Time/cost limits",
+        "User-specified limits",
         "Open questions",
     ]
     assert "Agent/model" not in output and "Tasks and examples" not in output
@@ -2116,6 +2203,12 @@ def test_blockers_are_saved_and_only_interrupt_dependent_steps(creation):
     assert "### Blockers" in output and "**Needed:** Configure the selected credential." in output
 
 
+def runner(record, action="create"):
+    from test_first_eval_state import CONVERSATION_RUNNER
+
+    record["plan"]["runner"] = {**CONVERSATION_RUNNER, "target_action": action}
+
+
 def adapter_context(output):
     decoder = json.JSONDecoder()
     for start, char in enumerate(output):
@@ -2130,9 +2223,15 @@ def adapter_context(output):
     pytest.fail("Adapter handoff must include its saved context as parseable JSON")
 
 
+@pytest.mark.parametrize("action", [None, "reuse", "create", "handoff", "build_time_handoff"])
 @pytest.mark.parametrize("stage", ["blockers", "execution_settings", "ready_to_run", "run_progress", "results"])
-def test_missing_agent_integration_always_offers_the_coding_harness_handoff(creation, stage, monkeypatch):
-    state, _, _, renderer, copy = creation
+def test_missing_agent_integration_follows_the_saved_runner_assessment(creation, stage, action, monkeypatch):
+    state, record, helper, renderer, copy = creation
+    if action == "build_time_handoff":
+        runner(record, "create")
+        record["runner_handoff"] = {"reason": "No turn completion signal", "source": "src/chat.py:40"}
+    elif action:
+        runner(record, action)
     facts = {}
     if stage == "results":
         finished(creation)
@@ -2158,8 +2257,16 @@ def test_missing_agent_integration_always_offers_the_coding_harness_handoff(crea
     assert request == before
     assert "### Blockers" in output
     assert f"- **{copy.ADAPTER_BLOCKER_STEP}:**" in output
-    assert f"**Needed:** {copy.ADAPTER_BLOCKER_NEEDED}" in output
-    assert copy.ADAPTER_HANDOFF.split("{context}", 1)[0] in output
+    external = action != "create"
+    approved = helper.derive(state, observations(record))["scope_approved"]
+    if external:
+        needed, notice = copy.ADAPTER_BLOCKER_NEEDED, copy.ADAPTER_HANDOFF.split("{context}", 1)[0]
+    else:
+        needed = copy.RUNNER_SETUP_NEEDED if approved else copy.RUNNER_SETUP_AFTER_APPROVAL_NEEDED
+        notice = copy.RUNNER_SETUP_OPENING[approved]
+    assert f"**Needed:** {needed}" in output
+    assert notice in output
+    assert ("separate chat with your coding harness" in output) is external
     assert adapter_context(output)["missing_connection"] == "No existing agent connection"
     assert copy.RUN_PROGRESS not in output and copy.AUDIT_QUESTION not in output
 
@@ -2185,8 +2292,13 @@ def test_adapter_handoff_uses_saved_agent_provider_ethos_and_only_agreed_task_pa
         "provider": provider,
         "design_approved": True,
         "tasks": [
-            {"id": "refund", "example_ids": ["refund-example"], "path": ".eval-author/tasks/refund"},
-            {"id": "reject", "example_ids": ["reject-example"], "path": None},
+            {
+                "id": "refund",
+                "example_ids": ["refund-example"],
+                "interaction_type": "single_turn",
+                "path": ".eval-author/tasks/refund",
+            },
+            {"id": "reject", "example_ids": ["reject-example"], "interaction_type": "single_turn", "path": None},
         ],
         "missing_connection": "Agent entry point missing",
         "trajectory_capture": {
@@ -2195,6 +2307,82 @@ def test_adapter_handoff_uses_saved_agent_provider_ethos_and_only_agreed_task_pa
         },
     }
     assert "unselected-old-task" not in output
+
+
+@pytest.mark.parametrize("interaction_type", ["single_turn", "scripted_multi_step", "user_sim"])
+def test_adapter_handoff_carries_approved_interaction_requirements(creation, interaction_type):
+    state, record, _, renderer, _ = creation
+    task = record["plan"]["tasks"][0]
+    task["interaction_type"] = interaction_type
+    if interaction_type != "single_turn":
+        task["state_requirements"] = "Keep the same cart and conversation. Reset between attempts."
+    if interaction_type == "scripted_multi_step":
+        task["prerequisite_checks"] = ["Confirm the cart contains one item before removal."]
+    runner(record, "handoff")
+    if interaction_type == "user_sim":
+        task["conversation_scenario"] = "Select an option actually offered, then confirm it."
+        record["execution_settings"]["user_sim"] = {
+            "agent_model": "neutral-simulator / chosen-model",
+            "conversation_limits": "120 seconds",
+        }
+    built(creation)
+    state["blockers"] = [{"id": "agent-integration", "phase": "create", "message": "Needs an interactive adapter"}]
+    output = renderer.render(payload(creation, "blockers"))
+    context = adapter_context(output)
+    row = context["tasks"][0]
+    assert row["interaction_type"] == interaction_type
+    if interaction_type != "single_turn":
+        assert row["state_requirements"] == task["state_requirements"]
+    if interaction_type == "scripted_multi_step":
+        assert row["prerequisite_checks"] == task["prerequisite_checks"]
+    if interaction_type == "user_sim":
+        assert row["conversation_scenario"] == task["conversation_scenario"]
+        assert row["expected_scenario_path"] == ".eval-author/tasks/refund/user-sim.yaml"
+        assert context["simulator_settings"] == record["execution_settings"]["user_sim"]
+    assert "one continuing session" in output
+    assert "Simulator messages are not target actions" in output
+    assert "<trial>/agent/trajectory.json" in output
+
+
+@pytest.mark.parametrize("current", [True, False])
+def test_adapter_handoff_includes_only_inputs_for_current_settings(creation, current):
+    state, record, helper, renderer, _ = creation
+    record["plan"]["tasks"] = record["plan"]["tasks"][:1]
+    record["plan"]["tasks"][0].update(
+        interaction_type="user_sim",
+        state_requirements="Keep session",
+        conversation_scenario="Confirm the actual offer",
+    )
+    runner(record)
+    record["execution_settings"]["user_sim"] = {
+        "agent_model": "neutral-simulator / chosen-model",
+        "conversation_limits": "120 seconds",
+    }
+    selected(creation)
+    selection = record["selection"]
+    selection["inputs"] = [{"path": ".eval-author/persona.txt", "digest": SHA}]
+    if not current:
+        selection["settings_digest"] = "b" * 64
+    state["blockers"] = [{"id": "agent-integration", "phase": "create", "message": "Needs a connection"}]
+    context = adapter_context(renderer.render(payload(creation, "blockers")))
+    if current:
+        assert context["execution_inputs"] == {"config": selection["config"], "inputs": selection["inputs"]}
+    else:
+        assert "execution_inputs" not in context
+
+
+def test_adapter_handoff_does_not_leak_unapproved_scenario_requirements(creation):
+    state, record, _, renderer, _ = creation
+    record["plan"]["tasks"][0].update(
+        interaction_type="user_sim",
+        state_requirements="Keep session",
+        conversation_scenario="UNAPPROVED_SCENARIO",
+    )
+    runner(record)
+    state["blockers"] = [{"id": "agent-integration", "phase": "create", "message": "Needs a connection"}]
+    output = renderer.render(payload(creation, "blockers"))
+    assert adapter_context(output)["tasks"] == []
+    assert "UNAPPROVED_SCENARIO" not in output
 
 
 @pytest.mark.parametrize("change", ["provider", "design"])
@@ -2360,20 +2548,22 @@ def test_results_preserve_exact_attempt_rerun_and_final_audit_invitation(creatio
     assert "/refund-1/result.json>)" in output and "README.md#rerun-evaluations>)" in output
     assert "unknown" in output
     assert (copy.AUDIT_QUESTION in output) == (decision == "pending")
-    assert output.count("[HTML report]") == output.count("[mirrored README]") == 1
+    second, target = (
+        ("[suite README]", "README.md") if provider == "gym" else ("[Markdown runs report]", "report_markdown/runs.md")
+    )
+    assert output.count("[HTML report]") == output.count(second) == 1
+    assert output.index("[HTML report]") < output.index(second) < output.index("/refund-1/result.json>)")
     assert "Review your evaluations in" not in output
     assert f"[HTML report](<{state['repository']}/.eval-author/report.html>)" in output
-    assert f"[mirrored README](<{state['repository']}/.eval-author/README.md>)" in output
-    review = "Review your native Gym runs" if provider == "gym" else "Review your runs"
+    assert f"{second}(<{state['repository']}/.eval-author/{target}>)" in output
+    review = "Review your suite" if provider == "gym" else "Review your runs"
     assert ("its **Runs** view currently supports Harbor runs only" in output) == (provider == "gym")
     if provider == "harbor":
         assert "(**Runs**)" in output and "recorded responses or actions and grade" in output
+    assert output.startswith(review)
     if decision == "pending":
         assert output.index(review) < output.index(copy.AUDIT_QUESTION)
         assert output.endswith(copy.AUDIT_QUESTION + "\n")
-        assert output.split("\n\n")[-2].startswith(review)
-    else:
-        assert output.split("\n\n")[-1].startswith(review)
 
 
 def test_missing_evidence_is_incomplete_and_later_runs_do_not_replace_review(creation):
@@ -2387,7 +2577,7 @@ def test_missing_evidence_is_incomplete_and_later_runs_do_not_replace_review(cre
     request = payload(creation, "results", **result_facts(creation))
     request["facts"]["observations"]["files"][record["runs"][0]["attempts"][1]["evidence"][0]["path"]] = None
     output = renderer.render(request)
-    assert output.startswith("Your first evaluations remain incomplete.")
+    assert "Your first evaluations remain incomplete." in output
     assert "1 retained attempts with stale or unavailable evidence" in output
     assert "later-attempt" not in output and copy.AUDIT_QUESTION not in output and "[x]" not in output
     request["facts"]["observations"]["files"][record["runs"][0]["attempts"][0]["evidence"][0]["path"]] = None
@@ -2411,13 +2601,14 @@ def test_missing_agent_review_renders_incomplete_inventory_without_success(creat
     if outcome == "missing_summary":
         request["facts"]["observations"]["files"][record["run_review"]["summary"]["path"]] = None
     output = renderer.render(request)
-    assert output.startswith("Your first evaluations remain incomplete.")
+    assert "Your first evaluations remain incomplete." in output
     assert "### Blockers" in output and "Agent performance has not been established" in output
     assert "[x]" not in output and copy.AUDIT_QUESTION not in output and "Reviewed run:" not in output
 
 
 @pytest.mark.parametrize("provider", ["harbor", "gym"])
-def test_results_preserve_job_failures_without_attempts_or_a_saved_review(creation, provider):
+@pytest.mark.parametrize("evidence_status", ["current", "missing", "stale"])
+def test_results_preserve_job_failures_without_attempts_or_a_saved_review(creation, provider, evidence_status):
     state, record, _, renderer, copy = creation
     state["setup"] = record["provider"] = provider
     finished(creation)
@@ -2426,11 +2617,18 @@ def test_results_preserve_job_failures_without_attempts_or_a_saved_review(creati
     facts = result_facts(creation)
     facts["reconciliation"] = "Delivered two tasks; the selected job failed before retaining any attempts."
     request = payload(creation, "results", **facts)
+    ref = record["runs"][0]["evidence"][0]
+    if evidence_status != "current":
+        request["facts"]["observations"]["files"][ref["path"]] = None if evidence_status == "missing" else "b" * 64
     before = json.dumps(state, sort_keys=True)
     output = renderer.render(request)
     assert output == renderer.render(request)
     assert json.dumps(state, sort_keys=True) == before
-    assert output.startswith("Your first evaluations remain incomplete.")
+    assert output.index("[HTML report]") < output.index("Your first evaluations remain incomplete.")
+    assert ("/jobs/baseline/result.json>)" in output) == (evidence_status == "current")
+    assert (copy.RUN_LINK_UNAVAILABLE in output) == (evidence_status != "current")
+    assert ("Open the actual run’s saved results:" in output) == (evidence_status == "current")
+    assert "Your first evaluations remain incomplete." in output
     assert "Selected suite: 0/2 completed attempts" in output and "(0 observed attempts)" in output
     assert copy.JOB_ERRORS.format(runs="baseline-job", recovery=copy.RECOVERY_PENDING) in output
     assert "- **baseline-job** (agent): 0 completed attempts with current grades; 0 execution failures" in output
@@ -2569,9 +2767,9 @@ def test_completed_evidence_cannot_override_saved_blockers_or_shared_readiness(c
         }
     ]
     output = renderer.render(payload(creation, "results", **facts))
-    assert output.startswith("Your first evaluations remain incomplete.")
+    assert "Your first evaluations remain incomplete." in output
     assert "### Blockers" in output and "[x]" not in output and copy.AUDIT_QUESTION not in output
-    assert output.split("\n\n")[-1].startswith("Review your evaluations in ")
+    assert output.startswith("Review your runs in ")
     state["agent"] = None
     with pytest.raises(ValueError, match="shared prerequisites"):
         renderer.render(payload(creation, "results", **facts))
@@ -2664,11 +2862,11 @@ def pending_setup(creation):
         "mode": "model",
         "requirements": [
             "Use the actual configured judge for known correct and incorrect responses",
-            "Authorize at most 6 judge calls, 60 seconds each, $1 maximum, no retries",
+            "Use a compatible runtime for the configured judge",
         ],
         "open_questions": [
             "Which existing judge configuration should these checks use?",
-            "Is its credential available, and do you authorize these bounded verifier checks?",
+            "Is its credential available in the execution environment?",
         ],
         "source": "Inspected the approved design's model-based verifier requirements",
     }
@@ -2829,7 +3027,7 @@ def test_proposal_shows_each_verifier_type_and_scoring_rule_before_setup_questio
     output = renderer.render(payload(creation, "proposal"))
     assert copy.PROPOSAL_TABLE in output
     for index, method in enumerate(methods):
-        row = next(line for line in output.splitlines() if line.startswith(f"| **task-{index}** -"))
+        row = next(line for line in output.splitlines() if line.startswith(f"| **Single Turn:** **task-{index}** -"))
         assert row.endswith(
             f" | **{('Custom code', 'LLMaJ', 'Custom code + LLMaJ')[index]}** Pass at 1 when task {index} succeeds, otherwise score 0. |"
         )
@@ -2838,7 +3036,7 @@ def test_proposal_shows_each_verifier_type_and_scoring_rule_before_setup_questio
     assert copy.VALIDATION_SETUP_INTRO not in output and state == before
     record["plan"]["tasks"][1]["scoring_rule"] = "Model judge <script>bad</script> | **override**\ncontinued"
     escaped = renderer.render(payload(creation, "proposal"))
-    assert "Model judge &lt;script&gt;bad&lt;/script&gt; &#124; \\*\\*override\\*\\*<br>continued" in escaped
+    assert "Model judge &lt;script&gt;bad&lt;/script&gt; &#124; \\*\\*override\\*\\* continued" in escaped
     assert "<script>" not in escaped and "| **override**" not in escaped
 
 
@@ -2859,3 +3057,251 @@ def test_fully_validated_legacy_tasks_can_show_report_bookkeeping_without_setup_
     output = renderer.render(payload(creation, stage))
     assert "report" in output and copy.VALIDATION_SETUP_QUESTION not in output
     assert "In progress" in output
+
+
+@pytest.mark.parametrize("html_enabled", [False, True])
+@pytest.mark.parametrize("interaction_type", ["single_turn", "scripted_multi_step", "user_sim"])
+def test_task_table_renders_without_html_support(creation, html_enabled, interaction_type):
+    from conversation_flows.first_eval import task_table
+    from interaction_types import interaction_type_label
+    from markdown_it import MarkdownIt
+
+    row = {
+        "task_id": "IMP-01",
+        "behavior_tested": "Import the document.\nSave it in the selected project.",
+        "expected_outcome": "Save exactly one source.\nName its path in the reply.",
+        "verifier_type": "Custom code",
+        "scoring_rule": "Pass at 1 when the saved source matches, otherwise score 0.",
+        "interaction_type": interaction_type,
+    }
+    output = task_table([row])
+    tokens = MarkdownIt("commonmark", {"html": html_enabled}).enable("table").parse(output)
+    children = [child for token in tokens for child in token.children or []]
+    displayed = " ".join(child.content for child in children if child.type == "text")
+    assert sum(token.type == "td_open" for token in tokens) == 3
+    assert not any(token.type in {"html_inline", "html_block"} for token in [*tokens, *children])
+    assert "<br>" not in displayed
+    assert interaction_type_label(interaction_type) + ":" in displayed
+    assert "Import the document. Save it in the selected project." in displayed
+    assert "Save exactly one source. Name its path in the reply." in displayed
+    assert row["scoring_rule"] in displayed
+
+
+def run_plan(tasks: list[TaskPlan]) -> ExecutionPlan:
+    return {
+        "agent": "support",
+        "model": "chosen-model",
+        "cases": [{"task_id": task["id"], "example_ids": task["example_ids"], "attempts": 1} for task in tasks],
+    }
+
+
+def build_choice(creation, mode):
+    state, record, helper, *_ = creation
+    record["build_choice"] = {
+        "digest": helper.derive(state, observations(record))["plan_digest"],
+        "source": "User selects " + mode,
+        "mode": mode,
+    }
+
+
+@pytest.mark.parametrize("missing", [True, False])
+@pytest.mark.parametrize("pending_capture", [False, True])
+def test_build_and_run_settings_appear_before_task_creation(creation, missing, pending_capture):
+    state, record, helper, renderer, copy = creation
+    approved(creation)
+    build_choice(creation, "build_and_run")
+    if pending_capture:
+        configure_capture(creation, choice=None)
+    if missing:
+        record["execution_settings"]["open_questions"] = ["Which model should your agent use?"]
+    else:
+        record["execution_plan"] = run_plan(record["plan"]["tasks"])
+    output = renderer.render(payload(creation, "resume"))
+    assert copy.EARLY_SETTINGS_INTRO in output
+    if pending_capture:
+        assert copy.TRAJECTORY_SUMMARY_STATUS["pending"] in output
+        assert copy.TRAJECTORY_SUMMARY_STATUS["declined"] not in output
+        assert copy.TRAJECTORY_QUESTION not in output
+    assert "May I run" not in output
+    assert not record["tasks"]
+    if missing:
+        assert "Which model should your agent use?" in output
+        assert output.endswith(copy.EARLY_SETTINGS_QUESTION + "\n")
+    else:
+        assert "**Agent:** support. **Model:** chosen-model." in output
+        assert "**refund:** 1 input example, 1 attempt per task." in output
+        assert output.endswith(copy.EARLY_SETTINGS_READY + "\n")
+    with pytest.raises(ValueError, match="Resolve build-and-run settings"):
+        renderer.render(payload(creation, "prepare_first"))
+
+
+@pytest.mark.parametrize("stage", ["resume", "build_complete"])
+def test_build_only_stops_after_review_without_missing_run_blockers(creation, stage):
+    state, record, _, renderer, copy = creation
+    built(creation, all_tasks=True, reviewed=True, validated=True)
+    suite_approved(creation)
+    build_choice(creation, "build_only")
+    state["blockers"] = [{"id": "credentials", "phase": "create", "message": "No agent-run key"}]
+    links = {
+        "report": {"target": state["repository"] + "/.eval-author/report.html"},
+        "readme": {"target": state["repository"] + "/.eval-author/README.md"},
+    }
+    output = renderer.render(payload(creation, stage, links=links))
+    assert output.startswith(copy.BUILD_COMPLETE)
+    assert "May I run" not in output and "Blockers" not in output
+    assert "baseline" not in output and "agent-run key" not in output
+    with pytest.raises(ValueError, match="Build-only stops"):
+        renderer.render(payload(creation, "ready_to_run"))
+
+
+def test_build_and_run_reuses_the_choice_after_suite_review(creation):
+    state, record, helper, renderer, copy = creation
+    selected(creation)
+    record["selection"].pop("authorization")
+    build_choice(creation, "build_and_run")
+    record["execution_plan"] = helper.execution_plan(record["selection"])
+    digest = helper.derive(state, observations(record))["settings_digest"]
+    record["execution_settings_presented"] = {
+        "digest": helper.derive(state, observations(record))["presentation_digest"],
+        "source": "Displayed early settings",
+    }
+    record["execution_settings_confirmed"] = {
+        "digest": digest,
+        "source": "User supplied run settings",
+    }
+    record["selection"]["settings_digest"] = digest
+    output = renderer.render(payload(creation, "resume", access_ready=True))
+    assert copy.RUN_PROGRESS in output
+    assert copy.RUN_QUESTION not in output
+    record["suite_approval"] = None
+    with pytest.raises(ValueError, match="Review and approve the suite"):
+        renderer.render(payload(creation, "ready_to_run", access_ready=True))
+
+
+@pytest.mark.parametrize(
+    "phase",
+    ["started", "first_reviewed", "suite_approved", "revoked", "revoked_setup", "revoked_suite", "planned_changed"],
+)
+@pytest.mark.parametrize("missing", [False, True])
+def test_updated_run_settings_reuse_saved_construction_and_review_progress(creation, phase, missing):
+    state, record, helper, renderer, copy = creation
+    if phase == "started":
+        build_started(creation)
+    elif phase in {"revoked_setup", "planned_changed"}:
+        approved(creation)
+    else:
+        built(creation, all_tasks=phase in {"suite_approved", "revoked_suite"}, reviewed=True)
+        if phase in {"suite_approved", "revoked_suite"}:
+            suite_approved(creation)
+    build_choice(creation, "build_and_run")
+    record["execution_plan"] = run_plan(record["plan"]["tasks"])
+    if phase in {"revoked_setup", "planned_changed"}:
+        record["construction_setup"] = {
+            "digest": helper.derive(state, observations(record))["plan_digest"],
+            "source": "Initial construction setup saved for this plan",
+        }
+    if phase == "planned_changed":
+        record["execution_settings"]["limits"] = "Updated limits before any construction"
+    if phase.startswith("revoked"):
+        record["build_choice"]["revoked_authorization"] = record["build_choice"]["source"]
+    if missing:
+        record["execution_settings"]["open_questions"] = ["Which attempt count should the updated run use?"]
+    if phase == "first_reviewed":
+        assert renderer.render(payload(creation, "resume")).startswith(copy.REMAINDER_PROGRESS)
+    elif phase == "started":
+        assert renderer.render(payload(creation, "resume")).startswith(
+            copy.BUILD_HEADING.format(task_id=record["first_task"])
+        )
+    output = renderer.render(
+        payload(
+            creation,
+            "execution_settings"
+            if phase in {"started", "first_reviewed", "planned_changed"} or phase.startswith("revoked")
+            else "resume",
+        )
+    )
+    assert output.startswith(
+        copy.SETTINGS_INTRO if phase in {"suite_approved", "revoked_suite"} else copy.UPDATED_SETTINGS_INTRO
+    )
+    question = (
+        copy.UPDATED_SETTINGS_QUESTION
+        if missing
+        else copy.RUN_QUESTION
+        if phase.startswith("revoked")
+        else copy.EARLY_SETTINGS_READY
+        if phase == "planned_changed"
+        else copy.UPDATED_SETTINGS_READY
+    )
+    assert output.endswith(question + "\n")
+    assert (copy.SIMULATION_RUN_REVOKED in output) is (phase.startswith("revoked") and not missing)
+    assert copy.EARLY_SETTINGS_INTRO not in output
+    assert (copy.EARLY_SETTINGS_READY in output) is (phase == "planned_changed" and not missing)
+    assert copy.EARLY_SETTINGS_QUESTION not in output
+    assert (copy.RUN_QUESTION in output) is (phase.startswith("revoked") and not missing)
+
+
+def test_missing_simulator_settings_ask_for_input_even_without_saved_open_questions(creation):
+    state, record, helper, renderer, copy = creation
+    state["scopes"]["create"]["user_simulation"] = {"enabled": True, "source": "enable user simulation"}
+    record["plan"]["tasks"] = [record["plan"]["tasks"][0]]
+    record["plan"]["tasks"][0].update(
+        interaction_type="user_sim",
+        state_requirements="Keep the same session.",
+        conversation_scenario="Request a refund, then confirm it.",
+    )
+    runner(record)
+    approved(creation)
+    build_choice(creation, "build_and_run")
+    record["execution_plan"] = run_plan(record["plan"]["tasks"])
+    progress = helper.derive(state, observations(record))
+    assert not progress["execution_settings_resolved"] and progress["execution_setup_needed"]
+    output = renderer.render(payload(creation, "resume"))
+    assert copy.SIMULATOR_SETTINGS_PENDING in output
+    assert output.endswith(copy.EARLY_SETTINGS_QUESTION + "\n")
+    assert copy.EARLY_SETTINGS_READY not in output
+    record["execution_settings"]["user_sim"] = {
+        "agent_model": "customer / chosen-simulator",
+        "conversation_limits": "At most 6 exchanges.",
+    }
+    resolved = renderer.render(payload(creation, "resume"))
+    assert resolved.endswith(copy.EARLY_SETTINGS_READY + "\n")
+
+
+@pytest.mark.parametrize("provider", ["harbor", "gym"])
+@pytest.mark.parametrize(("examples", "attempts"), [(1, 1), (1, 2), (2, 1), (2, 2)])
+def test_run_settings_put_counts_first_and_pluralize_by_count(creation, provider, examples, attempts):
+    state, record, _, renderer, _ = creation
+    state["setup"] = record["provider"] = provider
+    record["plan"]["tasks"] = [record["plan"]["tasks"][0]]
+    record["plan"]["tasks"][0]["example_ids"] = [f"refund-{index}" for index in range(examples)]
+    if examples > 1:
+        record["plan"]["breadth_request"] = {"source": "User requests two examples"}
+    approved(creation)
+    build_choice(creation, "build_and_run")
+    record["execution_plan"] = run_plan(record["plan"]["tasks"])
+    record["execution_plan"]["cases"][0]["attempts"] = attempts
+    output = renderer.render(payload(creation, "execution_settings"))
+    example_noun = "input example" if examples == 1 else "input examples"
+    attempt_noun = "attempt" if attempts == 1 else "attempts"
+    unit = "example" if provider == "gym" else "task"
+    assert f"- **refund:** {examples} {example_noun}, {attempts} {attempt_noun} per {unit}." in output
+
+
+@pytest.mark.parametrize("missing", ["input", "case_mapping"])
+def test_settings_for_revised_plan_explain_construction_gate(creation, missing):
+    state, record, helper, renderer, copy = creation
+    built(creation, reviewed=True)
+    record["plan"]["presentation"]["coverage_note"] = "Revised scope after prior construction"
+    approved(creation)
+    build_choice(creation, "build_and_run")
+    record["execution_plan"] = run_plan(record["plan"]["tasks"])
+    if missing == "input":
+        record["execution_settings"]["open_questions"] = ["Which model for the revised plan?"]
+    else:
+        record["execution_plan"]["cases"].pop()
+    progress = helper.derive(state, observations(record))
+    assert progress["execution_build_setup_needed"] and not progress["construction_setup_saved"]
+    output = renderer.render(payload(creation, "resume"))
+    assert output.startswith(copy.UPDATED_SETTINGS_INTRO)
+    assert output.endswith(copy.EARLY_SETTINGS_QUESTION + "\n")
+    assert copy.UPDATED_SETTINGS_QUESTION not in output

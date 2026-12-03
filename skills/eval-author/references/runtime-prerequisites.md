@@ -20,6 +20,9 @@ ranges, Python requirements, and flow-specific import/CLI capabilities. It does
 not install, activate, upgrade, scan evals, or execute jobs. It does execute
 installed runtime probes, so inspect only trusted runtime locations.
 
+All Harbor-backed skill workflows require Harbor 0.24.0 or newer. Older releases
+must be upgraded before discovery, authoring, or execution checks can pass.
+
 ```bash
 python3.11 <skill_dir>/scripts/locate_runtime.py --repo /absolute/project --provider harbor --flow discovery
 python3.11 <skill_dir>/scripts/locate_runtime.py --repo /absolute/project --provider gym --flow authoring
@@ -29,10 +32,9 @@ Use Python 3.11+ to run the locator. Select `discovery` for readiness and
 `authoring` for creation/improvement prerequisites, first-eval, task-create,
 environment, or trace-derived authoring. Audit shared entry checks the existing
 Python environment and packages in `audit_tools` from the policy directly; it
-does not probe an evaluation runner. After ATIF evidence is selected for audit
-measurement, use `--provider harbor --flow audit` for the trajectory parser,
-including for converted NeMo Gym evidence. This does not change the suite's framework
-or require an evaluation environment. Use `--provider both` only
+does not probe an evaluation runner, and trace measurement needs no Harbor or
+provider runtime because it loads traces through NeMo Compass from the audit
+skill's `requirements.txt`. Use `--provider both` only
 when both runtimes are needed. File-only inventory never runs this command.
 Here `<skill_dir>` is the eval-author skill directory. The shared files ship in
 its `scripts/` directory; every flow uses this one locator and policy. If this
@@ -75,7 +77,7 @@ A project can declare exact locations and an additional version constraint:
 ```toml
 [tool.eval-author.runtimes.harbor]
 python = ".venv/bin/python"
-requirement = ">=0.20.0,<0.24.0"
+requirement = "==0.24.0"
 
 [tool.eval-author.runtimes.gym]
 python = "/absolute/gym/.venv/bin/python"

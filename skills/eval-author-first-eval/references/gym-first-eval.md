@@ -40,7 +40,7 @@ the pattern to the agreed breadth.
 Document each case's reward contract and expected positive and negative control
 results before testing. Include a known-correct response or interaction and a
 no-action case; when inaction is correct, also include an explicitly incorrect
-response or action. Explain the grader's assertion and a limitation to the user.
+response or action. Explain the verifier's assertion and a limitation to the user.
 Maintain each task README and the authored suite guidance in `.eval-author/README.md`.
 Use [Report generation](../../eval-author/references/suite-readme.md#report-generation)
 for the shared HTML report and marked README section after authoring and runs;
@@ -68,10 +68,10 @@ Use the actual repository agent through a supported NeMo Gym integration. Inspec
 its entry point and the installed NeMo Gym interfaces; do not substitute NeMo Gym's example
 agent to claim the user's agent ran. Record the resolved composition, configured
 agent instance, model settings, selected dataset rows, reset procedure, and
-output paths. If integration is missing when execution is ready, use the
-[missing-integration handoff](../../eval-author/references/conversations/first-eval.md#missing-actual-agent-integration-handoff),
-retaining task and verifier work. Grader setup remains a separate dependency;
-verifier controls cannot prove the user's agent is connected.
+output paths. If integration is missing when execution is ready, use the external handoff in the
+[missing-integration procedure](../../eval-author/references/conversations/first-eval.md#missing-actual-agent-integration-handoff);
+in-chat runners are Harbor-only. Retain task and verifier work; verifier setup is
+a separate dependency, and verifier controls cannot prove the user's agent is connected.
 
 Follow the shared [trajectory-saving procedure](../../eval-author/references/conversations/first-eval.md#save-evaluation-trajectories),
 inspecting native startup and capture/export settings. `observability_enabled`
@@ -123,7 +123,7 @@ Check installed help before using options. Preserve the distinction between
 explicit-file execution against running services (`--no-serve --input`) and
 managed execution using prepared splits.
 
-Run only with the established execution and spend authorization. Retain fresh
+Run within the established execution scope. Retain fresh
 outputs, rewards, errors, resolved settings, and exact commands for every selected
 task under the repository-local run directory (default `.eval-author/runs/`). Keep
 exact native run and attempt identities and readable selected-row evidence in the

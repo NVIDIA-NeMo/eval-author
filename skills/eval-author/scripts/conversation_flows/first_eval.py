@@ -13,6 +13,8 @@ import conversation_templates as shared
 import first_eval_state
 import journey_state
 from conversation_formatting import checklist, json_context, link, literal, mapping, text
+from interaction_types import USER_SIM_SCENARIO_FILENAME
+from runner_plan import needs_conversation, runner_plan
 
 from . import first_eval_templates as copy
 
@@ -27,6 +29,7 @@ STAGES = {
         "validation_setup",
         "trajectory_settings",
         "execution_settings",
+        "build_complete",
         "prepare_first",
         "build_progress",
         "review_first",
@@ -38,6 +41,7 @@ STAGES = {
         "results",
         "resume",
         "blockers",
+        "simulation_disabled",
     )
 }
 CONTENT_FIELDS = {
@@ -69,15 +73,13 @@ def named_link(facts: dict, key: str, *, fragment: bool = False, label: str | No
     return target_link(links.get(key), label or copy.LINK_LABELS[key], fragment=fragment)
 
 
-def reports(facts: dict) -> str:
-    return shared.REPORTS.format(report=named_link(facts, "report"), readme=named_link(facts, "readme"))
-
-
 def bound_links(state: dict, facts: dict) -> None:
     links = mapping(facts.get("links", {}), "links", LINK_FIELDS)
     paths = {
         "report": ".eval-author/report.html",
         "readme": ".eval-author/README.md",
+        "tasks_markdown": ".eval-author/report_markdown/tasks.md",
+        "runs_markdown": ".eval-author/report_markdown/runs.md",
         "rerun": ".eval-author/README.md",
         "tasks_view": ".eval-author/report.html",
     }
@@ -114,13 +116,45 @@ def applicable_blockers(state: dict) -> dict:
     return {item["id"]: item for item in state["blockers"] if item["phase"] in {"setup", "ethos", state["journey"]}}
 
 
+def adapter_task(record: dict, task: dict) -> dict:
+    context = {
+        "id": task["id"],
+        "example_ids": task["example_ids"],
+        "path": record["tasks"].get(task["id"], {}).get("path"),
+    }
+    for field in (
+        "interaction_type",
+        "state_requirements",
+        "prerequisite_checks",
+        "conversation_scenario",
+    ):
+        if field in task:
+            context[field] = task[field]
+    if task.get("interaction_type") == "user_sim" and context["path"]:
+        context["expected_scenario_path"] = str(PurePosixPath(context["path"]) / USER_SIM_SCENARIO_FILENAME)
+    return context
+
+
+# Only a planned Harbor create or extend builds here. A reused integration that
+# proves unusable, a planned handoff, or a failed build eligibility check hands off.
+def external_handoff(record: dict | None) -> bool:
+    assessment = runner_plan(record["plan"]) if record else None
+    building = assessment is not None and assessment["target_action"] in ("create", "extend")
+    return not building or bool(record and record.get("runner_handoff"))
+
+
+def design_progress(state: dict) -> dict | None:
+    record = first_eval_state.record(state)
+    return first_eval_state.derive(state, {"tasks": {}, "files": {}}) if record else None
+
+
 def adapter_handoff(state: dict, reason: str) -> str:
     record = first_eval_state.record(state)
     capture = first_eval_state.trajectory_capture(record) if record else None
     provider = state["setup"]
     if provider not in {"harbor", "gym"}:
         raise ValueError("Select the evaluation provider before an agent-integration handoff")
-    progress = first_eval_state.derive(state, {"tasks": {}, "files": {}}) if record else None
+    progress = design_progress(state)
     approved = bool(progress and progress["scope_approved"])
     if record and approved and record["plan"].get("execution_path") == "gym_harbor":
         provider = "gym_harbor"
@@ -130,16 +164,7 @@ def adapter_handoff(state: dict, reason: str) -> str:
         "provider": provider,
         "ethos_path": state["ethos"]["path"],
         "design_approved": approved,
-        "tasks": [
-            {
-                "id": task["id"],
-                "example_ids": task["example_ids"],
-                "path": record["tasks"].get(task["id"], {}).get("path"),
-            }
-            for task in record["plan"]["tasks"]
-        ]
-        if record and approved
-        else [],
+        "tasks": [adapter_task(record, task) for task in record["plan"]["tasks"]] if record and approved else [],
         "missing_connection": reason,
         "trajectory_capture": {
             "enabled": False,
@@ -156,7 +181,19 @@ def adapter_handoff(state: dict, reason: str) -> str:
             ),
         },
     }
-    return copy.ADAPTER_HANDOFF.format(context=json_context(context))
+    if record and approved and any(task.get("interaction_type") == "user_sim" for task in record["plan"]["tasks"]):
+        settings = first_eval_state.execution_settings(record)
+        if "user_sim" in settings:
+            context["simulator_settings"] = settings["user_sim"]
+        selection = record.get("selection")
+        if selection and progress and selection.get("settings_digest") == progress["settings_digest"]:
+            context["execution_inputs"] = {
+                "config": selection["config"],
+                "inputs": selection.get("inputs", []),
+            }
+    if external_handoff(record):
+        return copy.ADAPTER_HANDOFF.format(context=json_context(context))
+    return copy.RUNNER_SETUP.format(opening=copy.RUNNER_SETUP_OPENING[approved], context=json_context(context))
 
 
 def blocker_section(state: dict, facts: dict, stage: str) -> str | None:
@@ -178,7 +215,13 @@ def blocker_section(state: dict, facts: dict, stage: str) -> str | None:
         explained[copy.ADAPTER_BLOCKER_ID] = {
             "step": copy.ADAPTER_BLOCKER_STEP,
             "reason": text(entry.get("reason") or adapter["message"], "missing agent integration"),
-            "needed": copy.ADAPTER_BLOCKER_NEEDED,
+            "needed": (
+                copy.ADAPTER_BLOCKER_NEEDED
+                if external_handoff(first_eval_state.record(state))
+                else copy.RUNNER_SETUP_NEEDED
+                if (design_progress(state) or {}).get("scope_approved")
+                else copy.RUNNER_SETUP_AFTER_APPROVAL_NEEDED
+            ),
         }
     if full_blockers and set(explained) != set(saved):
         raise ValueError("Saved blockers must be explained with a specific needed action")
@@ -210,7 +253,36 @@ def source_prompt(state: dict) -> str:
     return result
 
 
+def interaction_details(title: str, task: dict) -> str | None:
+    details = []
+    for field, label in copy.INTERACTION_FIELDS.items():
+        value = task.get(field)
+        if value:
+            value = ", ".join(value) if isinstance(value, list) else value
+            details.append(f"- **{label}:** {literal(value, field)}")
+    if not details:
+        return None
+    return copy.INTERACTION_TITLE.format(task_id=literal(title, "task ID")) + "\n\n" + "\n".join(details)
+
+
+def runner_connection(plan: dict) -> list[str]:
+    lines = []
+    assessment = runner_plan(plan)
+    if assessment:
+        lines.append(
+            copy.RUNNER_PLAN[assessment["target_action"]].format(
+                capability=copy.RUNNER_CAPABILITIES[assessment["capability"]],
+                reason=literal(assessment["reason"], "runner reason"),
+            )
+        )
+    if needs_conversation(plan["tasks"]):
+        lines.append(copy.CUSTOMER_RUNNER)
+    return lines
+
+
 def task_table(tasks: list[dict]) -> str:
+    from interaction_types import interaction_type_label
+
     rows = [copy.TASK_TABLE]
     for task in tasks:
         task_id = literal(task.get("task_id") or copy.NOT_DOCUMENTED, "task_id", table=True)
@@ -218,7 +290,20 @@ def task_table(tasks: list[dict]) -> str:
         expected = literal(task.get("expected_outcome") or copy.NOT_DOCUMENTED, "expected_outcome", table=True)
         verifier_type = literal(task.get("verifier_type") or copy.NOT_DOCUMENTED, "verifier_type", table=True)
         scoring = literal(task.get("scoring_rule") or copy.NOT_DOCUMENTED, "scoring_rule", table=True)
-        rows.append(f"| **{task_id}** - {behavior} | {expected} | **{verifier_type}** {scoring} |")
+        interaction = ""
+        if task.get("interaction_type") is not None:
+            label = interaction_type_label(task["interaction_type"])
+            interaction = copy.INTERACTION_TYPE.format(label=label)
+        scenario = ""
+        if task.get("user_sim_scenario") is not None:
+            identity = task["user_sim_scenario"]
+            scenario = copy.NEUTRAL_SCENARIO.format(
+                task_id=literal(identity["task_id"], "scenario task ID", table=True),
+                path=literal(identity["path"], "scenario path", table=True),
+            )
+        rows.append(
+            f"| {interaction}**{task_id}** - {behavior}{scenario} | {expected} | **{verifier_type}** {scoring} |"
+        )
     return "\n".join(rows)
 
 
@@ -227,16 +312,42 @@ def authored_rows(record: dict, facts: dict, observed: dict, task_ids: list[str]
     if not isinstance(supplied, list) or len(supplied) != len(task_ids):
         raise ValueError("Supply one current authored task row per reviewed task from the saved report snapshot")
     rows = []
+    planned = {task["id"]: task for task in record["plan"]["tasks"]}
     for task_id, row in zip(task_ids, supplied, strict=True):
         row = mapping(
             row,
             "authored task row",
-            {"task_id", "task_sha256", "behavior_tested", "expected_outcome", "verifier_type", "scoring_rule"},
+            {
+                "task_id",
+                "task_sha256",
+                "behavior_tested",
+                "expected_outcome",
+                "verifier_type",
+                "scoring_rule",
+                "interaction_type",
+                "user_sim_scenario",
+            },
         )
         if row.get("task_id") != task_id or row.get("task_sha256") != observed["tasks"].get(task_id):
             raise ValueError("Authored task rows must match the saved task order and fresh task digests")
         if row["task_sha256"] != record["tasks"][task_id]["sha256"]:
             raise ValueError("Authored task rows must describe current task files")
+        design = planned[task_id]
+        if row.get("interaction_type") != design.get("interaction_type"):
+            raise ValueError("Authored interaction types must match the saved design")
+        scenario = row.get("user_sim_scenario")
+        if design.get("interaction_type") == "user_sim":
+            scenario = mapping(scenario, "neutral scenario identity", {"task_id", "user_type", "path", "digest"})
+            if (
+                scenario.get("task_id") != task_id
+                or scenario.get("user_type") != "neutral"
+                or scenario.get("path") != record["tasks"][task_id]["path"] + "/" + USER_SIM_SCENARIO_FILENAME
+                or not scenario.get("digest")
+                or observed["files"].get(scenario["path"]) != scenario["digest"]
+            ):
+                raise ValueError("Authored user-sim rows require the current neutral scenario identity")
+        elif scenario is not None:
+            raise ValueError("Only User-sim tasks have a neutral scenario identity")
         rows.append(row)
     return rows
 
@@ -263,17 +374,22 @@ def proposal(record: dict) -> str:
             "expected_outcome": task.get("expected_result"),
             "verifier_type": task.get("verifier_type"),
             "scoring_rule": task.get("scoring_rule"),
+            "interaction_type": task.get("interaction_type"),
         }
         for task in tasks
     ]
     examples = len({example for task in tasks for example in task["example_ids"]})
+    interactions = [details for task in tasks if (details := interaction_details(task["id"], task))]
     return "\n\n".join(
         [
             copy.PROPOSAL_INTRO,
             task_table(rows),
+            *interactions,
+            *runner_connection(plan),
             literal(presentation.get("coverage_note"), "coverage_note"),
             copy.FIRST_CHOICE.format(task_id=literal(record["first_task"], "first task ID")),
             copy.PROPOSAL_PROCESS.format(tasks=len(tasks), examples=examples),
+            copy.BUILD_CHOICES,
             copy.PROPOSAL_QUESTION,
         ]
     )
@@ -378,7 +494,7 @@ def trajectory_settings(record: dict) -> str:
     return "\n\n".join(parts)
 
 
-def execution_settings(record: dict) -> str:
+def execution_settings(record: dict, progress: dict) -> str:
     settings = first_eval_state.execution_settings(record)
     questions = settings.get("open_questions")
     if not isinstance(questions, list):
@@ -393,13 +509,77 @@ def execution_settings(record: dict) -> str:
     capture = first_eval_state.trajectory_capture(record)
     summary = ""
     if capture:
-        status = capture["mode"] if capture["mode"] != "optional" else "enabled" if capture["choice"] else "declined"
+        status = (
+            capture["mode"]
+            if capture["mode"] != "optional"
+            else "pending"
+            if capture["choice"] is None
+            else "enabled"
+            if capture["choice"]
+            else "declined"
+        )
         summary = copy.TRAJECTORY_SUMMARY.format(status=copy.TRAJECTORY_SUMMARY_STATUS[status])
         if status in {"automatic", "enabled"}:
             summary += " " + copy.TRAJECTORY_SUMMARY_DIRECTORY.format(
                 directory=literal(capture["directory"], "trajectory directory")
             )
-    return "\n\n".join(part for part in [copy.SETTINGS_INTRO, bullets, summary] if part)
+    if first_eval_state.user_sim_tasks(record):
+        simulation = settings.get("user_sim")
+        if simulation is None:
+            bullets += "\n" + copy.SIMULATOR_SETTINGS_PENDING
+        else:
+            bullets += "\n" + copy.SIMULATOR_SETTINGS.format(
+                agent_model=literal(simulation["agent_model"], "simulator agent and model"),
+                limits=literal(simulation["conversation_limits"], "conversation limits"),
+            )
+    plan = record.get("execution_plan")
+    building_started = progress["first_task_build"]["current"] or any(
+        task["id"] in record["tasks"] for task in record["plan"]["tasks"]
+    )
+    early = progress["build_and_run"] and not building_started
+    introduction = (
+        copy.EARLY_SETTINGS_INTRO
+        if early and progress["execution_build_setup_needed"]
+        else copy.UPDATED_SETTINGS_INTRO
+        if progress["build_and_run"] and not progress["suite_approved"]
+        else copy.SETTINGS_INTRO
+    )
+    parts = [introduction]
+    if plan:
+        parts.append(
+            copy.EXECUTION_PLAN.format(agent=literal(plan["agent"], "agent"), model=literal(plan["model"], "model"))
+        )
+        parts.append(
+            "\n".join(
+                copy.EXECUTION_CASE.format(
+                    task=literal(case["task_id"], "task ID"),
+                    examples=len(case["example_ids"]),
+                    example_noun="input example" if len(case["example_ids"]) == 1 else "input examples",
+                    attempts=case["attempts"],
+                    attempt_noun="attempt" if case["attempts"] == 1 else "attempts",
+                    unit="example" if record["provider"] == "gym" else "task",
+                )
+                for case in plan["cases"]
+            )
+        )
+    parts.append(bullets)
+    if summary:
+        parts.append(summary)
+    if progress["build_and_run"]:
+        resolved = progress["execution_settings_resolved"] and progress["execution_plan_current"]
+        if resolved and progress["execution_permission_revoked"]:
+            parts.extend([copy.SIMULATION_RUN_REVOKED, copy.RUN_QUESTION])
+        else:
+            parts.append(
+                (copy.EARLY_SETTINGS_READY if early else copy.UPDATED_SETTINGS_READY)
+                if resolved
+                else (
+                    copy.EARLY_SETTINGS_QUESTION
+                    if progress["execution_build_setup_needed"]
+                    else copy.UPDATED_SETTINGS_QUESTION
+                )
+            )
+    return "\n\n".join(parts)
 
 
 def validation_setup(record: dict, progress: dict) -> str:
@@ -555,7 +735,7 @@ def first_review(record: dict, progress: dict, facts: dict) -> str:
             copy.FIRST_REVIEW_INTRO.format(task_id=literal(record["first_task"], "first task ID")),
             copy.FIRST_REVIEW_ACTION.format(
                 report=named_link(facts, "tasks_view", fragment=True, label=copy.FIRST_REVIEW_REPORT_LABEL),
-                readme=named_link(facts, "readme", label=copy.FIRST_REVIEW_README_LABEL),
+                markdown=named_link(facts, "tasks_markdown", label=copy.FIRST_REVIEW_MARKDOWN_LABEL),
             ),
             task_table(rows),
             copy.FIRST_REVIEW_STATUS.format(
@@ -588,7 +768,7 @@ def suite_review(record: dict, progress: dict, facts: dict) -> str:
         ),
         copy.SUITE_REVIEW_ACTION.format(
             report=named_link(facts, "tasks_view", fragment=True, label=copy.FIRST_REVIEW_REPORT_LABEL),
-            readme=named_link(facts, "readme", label=copy.FIRST_REVIEW_README_LABEL),
+            markdown=named_link(facts, "tasks_markdown", label=copy.FIRST_REVIEW_MARKDOWN_LABEL),
         ),
         task_table(rows),
         copy.SUITE_REVIEW_STATUS.format(
@@ -605,7 +785,7 @@ def suite_review(record: dict, progress: dict, facts: dict) -> str:
         parts.append(
             copy.LIMITATIONS.format(limitations="; ".join(literal(item, "task limitation") for item in limitations))
         )
-    parts.append(copy.SUITE_QUESTION)
+    parts.append(copy.BUILD_SUITE_QUESTION if record.get("build_choice") else copy.SUITE_QUESTION)
     return "\n\n".join(parts)
 
 
@@ -691,8 +871,25 @@ def attempt_counts(progress: dict, run: dict) -> dict:
     }
 
 
+def results_navigation(record: dict, facts: dict) -> str:
+    if record["provider"] == "gym":
+        return copy.GYM_RESULTS_REVIEW.format(
+            report=named_link(facts, "report", label=copy.RESULTS_REPORT_LABEL),
+            readme=named_link(facts, "readme", label=copy.FIRST_REVIEW_README_LABEL),
+        )
+    return copy.RESULTS_REVIEW.format(
+        report=named_link(facts, "report", label=copy.RESULTS_REPORT_LABEL),
+        markdown=named_link(facts, "runs_markdown", label=copy.RESULTS_MARKDOWN_LABEL),
+    )
+
+
 def unavailable_results(record: dict, progress: dict, facts: dict) -> str:
-    parts = [*incomplete_inventory(progress), suite_summary(progress), copy.REVIEW_UNAVAILABLE]
+    parts = [
+        results_navigation(record, facts),
+        *incomplete_inventory(progress),
+        suite_summary(progress),
+        copy.REVIEW_UNAVAILABLE,
+    ]
     if record["run_review"]:
         parts.append(
             copy.HISTORICAL_REVIEW.format(
@@ -705,6 +902,13 @@ def unavailable_results(record: dict, progress: dict, facts: dict) -> str:
             parts.append(
                 copy.RUN_INVENTORY.format(role=literal(run["role"], "run role"), **attempt_counts(progress, run))
             )
+            repository = PurePosixPath(facts["links"]["report"]["target"]).parent.parent
+            current = [
+                link(str(repository / ref["path"]), run["id"] + ": " + PurePosixPath(ref["path"]).name)
+                for ref in run["evidence"]
+                if facts["observations"]["files"].get(ref["path"]) == ref["digest"]
+            ]
+            parts.append(copy.RUN_EVIDENCE.format(links=" · ".join(current)) if current else copy.RUN_LINK_UNAVAILABLE)
     if facts.get("links", {}).get("rerun"):
         parts.append(copy.RERUN.format(instructions=named_link(facts, "rerun", fragment=True)))
     parts.append(literal(facts.get("reconciliation"), "agreed versus delivered reconciliation"))
@@ -724,13 +928,31 @@ def results(record: dict, progress: dict, facts: dict, journey: str) -> str:
     run = next(item for item in record["runs"] if item["id"] == review["run_id"])
     attempt = next(item for item in run["attempts"] if item["id"] == review["attempt_id"])
     selected = record["selection"]
-    parts = [] if progress["complete"] else incomplete_inventory(progress)
+    parts = [results_navigation(record, facts)]
+    if not progress["complete"]:
+        parts.extend(incomplete_inventory(progress))
     parts.append(suite_summary(progress))
     parts.append(
         copy.RUN_COUNTS.format(
             quality=literal(facts.get("quality_failures"), "quality_failures"), **attempt_counts(progress, run)
         )
     )
+    design = next(task for task in record["plan"]["tasks"] if task["id"] == attempt["task_id"])
+    if design.get("interaction_type") is not None:
+        from interaction_types import interaction_type_label
+
+        parts.append(copy.RESULT_INTERACTION_TYPE.format(label=interaction_type_label(design["interaction_type"])))
+    if design.get("interaction_type") == "user_sim":
+        simulation = selected["user_sim"]
+        settings = first_eval_state.execution_settings(record)["user_sim"]
+        parts.append(
+            copy.RESULT_USER_SIM.format(
+                task_id=literal(simulation["task_id"], "scenario task ID"),
+                path=literal(simulation["scenario"]["path"], "scenario path"),
+                agent_model=literal(settings["agent_model"], "simulator agent and model"),
+                limits=literal(settings["conversation_limits"], "conversation limits"),
+            )
+        )
     parts.append(
         copy.ATTEMPT_REVIEW.format(
             run=literal(run["id"], "run id"),
@@ -766,12 +988,6 @@ def results(record: dict, progress: dict, facts: dict, journey: str) -> str:
         if progress["audit_decision"] is None:
             raise ValueError("Save the pending audit invitation before presenting the completed evaluation handoff")
         parts.append("\n".join(f"- [x] {label}" for label in (*shared.CHECKLIST_LABELS, shared.JOURNEYS[journey])))
-        parts.append(
-            (copy.GYM_RESULTS_REVIEW if record["provider"] == "gym" else copy.RESULTS_REVIEW).format(
-                report=named_link(facts, "report", label=copy.RESULTS_REPORT_LABEL),
-                readme=named_link(facts, "readme", label=copy.FIRST_REVIEW_README_LABEL),
-            )
-        )
         if progress["audit_decision"] == "pending":
             parts.append(copy.AUDIT_QUESTION)
     elif not facts.get("blockers"):
@@ -842,7 +1058,9 @@ def render(payload: dict) -> str:
         return (blocker_section(state, facts, stage) or "") + "\n"
     else:
         if stage == "proposal" and not choice:
-            raise ValueError("Save the user’s choice of existing traces or ETHOS.md before presenting a proposal")
+            raise ValueError(
+                "Save the user’s choice of whether to include existing traces before presenting a proposal"
+            )
         if stage == "resume" and first_eval_state.record(state) is None:
             raise ValueError("Save a small, concrete first-evaluation proposal before resuming the selected source")
         observed = facts.get("observations")
@@ -855,6 +1073,10 @@ def render(payload: dict) -> str:
         assert record is not None
         if stage == "resume":
             stage = progress["next_stage"]
+        if progress["user_simulation_blocked"] and stage != "results":
+            return copy.SIMULATION_DISABLED + "\n"
+        if stage == "simulation_disabled":
+            raise ValueError("The selected suite has no disabled simulation work")
         if stage == "proposal":
             if progress["scope_approved"]:
                 raise ValueError("Scope is already approved; resume the saved next stage")
@@ -863,6 +1085,11 @@ def render(payload: dict) -> str:
             return planning_progress(state) + "\n\n" + proposal(record) + "\n"
         if stage == "validation_setup":
             result = planning_progress(state) + "\n\n" + validation_setup(record, progress)
+        elif (
+            stage in {"prepare_first", "build_progress", "prepare_remaining", "remaining_progress"}
+            and progress["execution_build_setup_needed"]
+        ):
+            raise ValueError("Resolve build-and-run settings before task construction")
         elif (
             stage in {"prepare_first", "build_progress", "prepare_remaining", "remaining_progress"}
             and progress["validation_setup_needed"]
@@ -875,20 +1102,38 @@ def render(payload: dict) -> str:
         elif stage in {"trajectory_settings", "execution_settings"}:
             if not progress["scope_approved"]:
                 raise ValueError("Save scope approval before displaying execution settings")
-            if not progress["first_task_approved"]:
-                raise ValueError("Review and approve the first task before displaying execution settings")
-            if not progress["suite_approved"]:
-                raise ValueError("Review and approve the suite before choosing how to run it")
-            if first_eval_state.trajectory_capture(record) is None:
-                raise ValueError("Inspect and save trajectory capture settings before preparing new agent execution")
+            if progress["build_only"]:
+                raise ValueError("Build-only does not require agent-run settings")
+            if not progress["build_and_run"]:
+                if not progress["first_task_approved"]:
+                    raise ValueError("Review and approve the first task before displaying execution settings")
+                if not progress["suite_approved"]:
+                    raise ValueError("Review and approve the suite before choosing how to run it")
             if stage == "trajectory_settings":
+                if not progress["suite_approved"]:
+                    raise ValueError("Review and approve the suite before choosing trajectory saving")
+                if first_eval_state.trajectory_capture(record) is None:
+                    raise ValueError(
+                        "Inspect and save trajectory capture settings before preparing new agent execution"
+                    )
                 result = trajectory_settings(record)
             else:
-                if not first_eval_state.trajectory_capture_resolved(record):
+                if progress["suite_approved"] and first_eval_state.trajectory_capture(record) is None:
+                    raise ValueError(
+                        "Inspect and save trajectory capture settings before preparing new agent execution"
+                    )
+                if progress["suite_approved"] and not first_eval_state.trajectory_capture_resolved(record):
                     raise ValueError(
                         "Resolve trajectory saving in its separate check-in before displaying execution settings"
                     )
-                result = execution_settings(record)
+                result = execution_settings(record, progress)
+        elif stage == "build_complete":
+            if not progress["build_complete"]:
+                raise ValueError(
+                    "Build-only completion requires current suite approval, validation, and report artifacts"
+                )
+            navigation = shared.REPORTS.format(report=named_link(facts, "report"), readme=named_link(facts, "readme"))
+            return copy.BUILD_COMPLETE + "\n\n" + navigation + "\n"
         elif stage == "prepare_first":
             if not progress["scope_approved"]:
                 raise ValueError("Save scope approval before preparing the first task")
@@ -918,6 +1163,8 @@ def render(payload: dict) -> str:
         elif stage == "run_progress":
             result = run_checklist(record, progress, facts)
         elif stage == "ready_to_run":
+            if progress["build_only"]:
+                raise ValueError("Build-only stops before agent execution")
             if not progress["suite_approved"]:
                 raise ValueError("Review and approve the suite before choosing how to run it")
             if first_eval_state.trajectory_capture(record) is None:
@@ -946,6 +1193,7 @@ def render(payload: dict) -> str:
                 and not facts.get("blockers")
                 and progress["selection_current"]
                 and progress["execution_settings_resolved"]
+                and not progress["build_and_run"]
             ):
                 result += "\n\n" + copy.RUN_QUESTION
             elif not any(
@@ -967,8 +1215,6 @@ def render(payload: dict) -> str:
         result += "\n\n" + trajectory_choices()
     if stage == "validation_setup":
         result += "\n\n" + copy.VALIDATION_SETUP_QUESTION
-    if stage == "results" and not completed_results:
-        result += "\n\n" + reports(facts)
     if previous_progress is not None:
         introductions = (
             (copy.FIRST_PROGRESS, copy.GYM_PROGRESS)

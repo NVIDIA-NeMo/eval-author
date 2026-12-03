@@ -12,8 +12,10 @@ import subprocess
 import sys
 from contextlib import nullcontext
 from pathlib import Path
+from types import ModuleType
 
 import pytest
+from journey_state_support import ethos_ready, setup_ready
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills/eval-author/scripts"
 
@@ -24,21 +26,16 @@ def state(monkeypatch):
     return importlib.import_module("journey_state")
 
 
-def setup_ready(state, repo, *, journey="create", setup="gym"):
-    state.initialize(repo, agent="assistant", journey=journey, setup=setup)
-    return state.update(
-        repo, {"prerequisites": {key: {"status": "confirmed", "source": "user reply 2"} for key in state.PREREQUISITES}}
-    )
-
-
-def ethos_ready(state, repo):
-    (repo / "ETHOS.md").write_text("# Confirmed agent intent\n")
-    return state.confirm_ethos(
-        repo,
-        reviewed_digest=state.ethos_digest(repo),
-        source="user reviewed saved document in reply 4",
-        validation="ethos-write parser passed",
-    )
+def save_legacy_state(state, repo, patch):
+    # Legacy records remain readable, but fresh updates cannot manufacture their approvals.
+    saved = state.load_state(repo)
+    for field, value in patch.items():
+        if field in {"scopes", "journey_status"}:
+            saved[field].update(value)
+        else:
+            saved[field] = value
+    state.save(repo, saved)
+    return saved
 
 
 @pytest.mark.parametrize("journey", ["create", "audit", "expand"])
@@ -295,45 +292,76 @@ def test_same_three_step_flow_and_execution_credentials_deferred(state, tmp_path
     assert not state.checklist(ready)[2]["complete"]
 
 
-def test_downstream_resume_preserves_progress_and_audit_switch_reopens_applicability(state, tmp_path):
-    setup_ready(state, tmp_path)
-    original = ethos_ready(state, tmp_path)
-    state.update(
+@pytest.mark.parametrize("origin", ["create", "expand"])
+@pytest.mark.parametrize("status", ["in_progress", "complete"])
+def test_downstream_resume_preserves_progress_and_audit_switch_reopens_applicability(state, tmp_path, origin, status):
+    setup_ready(state, tmp_path, journey=origin)
+    ethos_ready(state, tmp_path)
+    original = state.update(
         tmp_path,
         {
-            "scopes": {"create": {"cases": ["refund"], "confirmed": True}},
-            "journey_status": {"create": "in_progress"},
+            "scopes": {origin: {"cases": ["refund"], "confirmed": True}},
+            "journey_status": {origin: status},
             "pending_question": "Which case first?",
             "next_handoff": "eval-author-first-eval",
         },
     )
-    ongoing = state.initialize(tmp_path, agent="assistant", journey="create", setup="gym")
+    ongoing = state.initialize(tmp_path, agent="assistant", journey=origin, setup="gym")
     assert ongoing["ethos"] == original["ethos"]
-    assert ongoing["scopes"]["create"]["confirmed"]
-    assert ongoing["journey_status"]["create"] == "in_progress"
+    assert ongoing["scopes"][origin]["confirmed"]
+    assert ongoing["journey_status"][origin] == status
     assert ongoing["pending_question"] == "Which case first?"
     assert ongoing["next_handoff"] == "eval-author-first-eval"
-    resumed = state.initialize(tmp_path, agent="assistant", journey="audit", setup="gym")
+    resumed = state.initialize(tmp_path, agent="assistant", journey="audit", state_only=True)
     for key, answer in original["prerequisites"].items():
         assert resumed["prerequisites"][key]["source"] == answer["source"]
         assert resumed["prerequisites"][key]["status"] == (
             "unknown" if key in state.AUDIT_DEPENDENT else answer["status"]
         )
-    assert resumed["ethos"] == original["ethos"]
-    assert resumed["scopes"]["create"]["cases"] == ["refund"]
-    assert resumed["scopes"]["create"]["confirmed"]
-    assert resumed["journey_status"]["create"] == "in_progress"
-    assert resumed["pending_question"] is None
-    assert state.checklist(resumed)[2]["label"] == (
-        "Review evaluation coverage, identify gaps, and recommend improvements"
+    assert resumed["pending_question"] is None and resumed["next_handoff"] is None
+    expected_entry = {
+        "agent": ongoing["agent"],
+        "revision": ongoing["revision"],
+        "pending_question": ongoing["pending_question"],
+        "next_handoff": ongoing["next_handoff"],
+    }
+    assert resumed["scopes"][origin] == {**ongoing["scopes"][origin], "audit_entry": expected_entry}
+    assert state.load_state(tmp_path, state_only=True)["scopes"][origin]["audit_entry"] == expected_entry
+    assert not state.checklist(resumed, state_only=True)[0]["complete"]
+    refreshed = state.update(
+        tmp_path,
+        {
+            "prerequisites": {
+                key: {"status": "verified", "source": "Current audit-specific check"}
+                for key in ("skills", "python", "data")
+            }
+        },
+        state_only=True,
     )
+    assert [row["complete"] for row in state.checklist(refreshed, state_only=True)] == [True, False, False]
+    for key in ("runtime", "environment", "services"):
+        assert refreshed["prerequisites"][key] == resumed["prerequisites"][key]
+    reconciled = state.load_state(tmp_path)
+    for field in ("ethos", "journey_status"):
+        assert resumed[field] == reconciled[field] == original[field]
+    assert (
+        resumed["scopes"]
+        == reconciled["scopes"]
+        == {
+            **original["scopes"],
+            origin: {**original["scopes"][origin], "audit_entry": expected_entry},
+        }
+    )
+    assert [row["complete"] for row in state.checklist(reconciled)] == [True, True, False]
+    assert state.checklist(reconciled)[2]["current"]
 
 
 def audit_ready(state, repo, *, setup="gym"):
-    setup_ready(state, repo, journey="audit", setup=setup)
+    saved = setup_ready(state, repo, journey="audit", setup=setup)
     return state.update(
         repo,
         {
+            "scopes": {"audit": {"mode": {"kind": "measured", "source": "User chose measured audit"}}},
             "prerequisites": {
                 "python": {
                     "status": "verified",
@@ -347,8 +375,9 @@ def audit_ready(state, repo, *, setup="gym"):
                     key: {"status": "not_required", "source": "Local audit reads definitions and saved evidence"}
                     for key in {"runtime", "environment", "services", *state.DEFERRED}
                 },
-            }
+            },
         },
+        expected_revision=saved["revision"],
     )
 
 
@@ -370,7 +399,7 @@ def test_audit_ready_without_runners_containers_or_execution_credentials(state, 
 def test_unresolved_or_legacy_exempt_traces_cannot_establish_audit_readiness(state, tmp_path, status):
     audit_ready(state, tmp_path)
     ethos_ready(state, tmp_path)
-    legacy = state.update(tmp_path, {"journey_status": {"audit": "complete"}})
+    legacy = save_legacy_state(state, tmp_path, {"journey_status": {"audit": "complete"}})
     if status is None:
         del legacy["prerequisites"]["data"]
     else:
@@ -391,7 +420,7 @@ def test_trace_availability_completes_audit_prerequisites_without_selecting_scop
     state, tmp_path, status
 ):
     audit_ready(state, tmp_path)
-    ethos_ready(state, tmp_path)
+    saved = ethos_ready(state, tmp_path)
     state.update(
         tmp_path,
         {
@@ -400,6 +429,7 @@ def test_trace_availability_completes_audit_prerequisites_without_selecting_scop
             "pending_question": "Are traces from completed evaluation runs available?",
             "scopes": {"audit": {"confirmed": False}},
         },
+        expected_revision=saved["revision"],
     )
     resolved = state.update(
         tmp_path,
@@ -410,7 +440,9 @@ def test_trace_availability_completes_audit_prerequisites_without_selecting_scop
         },
     )
     assert state.checklist(resolved)[0]["complete"]
-    assert resolved["scopes"] == {"audit": {"confirmed": False}}
+    assert resolved["scopes"] == {
+        "audit": {"mode": {"kind": "measured", "source": "User chose measured audit"}, "confirmed": False}
+    }
     assert not resolved["journey_status"]
     assert not state.checklist(resolved)[2]["complete"]
 
@@ -559,7 +591,8 @@ def test_first_authoring_provider_preserves_audit_progress(
     state, tmp_path, provider, journey, audit_status, state_only, separate_selection
 ):
     audit_ready(state, tmp_path, setup=None)
-    original = state.update(
+    original = save_legacy_state(
+        state,
         tmp_path,
         {
             "scopes": {
@@ -668,7 +701,8 @@ def test_runtime_exemption_is_only_valid_for_audit(state, tmp_path, journey):
 def test_audit_exemptions_and_weaker_python_cannot_establish_authoring_readiness(state, tmp_path, provider, journey):
     audit_ready(state, tmp_path, setup=provider)
     ethos_ready(state, tmp_path)
-    original = state.update(
+    original = save_legacy_state(
+        state,
         tmp_path,
         {
             "scopes": {"audit": {"traces": ["selected.json"], "confirmed": True}},
@@ -707,6 +741,7 @@ def test_compatible_journey_resume_preserves_prerequisite_evidence(state, tmp_pa
             "next_handoff": "current-flow",
             "journey_status": {before: "in_progress"},
         },
+        expected_revision=state.load_state(tmp_path)["revision"],
     )
     resumed = state.initialize(tmp_path, journey=after)
     assert resumed["prerequisites"] == original["prerequisites"]
@@ -1101,15 +1136,16 @@ def test_agent_change_keeps_current_context_without_reusing_approval(state, tmp_
                 "draft_source": "Original agent draft approval in reply 4",
                 "source_findings": findings,
                 "prior_answers": answers,
-                "remaining_questions": ["Which refund regions apply?"],
             }
         },
     )
     if stage == "complete":
         ethos_ready(state, tmp_path)
-    original = state.update(
+    original = save_legacy_state(
+        state,
         tmp_path,
         {
+            "ethos": {**state.load_state(tmp_path)["ethos"], "remaining_questions": ["Which refund regions apply?"]},
             "scopes": {
                 "create": {"cases": ["refund"], "priorities": ["accuracy"], "confirmed": True},
                 "audit": {"traces": ["selected.json"], "confirmed": True},
@@ -1219,7 +1255,8 @@ def test_agent_context_persistence_failure_leaves_current_state_intact(state, tm
 def test_changed_ethos_loses_approval_without_mutating_on_show(state, tmp_path, change, review_pending):
     setup_ready(state, tmp_path)
     ethos_ready(state, tmp_path)
-    state.update(
+    save_legacy_state(
+        state,
         tmp_path,
         {
             "scopes": {"audit": {"traces": ["selected.json"], "confirmed": True}},
@@ -1734,6 +1771,57 @@ def test_required_runtime_blocks_onboarding_until_resolved(
     confirmed = resolved if ethos_confirmed else ethos_ready(state, tmp_path)
     assert state.checklist(confirmed)[2]["current"]
     assert not state.checklist(confirmed)[2]["complete"]
+
+
+@pytest.mark.parametrize("agreed", [False, True])
+def test_expansion_scope_replacement_preserves_handoff_without_stale_decisions(
+    state: ModuleType, tmp_path: Path, agreed: bool
+) -> None:
+    setup_ready(state, tmp_path, journey="expand")
+    ethos_ready(state, tmp_path)
+    handoff = {
+        "recommendation_ids": ["R1", "R3"],
+        "findings_digest": state.digest(b"Reviewed audit findings"),
+        "report": {"path": ".eval-author/report_markdown/audits.md", "digest": state.digest(b"Audit report")},
+        "content": {"path": ".eval-author/report-content.json", "digest": state.digest(b"Structured audit report")},
+        "source": "User selected R1 and R3 after reviewing the audit",
+    }
+    original = save_legacy_state(
+        state,
+        tmp_path,
+        {
+            "scopes": {
+                "expand": {
+                    "audit_handoff": handoff,
+                    "cases": ["previous-case"],
+                    "confirmed": False,
+                    "needs_review": True,
+                    "pending_design": "Earlier scope question",
+                    "legacy_context": "Earlier expansion work",
+                },
+                "audit": {"traces": ["runs/audit.json"], "confirmed": False},
+            },
+            "journey_status": {"expand": "in_progress"},
+        },
+    )
+    scope = {"cases": ["agreed-case"], "confirmed": True} if agreed else {}
+    updated = state.update(
+        tmp_path,
+        {
+            "scopes": {"expand": scope},
+            "journey_status": {"expand": "complete" if agreed else "in_progress"},
+        },
+        expected_revision=original["revision"],
+    )
+    assert updated["scopes"]["expand"] == {"audit_handoff": handoff, **scope}
+    assert updated["scopes"]["audit"] == original["scopes"]["audit"]
+    assert state.checklist(updated)[2]["complete"] is agreed
+    reloaded = state.load_state(tmp_path)
+    resumed = state.initialize(tmp_path, journey="expand")
+    for saved in (reloaded, resumed):
+        assert saved["scopes"] == updated["scopes"]
+        assert saved["journey_status"] == updated["journey_status"]
+        assert state.checklist(saved)[2]["complete"] is agreed
 
 
 @pytest.mark.parametrize("input_source", ["file", "stdin"])
@@ -2255,10 +2343,10 @@ def test_replacing_draft_reference_does_not_reuse_prior_content_approval(state, 
     assert accepted["ethos"]["draft_confirmed"]
 
 
-def prerequisite_history(state, repo, *, draft_only=False):
+def prerequisite_history(state, repo, *, draft_only=False, journey="create"):
     """Retain prior approvals that prerequisite collection must not inspect or replace."""
     task, evidence = task_fixture(state, repo)
-    setup_ready(state, repo)
+    setup_ready(state, repo, journey=journey)
     draft = repo / ".eval-author/.working/draft.md"
     draft.write_text("# Agreed intent\n")
     state.update(
@@ -2281,8 +2369,8 @@ def prerequisite_history(state, repo, *, draft_only=False):
     saved = state.update(
         repo,
         {
-            "scopes": {"create": {"cases": ["refund"], "confirmed": True}},
-            "journey_status": {"create": "complete"},
+            "scopes": {journey: {"cases": ["refund"], "confirmed": True}},
+            "journey_status": {journey: "complete"},
             "pending_question": "Earlier pending question",
             "next_handoff": "eval-author-first-eval",
         },
@@ -2305,6 +2393,94 @@ def forbid_artifact_checks(state, monkeypatch, paths):
             return _original(path, *args, **kwargs)
 
         monkeypatch.setattr(Path, name, guard)
+
+
+@pytest.mark.parametrize("parent", [".", ".eval-author", ".eval-author/.working"])
+def test_state_only_show_absence_is_success_without_initializing_or_inspecting_artifacts(
+    state, tmp_path, monkeypatch, capsys, parent
+):
+    (tmp_path / parent).mkdir(parents=True, exist_ok=True)
+    document = tmp_path / "ETHOS.md"
+    document.write_text("# Existing intent must not be inspected by saved-state lookup\n")
+    before = sorted(path.relative_to(tmp_path) for path in tmp_path.rglob("*"))
+    with monkeypatch.context() as guarded:
+        forbid_artifact_checks(state, guarded, [document])
+        for name in ("load_state", "initialize", "save"):
+            guarded.setattr(state, name, lambda *_args, **_kwargs: pytest.fail("Absent lookup must not load or write"))
+        guarded.setattr(sys, "argv", ["journey_state.py", "--repo", str(tmp_path), "--state-only", "show"])
+        assert state.main() == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {"state": None, "persisted": False}
+    assert output.err == ""
+    assert sorted(path.relative_to(tmp_path) for path in tmp_path.rglob("*")) == before
+
+
+@pytest.mark.parametrize("saved", ["corrupt", "foreign", "unreadable"])
+def test_state_only_show_failure_never_initializes_or_inspects_artifacts(state, tmp_path, monkeypatch, capsys, saved):
+    document = tmp_path / "ETHOS.md"
+    document.write_text("# Existing intent must not be inspected by saved-state lookup\n")
+    record = state.initialize(tmp_path, agent="assistant", journey="create", setup="gym", state_only=True)
+    if saved == "foreign":
+        record["repository"] = "/another/repository"
+    state.state_path(tmp_path).write_text("{" if saved == "corrupt" else json.dumps(record))
+    before = {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    with monkeypatch.context() as guarded:
+        forbid_artifact_checks(state, guarded, [document])
+        guarded.setattr(state, "save", lambda *_: pytest.fail("Saved-state lookup must not initialize or write"))
+        if saved == "unreadable":
+
+            def unreadable(_path):
+                raise PermissionError("Permission denied reading journey-state.json")
+
+            guarded.setattr(state, "read_json", unreadable)
+        guarded.setattr(sys, "argv", ["journey_state.py", "--repo", str(tmp_path), "--state-only", "show"])
+        assert state.main() == 2
+    output = capsys.readouterr()
+    assert output.out == "" and json.loads(output.err)["persisted"] is False
+    assert {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+
+
+@pytest.mark.parametrize("failure", ["permission", "symlink", "invalid_parent", "disappeared"])
+def test_state_only_show_does_not_treat_access_or_path_failures_as_absence(
+    state, tmp_path, monkeypatch, capsys, failure
+):
+    path = state.state_path(tmp_path)
+    if failure == "invalid_parent":
+        (tmp_path / ".eval-author").write_text("This is a file, not a state directory")
+    elif failure == "symlink":
+        path.parent.mkdir(parents=True)
+        path.symlink_to(tmp_path / "missing-state.json")
+    else:
+        state.initialize(tmp_path, journey="audit", state_only=True)
+        if failure == "permission":
+            original_stat = Path.stat
+
+            def denied(target, *args, **kwargs):
+                if target == path:
+                    raise PermissionError("Permission denied checking journey-state.json")
+                return original_stat(target, *args, **kwargs)
+
+            monkeypatch.setattr(Path, "stat", denied)
+        else:
+
+            def disappeared(*_args, **_kwargs):
+                raise FileNotFoundError("State disappeared after the metadata check")
+
+            monkeypatch.setattr(state, "load_state", disappeared)
+    monkeypatch.setattr(state, "save", lambda *_: pytest.fail("Failed lookup must not write"))
+    monkeypatch.setattr(sys, "argv", ["journey_state.py", "--repo", str(tmp_path), "--state-only", "show"])
+    assert state.main() == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert json.loads(output.err)["persisted"] is False
+
+
+def test_normal_show_still_requires_saved_state(state, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["journey_state.py", "--repo", str(tmp_path), "show"])
+    assert state.main() == 2
+    output = capsys.readouterr()
+    assert output.out == "" and json.loads(output.err)["persisted"] is False
+    assert not (tmp_path / ".eval-author").exists()
 
 
 @pytest.mark.parametrize("draft_only", [False, True])
@@ -2506,6 +2682,39 @@ def test_state_only_updates_keep_revision_and_atomic_storage_guards(state, tmp_p
     assert state.load_state(tmp_path, state_only=True) == updated
 
 
+@pytest.mark.parametrize("origin", ["create", "expand"])
+def test_audit_entry_saves_outgoing_handoff_before_combined_changes_and_survives_reload(
+    state, tmp_path, monkeypatch, origin
+):
+    original, artifacts = prerequisite_history(state, tmp_path, journey=origin)
+    forbid_artifact_checks(state, monkeypatch, artifacts)
+    state.initialize(tmp_path, agent="changed-agent", setup="harbor", journey="audit", state_only=True)
+    reloaded = state.load_state(tmp_path, state_only=True)
+    expected_entry = {
+        "agent": original["agent"],
+        "revision": original["revision"],
+        "pending_question": original["pending_question"],
+        "next_handoff": original["next_handoff"],
+    }
+    assert reloaded["scopes"][origin]["audit_entry"] == expected_entry
+    assert reloaded["scopes"][origin]["cases"] == original["scopes"][origin]["cases"]
+    assert "changed-agent" in reloaded["pending_question"]
+    assert reloaded["next_handoff"] == "eval-author"
+    assert reloaded["ethos"]["confirmed_digest"] is None
+    resumed = state.initialize(tmp_path, journey="audit", state_only=True)
+    assert resumed["scopes"][origin]["audit_entry"] == expected_entry
+    assert resumed["pending_question"] == reloaded["pending_question"]
+
+
+@pytest.mark.parametrize("origin", ["create", "expand"])
+def test_audit_entry_without_outgoing_decision_keeps_scope_without_adding_context(state, tmp_path, origin):
+    state.initialize(tmp_path, journey=origin, state_only=True)
+    original = state.update(tmp_path, {"scopes": {origin: {"cases": ["refund"]}}})
+    changed = state.initialize(tmp_path, journey="audit", state_only=True)
+    assert changed["scopes"][origin] == original["scopes"][origin]
+    assert changed["pending_question"] is None and changed["next_handoff"] is None
+
+
 @pytest.mark.parametrize("invalid", ["schema", "repository", "duplicate"])
 def test_state_only_still_validates_saved_json_and_repository(state, tmp_path, invalid):
     original = state.initialize(tmp_path, agent="assistant", journey="create", setup="gym", state_only=True)
@@ -2523,12 +2732,24 @@ def test_state_only_still_validates_saved_json_and_repository(state, tmp_path, i
         assert state.state_path(tmp_path).read_bytes() == before
 
 
-@pytest.mark.parametrize("existing_scope", [False, True])
-@pytest.mark.parametrize("via_cli", [False, True])
+# Keep all core combinations and pairwise coverage for scope and CLI boundaries.
+@pytest.mark.parametrize(
+    "origin,requirement,status,existing_scope,via_cli",
+    [
+        ("create", "data", "unknown", False, False),
+        ("create", "data", "missing", False, True),
+        ("create", "python", "unknown", True, True),
+        ("create", "python", "missing", True, False),
+        ("expand", "data", "unknown", True, False),
+        ("expand", "data", "missing", True, True),
+        ("expand", "python", "unknown", False, True),
+        ("expand", "python", "missing", False, False),
+    ],
+)
 def test_state_only_audit_framework_observation_survives_blocked_setup(
-    state, tmp_path, monkeypatch, capsys, existing_scope, via_cli
+    state, tmp_path, monkeypatch, capsys, existing_scope, via_cli, origin, requirement, status
 ):
-    _, artifacts = prerequisite_history(state, tmp_path)
+    _, artifacts = prerequisite_history(state, tmp_path, journey=origin)
     audit_scope = {
         "framework": "Earlier framework observation",
         "framework_source": "Earlier observation source",
@@ -2542,12 +2763,21 @@ def test_state_only_audit_framework_observation_survives_blocked_setup(
     if existing_scope:
         state.update(tmp_path, {"scopes": {"audit": audit_scope}})
     original = state.initialize(tmp_path, journey="audit", state_only=True)
+    original = state.update(
+        tmp_path,
+        {"scopes": {"audit": {"mode": {"kind": "measured", "source": "User chose measured audit"}}}},
+        state_only=True,
+        expected_revision=original["revision"],
+    )
     observation = {"framework": "NeMo Gym", "framework_source": "User framework answer, reply 8"}
     patch = {
         "scopes": {"audit": observation},
-        "prerequisites": {"data": {"status": "unknown", "source": "Completed-run trace availability is unresolved"}},
-        "blockers": [{"id": "data", "phase": "setup", "message": "Confirm completed-run traces exist"}],
-        "pending_question": "Are traces from completed evaluations available?",
+        "prerequisites": {
+            key: {"status": status if key == requirement else "verified", "source": "Current audit check"}
+            for key in ("skills", "python", "data")
+        },
+        "blockers": [{"id": requirement, "phase": "setup", "message": "Resolve the audit prerequisite"}],
+        "pending_question": "Can you resolve the remaining audit prerequisite?",
         "next_handoff": "eval-author",
     }
     payload = tmp_path / ".eval-author/.working/framework-observation.json"
@@ -2557,7 +2787,17 @@ def test_state_only_audit_framework_observation_survives_blocked_setup(
         monkeypatch.setattr(
             sys,
             "argv",
-            ["journey_state.py", "--repo", str(tmp_path), "--state-only", "update", "--input", str(payload)],
+            [
+                "journey_state.py",
+                "--repo",
+                str(tmp_path),
+                "--state-only",
+                "update",
+                "--input",
+                str(payload),
+                "--expected-revision",
+                str(original["revision"]),
+            ],
         )
         assert state.main() == 0
         output = json.loads(capsys.readouterr().out)
@@ -2566,10 +2806,11 @@ def test_state_only_audit_framework_observation_survives_blocked_setup(
     else:
         saved = state.update(tmp_path, patch, state_only=True, expected_revision=original["revision"])
     assert saved["revision"] == original["revision"] + 1
-    assert saved["scopes"]["audit"] == {**(audit_scope if existing_scope else {}), **observation}
-    assert saved["scopes"]["create"] == original["scopes"]["create"]
+    assert saved["scopes"]["audit"] == {**original["scopes"]["audit"], **observation}
+    assert saved["scopes"][origin] == original["scopes"][origin]
     assert saved["ethos"] == original["ethos"]
     assert saved["tasks"] == original["tasks"]
+    assert saved["journey_status"] == original["journey_status"]
     assert not state.checklist(saved, state_only=True)[0]["complete"]
     assert state.checklist(saved, state_only=True)[0]["blocked"]
     assert state.load_state(tmp_path, state_only=True) == saved
@@ -2636,3 +2877,298 @@ def test_state_only_framework_observation_never_replaces_nonmapping_history(stat
         )
     assert state.state_path(tmp_path).read_bytes() == before
     assert state.load_state(tmp_path, state_only=True) == original
+
+
+@pytest.fixture(params=["audit", "expand", "create"])
+def retained_audit_findings(state, tmp_path, request):
+    saved = state.initialize(tmp_path, agent="assistant", journey=request.param, state_only=True)
+    lifecycle = state.audit_state.new_record()
+    findings = {"source": "Recorded audit findings", "inputs": []}
+    for key, name, raw in (
+        ("report", ".eval-author/report_markdown/audits.md", b"# Existing audit findings\n"),
+        (
+            "content",
+            ".eval-author/.working/audit/report-content.json",
+            b'{"recommendations": [{"id": "R1", "action": "new_task"}]}',
+        ),
+    ):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+        findings[key] = {"path": name, "digest": state.digest(raw)}
+    lifecycle["findings"] = findings
+    saved["scopes"]["audit"] = {"lifecycle": lifecycle}
+    state.save(tmp_path, saved)
+    return saved, state.audit_state.record(saved)["findings"]
+
+
+@pytest.mark.parametrize("revision", [None, -1, "current"])
+def test_existing_audit_choice_can_be_saved_without_switching_journeys(
+    state, tmp_path, retained_audit_findings, monkeypatch, revision
+):
+    saved, _ = retained_audit_findings
+    for row in saved["prerequisites"].values():
+        row.update(status="confirmed", source="Prior user confirmation")
+    state.save(tmp_path, saved)
+    before = copy.deepcopy(saved)
+    choice = {"kind": "existing_audit", "source": "User chose the saved audit findings"}
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("Saving the route must not read or reconcile audit artifacts")
+
+    monkeypatch.setattr(state, "ethos_digest", forbidden)
+    monkeypatch.setattr(state.audit_state, "observe", forbidden)
+    expected = saved["revision"] if revision == "current" else revision
+    if revision != "current":
+        with pytest.raises(ValueError, match="expected-revision|State changed"):
+            state.update(
+                tmp_path, {"scopes": {"expand": {"entry_choice": choice}}}, state_only=True, expected_revision=expected
+            )
+        assert state.load_state(tmp_path, state_only=True) == before
+        return
+    updated = state.update(
+        tmp_path, {"scopes": {"expand": {"entry_choice": choice}}}, state_only=True, expected_revision=expected
+    )
+    assert updated["journey"] == before["journey"]
+    assert updated["scopes"]["expand"]["entry_choice"] == choice
+    for field in ("prerequisites", "ethos", "journey_status", "pending_question", "next_handoff"):
+        assert updated[field] == before[field]
+    assert updated["scopes"]["audit"] == before["scopes"]["audit"]
+    assert state.load_state(tmp_path, state_only=True) == updated
+
+
+@pytest.mark.parametrize("extra", [{"pending_question": "Replace audit question?"}, {"blockers": []}])
+def test_audit_entry_choice_exception_cannot_change_other_workflow_fields(state, tmp_path, extra):
+    saved = state.initialize(tmp_path, journey="audit", state_only=True)
+    patch = {"scopes": {"expand": {"entry_choice": {"kind": "existing_audit", "source": "User choice"}}}, **extra}
+    with pytest.raises(ValueError, match="Select an authoring journey"):
+        state.update(tmp_path, patch, state_only=True, expected_revision=saved["revision"])
+    assert state.load_state(tmp_path, state_only=True) == saved
+
+
+def test_improvement_entry_detects_bound_findings_without_other_reads_or_writes(
+    state, tmp_path, retained_audit_findings, monkeypatch, capsys
+):
+    _, findings = retained_audit_findings
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    real_digest = state._file_digest
+    inspected = []
+
+    def bounded_digest(path, remaining):
+        inspected.append(path.relative_to(tmp_path).as_posix())
+        assert remaining == state.MAX_BYTES
+        return real_digest(path, remaining)
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("Improvement entry must not reconcile evidence, probe, initialize, or write")
+
+    monkeypatch.setattr(state, "_file_digest", bounded_digest)
+    for name in ("ethos_digest", "now", "save", "initialize"):
+        monkeypatch.setattr(state, name, forbidden)
+    monkeypatch.setattr(state.audit_state, "observe", forbidden)
+    monkeypatch.setattr(sys, "argv", ["journey_state.py", "--repo", str(tmp_path), "improvement-entry"])
+    assert state.main() == 0
+    facts = json.loads(capsys.readouterr().out)
+    assert facts == {"existing_audit": True}
+    assert inspected == [findings[key]["path"] for key in ("report", "content")]
+    renderer = importlib.import_module("conversation_renderer")
+    assert "Address findings from an existing audit" in renderer.render(
+        {"stage": "orientation", "journey": "expand", "facts": facts}
+    )
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "missing_report",
+        "missing_content",
+        "changed_report",
+        "changed_content",
+        "empty",
+        "malformed",
+        "duplicate_ids",
+        "symlink",
+        "oversized",
+        "no_content_ref",
+    ],
+)
+def test_improvement_entry_hides_unusable_saved_findings(state, tmp_path, retained_audit_findings, damage):
+    saved, findings = retained_audit_findings
+    key = "report" if damage.endswith("report") else "content"
+    path = tmp_path / findings[key]["path"]
+    if damage.startswith("missing"):
+        path.unlink()
+    elif damage.startswith("changed"):
+        path.write_text("Changed since the findings were recorded")
+    elif damage == "symlink":
+        target = tmp_path / "unrelated.json"
+        path.rename(target)
+        path.symlink_to(target)
+    elif damage == "oversized":
+        path.write_bytes(b" " * (state.MAX_BYTES + 1))
+    elif damage == "no_content_ref":
+        del findings["content"]
+        del findings["inputs"]
+    else:
+        raw = {
+            "empty": b'{"recommendations": []}',
+            "malformed": b'{"recommendations": [null]}',
+            "duplicate_ids": b'{"recommendations": [{"id":"R1"}, {"id":"R1"}]}',
+        }[damage]
+        path.write_bytes(raw)
+        findings[key]["digest"] = state.digest(raw)
+    assert not state.existing_audit_available(tmp_path, saved)
+
+
+@pytest.mark.parametrize("context", ["absent", "history_only", "no_findings", "corrupt", "foreign"])
+def test_improvement_entry_cli_handles_missing_and_invalid_state_without_mutation(
+    state, tmp_path, monkeypatch, capsys, context
+):
+    if context == "history_only":
+        folder = tmp_path / ".eval-author/.working/audit-history"
+        folder.mkdir(parents=True)
+        (folder / "summary.json").write_text('{"audit_id": "prior-audit"}')
+    elif context != "absent":
+        saved = state.initialize(tmp_path, journey="expand", state_only=True)
+        if context == "foreign":
+            saved["repository"] = str(tmp_path / "other-repo")
+            state.state_path(tmp_path).write_text(json.dumps(saved))
+        elif context == "corrupt":
+            state.state_path(tmp_path).write_text("{")
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    monkeypatch.setattr(sys, "argv", ["journey_state.py", "--repo", str(tmp_path), "improvement-entry"])
+    assert state.main() == (2 if context in {"corrupt", "foreign"} else 0)
+    output = capsys.readouterr()
+    if context in {"corrupt", "foreign"}:
+        assert "error" in json.loads(output.err) and not output.out
+    else:
+        assert json.loads(output.out) == {"existing_audit": False}
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+
+
+@pytest.mark.parametrize("kind", ["starter", "trace", "existing_audit"])
+@pytest.mark.parametrize("history", [None, "Earlier expansion scope", {"priorities": ["refunds"], "confirmed": False}])
+def test_state_only_expansion_choice_survives_blocked_prerequisites_and_cli_resume(
+    state, tmp_path, monkeypatch, capsys, kind, history
+):
+    original = state.initialize(tmp_path, journey="expand", state_only=True)
+    if history is not None:
+        original["scopes"]["expand"] = copy.deepcopy(history)
+        state.save(tmp_path, original)
+    choice = {"kind": kind, "source": "User selected the expansion path in reply 2"}
+    patch = {
+        "scopes": {"expand": {"entry_choice": choice}},
+        "prerequisites": {"python": {"status": "missing", "source": "Runtime probe failed"}},
+        "blockers": [{"id": "python", "phase": "setup", "message": "Install the selected runtime"}],
+        "pending_question": "Can you install the selected runtime?",
+    }
+    patch_path = tmp_path / ".eval-author/.working/entry-choice.json"
+    patch_path.write_text(json.dumps(patch))
+    forbid_artifact_checks(state, monkeypatch, [tmp_path / "ETHOS.md", tmp_path / "tasks"])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "journey_state.py",
+            "--repo",
+            str(tmp_path),
+            "--state-only",
+            "update",
+            "--input",
+            str(patch_path),
+            "--expected-revision",
+            str(original["revision"]),
+        ],
+    )
+    assert state.main() == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["artifact_checks_deferred"] is True
+    saved = output["state"]
+    expected_scope = history if isinstance(history, dict) else {"legacy_context": history} if history else {}
+    assert saved["scopes"]["expand"] == {**expected_scope, "entry_choice": choice}
+    assert saved["ethos"] == original["ethos"]
+    assert saved["tasks"] == original["tasks"]
+    assert saved["journey_status"] == original["journey_status"]
+    for command in (["show"], ["init", "--journey", "expand"]):
+        monkeypatch.setattr(sys, "argv", ["journey_state.py", "--repo", str(tmp_path), "--state-only", *command])
+        assert state.main() == 0
+        resumed = json.loads(capsys.readouterr().out)
+        assert resumed["state"]["scopes"]["expand"] == saved["scopes"]["expand"]
+        assert resumed["state"]["pending_question"] == patch["pending_question"]
+        assert not resumed["checklist"][0]["complete"]
+        assert resumed["checklist"][0]["blocked"]
+
+
+@pytest.mark.parametrize("state_only", [False, True])
+@pytest.mark.parametrize("revision", [None, -1])
+def test_expansion_entry_choice_requires_current_revision(state, tmp_path, state_only, revision):
+    state.initialize(tmp_path, journey="expand", state_only=True)
+    before = state.state_path(tmp_path).read_bytes()
+    with pytest.raises(ValueError, match="expected-revision|State changed"):
+        state.update(
+            tmp_path,
+            {"scopes": {"expand": {"entry_choice": {"kind": "starter", "source": "User reply"}}}},
+            expected_revision=revision,
+            state_only=state_only,
+        )
+    assert state.state_path(tmp_path).read_bytes() == before
+
+
+@pytest.mark.parametrize("journey", [None, "create", "audit"])
+def test_state_only_expansion_entry_choice_requires_expansion_journey(state, tmp_path, journey):
+    saved = state.initialize(tmp_path, journey=journey, state_only=True)
+    before = state.state_path(tmp_path).read_bytes()
+    with pytest.raises(ValueError, match="Select an authoring journey|require the expansion journey"):
+        state.update(
+            tmp_path,
+            {"scopes": {"expand": {"entry_choice": {"kind": "starter", "source": "User reply"}}}},
+            expected_revision=saved["revision"],
+            state_only=True,
+        )
+    assert state.state_path(tmp_path).read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "choice",
+    [
+        None,
+        {},
+        {"kind": "audit", "source": "User reply"},
+        {"kind": [], "source": "User reply"},
+        {"kind": "starter"},
+        {"kind": "starter", "source": " "},
+        {"kind": "trace", "source": "x" * 4001},
+        {"kind": "starter", "source": {"confirmed": True}},
+        {"kind": "starter", "source": "User reply", "confirmed": True},
+    ],
+)
+def test_expansion_entry_choice_rejects_malformed_input_and_saved_records(state, tmp_path, choice):
+    saved = state.initialize(tmp_path, journey="expand", state_only=True)
+    before = state.state_path(tmp_path).read_bytes()
+    with pytest.raises(ValueError, match="entry_choice"):
+        state.update(
+            tmp_path,
+            {"scopes": {"expand": {"entry_choice": choice}}},
+            expected_revision=saved["revision"],
+            state_only=True,
+        )
+    assert state.state_path(tmp_path).read_bytes() == before
+    saved["scopes"]["expand"] = {"entry_choice": choice}
+    state.state_path(tmp_path).write_text(json.dumps(saved))
+    with pytest.raises(ValueError, match="entry_choice"):
+        state.load_state(tmp_path, state_only=True)
+
+
+@pytest.mark.parametrize("field", ["confirmed", "needs_review", "lifecycle", "audit_handoff", "cases", "first_eval"])
+def test_state_only_expansion_entry_choice_cannot_launder_approval(state, tmp_path, field):
+    saved = state.initialize(tmp_path, journey="expand", state_only=True)
+    before = state.state_path(tmp_path).read_bytes()
+    with pytest.raises(ValueError, match="State-only updates accept"):
+        state.update(
+            tmp_path,
+            {"scopes": {"expand": {"entry_choice": {"kind": "starter", "source": "User reply"}, field: True}}},
+            expected_revision=saved["revision"],
+            state_only=True,
+        )
+    assert state.state_path(tmp_path).read_bytes() == before

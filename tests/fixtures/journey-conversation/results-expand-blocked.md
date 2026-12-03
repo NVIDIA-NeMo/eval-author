@@ -28,7 +28,7 @@ to <NeMo Gym or Harbor>. Handle this as repository engineering work outside
 the Eval Author workflow.
 
 Inspect the existing cases, fixtures, tool interfaces, setup/reset logic, and
-graders. Use the target framework's current official documentation and the
+verifiers. Use the target framework's current official documentation and the
 runtime version supported by Eval Author.
 
 Write the converted suite to a new directory, preserving the original suite

@@ -12,6 +12,7 @@ import os
 import re
 from pathlib import Path
 
+import live_agent_diagnostics
 from collect_live_skill_evaluations import DIMENSIONS, collect, configuration, count, number, persist_report
 from collect_skill_evaluations import now
 
@@ -39,6 +40,7 @@ ROW_FIELDS = {
     "exit_code",
     "report_digest",
     "diagnostics",
+    "agent_diagnostics",
     *METRICS,
 }
 
@@ -137,6 +139,7 @@ def validated_row(candidate, base, expected):
     if len(matches) != 1:
         raise ValueError("missing assigned observation")
     row = copy.deepcopy({k: v for k, v in matches[0].items() if k in ROW_FIELDS})
+    live_agent_diagnostics.project_public_row(row)
     if row["reason"] is not None and (not isinstance(row["reason"], str) or len(row["reason"]) > 500):
         raise ValueError("invalid outcome reason")
     if "diagnostics" in row and (not isinstance(row["diagnostics"], str) or len(row["diagnostics"]) > 13_000):
@@ -183,14 +186,24 @@ def validated_row(candidate, base, expected):
                 raise ValueError("changed Tier 3 denominator")
             if abs(number(arm["pass_rate"]) - passed / total) > 1e-9:
                 raise ValueError("invalid pass rate")
+            if not isinstance(arm["dimensions"], dict) or set(arm["dimensions"]) != set(DIMENSIONS):
+                raise ValueError("invalid dimension map")
             for dimension in DIMENSIONS:
-                number(arm["dimensions"][dimension])
+                if arm["dimensions"][dimension] is not None:
+                    number(arm["dimensions"][dimension])
         expected_lift = arms["with_skill"]["pass_rate"] - arms["without_skill"]["pass_rate"]
         if abs(number(row["pass_rate_lift"], -1, 1) - expected_lift) > 1e-9:
             raise ValueError("invalid pass rate lift")
+        if not isinstance(row["dimension_lift"], dict) or set(row["dimension_lift"]) != set(DIMENSIONS):
+            raise ValueError("invalid dimension lift map")
         for dimension in DIMENSIONS:
-            lift = arms["with_skill"]["dimensions"][dimension] - arms["without_skill"]["dimensions"][dimension]
-            if abs(number(row["dimension_lift"][dimension], -1, 1) - lift) > 1e-9:
+            with_score = arms["with_skill"]["dimensions"][dimension]
+            without_score = arms["without_skill"]["dimensions"][dimension]
+            observed_lift = row["dimension_lift"][dimension]
+            if with_score is None or without_score is None:
+                if observed_lift is not None:
+                    raise ValueError("unmeasured dimension lift")
+            elif abs(number(observed_lift, -1, 1) - (with_score - without_score)) > 1e-9:
                 raise ValueError("invalid dimension lift")
     return row
 

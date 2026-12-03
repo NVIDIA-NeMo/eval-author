@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Restore Ubuntu snapshot copy
+description: >-
+  Restore main's cached copy of the pinned Ubuntu snapshot.
+  On a cache miss, APT uses snapshot.ubuntu.com.
+outputs:
+  path:
+    description: Path to the restored copy, or an empty string on a cache miss.
+    value: ${{ steps.source.outputs.path }}
+  cache-hit:
+    description: "'true' when the copy was restored"
+    value: ${{ steps.restore.outputs.cache-hit }}
+  key:
+    description: Cache key for the copy
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    # Only the main-branch refresh workflow saves this key. APT still checks
+    # every restored file against Ubuntu's signed InRelease.
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/apt-snapshot
+        key: apt-snapshot-${{ hashFiles('tools/apt_snapshot_copy.py', 'tools/live_shard.Dockerfile', 'tools/build_live_shard_image.py', 'tools/bootstrap_native_apt.sh', 'tools/live_shard_apt.sh', '.github/actions/apt-snapshot-copy/action.yml', '.github/workflows/apt-snapshot-cache.yml') }}
+    - id: source
+      shell: bash
+      env:
+        HIT: ${{ steps.restore.outputs.cache-hit }}
+      run: |
+        if test "$HIT" = true; then
+          printf 'path=%s\n' "$RUNNER_TEMP/apt-snapshot" >> "$GITHUB_OUTPUT"
+          echo 'APT snapshot source: cached copy' >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo 'APT snapshot source: snapshot.ubuntu.com (no cached copy)' >> "$GITHUB_STEP_SUMMARY"
+        fi

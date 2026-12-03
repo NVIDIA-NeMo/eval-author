@@ -8,6 +8,8 @@ WELCOME = (
     "against your agent’s intended behavior."
 )
 WELCOME_WITH_CHECKLIST = WELCOME + " Here’s what we’ll work through:"
+AUDIT_OPENING_NOTICE = "Okay, let’s get the audit started."
+AUDIT_RESUME_NOTICE = "I found saved context and will reuse what still applies."
 GOAL_QUESTION = "What would you like to do?"
 GOAL_CHOICES = (
     "Build your first evaluations",
@@ -37,7 +39,9 @@ PREREQUISITE_PROGRESS_INTRO = "Here’s what I already know about your setup and
 PREREQUISITE_RESULTS_INTRO = "Here’s what the prerequisite checks found, including anything that still needs attention."
 AUDIT_ENTRY_STATE_FAILURE = (
     "- **Saved progress:** {error} "
-    "**Needed:** Resolve the reported problem with saved progress, then retry the audit request."
+    "I’m pausing audit checks because I can’t safely reuse or update saved progress. "
+    "**Next step:** {recovery} "
+    "Once that’s resolved, I’ll reload saved progress and continue the audit."
 )
 PREREQUISITE_STATE_FAILURE = (
     "- **Save prerequisite findings:** {error} "
@@ -110,7 +114,7 @@ to <NeMo Gym or Harbor>. Handle this as repository engineering work outside
 the Eval Author workflow.
 
 Inspect the existing cases, fixtures, tool interfaces, setup/reset logic, and
-graders. Use the target framework's current official documentation and the
+verifiers. Use the target framework's current official documentation and the
 runtime version supported by Eval Author.
 
 Write the converted suite to a new directory, preserving the original suite

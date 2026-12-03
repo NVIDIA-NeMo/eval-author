@@ -11,10 +11,10 @@ scripts that your agent reads to carry out the work.
 
 Use a coding agent that can read local instructions, read and write project
 files, and run shell commands. Choose either the Skills CLI or a manual copy;
-both install the same ten active skill directories. Keep the complete set
+both install the same active skill directories. Keep the complete set
 together: skills load sibling skills and their bundled scripts, schemas,
 templates, and references. The set includes the **experimental**
-trace-to-environment workflow.
+trace-to-environment workflow and rubric assessment.
 
 All three journeys also need the Ethos skills (`ethos-orchestrate`,
 `ethos-explore`, and `ethos-write`), which install separately from the NVIDIA
@@ -114,7 +114,7 @@ npx skills list --agent claude-code
 
 For a global installation, use `npx skills list --agent claude-code --global`.
 Use the same assistant identifier you installed for, and confirm the listed
-paths match your chosen project or global destination. Expect these ten skills:
+paths match your chosen project or global destination. Expect the following skills:
 
 ```text
 eval-author
@@ -123,10 +123,10 @@ eval-author-discover
 eval-author-environment
 eval-author-first-eval
 eval-author-inspect-trace
+eval-author-rubric
 eval-author-task-create
 eval-author-trace-environment
-gym-to-atif
-mlflow-to-atif
+eval-author-user-sim
 ```
 
 If none appear, check the directory, assistant identifier, and scope. Then
@@ -185,7 +185,7 @@ Skills CLI. You need Git, access to this GitHub repository, a POSIX shell with
    workflows out. Manual copies are independent of the checkout; updating the
    checkout does not update installed copies.
 
-4. Verify all ten installed skill directories match the checkout:
+4. Verify the installed skill directories match the checkout:
 
    ```bash
    (
@@ -270,7 +270,8 @@ they are saved.
 Full creation and improvement onboarding pauses before Ethos if the selected
 runtime is missing, incompatible, or cannot yet be verified. Progress is saved
 while you resolve setup; prerequisite checks do not install software. A full
-audit checks audit tooling without probing an evaluation runner.
+audit checks audit tooling without probing an evaluation runner. New audits first
+ask for an [audit approach](existing-evals.md#audit-coverage).
 
 ## Find existing evaluations
 
@@ -304,26 +305,40 @@ Requirements depend on the operation. Use the
 [Harbor setup guide](../skills/eval-author/references/harbor-setup.md) when
 you need to create, validate, or run Harbor tasks.
 
+For Harbor-backed workflows, use the [current runtime requirements](../skills/eval-author/references/runtime-prerequisites.md).
+Check them before running discovery or authoring checks.
+
 | Operation | Requirements |
 | --- | --- |
 | Read repository docs or explicitly request case planning only | Your coding agent and repository access. No evaluation runtime is required for this scoped work. |
 | Start full creation or improvement onboarding | The selected supported NeMo Gym or Harbor runtime, verified before Ethos and case planning. |
 | Run the discovery helper | Python 3.11+. Harbor configs/tasks need Harbor importable by that interpreter; native NeMo Gym manifests need a NeMo Gym v0.6.0+ CLI. Execution checks need the selected backend and task dependencies; Docker is needed for Docker-backed tasks. |
+| Preflight one Harbor job config | Run `python <eval-author-discover>/scripts/check_harbor_config.py --repo <agent-repo> --config <run.yaml>` with the selected Harbor interpreter. This checks the named configuration, both agent roles, bridge inputs, and backend without scanning other tasks or running agents. A passed preflight doesn't prove a working conversation. |
 | Build first evals with native NeMo Gym | NeMo Gym v0.6.0+ in its separate Python 3.13.14+ environment; no audit report required. See [first evals](first-evals.md). Execution needs the actual agent integration and configured model access. |
 | Create a NeMo Gym task from an audit gap | An existing actionable coverage report and an installed NeMo Gym v0.6.0+ runtime in Python 3.13.14+. See the [NeMo Gym task-authoring guide](../skills/eval-author-task-create/references/gym-tasks.md). Execution needs the task components and actual agent/model configuration. |
 | Create, validate, and run Harbor tasks | Harbor and its supported Python environment. Execution also needs the selected backend and any application access, agent integration, and provider credentials required by the task. |
+| Author a neutral User-sim scenario | The selected Harbor authoring environment, a proven task environment, and Python with PyYAML. The scenario can be authored and validated, but user-sim execution integration is not yet supplied. See [scenario artifacts](results.md#user-simulation-scenarios). |
+| Translate a User-sim scenario for Harbor | The [supported Harbor runtime](../skills/eval-author/references/runtime-prerequisites.md) in the selected Python environment, one local task, and explicit target and simulator settings. Translation prepares native inputs. The simulated customer needs a model that supports JSON schema responses. Execution also needs a verified interactive target adapter and information boundaries. |
 | Build and prove a task environment | Repository access for the fit check and inventory. Harbor environments need Harbor and Docker with Compose for sidecar services; NeMo Gym environments need the NeMo Gym runtime above. Vendor sandboxes need your authorization and credentials, supplied by variable name. |
 | Generate or validate an audit specification; aggregate measured coverage | Python 3.11+, PyYAML, and jsonschema. These operations read local evidence and do not call NeMo services. |
-| Measure coverage from ATIF traces | Python 3.12+ and the [audit dependencies](../skills/eval-author-audit/requirements.txt), including Harbor. Measurement does not start evaluation jobs. |
-| Convert exported MLflow traces | Python 3.11+ and the standard library. Live MLflow queries additionally need an existing MLflow environment and access to the store. |
-| Convert NeMo Gym traces with `gym-to-atif` | Python 3.11+ and the standard library for conversion. |
-| Prepare and validate a trace-derived environment (**experimental**) | Python 3.11+, jsonschema 4.23+, and referencing 0.28.4+ for preparation; Harbor and Docker for Harbor checks, or the sibling task-create skill and NeMo Gym v0.6.0+ in Python 3.13.14+ for [native NeMo Gym output](../skills/eval-author-trace-environment/references/gym-output.md). |
+| Measure coverage from ATIF, MLflow, NeMo Gym, or normalized Compass traces | Python 3.12–3.13 and the [audit dependencies](../skills/eval-author-audit/requirements.txt), which pin NeMo Compass 0.2.1; Harbor is not needed. Measurement does not start evaluation jobs. |
+| Load ATIF, MLflow, NeMo Gym, or Intake traces into NeMo Compass | Python 3.12–3.13 and the eval-author skill's [requirements](../skills/eval-author/requirements.txt). Intake loading also needs service access. See [Work with traces](traces.md#load-local-traces). |
+| Prepare and validate a trace-derived environment (**experimental**) | Python 3.12–3.13 and the eval-author skill's [requirements](../skills/eval-author/requirements.txt) for preparation, which loads traces through NeMo Compass; Harbor and Docker for Harbor checks, or the sibling task-create skill and NeMo Gym v0.6.0+ in Python 3.13.14+ for [native NeMo Gym output](../skills/eval-author-trace-environment/references/gym-output.md). |
 | Inspect NeMo Intake traces | A working `nemo` CLI, an explicit workspace, and read access to a configured local or remote NeMo Helix instance. |
 | Generate the Harbor HTML case/run report | Python 3.11+, jsonschema 4.23+, and markdown-it-py 4.x. Reads local task/run artifacts; no Harbor runtime, Docker, model access, or network is needed to render. See the [Report generation](../skills/eval-author/references/suite-readme.md#report-generation). |
 
+Automatic discovery in `.eval-author/jobs/` needs descriptor-relative access
+that refuses symlinks, supported on macOS and Linux. Hosts without these APIs
+report that availability remains unverified. You can still confirm that saved runs exist
+without this automatic scan.
+
+The repository's opt-in [live-CI image preparation](skill-evaluation-ci.md) also
+requires Docker's deprecated classic builder; BuildKit-only installations are
+not supported by that path. Ordinary Harbor workflows are unchanged.
+
 Use the Python environment supported by your installed Harbor version for
 Harbor-backed operations. This repository's development checks use Python 3.12
-and 3.13 with Harbor 0.20.0; see [development setup](../DEVELOPMENT.md).
+and 3.13 with Harbor 0.24.0; see [development setup](../DEVELOPMENT.md).
 
 The experimental trace-to-environment workflow uses Harbor's `nop` agent (a no-op
 baseline) and `oracle` agent (the task's reference solution), or NeMo Gym's native

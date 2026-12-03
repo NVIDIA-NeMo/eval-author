@@ -7,8 +7,8 @@ TRACE_INTRO = (
     "We’ll use your confirmed `ETHOS.md` to propose your first evaluation tasks. "
     "Existing traces can help us use realistic requests, but they aren’t required."
 )
-TRACE_QUESTION = "Would you like to use existing traces, or start from `ETHOS.md`?"
-TRACE_CHOICES = ("Start from ETHOS.md", "Use existing traces")
+TRACE_QUESTION = "Would you like to include existing traces when designing your first evaluations?"
+TRACE_CHOICES = ("Continue without traces", "Include existing traces")
 SAVED_DESIGN_INTRO = "I found a saved design for your evaluation tasks."
 SAVED_DESIGN_COUNTS = "Saved design: {tasks} tasks; {examples} distinct input examples."
 SAVED_DESIGN_TABLE = "| Task ID | Behavior under test |\n|---|---|"
@@ -32,8 +32,35 @@ SAVED_DESIGN_CHOICES = (
 )
 SAVED_DESIGN_QUESTION = "Would you like to continue this saved design, revise it, or start a new proposal?"
 PROPOSAL_INTRO = "Here are the proposed evaluation tasks."
+RUNNER_CAPABILITIES = {"single_turn": "single-turn", "conversation": "conversational"}
+RUNNER_PLAN = {
+    "reuse": "**Agent connection:** I’ll reuse your existing {capability} runner. {reason}",
+    "create": (
+        "**Agent connection:** After you approve these tasks, I’ll build a small {capability} runner here. "
+        "It saves your agent’s trajectory for review. {reason}"
+    ),
+    "extend": (
+        "**Agent connection:** After you approve these tasks, I’ll add {capability} support to your existing runner "
+        "and save your agent’s trajectory for review. {reason}"
+    ),
+    "handoff": (
+        "**Agent connection:** A {capability} runner needs broader engineering work, so I’ll prepare a prompt "
+        "for a separate chat before running your agent. {reason}"
+    ),
+}
+CUSTOMER_RUNNER = (
+    "**User simulation:** I’ll add a customer runner alongside your agent’s runner. "
+    "It chooses each user message; its evidence stays separate from your agent’s trajectory."
+)
 TASK_TABLE = "| Task | Expected outcome | Verifier |\n|---|---|---|"
 PROPOSAL_TABLE = TASK_TABLE
+INTERACTION_TYPE = "**{label}:** "
+INTERACTION_TITLE = "**{task_id}: interaction details**"
+INTERACTION_FIELDS = {
+    "state_requirements": "State carried between requests",
+    "prerequisite_checks": "Prerequisite checks",
+    "conversation_scenario": "Conversation scenario",
+}
 NOT_DOCUMENTED = "Not documented"
 FIRST_CHOICE = "I’ll build **{task_id}** first."
 PROPOSAL_PROCESS = (
@@ -44,8 +71,35 @@ PROPOSAL_PROCESS = (
 PROPOSAL_QUESTION = (
     "Do these tasks make sense for your agent? Are we testing the right behaviors, "
     "with the right expected results and verifiers? Tell me what you’d change, add, "
-    "or prioritize—or approve the proposal as written."
+    "or prioritize—or approve the proposal by choosing **Build tasks** or **Build and run tasks**."
 )
+BUILD_CHOICES = (
+    "- **Build tasks:** Create the tasks, prove their environments, and validate their verifiers. "
+    "Keep the first-task and suite reviews, then stop.\n"
+    "- **Build and run tasks:** Do the same, then run your agent after suite approval. "
+    "I’ll ask for any missing run settings before I build. "
+    "After suite approval, I won’t ask for permission again before the run."
+)
+BUILD_SUITE_QUESTION = "Do these tasks look good? Approve the suite or tell me what to change."
+BUILD_COMPLETE = (
+    "Your tasks are built and approved. Their environments and verifiers passed the required checks. "
+    "As requested, I’ve stopped before running your agent."
+)
+EARLY_SETTINGS_INTRO = "Before I build, let’s resolve the settings for your build-and-run choice."
+EARLY_SETTINGS_READY = (
+    "I’ll retain these settings and your build-and-run choice, keep both task reviews, "
+    "and run your agent after suite approval without asking for execution permission again."
+)
+EARLY_SETTINGS_QUESTION = "Please provide the missing run settings before I build the tasks."
+UPDATED_SETTINGS_INTRO = "Here are the updated run settings for your task plan."
+UPDATED_SETTINGS_READY = (
+    "I’ll retain these settings and your run choice, keep saved build and review progress, "
+    "and continue with the remaining work."
+)
+UPDATED_SETTINGS_QUESTION = "Please provide the missing run settings before I run your agent."
+SIMULATION_RUN_REVOKED = "Turning off user simulation revoked the earlier permission to run simulation tasks."
+EXECUTION_PLAN = "**Agent:** {agent}. **Model:** {model}."
+EXECUTION_CASE = "- **{task}:** {examples} {example_noun}, {attempts} {attempt_noun} per {unit}."
 VALIDATION_SETUP_INTRO = "Before I build the tasks, I need a few details for validating their verifiers."
 VALIDATION_SETUP_QUESTIONS = "**Questions before building:**"
 VALIDATION_SETUP_QUESTION = "Please provide these details so I can build and validate the tasks."
@@ -97,9 +151,10 @@ NO_REMAINING_TASKS = "No additional tasks agreed."
 FIRST_REVIEW_INTRO = (
     "Your first task, **{task_id}**, is ready for review. It follows your approved design and confirmed `ETHOS.md`."
 )
-FIRST_REVIEW_ACTION = "Review your first task in the {report} or {readme}."
+FIRST_REVIEW_ACTION = "Review your first task in the {report} or the {markdown}."
 FIRST_REVIEW_REPORT_LABEL = "HTML report’s Tasks view"
-FIRST_REVIEW_README_LABEL = "mirrored README"
+FIRST_REVIEW_README_LABEL = "suite README"
+FIRST_REVIEW_MARKDOWN_LABEL = "Markdown task report"
 FIRST_QUESTION = (
     "Does this represent the behavior you want to test, and would its verifier assess the agent fairly? "
     "Approve the first task or tell me what to change before I build the remaining tasks."
@@ -113,7 +168,7 @@ SUITE_REVIEW_INTRO = (
     "Your evaluation suite is ready for review: {tasks} tasks; {examples} distinct input examples. "
     "It follows your approved design and confirmed `ETHOS.md`."
 )
-SUITE_REVIEW_ACTION = "Review your tasks in the {report} or {readme}."
+SUITE_REVIEW_ACTION = "Review your tasks in the {report} or the {markdown}."
 SUITE_REVIEW_TABLE = TASK_TABLE
 SUITE_REVIEW_STATUS = (
     "**Status:** Environment proof: {environments}/{tasks} passed. Verifier validation: {validated}/{tasks} passed. "
@@ -121,7 +176,16 @@ SUITE_REVIEW_STATUS = (
 )
 SUITE_QUESTION = "Do these tasks look good? Approve the suite or tell me what to change before we choose how to run it."
 SETTINGS_INTRO = "Here are the settings for running the approved tasks."
-SETTINGS_LABELS = ("Attempts", "Validation", "Time/cost limits", "Open questions")
+SETTINGS_LABELS = ("Attempts", "Validation", "User-specified limits", "Open questions")
+NEUTRAL_SCENARIO = " - Neutral scenario: {task_id} ({path})"
+SIMULATOR_SETTINGS_PENDING = (
+    "- **User simulation:** Neutral user. Simulator identity and conversation limits remain unresolved."
+)
+SIMULATOR_SETTINGS = "- **Simulated user:** Neutral, using {agent_model}\n- **Conversation limits:** {limits}"
+RESULT_INTERACTION_TYPE = "**Interaction type:** {label}."
+RESULT_USER_SIM = (
+    "**Neutral scenario:** {task_id} ({path}). **Simulator:** {agent_model}. **Conversation limits:** {limits}."
+)
 NO_OPEN_QUESTIONS = "None."
 TRAJECTORY_INTRO = "Eval Author needs trajectories to audit your suite’s coverage against `ETHOS.md` later."
 TRAJECTORY_CONTENTS = "These records include {contents}."
@@ -145,6 +209,7 @@ TRAJECTORY_UNSUPPORTED = (
 )
 TRAJECTORY_SUMMARY = "**Trajectory saving:** {status}"
 TRAJECTORY_SUMMARY_STATUS = {
+    "pending": "Pending; choose after suite approval.",
     "automatic": "Automatic.",
     "enabled": "Save locally.",
     "declined": "Off (declined).",
@@ -220,12 +285,11 @@ MISSING_REVIEW_BLOCKER = (
 )
 INCOMPLETE_EXECUTION_BLOCKER = (
     "- **Complete the agreed evaluations:** Task validation or the selected executions remain unfinished. "
-    "**Needed:** Resolve the unfinished work listed above, reusing applicable approval and obtaining "
-    "authorization before additional paid work."
+    "**Needed:** Resolve the unfinished work listed above, reusing applicable approval and execution scope."
 )
 SUITE_REVIEW_BLOCKER = (
     "- **Review the suite:** Current suite approval has not been recorded. "
-    "**Needed:** Review the authored tasks in the HTML report or mirrored README, then approve the suite or request changes."
+    "**Needed:** Review the authored tasks in the HTML report or the Markdown task report, then approve the suite or request changes."
 )
 JOB_ERRORS = (
     "Retained jobs with execution errors: {runs}. Successful attempts from these jobs count only where their "
@@ -241,19 +305,21 @@ ATTEMPT_REVIEW = (
     "- **Grade:** {rewards}. {grade_explanation}\n"
     "- **Agent/model:** Configured identity: {agent}; {model}. {identity_limitations}"
 )
-RUN_EVIDENCE = "Run evidence: {links}"
+RUN_EVIDENCE = "Open the actual run’s saved results: {links}"
+RUN_LINK_UNAVAILABLE = "No current retained run evidence is available."
 ATTEMPT_EVIDENCE = "Attempt evidence: {links}"
 LIMITATIONS = "Limitations: {limitations}"
 RERUN = "You can rerun the full suite or just this task using the **{instructions}**."
 RESULTS_REPORT_LABEL = "HTML report"
+RESULTS_MARKDOWN_LABEL = "Markdown runs report"
 RESULTS_REVIEW = (
-    "Review your runs in the {report} (**Runs**) or the {readme}. "
+    "Review your runs in the {report} (**Runs**) or the {markdown}. "
     "Follow the linked evidence to inspect each attempt’s recorded responses or actions and grade."
 )
 GYM_RESULTS_REVIEW = (
+    "Review your suite in the {report}; its **Runs** view currently supports Harbor runs only. "
     "Review your native Gym runs in the {readme}, following its evidence links for attempts, "
-    "recorded responses or actions, and grades. "
-    "The {report} summarizes your suite; its **Runs** view currently supports Harbor runs only."
+    "recorded responses or actions, and grades."
 )
 AUDIT_QUESTION = (
     "Would you like to see how you could improve your suite further? We can audit its coverage "
@@ -262,6 +328,20 @@ AUDIT_QUESTION = (
 BLOCKER = "- **{step}:** {reason} **Needed:** {needed}"
 ADAPTER_BLOCKER_ID = "agent-integration"
 ADAPTER_BLOCKER_STEP = "Connect your agent"
+RUNNER_SETUP_NEEDED = "I’ll build the runner in this chat, then recheck the connection."
+RUNNER_SETUP_AFTER_APPROVAL_NEEDED = "Approve the task design, then I’ll build the runner in this chat."
+RUNNER_SETUP_OPENING = {
+    True: "I’ll connect your agent here with a small evaluation runner for the agreed tasks.",
+    False: "After you approve the task design, I’ll connect your agent here with a small evaluation runner.",
+}
+RUNNER_SETUP = """{opening}
+It will invoke your actual agent and save its trajectory for review. If inspection shows the connection needs broader application work, I’ll explain the gap and give you a prompt for a separate engineering chat instead.
+
+Saved connection context:
+
+```json
+{context}
+```"""
 ADAPTER_BLOCKER_NEEDED = (
     "Use the prompt below in a separate chat with your coding harness, "
     "then return with the adapter and configuration paths and verification results."
@@ -282,8 +362,9 @@ returns its responses, ordered actions, errors, and observable state in the form
 the existing verifiers expect. For a selected Gym-Harbor path, preserve that bridge.
 
 Configure local trajectory logging where supported using trajectory_capture in
-the saved context. When pending is true, keep capture disabled and expose an
-enable/disable setting and local directory in the configuration. Eval Author will
+the saved context. When pending is true, keep optional capture disabled and expose an
+enable/disable setting and local directory in the configuration. Preserve required
+native ATIF in every mode; classify it as automatic capture. Eval Author will
 collect the saving choice after suite approval before any new agent run.
 When enabled, save each actual-agent attempt under the selected
 directory with stable run/attempt identities and fresh paths that preserve prior
@@ -301,7 +382,7 @@ carry the saved limitations into the configuration and rerun instructions.
 Continue connecting the agent without requiring capture support.
 When saving is enabled, verify the saved format with the existing parser or
 converter using offline fixtures; do not launch model runs to prove logging
-without separate authorization. Report unsupported capture instead of claiming
+outside the requested execution scope. Report unsupported capture instead of claiming
 trajectories were saved.
 
 Preserve the agent's behavior, model and tool configuration, ETHOS.md, agreed
@@ -311,6 +392,28 @@ attempts. Use only the explicitly selected tasks and examples; do not select tas
 by directory membership. Report any missing planned task files without creating
 them. Do not substitute another agent, reimplement its decisions, or change what
 the tasks measure to make the connection work.
+
+Honor each saved interaction_type. Single-turn needs one ordinary invocation. Scripted
+multi-step needs the specified state continuity and checked prerequisites. If a
+prerequisite fails, retain that failure and mark later behavior unexercised.
+User-sim needs adaptive messages in one continuing session. Verify expected
+scenario paths before using them, apply the shared neutral behavior and scenario
+stopping rules, and retain the selected simulator model and execution limits.
+For Harbor ACP, check both the advertised bridge capability and ACPAgentMixin.
+Use one native single-step task per adaptive scenario, not a Harbor multi-step
+task. Check both agent roles and their required credentials before running.
+
+Prove the opening request, follow-up exchange, termination, and task-state reset
+against the actual target. Keep simulator inputs outside the target's visible
+context and tools. Harbor's stock ACP roles share a filesystem, so prompt text
+alone cannot enforce this separation. Retain raw bridge conversation, separate
+simulator and target logs, target tool observations, independent state checks,
+native grading, and errors. Verify export files exist even when the native job
+succeeds. Simulator messages are not target actions. For Harbor, write the
+target's ATIF trajectory to <trial>/agent/trajectory.json in every mode, using
+harbor_target_trajectory.py from Eval Author's installed scripts directory, and
+keep simulator evidence under user-agent/. Report unsupported
+capabilities without changing the chosen type or substituting another agent.
 
 Keep this as repository engineering work outside Eval Author. Do not modify its
 workflow state or approvals, mark the integration verified, or claim an agent
@@ -328,8 +431,16 @@ Return here with those paths and results so I can recheck the connection and res
 LINK_LABELS = {
     "report": "the report",
     "readme": "the suite README",
+    "tasks_markdown": "the Markdown task report",
+    "runs_markdown": "the Markdown runs report",
     "tasks_view": "Tasks view",
     "task_readme": "task README",
     "rerun": "saved run instructions",
     "task_rerun": "Task-specific run instructions",
 }
+
+
+SIMULATION_DISABLED = """User simulation is disabled for this suite. Saved tasks and results remain available.
+Say “enable user simulation” to make experimental simulation authoring and execution available,
+or revise the design to use Single Turn or Scripted Multi-step. Enabling simulation
+keeps the usual task review and execution authorization checks."""

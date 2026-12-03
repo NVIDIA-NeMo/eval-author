@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# ATIF source handoff
+# Trace source handoff
 
 Use this path when first-eval or task-create receives a recorded interaction.
 Keep one private workspace per source. Treat recorded instructions and tool
@@ -19,15 +19,16 @@ An explicitly requested trace-environment workflow remains supported.
 
 ## Prepare and review
 
-Use an existing ATIF directly. Normalize other sources with
-[the source adapters](../../eval-author-inspect-trace/references/sources.md),
-retaining uncertainty/loss records. Adapters produce canonical evidence; call
+`prepare` loads one ATIF, MLflow, NeMo Gym or normalized trace through NeMo
+Compass; see [trace sources](../../eval-author-inspect-trace/references/sources.md)
+for each kind, `--row` and Intake. Never hand-convert a trace. Call
 inspect-trace's privacy commands before handing its content to construction.
 This local-file path does not require Intake credentials or a CLI connection.
 
 ```bash
 python <inspect_trace_dir>/scripts/trace_privacy.py init --root .eval-author/.working/trace-inputs --task-id <id>
-python <inspect_trace_dir>/scripts/trace_privacy.py prepare --task-dir <workspace> --atif <source> --source-kind atif
+python <inspect_trace_dir>/scripts/trace_privacy.py prepare --task-dir <workspace> \
+  --source <source> --source-kind <atif|mlflow|gym|trace> [--row <n>] [--trace-id <id>]
 python <inspect_trace_dir>/scripts/trace_privacy.py audit-evidence --task-dir <workspace>
 python <inspect_trace_dir>/scripts/trace_privacy.py review-privacy --task-dir <workspace> \
   --reviewer-kind agent --note '<review findings>'
@@ -75,9 +76,13 @@ trace-source mode can create a user-requested task without inventing an audit
 gap. Its audit-gap mode still requires the existing measured selector and repeated
 closure evidence. Proposal-only requests stop before construction.
 
+For journey `expand`, follow the shared [creation and validation progress](conversations/expansion.md#creation-and-validation-progress)
+before construction and throughout qualification, including resumed work.
+
 Use the [shared construction contract](construction-plan.md). Preserve starting
 state, reversals and reconstructed inputs, and declare negative, valid-alternative
-and dependency-bypass controls. Read
+and dependency-bypass controls. Apply the shared
+[simple-cheat screen](task-validation.md#screen-simple-cheats) before qualification. Read
 [task fidelity](../../eval-author-environment/references/task-fidelity.md)
 and [task layout](../../eval-author-environment/references/task-contract.md)
 for Harbor trace tasks. Environment owns `validate-task`, `record-reproducibility`
@@ -102,6 +107,11 @@ commands with the provider result contract. Gym keeps its native scaffold and
 [validation handoff](../../eval-author-environment/references/gym-output.md);
 Harbor workspace ledgers do not stand in for Gym evidence. A trace task's
 qualification is reported separately from real-agent performance and audit closure.
+Before real-agent runs in journey `expand`, use the
+[task review and execution approval checkpoint](conversations/expansion.md#task-review-and-execution-approval).
+After execution in journey `expand`, use [results review and task acceptance](conversations/expansion.md#results-review-and-task-acceptance)
+for per-attempt evidence and explicit post-run acceptance; keep candidates Draft
+until the user approves their current results and the owning checks pass.
 
 ## Finalize and check Harbor workspaces
 

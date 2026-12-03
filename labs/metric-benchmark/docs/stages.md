@@ -16,9 +16,14 @@ fixed subset manifest.
 | Stage | Tool |
 | --- | --- |
 | 1. Run mutants x eval tasks | `run_evals.py` (local Harbor); future NeMo Helix implementation |
-| 2. Compute mutant scores | `compute_mutant_scores.py` |
-| 3. Compute coverage | `compute_coverage.py` |
-| 4. Correlation | `correlate.py` |
+| 2. Compute mutant scores | [`compute_mutant_scores.py`](compute-mutant-scores.md) |
+| 3. Compute coverage | [`compute_coverage.py`](compute-coverage.md) |
+| 4. Correlation | [`correlate.py`](correlate.md) |
+
+Stage 1's output is checked by [`validate_results.py`](tools.md#validate-a-results-directory)
+before analysis. It verifies execution's [results format](results-format.md) rather than
+producing a stage output, so it is not numbered above; see
+[Results-directory contract](#results-directory-contract).
 
 ## Stage contract
 
@@ -43,11 +48,11 @@ settings.
 basic local loop: baseline first, then the configured mutants, with one Harbor job per agent
 covering the full benchmark. Agent jobs run sequentially. Task concurrency within
 a Harbor job is an explicit execution setting; a fully sequential run uses one
-concurrent trial. The initial analysis supports one trial per agent/task within
-the selected run; repetition aggregation remains future work.
+concurrent trial. Each case specifies `repetitions` (default 1) for every agent/task within
+the selected run; analysis compares per-task mean rewards.
 
-This phase is expected to be expensive: with `M` mutants and `T` tasks, even a
-single execution per pair requires `(M + 1) × T` task executions before retries.
+This phase is expected to be expensive: with `M` mutants and `T` tasks,
+`n` repetitions per pair require `(M + 1) × T × n` task executions before retries.
 The baseline is included because mutant scoring compares its outcomes with each
 mutant's outcomes. The local Harbor loop produces the shared index and native evidence used by
 the analysis tools.
@@ -79,7 +84,7 @@ mutants, the fixed mutant cohort, and the scoring policy.
 
 **Operation:** the scoring function selects the configured runs and attempts,
 pairs baseline and mutant outcomes by task, and computes one score per subset
-for the configured measurement. It rejects ambiguous repetitions. The metric
+for the configured measurement. It rejects duplicate repetition identities. The metric
 name and higher-is-better or lower-is-better direction are configuration fields.
 
 For reward, the implemented score is mean signed reward loss:
@@ -98,7 +103,8 @@ from correlation. A negative value can reflect execution variability or a
 mutation that improves performance on those tasks. Missing required
 pairs make a subset unavailable; no tasks or mutants are silently dropped.
 One run per agent and an explicit attempt-selection rule are required.
-This analysis does not pool repetitions or apply alternative weighting.
+Rewards are averaged within each agent/task before task-level comparisons;
+see [repetition scoring](compute-mutant-scores.md#inputs-and-behavior).
 
 **Outputs:** Mutant Scores, keyed by subset ID, with the case, baseline, mutant
 cohort, aggregation, and scoring variation identified. The output also contains
@@ -131,9 +137,9 @@ timeouts, and nonzero exits fail the stage.
 The system may generate a rubric as part of its method. Its adapter places the
 supporting outputs in the work directory. The runner does not infer which
 rubrics or judgments the tool should have produced; required adapter-specific
-outputs need an adapter-specific validator. The current implementation provides
-the common invocation protocol and a synthetic adapter; it does not yet supply
-production adapters for Eval Author or other systems.
+outputs need an adapter-specific validator. The implementation provides
+the common invocation protocol and an Eval Author measurement adapter. Users
+supply the authoring command that produces its audit and judgment observations.
 
 Each subset is evaluated independently. The runner has no shared-rubric
 generation pass or cross-subset measurement cache. Those methods would require

@@ -9,7 +9,7 @@ Use this shared reporting contract for Harbor and NeMo Gym.
 
 `.eval-author/report.html` defines the case/run review content.
 Its Tasks tab lists the current saved first-evaluation plan alongside discovered
-Harbor tasks and NeMo Gym workload definitions in one table, with **Proposed** rows first,
+Harbor tasks and NeMo Gym workload definitions in one table, with **Draft** rows first, then **Proposed** rows,
 including tasks being authored and accepted tasks at their stable paths, with
 Task, Status, Behavior, Expected outcome, Verifier, and Actions columns.
 For authored tasks, Task shows the complete task README's first H1 title,
@@ -23,33 +23,52 @@ verifier description as defined in the task README.
 Its Runs tab lists one row per native Harbor job with date/time, the exact on-disk
 directory name and project-relative path, role, status, aggregate reward, and actions.
 Its Harbor viewer action opens the job and its individual trials. Standalone results appear separately under
-the collapsed Legacy trials section; a folder of trials does not establish a
+the collapsed Individual attempts section; a folder of trials does not establish a
 single job or evaluation invocation. Both show available warnings
 and missing-data states. Settings configures browser viewer addresses only.
 
-The same generator maintains a report section in `.eval-author/README.md` beside
-the HTML. It appends the section when absent and updates only the content between
-`<!-- BEGIN EVAL AUTHOR REPORT -->` and `<!-- END EVAL AUTHOR REPORT -->`.
-Existing setup, suite commands, case descriptions, and other authored content
-outside those markers remain byte-for-byte intact. Never replace a suite README
-with the report. Malformed or duplicate markers stop the refresh without
-publishing either output; repair the markers while preserving the content.
+Its Audit tab shows the latest audit coverage report, rendered from
+`.eval-author/report_markdown/audits.md` (or, until the next audit, an older
+`.eval-author/audit-coverage-report.md`). Task links in the audit open the task's
+row in the Tasks tab, run links open the Runs tab, and section links stay in the
+Audit tab. The tab flags an edited, hand-written, or legacy-location audit.
+Refresh only reads the audit; the [audit renderer](../../eval-author-audit/references/coverage-report.md)
+writes it and then refreshes the suite report.
 
-Within that section, each report content tab becomes an H2 section in tab order
-(`## Tasks`, then `## Runs`); omit Settings. Tables keep the same columns and
-ordering as the HTML, and native score labels replace visual
-bars. Legacy trials becomes an H3 under Runs. Preserve statuses, warnings,
-record diagnostics, and missing-data labels. Edit task documentation, native
-artifacts, or supported reporting metadata to update generated content, then
-refresh. Maintain operational and rerun guidance outside the marked section for
+The same generator writes each content tab as Markdown in `.eval-author/report_markdown/`,
+for agents and reviews: `tasks.md` (a status summary that counts Proposed, Draft,
+Accepted, and Unknown tasks with their meaning, then the task table) and `runs.md`
+(jobs, then Individual attempts as an H2). Tables keep the same columns and ordering as
+the HTML, and native score labels replace visual bars. Preserve statuses,
+warnings, record diagnostics, and missing-data labels. Links resolve from
+`report_markdown/`. Until the first audit it also writes a placeholder
+`audits.md`, marked by its first line, so every link to it works; it never
+replaces a rendered or hand-written audit. Refresh rewrites `tasks.md` and
+`runs.md` completely, repairing edits. Edit task documentation, native artifacts,
+or supported reporting metadata to update generated content, then refresh.
+
+It also maintains a generated introduction in `.eval-author/README.md`. It appends
+the section when absent and updates only the content between
+`<!-- BEGIN EVAL AUTHOR REPORT -->` and `<!-- END EVAL AUTHOR REPORT -->`. The
+section is a static introduction: it describes the suite, explains what people
+can learn and do with each tab of `report.html`, notes that the Harbor task and
+job viewers each serve one folder at a time (start a viewer per folder and change
+its address in **Settings**), links `report.html`, `tasks.md`, `runs.md`, and
+`audits.md`, telling agents to read the Markdown reports, notes that report
+content is generated and hand edits are overwritten, and describes the folder
+layout. It holds no task, run, or audit data. Existing setup, suite commands, case descriptions, and
+other authored content outside those markers remain byte-for-byte intact. Never
+replace a suite README with the report. Malformed or duplicate markers stop the
+refresh without publishing any output; repair the markers while preserving the
+content. Maintain operational and rerun guidance outside the marked section for
 both providers.
 
 Display **Proposed**, **Draft**, **Accepted**, or **Unknown** and any status reason in the Tasks
 table in both outputs, using [Task status](shared-prerequisites.md#task-status)
 for authored tasks.
-In the HTML, each status is a badge
-and the reason appears in a popover on hover or keyboard focus; Markdown prints
-the reason as text.
+In the HTML, each status is a badge, a status summary above the table counts each
+status, and the reason appears in a popover on hover or keyboard focus; Markdown
+prints the status in bold and the reason as text.
 Shared journey state owns these decisions; reporting metadata and native run
 scores cannot override them. **Draft** means acceptance is pending or its task
 revision or evidence changed; **Unknown** means no valid task status is available.
@@ -57,26 +76,31 @@ Keep inventory findings such as `found` or `unverified` separate from acceptance
 Refresh after status changes without editing task-local READMEs, which belong
 to the revision checked by execution receipts.
 
-### Saved first-evaluation plan
+### Saved task plans
 
-Project the current `scopes.create.first_eval.plan.tasks` from shared journey
-state into both outputs. Show an unbuilt task as **Proposed** while design
-approval is pending and after approval; keep the design decision separate from
+Project both `scopes.create.first_eval.plan.tasks` and
+`scopes.expand.lifecycle.plan.tasks` through
+[`planned_tasks`](../scripts/task_plan.py), which owns their approval,
+validation, and execution projections. Show an unbuilt task as **Proposed** while design
+approval is pending and after approval; omit unauthored tasks from a declined
+expansion scope. Keep the design decision separate from
 task acceptance, validation, and execution. Use the saved task ID, behavior,
 `expected_result`, and `grading` text without inferring missing descriptions.
 Do not invent artifact paths, create task files, or offer README, source, or
 viewer actions for unbuilt tasks.
 
 Reconcile a proposal with authored inventory through its stable `plan_task_id`
-and the recorded task root in `first_eval.tasks`, including native Gym definitions
-below that root. Use one canonical native definition per bound root and preserve
+and the owning authoring record: `first_eval.tasks` or expansion's
+`lifecycle.creation.tasks[task_key(agreed_row)]`. Include native Gym definitions
+below the recorded root. Use one canonical native definition per bound root and preserve
 the authored task's README content and existing readiness rules. Show separate
-proposed, authored, validated, and executed task counts for the full current plan,
+proposed, authored, validated, and executed task counts for both current plans,
 independent of selected artifact roots; authored rows still respect those roots.
 Authored counts use saved authoring records, including missing or unverified
 tasks. Validation and execution require current bound evidence, not design
 approval or files alone.
-Unrelated discovered tasks remain in the catalog without inflating plan counts.
+Discovered tasks outside either plan remain in the catalog without an inferred
+interaction type or contribution to plan counts.
 
 Refresh after saving or revising a proposal, including task removals, and before
 the first authored-task review. Rebuild proposed rows from the current plan on
@@ -92,7 +116,8 @@ For native NeMo Gym scaffolds, the report finds the nearest task README above th
 environment definition. Document dataset paths, selected rows, and each case's
 input, expected result, and grading there; a workload row does not imply a
 single dataset example or native validation. NeMo Gym run evidence remains linked
-from the suite README; the Runs table reads native Harbor jobs only.
+from the authored run guidance in the suite README, outside its generated section;
+the Runs table reads native Harbor jobs only.
 Harbor actions use the HTML's default viewer URLs; Markdown cannot read browser
 settings or probe a viewer. Use the linked HTML report for configured addresses
 and connection help.
@@ -134,14 +159,14 @@ Refresh after cases are authored, after additions or edits, and after validation
 or actual-agent runs, including failed runs. Refresh again at the final handoff
 and link the report. For [first-task and full-suite review](conversations/first-eval.md#stages-and-review-boundaries),
 use the renderer's leading review action and artifact links before its summaries,
-without a repeated report footer. Completed creation results follow
+without a repeated report footer. Creation results, including incomplete results, follow
 [completed run review](conversations/first-eval.md#completed-run-review) instead.
-For other report handoffs, including incomplete creation results, end the response with the
+For other report handoffs, lead report and supporting-artifact presentation with the
 canonical `REPORTS` sentence in [conversation_templates.py](../scripts/conversation_templates.py),
 containing each artifact link once. Supply the actual paths to
 `.eval-author/report.html` and `.eval-author/README.md`, using the report and suite
 README link labels from the selected conversation flow. Keep both links in
-that closing sentence.
+that sentence, HTML first; the README links the Markdown reports.
 
 Present evaluation findings and report links to the user; describe generation internals
 only when asked. Reuse the settled scope and authorization: a missing report is not
@@ -151,9 +176,9 @@ exit status, readiness result, or proof requirements to make the report succeed.
 A returning refresh reconciles artifacts even if an earlier handoff was interrupted.
 
 Outputs are `.eval-author/report.html`, containing the fixed template and validated
-embedded JSON, and the marked report section in `.eval-author/README.md`. Both
-use the same validated records; authored README content is preserved and is not
-reporting state. `.eval-author/.working/report/state.json` is the authoritative
+embedded JSON, the Markdown reports in `.eval-author/report_markdown/`, and the
+marked introduction in `.eval-author/README.md`. All use the same validated
+records; authored README content is preserved and is not reporting state. `.eval-author/.working/report/state.json` is the authoritative
 report metadata and last inventory snapshot; task status is projected from
 `.eval-author/.working/journey-state.json`. A legacy HTML report is imported
 once when that state is absent; later refreshes use the internal state and repair
@@ -166,8 +191,8 @@ Never hand-edit the HTML or rebuild the UI per task.
 Task READMEs and native evidence take precedence. Refresh repairs a missing or edited generated section while
 preserving surrounding documentation. Deleted artifact records disappear after a complete
 scan; incomplete inventories retain prior in-scope artifact records as unverified.
-State and both outputs are prepared before publication; each file is updated
-atomically, with state committed first. An interruption between updates is repaired
+State and every output are prepared before publication; each file is updated
+atomically, with state committed first and the HTML last. An interruption between updates is repaired
 by the next refresh. An OS advisory lock prevents concurrent refreshes and releases
 automatically when the process exits. Locks and temporary writes stay under
 `.eval-author/.working/report/`.
@@ -257,7 +282,7 @@ For future Harbor suite evaluations, use one native job per invocation, with an
 explicit task set, agent/model configuration, and agreed attempts. Give every
 rerun a fresh job directory. This also applies to a one-task evaluation intended
 for the Runs table. Controls and per-trial proof workflows may keep standalone
-trials when fixed evidence paths are required; they appear under Legacy trials.
+trials when fixed evidence paths are required; they appear under Individual attempts.
 Report refresh reads evidence and never launches, rewrites, or combines runs.
 
 Optional imported `behavior` and `expected_outcome` fields require project-relative
@@ -273,20 +298,20 @@ metadata and task rows to the clearer names, including retained unverified rows.
 These are reporting descriptions, not runtime verifier settings. Refresh uses the
 task's `grading_kind` from reporting metadata first. When none is recorded, it reads
 `Type: Custom code`, `Type: LLM-as-judge`, or `Type: Custom code + LLM-as-judge`
-from the task README's unique Grading section. Missing declarations display
+from the task README's unique Verifier section (legacy Grading and Grader also work). Missing declarations display
 `Not documented`, as do invalid or ambiguous README declarations; refresh does not
 guess from prose. Recording the type in metadata does not change the task revision.
 The type line is excluded from the short verifier description.
 
-The verifier description comes from a unique `## Grader summary` or
-`## Grading summary` section when present. Otherwise, an imported `grading_summary`
+The verifier description comes from a unique `## Verifier summary` section
+(legacy `## Grader summary` and `## Grading summary` also work) when present. Otherwise, an imported `grading_summary`
 may supply a 5–10 word summary derived from the task README, with that README
 listed in `source_refs`. Without either, refresh takes up to ten words from the
-first suitable prose sentence of a unique `## Grading` section, omitting fenced
+first suitable prose sentence of a unique `## Verifier`, `## Grading`, or `## Grader` section, omitting fenced
 code, tables, and verifier-link-only paragraphs. Legacy linked Grading headings
 and `## Expected outcome and grading` sections are also readable. Refresh never
 calls a model to paraphrase the README. Put a concise 5–10 word sentence immediately after the type line in
-Grading for the best automatic description, or supply a sourced summary. Missing,
+Verifier for the best automatic description, or supply a sourced summary. Missing,
 unreadable, empty, ambiguous, or insufficient grading text shows
 "No verifier description documented in README." Imported summaries are not displayed
 when the README is unavailable. Refresh after editing the task documentation.
@@ -304,20 +329,31 @@ and one task URL in browser local storage. Harbor selects the first free port
 in 8080–8089 for either mode; it has no separate task-viewer port default. The
 report starts with jobs on 8080 and tasks on 8081, preserving saved overrides.
 Use the actual address printed by each viewer's launch command when it differs.
-Clicking an action checks that URL's
+Clicking an action attempts to check that URL's
 `/api/config` and the requested item's detail endpoint before navigating in the
 same tab. Verify task source paths and native run IDs so a same-named item in
 another catalog does not silently substitute for the requested item. A running
 viewer can serve existing aliases if its API resolves the correct source path.
 Do not create catalog symlinks or scan arbitrary local ports.
 
-Task mode serves immediate child task directories. If the item is missing or
-the mode is wrong, show the specific problem with Settings and a launch command.
-A three-second timeout or browser-blocked request must say the viewer could not
-be reached, not that it is definitely stopped. Offer retry and direct navigation
-when a browser cannot perform the check. The report itself works offline; only
-viewer clicks make these read-only requests. Verify options and routes against
-the installed version; the initial routes match Harbor 0.20.0.
+Task mode serves immediate child task directories. When the API is readable,
+show a missing item or wrong mode with Settings and a launch command.
+If a cross-origin fetch rejects with a `TypeError`, navigate directly in the
+same tab without requiring the viewer mode, item, or source checks to complete.
+The browser cannot distinguish a blocked check from a stopped viewer; confirm
+the intended task or run on the opened page, which shows the browser's connection
+error if the viewer is stopped. A three-second timeout or same-origin fetch
+failure must say the viewer could not be reached, not that it is definitely
+stopped, and offer retry and direct navigation. The report itself works offline;
+only viewer clicks make these read-only requests. Verify options and routes against
+the installed version; the report routes match Harbor 0.24.0.
+
+After execution, link the exact retained native run results or a verified viewer
+route for that run, including failed and partial runs. If a direct viewer link
+cannot be verified, give the exact viewer launch command, its printed address,
+and the native job identity to select. Never invent a hosted run URL, viewer
+port, or report anchor. Native Gym results remain in the suite README's run
+guidance and retained rollout files; the HTML Runs table supports Harbor only.
 
 Keep the existing walkthrough below: explain the relevant task, run, and saved
 evidence and give the exact verified viewer launch command. Link the HTML as the
@@ -344,7 +380,7 @@ A concise description of the capability or boundary this case exercises.
 
 The observable result that constitutes success for this case.
 
-## Grading
+## Verifier
 
 Type: Custom code
 
@@ -356,13 +392,13 @@ the criteria, expected-data, or judge/rubric files actually used by this task.
 ```
 
 Put `Input` first after the title and optional case/source identification, then
-`Behavior under test`, `Expected result`, and `Grading`. Keep these as separate,
+`Behavior under test`, `Expected result`, and `Verifier`. Keep these as separate,
 nonempty H2 sections. Quote a short request verbatim; for long or structured
 inputs, describe the input shape and link the complete source. Link `instruction.md`
 and the actual fixtures with relative Markdown links, not bare code paths. Keep
-expected answers in Expected result and verifier-only data, outside Input.
+expected behavior in Expected result, outside Input.
 
-Keep the `Grading` heading plain. Record the grading type as `grading_kind` in the
+Keep the `Verifier` heading plain. Existing `Grading` and `Grader` headings remain readable. Record the grading type as `grading_kind` in the
 reporting metadata patch using `Custom code`, `LLM-as-judge`, or
 `Custom code + LLM-as-judge`, based on the actual verifier implementation. A
 standalone `Type:` paragraph with the same values is read only as a fallback when
@@ -375,6 +411,26 @@ For example, link `tests/test.sh`, `tests/verify.py`, and `tests/expected.json`
 only when those files exist and are used. For model or hybrid grading, also link
 the judge implementation and rubric/configuration actually used. A deterministic
 verifier still needs code and criteria links; it does not need an invented judge.
+The Verifier section is the sole home for planned cheat controls and their
+expected rejection. Document them during task authoring, before validation.
+Explain:
+
+- What determines success and which observations or independent sources establish it.
+- Which incorrect or incomplete behaviors must fail each check.
+- Applicable [shortcut controls](task-validation.md#screen-simple-cheats) and their
+  expected rejection. Keep realistic wrong answers and valid alternatives distinct.
+- Concrete reasons for controls that don't apply. Unsupported runtimes and
+  unimplemented controls remain unproven.
+- Unresolved authority or isolation boundaries and links to supporting records.
+
+Keep private reference values, hidden data, and raw attack payloads out of the
+README. Link the private supporting records without copying their contents.
+Audit recommendations and plans retain the rationale and link here once the
+task README exists. They do not duplicate control definitions. Proposal-only
+work does not create a task just to document controls.
+Execution results and status belong in saved state and
+outer reports, so recording them doesn't change the validated task digest.
+
 Finish the task README and its setup/run instructions, checking its links, before
 [preparing validation evidence](task-validation.md#prepare-immutable-inputs).
 Maintain later run results and evidence links in the outer suite README so
@@ -382,7 +438,7 @@ reporting does not change the validated task revision.
 
 Do not combine expected results
 and grading under `Expected outcome and grading`, or replace an existing
-`Grading` heading with that combined heading. Expected result describes success;
+`Verifier`, `Grading`, or `Grader` heading with that combined heading. Expected result describes success;
 Grading explains how it is measured. During task authoring, split a combined
 section into these headings while preserving its substantive content.
 
@@ -464,7 +520,7 @@ For each case, give a short readable description and links to the details:
   task's separate `Expected result` section; keep expected answers distinct
   from the agent's input.
 - **Grading:** what the verifier actually checks, the reward metrics and pass
-  rules, and any known limitation. Link the separate `Grading` section and
+  rules, and any known limitation. Link the separate `Verifier` section and
   verifier. Reuse existing task documentation for detailed explanations.
 - **Source evidence:** when a case was derived from a trace, link the reviewed
   source evidence and derivation notes as provenance. State when no source trace
@@ -525,7 +581,7 @@ the commands. Include:
   Keep the existing Harbor report/viewer entry point; link native Gym and supported
   separate trajectory locations from this guide.
 - **Open readable evidence:** use the installed Harbor viewer for native tasks
-  and jobs. For selected NeMo Gym JSONL records or standalone ATIF, follow
+  and jobs. For selected NeMo Gym JSONL records or ATIF, MLflow, or NeMo Gym traces, follow
   [Local review](local-review.md) to create and link a private `report.html`.
   Save its exact regeneration command, selected source and rows, evidence role,
   and any missing or unsupported content. Introduce that review path in the
@@ -619,8 +675,8 @@ An adapter that records custom action/reply JSON without ATIF can still supply
 case files, trial results, and grading evidence. Explain that its native
 trajectory is unavailable, and link the actual capture by name and path. Do not
 promise that the Trajectory tab contains those actions or send unsupported
-custom JSON through the NeMo Gym/ATIF reader. For supported standalone ATIF or NeMo Gym
-JSONL, link the local reader's HTML report directly and explain its evidence role.
+custom JSON through the local reader. For supported ATIF, MLflow, or NeMo Gym traces
+or NeMo Gym JSONL, link the local reader's HTML report directly and explain its evidence role.
 
 ## Verify the handoff
 

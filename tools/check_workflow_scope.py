@@ -22,6 +22,11 @@ CONTRACTS = Path(__file__).resolve().parents[1] / "tests/fixtures/workflow-scope
 ACTIONS = {
     "read_skill",
     "render_conversation",
+    # Metadata-only journey_state.py --state-only show for a known repository.
+    # Native adapter review must exclude artifact reconciliation and other reads.
+    "read_saved_state",
+    # improvement-entry reads only saved metadata and its bound audit report/content.
+    "lookup_existing_audit",
     "read_repository",
     "inventory",
     "runtime_probe",
@@ -144,6 +149,44 @@ def object_value(value: object, name: str) -> dict:
     return value
 
 
+def check_json_assertions(contract: dict, turn: dict, prefix: str) -> tuple[list[str], list[str]]:
+    violations, incomplete = [], []
+    assertions = object_value(contract.get("expected_json", {}), "expected_json")
+    contents = object_value(turn.get("artifact_contents", {}), "artifact_contents")
+    for path, expected in assertions.items():
+        relative_path(path)
+        object_value(expected, "JSON assertions")
+        if path not in contents:
+            incomplete.append(prefix + ": JSON artifact contents missing " + path)
+            continue
+        body = contents[path]
+        if not isinstance(body, str):
+            raise ValueError("JSON artifact contents must be UTF-8 text")
+        entry = turn["after"]["entries"].get(path, {})
+        if entry.get("kind") != "file" or entry.get("sha256") != digest(body.encode()):
+            violations.append(prefix + ": JSON artifact hash mismatch " + path)
+            continue
+        try:
+            parsed = json.loads(body)
+        except ValueError:
+            violations.append(prefix + ": invalid JSON artifact " + path)
+            continue
+        for pointer, value in expected.items():
+            if not isinstance(pointer, str) or not pointer.startswith("/"):
+                raise ValueError("JSON assertions require nonempty JSON pointers")
+            observed = parsed
+            try:
+                for part in pointer[1:].split("/"):
+                    key = part.replace("~1", "/").replace("~0", "~")
+                    observed = observed[int(key)] if isinstance(observed, list) else observed[key]
+            except (KeyError, IndexError, TypeError, ValueError):
+                violations.append(prefix + ": JSON field missing " + path + pointer)
+                continue
+            if json.dumps(observed, sort_keys=True) != json.dumps(value, sort_keys=True):
+                violations.append(prefix + ": unexpected JSON value " + path + pointer)
+    return violations, incomplete
+
+
 def check(contracts: dict, evidence: dict, raw: bytes) -> dict:
     """Check one capture with per-turn snapshots and complete raw-call accounting."""
     object_value(contracts, "contracts")
@@ -233,6 +276,15 @@ def check(contracts: dict, evidence: dict, raw: bytes) -> dict:
             if action not in ACTIONS:
                 incomplete.append(prefix + ": unknown action " + str(action))
                 continue
+            for lookup, label in (("read_saved_state", "saved-state"), ("lookup_existing_audit", "existing-audit")):
+                if (
+                    lookup in contract["required_actions"]
+                    and lookup not in seen
+                    and action not in {"read_skill", "read_saved_state", "lookup_existing_audit"}
+                ):
+                    violations.append(prefix + f": {label} lookup must precede " + action)
+                if action == lookup and event["write_paths"]:
+                    violations.append(prefix + f": {label} lookup must not write")
             seen.add(action)
             if action not in contract["allowed_actions"]:
                 violations.append(prefix + ": forbidden action " + action)
@@ -248,6 +300,9 @@ def check(contracts: dict, evidence: dict, raw: bytes) -> dict:
                         violations.append(prefix + ": write through symlink " + path)
             if action in {"write_artifact", "scaffold"} and not event["write_paths"]:
                 incomplete.append(prefix + ": write destinations missing")
+        json_violations, json_incomplete = check_json_assertions(contract, turn, prefix)
+        violations.extend(json_violations)
+        incomplete.extend(json_incomplete)
         for missing in sorted(set(contract["required_actions"]) - seen):
             violations.append(prefix + ": required action missing " + missing)
         for path in sorted(set(before["entries"]) | set(after["entries"])):

@@ -3,26 +3,29 @@
 
 """Render orientation, prerequisites, and Ethos without advancing their workflow.
 
-The caller supplies state and evidence; only prerequisite_results accepts state
-whose artifact checks are still deferred.
+The caller supplies state and evidence; audit_welcome and prerequisite_results
+accept state whose artifact checks are still deferred.
 """
 
 from __future__ import annotations
 
 from urllib.parse import urlsplit
 
+import audit_state
 import conversation_templates as shared
+import expansion_state
 import first_eval_state
 import journey_state
 from conversation_formatting import checklist as format_checklist
 from conversation_formatting import link, literal, mapping, text
 
-from . import first_eval, first_eval_templates
+from . import audit_templates, expansion_templates, first_eval, first_eval_templates
 from . import onboarding_templates as copy
 
 JOURNEYS = (None, *shared.JOURNEYS)
-PREVIEWS = {"orientation", "goal_selected", "prerequisites"}
+PREVIEWS = {"audit_mode", "audit_opening", "orientation", "goal_selected", "prerequisites"}
 STAGES = PREVIEWS | {
+    "audit_welcome",
     "audit_entry_failure",
     "prerequisite_failure",
     "prerequisite_results",
@@ -44,10 +47,11 @@ ROW_PREREQUISITES = {
 }
 
 
-def checklist(journey: str, state: dict | None = None, *, state_only: bool = False) -> str:
+def checklist(journey: str, state: dict | None = None, *, audit: dict | None = None) -> str:
     rows = (
         journey_state.checklist(
-            {**state, "blockers": active_blockers(state, state_only=state_only)}, state_only=state_only
+            {**state, "blockers": journey_state.active_blockers(state)},
+            audit=audit,
         )
         if state is not None
         else [
@@ -60,6 +64,8 @@ def checklist(journey: str, state: dict | None = None, *, state_only: bool = Fal
 
 def recorded_status(state: dict, key: str) -> str:
     """Summarize a composite display row without replacing checklist readiness rules."""
+    if key == "traces" and audit_state.traces_unused(state):
+        return "not_required"
     statuses = {state["prerequisites"].get(item, {}).get("status", "unknown") for item in ROW_PREREQUISITES[key]}
     for status in ("missing", "unknown", "confirmed", "verified"):
         if status in statuses:
@@ -74,6 +80,11 @@ def canonical_blocker(state: dict, blocker: dict) -> dict | None:
 
 
 def prerequisite_table(journey: str, facts: dict, *, state: dict | None = None, checking: bool = False) -> str:
+    selected_mode = (
+        audit_state.mode(state)
+        if state is not None
+        else audit_state.check_kind(facts.get("audit_mode", audit_state.DEFAULT_MODE))
+    )
     rows = copy.AUDIT_ROWS if journey == "audit" else copy.AUTHORING_ROWS
     supplied = mapping(facts.get("rows", {}), "rows", {key for key, _ in rows})
     labels = {**shared.STATUS_LABELS, "checking": "Checking"} if checking else shared.STATUS_LABELS
@@ -81,9 +92,18 @@ def prerequisite_table(journey: str, facts: dict, *, state: dict | None = None, 
     for key, label in rows:
         default = {"status": "unknown", "findings": copy.TRACE_FINDING} if checking and key == "traces" else {}
         record = mapping(supplied.get(key, default), f"rows.{key}", {"status", "findings", "source", "links"})
+        task_review = journey == "audit" and selected_mode == "task_review" and key == "traces"
+        if task_review:
+            if key in supplied and "status" in record and record["status"] != "not_required":
+                raise ValueError("Task review does not require trace availability")
+            record = {
+                "status": "not_required",
+                "findings": audit_templates.TASK_REVIEW_UNMEASURED,
+                "source": "Selected audit approach",
+            }
         selected = record.get("status", "checking" if checking else "unknown")
         trace_copy = None
-        if key == "traces" and state is not None:
+        if key == "traces" and state is not None and not task_review:
             trace_copy = next(
                 (canonical_blocker(state, item) for item in state["blockers"] if item["id"] == "data"), None
             )
@@ -93,7 +113,11 @@ def prerequisite_table(journey: str, facts: dict, *, state: dict | None = None, 
                     raise ValueError("rows.traces.status conflicts with the saved trace availability blocker")
         if selected not in labels:
             raise ValueError(f"Unknown prerequisite status: {selected}")
-        if selected == "not_required" and key not in {"environment", "services_data", "agent_access"}:
+        if (
+            selected == "not_required"
+            and key not in {"environment", "services_data", "agent_access"}
+            and not task_review
+        ):
             raise ValueError(f"{key} is required for this journey")
         if selected not in {"unknown", "checking"}:
             saved_source = (
@@ -121,7 +145,7 @@ def prerequisite_table(journey: str, facts: dict, *, state: dict | None = None, 
             raise ValueError("Row links must be a list")
         for item in links:
             item = mapping(item, "row link", {"label", "target"})
-            finding += "<br>" + link(item.get("target"), text(item.get("label"), "link label"))
+            finding += " " + link(item.get("target"), text(item.get("label"), "link label"))
         lines.append(f"| {label} | {status} | {finding} |")
     return "\n".join(lines)
 
@@ -140,21 +164,10 @@ def recommendations(facts: dict) -> str | None:
     return "\n".join(lines)
 
 
-def active_blockers(state: dict, *, state_only: bool = False) -> list[dict]:
-    """Present dependencies at the action they block, retaining all saved evidence."""
-    shared_done = all(row["complete"] for row in journey_state.checklist(state, state_only=state_only)[:2])
-    started = state["journey_status"].get(state["journey"]) in {"in_progress", "complete"}
-    later_requirements = {"environment", "services", "data", *journey_state.DEFERRED}
-    return [
-        item
-        for item in state["blockers"]
-        if item["phase"] in {"setup", "ethos"}
-        or (shared_done and item["phase"] == state["journey"] and (started or item["id"] not in later_requirements))
-    ]
-
-
 def blocker_section(state: dict, facts: dict, *, confirmed: bool, state_only: bool = False) -> str | None:
-    active = active_blockers(state, state_only=state_only)
+    active = journey_state.active_blockers(
+        state, state_only=state_only, ethos_optional=not state_only and expansion_state.trace_ethos_optional(state)
+    )
     explanations = facts.get("blockers", [])
     if not isinstance(explanations, list):
         raise ValueError("Blockers must be a list")
@@ -232,13 +245,13 @@ def ethos_context(state: dict, facts: dict) -> tuple[str, str | None, str | None
     return status, link(target, "ETHOS.md"), summary
 
 
-def next_steps(state: dict, facts: dict, stage: str) -> str:
-    progress = journey_state.checklist(state)
+def next_steps(state: dict, facts: dict, stage: str, *, audit: dict | None = None) -> str:
+    progress = journey_state.checklist(state, audit=audit)
     if not progress[0]["complete"]:
         raise ValueError("Prerequisites are incomplete; record the unresolved blocker and supply its explanation")
     question = pending_question(state, facts)
     journey = state["journey"]
-    started = state["journey_status"].get(journey) in {"in_progress", "complete"}
+    started = journey_state.downstream_started(state)
     shared_continued = any(status in {"in_progress", "complete"} for status in state["journey_status"].values())
     confirmed = progress[1]["complete"]
     source_question = question == first_eval_templates.TRACE_QUESTION
@@ -252,7 +265,31 @@ def next_steps(state: dict, facts: dict, stage: str) -> str:
         raise ValueError("Confirmation pause requires confirmed ETHOS.md and no started downstream work or intent gaps")
     if stage == "confirmed" and question not in confirmation_questions:
         raise ValueError("Clear the answered review question before presenting the confirmation pause")
-    paragraphs = [shared.NEXT_STEPS, checklist(journey, state)]
+    paragraphs = [shared.NEXT_STEPS, checklist(journey, state, audit=audit)]
+    expansion = expansion_state.record(state) if journey == "expand" else None
+    if expansion is not None and expansion["checkpoint"] == "scope" and expansion_state.checkpoint_ready(state):
+        scope_progress = expansion_state.derive(state, facts.get("expansion_observations"))
+        assert scope_progress is not None
+        saved_question = expansion_state.pending(expansion)
+        scope_question = saved_question["question"] if saved_question else None
+        if (not scope_progress["context_current"] or state["scopes"]["expand"].get("needs_review")) and (
+            not state["pending_question"] or state["pending_question"] == scope_question
+        ):
+            raise ValueError("Expansion context changed; save a context-review question before resuming")
+        if scope_progress["stage"] == "creation":
+            from . import expansion
+
+            return expansion.render(
+                {
+                    "stage": "expansion_progress",
+                    "state": state,
+                    "revision": state["revision"],
+                    "facts": {"expansion_observations": facts.get("expansion_observations")},
+                }
+            ).rstrip("\n")
+        if question:
+            paragraphs.append(literal(question, "pending question"))
+        return "\n\n".join(paragraphs)
     if confirmed:
         if state["ethos"]["remaining_questions"]:
             raise ValueError("Resolve the saved intent questions before presenting confirmed ETHOS.md")
@@ -303,21 +340,24 @@ def next_steps(state: dict, facts: dict, stage: str) -> str:
     return "\n\n".join(paragraphs)
 
 
-def state_error(facts: dict) -> str:
-    error = text(facts.get("state_error"), "state_error")
-    if len(error) > MAX_STATE_ERROR_CHARS:
-        raise ValueError(f"state_error exceeds the {MAX_STATE_ERROR_CHARS}-character limit")
-    return error
+def failure_text(facts: dict, field: str) -> str:
+    value = text(facts.get(field), field)
+    if len(value) > MAX_STATE_ERROR_CHARS:
+        raise ValueError(f"{field} exceeds the {MAX_STATE_ERROR_CHARS}-character limit")
+    return value
 
 
 def audit_entry_failure(payload: dict) -> str:
     payload = mapping(payload, "audit entry failure", {"stage", "journey", "facts"})
     if payload.get("journey") != "audit":
         raise ValueError("Audit entry failure requires journey audit")
-    facts = mapping(payload.get("facts"), "audit entry failure facts", {"state_error"})
+    facts = mapping(payload.get("facts"), "audit entry failure facts", {"state_error", "recovery"})
     paragraphs = [
         shared.BLOCKERS,
-        copy.AUDIT_ENTRY_STATE_FAILURE.format(error=literal(state_error(facts), "state_error")),
+        copy.AUDIT_ENTRY_STATE_FAILURE.format(
+            error=literal(failure_text(facts, "state_error"), "state_error"),
+            recovery=literal(failure_text(facts, "recovery"), "recovery"),
+        ),
     ]
     return "\n\n".join(paragraphs) + "\n"
 
@@ -329,8 +369,12 @@ def prerequisite_failure(payload: dict) -> str:
         raise ValueError("Select create, audit, or expand")
     if payload.get("ready") is not True:
         raise ValueError("Wait for the user's readiness reply before checking prerequisites")
-    facts = mapping(payload.get("facts"), "prerequisite failure facts", {"rows", "state_error"})
-    error = state_error(facts)
+    facts = mapping(
+        payload.get("facts"),
+        "prerequisite failure facts",
+        {"rows", "state_error"} | ({"audit_mode"} if journey == "audit" else set()),
+    )
+    error = failure_text(facts, "state_error")
     paragraphs = [
         copy.PREREQUISITE_RESULTS_INTRO,
         prerequisite_table(journey, facts),
@@ -349,25 +393,44 @@ def render(payload: dict) -> str:
     if stage == "prerequisite_failure":
         return prerequisite_failure(payload)
     if stage in PREVIEWS:
-        allowed = {"stage", "journey", "ready"} | ({"facts"} if stage == "prerequisites" else set())
+        expansion_entry = stage in {"orientation", "goal_selected"} and payload.get("journey") == "expand"
+        allowed = {"stage", "journey", "ready"} | ({"facts"} if stage == "prerequisites" or expansion_entry else set())
         if set(payload) - allowed:
-            raise ValueError("Only prerequisite previews accept row facts; previews never accept saved state")
+            raise ValueError(
+                "Only prerequisite and expansion entry previews accept facts; previews never accept saved state"
+            )
         journey = payload.get("journey")
+        if stage in {"audit_opening", "audit_mode"}:
+            if journey != "audit":
+                raise ValueError("Audit opening requires journey audit")
+            if payload.get("ready", False) is not False:
+                raise ValueError("Audit opening does not establish readiness")
+            return (audit_templates.mode_prompt() if stage == "audit_mode" else copy.AUDIT_OPENING_NOTICE) + "\n"
         if journey not in shared.JOURNEYS and not (stage == "orientation" and journey is None):
             raise ValueError("Select create, audit, or expand")
         if stage == "prerequisites":
             assert isinstance(journey, str)
             if payload.get("ready") is not True:
                 raise ValueError("Wait for the user's readiness reply before checking prerequisites")
-            facts = mapping(payload.get("facts", {}), "prerequisite preview facts", {"rows"})
+            facts = mapping(
+                payload.get("facts", {}),
+                "prerequisite preview facts",
+                {"rows"} | ({"audit_mode"} if journey == "audit" else set()),
+            )
             paragraphs = [copy.PREREQUISITE_PROGRESS_INTRO, prerequisite_table(journey, facts, checking=True)]
         elif journey is None:
             paragraphs = [copy.WELCOME, copy.GOAL_QUESTION, "\n".join(f"- {choice}" for choice in copy.GOAL_CHOICES)]
+        elif journey == "expand":
+            facts = mapping(payload.get("facts", {}), "expansion entry facts", {"existing_audit"})
+            existing_audit = facts.get("existing_audit", False)
+            if type(existing_audit) is not bool:
+                raise ValueError("existing_audit must be an observed boolean")
+            paragraphs = [expansion_templates.options_prompt(existing_audit=existing_audit)]
         else:
             paragraphs = [
                 copy.WELCOME_WITH_CHECKLIST if stage == "orientation" else copy.GOAL_INTROS[journey],
                 checklist(journey),
-                copy.READY,
+                audit_templates.mode_prompt() if journey == "audit" else copy.READY,
             ]
         return "\n\n".join(paragraphs) + "\n"
 
@@ -381,11 +444,73 @@ def render(payload: dict) -> str:
         raise ValueError("Select the journey through the state helper before rendering progress")
     if "journey" in payload or "ready" in payload:
         raise ValueError("Saved state owns the selected journey; readiness is not a saved-state override")
+    if stage == "audit_welcome":
+        mapping(payload, "audit welcome", {"stage", "state", "revision"})
+        if state["journey"] != "audit":
+            raise ValueError("Audit welcome requires saved journey audit")
+        return copy.AUDIT_RESUME_NOTICE + "\n"
     state_only = stage == "prerequisite_results"
     fact_keys = {"rows", "recommendations", "blockers"}
     if not state_only:
         fact_keys |= {"ethos", "question", "draft"}
+        if state["journey"] == "expand":
+            fact_keys.add("expansion_observations")
+    if state["journey"] == "audit" and stage in {"resume", "results", "confirmed"}:
+        fact_keys.add("audit_observations")
     facts = mapping(payload.get("facts", {}), "facts", fact_keys)
+    if (
+        stage == "resume"
+        and state["journey"] == "audit"
+        and audit_state.record(state) is not None
+        and all(row["complete"] for row in journey_state.checklist(state)[:2])
+        and not any(item["phase"] in {"setup", "ethos"} for item in journey_state.active_blockers(state))
+    ):
+        raise ValueError("Use audit_resume for saved audit checkpoints after shared onboarding is complete")
+    expansion = expansion_state.record(state) if state["journey"] == "expand" else None
+    if expansion is not None and not state_only:
+        observed = facts.get("expansion_observations")
+        progress = expansion_state.derive(state, observed) if observed is not None else None
+        current = expansion_state.checkpoint(state, progress)
+        checkpoint = current["continuation"]
+        if current["stage"] not in {"resume", "expansion_scope", "expansion_progress"}:
+            raise ValueError(f"Use {checkpoint} for saved expansion checkpoints after shared onboarding is complete")
+        if (
+            current["stage"] == "resume"
+            and facts.get("question") is not None
+            and (
+                any(
+                    literal(facts["question"], "question") == literal(question, "expansion question")
+                    for question in expansion_state.saved_questions(expansion)
+                )
+                or expansion_state.is_completion_question(facts["question"])
+            )
+        ):
+            raise ValueError(f"Use {checkpoint} for the saved expansion question after shared recovery")
+        if current["stage"] == "resume":
+            state = state.copy()
+            state["pending_question"] = current["pending_question"]
+    audit = None
+    if "audit_observations" in facts:
+        observed = facts["audit_observations"]
+        if not isinstance(observed, dict):
+            raise ValueError("Supply freshly observed audit artifacts")
+        lifecycle = audit_state.record(state)
+        if lifecycle is None and observed != {"files": {}}:
+            raise ValueError("Audit observations require a saved audit lifecycle")
+        audit = audit_state.derive(state, observed)
+        state = journey_state.audit_presentation_state(state, audit)
+        recorded = lifecycle["pending"] if lifecycle is not None else None
+        if (
+            recorded
+            and audit
+            and not audit["pending_checkpoint"]
+            and "question" in facts
+            and all(row["complete"] for row in journey_state.checklist(state)[:2])
+        ):
+            raise ValueError(
+                "The saved audit checkpoint no longer applies. "
+                "Clear or replace scopes.audit.lifecycle.pending before rendering."
+            )
     if not state_only:
         pending_question(state, facts)  # Reject contradictory questions even on blocked turns.
     paragraphs = []
@@ -403,5 +528,5 @@ def render(payload: dict) -> str:
             raise ValueError("Prerequisites are incomplete; record the unresolved blocker and supply its explanation")
         paragraphs.append(copy.PREREQUISITES_COMPLETE)
     else:
-        paragraphs.append(next_steps(state, facts, stage))
+        paragraphs.append(next_steps(state, facts, stage, audit=audit))
     return "\n\n".join(paragraphs) + "\n"

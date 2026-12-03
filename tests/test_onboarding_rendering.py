@@ -73,6 +73,96 @@ def presentation(onboarding, stage):
     return {"stage": stage, "state": state, "revision": state["revision"], "facts": facts}
 
 
+@pytest.mark.parametrize("stage", ["orientation", "goal_selected"])
+@pytest.mark.parametrize("available", [None, False, True])
+def test_expansion_entry_offers_existing_findings_only_when_detected(onboarding, monkeypatch, stage, available):
+    state, renderer, _, _, _ = onboarding
+    request = {"stage": stage, "journey": "expand"}
+    if available is not None:
+        request["facts"] = {"existing_audit": available}
+    before = deepcopy(request)
+
+    def no_io(*_args, **_kwargs):
+        pytest.fail("Expansion menu rendering must use the supplied detection without I/O")
+
+    monkeypatch.setattr(Path, "open", no_io)
+    monkeypatch.setattr(state, "load_state", no_io)
+    monkeypatch.setattr(state, "save", no_io)
+    output = renderer.render(request)
+    assert ("Address findings from an existing audit" in output) is (available is True)
+    assert "Audit your suite to identify improvements" in output
+    assert output.endswith("What would you like to work on?\n")
+    assert renderer.render(request) == output and request == before
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, "true", [], {}])
+def test_expansion_entry_rejects_nonboolean_audit_detection(onboarding, value):
+    with pytest.raises(ValueError, match="observed boolean"):
+        onboarding[1].render({"stage": "orientation", "journey": "expand", "facts": {"existing_audit": value}})
+
+
+@pytest.mark.parametrize("journey", [None, "create", "audit"])
+def test_existing_audit_fact_is_scoped_to_expansion_entry(onboarding, journey):
+    with pytest.raises(ValueError, match="previews never accept saved state"):
+        onboarding[1].render({"stage": "orientation", "journey": journey, "facts": {"existing_audit": True}})
+
+
+@pytest.mark.parametrize("stage", ["orientation", "goal_selected"])
+def test_expansion_entry_cli_accepts_complete_stdin_payload(onboarding, stage):
+    request = {"stage": stage, "journey": "expand", "facts": {"existing_audit": True}}
+    script = Path(__file__).resolve().parents[1] / "skills/eval-author/scripts/conversation_renderer.py"
+    completed = subprocess.run(
+        [sys.executable, "-B", str(script), "--input", "-"],
+        input=json.dumps(request),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert completed.stdout == onboarding[1].render(request)
+    assert "Address findings from an existing audit" in completed.stdout
+
+
+@pytest.mark.parametrize("stage", ["orientation", "goal_selected", "audit_mode"])
+def test_new_audit_collects_approach_without_readiness_or_repository_access(onboarding, monkeypatch, stage):
+    state_helper, renderer, _, _, _ = onboarding
+
+    def no_io(*_args, **_kwargs):
+        pytest.fail("The initial approach choice must not inspect or save repository context")
+
+    monkeypatch.setattr(Path, "open", no_io)
+    monkeypatch.setattr(state_helper, "now", no_io)
+    output = renderer.render({"stage": stage, "journey": "audit"})
+    assert "How would you like to audit your evaluations?" in output
+    assert "Review tasks only" in output
+    assert "Full review with measured evaluation runs" in output
+    assert "Uses additional tokens." in output
+    assert "Ready to get started?" not in output
+    if stage == "audit_mode":
+        assert "Welcome" not in output and "- [ ]" not in output
+
+
+@pytest.mark.parametrize("facts", [{}, {"audit_mode": "task_review"}])
+def test_task_review_preview_exempts_traces_without_claiming_they_exist(onboarding, facts):
+    _, renderer, _, _, _ = onboarding
+    output = renderer.render({"stage": "prerequisites", "journey": "audit", "ready": True, "facts": facts})
+    assert "| Traces from completed evaluation runs | Not needed now |" in output
+    assert "unmeasured" in output and "Confirmed by you" not in output
+
+
+def test_task_review_results_ignore_historical_trace_blocker(onboarding):
+    _, renderer, _, state, _ = onboarding
+    state["journey"] = "audit"
+    state["scopes"]["audit"] = {"mode": {"kind": "task_review", "source": "User selected task review"}}
+    state["blockers"] = [{"id": "data", "phase": "setup", "message": "Earlier measured audit lacked traces"}]
+    state["prerequisites"]["data"] = {"status": "missing", "source": "Earlier availability answer"}
+    output = renderer.render(
+        {"stage": "prerequisite_results", "state": state, "revision": state["revision"], "facts": {}}
+    )
+    assert "| Traces from completed evaluation runs | Not needed now |" in output
+    assert "### Blockers" not in output
+    assert "prerequisites for reviewing ETHOS.md are complete" in output
+
+
 def test_unblocked_results_keep_recommendations_before_next_steps(onboarding, monkeypatch):
     state_helper, renderer, shared, state, _ = onboarding
     payload = presentation(onboarding, "results")
@@ -303,13 +393,194 @@ def test_goal_switch_does_not_infer_a_new_source_pause(onboarding):
     assert flow.TRACE_QUESTION not in output and "confirmed and validated" not in output
 
 
-def test_audit_entry_failure_renders_only_escaped_saved_progress_error_without_io(onboarding, monkeypatch):
+@pytest.mark.parametrize("origin", ["create", "expand"])
+@pytest.mark.parametrize("status", ["in_progress", "complete"])
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Are these the evaluation suites you want to audit?",
+        "Are the Intended coverage checks and evidence requirements right?",
+    ],
+)
+def test_audit_resume_asks_only_the_unresolved_decision_after_prior_journey(onboarding, origin, status, question):
+    _, renderer, shared, state, _ = onboarding
+    copy = importlib.import_module("conversation_flows.onboarding_templates")
+    confirmed_request(onboarding)
+    state["journey"] = "audit"
+    state["journey_status"][origin] = status
+    state["prerequisites"]["data"] = {
+        "status": "confirmed",
+        "source": "User confirms saved traces from completed evaluations",
+    }
+    state["pending_question"] = question
+    state["next_handoff"] = "eval-author-audit"
+    request = {"stage": "resume", "state": state, "revision": state["revision"], "facts": {"question": question}}
+    output = renderer.render(request)
+    assert output.rstrip().endswith(question) and output.count(question) == 1
+    assert output.count(shared.NEXT_STEPS) == 1
+    assert output.count("- [x]") == 2 and output.count("- [ ]") == 1
+    assert shared.JOURNEYS["audit"] in output
+    assert copy.WELCOME not in output and copy.READY not in output
+    assert all(pause not in output for pause in copy.CONTINUATION.values())
+    assert "confirmed and validated" not in output and copy.TABLE_HEADER not in output
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"state": {}},
+        {"revision": 7},
+        {"facts": {}},
+        {"ready": True},
+        {"ready": None},
+        {"journey": "create"},
+        {"journey": "expand"},
+        {"journey": None},
+    ],
+)
+def test_audit_opening_rejects_context_and_readiness_claims(onboarding, patch):
+    renderer = onboarding[1]
+    with pytest.raises(ValueError):
+        renderer.render({"stage": "audit_opening", "journey": "audit", **patch})
+
+
+@pytest.mark.parametrize("trace_status", ["confirmed", "unknown", "missing"])
+def test_audit_welcome_preserves_saved_progress_without_claiming_artifact_confirmation(
+    onboarding, monkeypatch, trace_status
+):
+    state_helper, renderer, shared, state, _ = onboarding
+    copy = importlib.import_module("conversation_flows.onboarding_templates")
+    confirmed_request(onboarding)
+    state["journey"] = "audit"
+    state["scopes"]["audit"] = {"mode": {"kind": "measured", "source": "User chose measured audit"}}
+    state["journey_status"]["audit"] = "complete"
+    state["pending_question"] = "Which completed runs should this audit use?"
+    state["next_handoff"] = "eval-author-audit"
+    state["prerequisites"]["data"] = {"status": trace_status, "source": "Saved trace availability answer"}
+    state["blockers"] = (
+        [] if trace_status == "confirmed" else [{"id": "data", "phase": "setup", "message": "Traces required"}]
+    )
+    request = {"stage": "audit_welcome", "state": state, "revision": state["revision"]}
+    before = deepcopy(request)
+
+    def unexpected_io(*args, **kwargs):
+        pytest.fail("The early audit welcome must not inspect artifacts, write state, or read clocks")
+
+    monkeypatch.setattr(Path, "open", unexpected_io)
+    monkeypatch.setattr(state_helper, "now", unexpected_io)
+    monkeypatch.setattr(state_helper.first_eval_state, "observe", unexpected_io)
+    output = renderer.render(request)
+
+    assert output == copy.AUDIT_RESUME_NOTICE + "\n"
+    assert "- [" not in output and copy.WELCOME not in output
+    assert copy.READY not in output and state["pending_question"] not in output
+    assert all(pause not in output for pause in copy.CONTINUATION.values())
+    assert "confirmed and validated" not in output and copy.TABLE_HEADER not in output
+    assert renderer.render(request) == output and request == before
+
+    if trace_status != "confirmed":
+        blocked = renderer.render(
+            {
+                "stage": "prerequisite_results",
+                "state": state,
+                "revision": state["revision"],
+                "facts": {"blockers": [{"id": "data", "skill_link": "/skills/eval-author-audit/SKILL.md"}]},
+            }
+        )
+        assert shared.BLOCKERS in blocked and "Saved evaluation traces" in blocked
+        assert copy.AUDIT_RESUME_NOTICE not in blocked and copy.WELCOME not in blocked
+        assert request == before
+
+
+@pytest.mark.parametrize("origin", ["create", "expand"])
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_audit_welcome_after_initialize_keeps_saved_answers_without_an_approval_recap(
+    onboarding, monkeypatch, origin, confirmed
+):
+    helper, renderer, _, state, _ = onboarding
+    copy = importlib.import_module("conversation_flows.onboarding_templates")
+    if confirmed:
+        confirmed_request(onboarding, question="Review the completed authoring results")
+    state["journey"] = origin
+    state["blockers"] = []
+    state["scopes"][origin] = {"cases": ["refund"], "confirmed": True}
+    for key in helper.PREREQUISITES:
+        state["prerequisites"][key] = {"status": "verified", "source": "Earlier authoring check"}
+    repo = Path(state["repository"])
+    helper.save(repo, state)
+    original = deepcopy(state)
+
+    def unexpected_artifacts(*args, **kwargs):
+        pytest.fail("Audit entry must defer artifact inspection")
+
+    monkeypatch.setattr(helper, "ethos_digest", unexpected_artifacts)
+    monkeypatch.setattr(helper, "draft_digest", unexpected_artifacts)
+    monkeypatch.setattr(helper.first_eval_state, "observe", unexpected_artifacts)
+    audit = helper.initialize(repo, journey="audit", state_only=True)
+    saved_bytes = helper.state_path(repo).read_bytes()
+    output = renderer.render({"stage": "audit_welcome", "state": audit, "revision": audit["revision"]})
+
+    assert output == copy.AUDIT_RESUME_NOTICE + "\n"
+    assert "- [" not in output and "ETHOS.md" not in output
+    assert copy.READY not in output
+    assert audit["ethos"] == original["ethos"]
+    for key, answer in original["prerequisites"].items():
+        assert audit["prerequisites"][key]["source"] == answer["source"]
+    assert helper.state_path(repo).read_bytes() == saved_bytes
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"state": None},
+        {"revision": 999},
+        {"revision": None},
+        {"journey": "audit"},
+        {"ready": True},
+        {"facts": {"question": "Continue?"}},
+    ],
+)
+def test_audit_welcome_rejects_missing_state_and_presentation_overrides(onboarding, patch):
+    _, renderer, _, state, _ = onboarding
+    state["journey"] = "audit"
+    request = {"stage": "audit_welcome", "state": state, "revision": state["revision"], **patch}
+    with pytest.raises(ValueError):
+        renderer.render(request)
+
+
+@pytest.mark.parametrize("journey", ["create", "expand"])
+def test_audit_welcome_requires_the_saved_audit_journey(onboarding, journey):
+    _, renderer, _, state, _ = onboarding
+    state["journey"] = journey
+    with pytest.raises(ValueError, match="requires saved journey audit"):
+        renderer.render({"stage": "audit_welcome", "state": state, "revision": state["revision"]})
+
+
+def test_audit_welcome_cli_uses_saved_snapshot_without_a_readiness_preview(onboarding):
+    _, renderer, _, state, _ = onboarding
+    state["journey"] = "audit"
+    request = {"stage": "audit_welcome", "state": state, "revision": state["revision"]}
+    result = subprocess.run(
+        [sys.executable, "-B", renderer.__file__, "--input", "-"],
+        input=json.dumps(request),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout == renderer.render(request)
+    assert "audit_welcome" not in renderer.PREVIEWS
+
+
+def test_audit_entry_failure_renders_escaped_error_reason_and_recovery_without_io(onboarding, monkeypatch):
     state_helper, renderer, shared, _, _ = onboarding
     copy = importlib.import_module("conversation_flows.onboarding_templates")
     request = {
         "stage": "audit_entry_failure",
         "journey": "audit",
-        "facts": {"state_error": "Saved **state** is corrupt | <foreign>\n# injected"},
+        "facts": {
+            "state_error": "Saved **state** is corrupt | <foreign>\n# injected",
+            "recovery": "Restore a *known valid copy* | <backup>\n# recovery",
+        },
     }
     before = deepcopy(request)
 
@@ -320,8 +591,13 @@ def test_audit_entry_failure_renders_only_escaped_saved_progress_error_without_i
     for name in ("now", "load_state", "initialize", "update", "save"):
         monkeypatch.setattr(state_helper, name, unexpected_io)
     output = renderer.render(request)
-    escaped = "Saved \\*\\*state\\*\\* is corrupt &#124; &lt;foreign&gt; \\# injected"
-    assert output == shared.BLOCKERS + "\n\n" + copy.AUDIT_ENTRY_STATE_FAILURE.format(error=escaped) + "\n"
+    escaped = r"Saved \*\*state\*\* is corrupt &#124; &lt;foreign&gt; \# injected"
+    recovery = r"Restore a \*known valid copy\* &#124; &lt;backup&gt; \# recovery"
+    assert output == (
+        shared.BLOCKERS + "\n\n" + copy.AUDIT_ENTRY_STATE_FAILURE.format(error=escaped, recovery=recovery) + "\n"
+    )
+    assert "I’m pausing audit checks because" in output
+    assert "reload saved progress and continue" in output
     assert renderer.render(request) == output and request == before
     assert copy.WELCOME not in output and copy.READY not in output
     assert copy.TABLE_HEADER not in output and "- [x]" not in output and "- [ ]" not in output
@@ -339,14 +615,18 @@ def test_audit_entry_failure_renders_only_escaped_saved_progress_error_without_i
         {"journey": "create"},
         {"journey": "expand"},
         {"journey": None},
-        {"facts": {"state_error": "Unreadable state", "rows": {}}},
-        {"facts": {"state_error": "Unreadable state", "question": "Continue?"}},
+        {"facts": {"state_error": "Unreadable state", "recovery": "Restore access", "rows": {}}},
+        {"facts": {"state_error": "Unreadable state", "recovery": "Restore access", "question": "Continue?"}},
         {"facts": {}},
     ],
 )
 def test_audit_entry_failure_rejects_readiness_state_and_unrelated_facts(onboarding, patch):
     _, renderer, _, _, _ = onboarding
-    request = {"stage": "audit_entry_failure", "journey": "audit", "facts": {"state_error": "Unreadable state"}}
+    request = {
+        "stage": "audit_entry_failure",
+        "journey": "audit",
+        "facts": {"state_error": "Unreadable state", "recovery": "Restore read access to journey-state.json"},
+    }
     request.update(patch)
     before = deepcopy(request)
     with pytest.raises(ValueError):
@@ -354,20 +634,35 @@ def test_audit_entry_failure_rejects_readiness_state_and_unrelated_facts(onboard
     assert request == before
 
 
-@pytest.mark.parametrize("error", [None, "", "  ", [], "x" * 2001])
-def test_audit_entry_failure_requires_a_bounded_nonempty_error(onboarding, error):
+@pytest.mark.parametrize("field", ["state_error", "recovery"])
+@pytest.mark.parametrize("value", [None, "", "  ", [], "x" * 2001])
+def test_audit_entry_failure_requires_bounded_nonempty_error_and_recovery(onboarding, field, value):
     _, renderer, _, _, _ = onboarding
-    with pytest.raises(ValueError):
-        renderer.render({"stage": "audit_entry_failure", "journey": "audit", "facts": {"state_error": error}})
-    boundary = renderer.render(
-        {"stage": "audit_entry_failure", "journey": "audit", "facts": {"state_error": "x" * 2000}}
-    )
-    assert "x" * 2000 in boundary
+    request = {
+        "stage": "audit_entry_failure",
+        "journey": "audit",
+        "facts": {"state_error": "Unreadable state", "recovery": "Restore access to the saved state file"},
+    }
+    request["facts"][field] = value
+    with pytest.raises(ValueError, match=field):
+        renderer.render(request)
+    request["facts"][field] = "x" * 2000
+    assert "x" * 2000 in renderer.render(request)
+    del request["facts"][field]
+    with pytest.raises(ValueError, match=field):
+        renderer.render(request)
 
 
 def test_audit_entry_failure_cli_stdin_matches_rendering_and_is_not_a_preview(onboarding, tmp_path):
     _, renderer, _, _, _ = onboarding
-    request = {"stage": "audit_entry_failure", "journey": "audit", "facts": {"state_error": "Foreign saved state"}}
+    request = {
+        "stage": "audit_entry_failure",
+        "journey": "audit",
+        "facts": {
+            "state_error": "Foreign saved state",
+            "recovery": "Confirm the repository move before using rebind with the reported path and revision",
+        },
+    }
     script = str(Path(renderer.__file__))
     expected = renderer.render(request)
     result = subprocess.run(

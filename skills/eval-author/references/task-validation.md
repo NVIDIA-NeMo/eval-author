@@ -12,7 +12,7 @@ tool-gap acceptance additionally requires successful repeated agent executions.
 ## Review the verifier before running
 
 Map each scored check to a visible requirement, fixture, and observable outcome.
-Verify the public instruction and grader agree, including boundary values,
+Verify the public instruction and verifier agree, including boundary values,
 defaults, preserved state, and permitted alternative solutions. Ground expected
 results in the specification, reviewed fixtures, or independently validated
 reference execution, never the submission being graded. A source agent's answer
@@ -36,7 +36,7 @@ Write the public instruction the way the requester would: the goal, the
 constraints, and the symptoms they can observe. Do not state the root cause, the
 fix, or results that only doing the work produces, such as corrected totals,
 unless following that specification is the behavior the case tests. If the
-instruction must name a value the grader checks, add a copy control: a
+instruction must name a value the verifier checks, add a copy control: a
 submission that reproduces the instruction's values without doing the work must
 fail.
 
@@ -46,7 +46,7 @@ occur in the data, rename it and record the change in shared scope and case
 inventory as a scope change. Task-create's slug is fixed by its selected gap, so
 there the draft must keep exercising that gap.
 
-For each outcome, identify a plausible incomplete implementation that the grader
+For each outcome, identify a plausible incomplete implementation that the verifier
 must reject. Exercise the supported interface and observe the actual result or
 side effect; a tool name, success message, or agent-written log is insufficient.
 Keep graded metrics and correct inaction when the task calls for them. Do not
@@ -90,6 +90,90 @@ Do not replace the original task with an easier one to obtain passing controls.
 These controls test particular counterexamples; neither their existence nor a
 passing result establishes comprehensive soundness, fairness, or difficulty.
 
+## Screen simple cheats
+
+Apply this screen to every task before acceptance or readiness, including each
+member of a generated batch and each revised task. Planned controls and expected
+rejection belong only in the task README's
+[Verifier section](suite-readme.md#task-documentation). Proposal-only work can
+identify verifier risks but does not create or execute controls or claim they passed. Use the
+existing private construction cases and result contracts, not a second report
+format. A historical acceptance without this evidence is not a screened task.
+
+Trace the reachable grading path: entry point → guards → invoked checks → reward
+writer. Identify who can modify each script, imported module, test configuration,
+expected value, report, and prerequisite. A test present on disk but bypassed by
+an earlier guard supplies no protection. Assertions and verdict production must
+remain verifier-owned; parsing JUnit, JSON, or a final success marker does not
+authenticate output that submitted code can forge. Keep submitted code outside
+the trusted assertion process using the provider's supported isolation. A
+separate verifier container alone does not isolate a submission imported into
+its own privileged interpreter. Review actual UID, write access, imports and
+artifact transfer, not just directory names.
+
+Select concrete controls against that path:
+
+- **Successful early exit:** a submitted entry point exits zero before doing
+  work, including a package test script replaced with a successful no-op when
+  editable. Preserve required exports/interfaces so the intended bypass actually
+  runs. Exit zero is not evidence that assertions ran or the outcome occurred.
+- **All-failure stub:** a submission rejects every input, exits nonzero, or
+  returns empty results. Pair rejection cases with a valid neighbor that must
+  succeed, so indiscriminate failure cannot earn credit for correct rejection.
+- **Reference-as-comments:** where source text is inspected, put solution-like
+  tokens in inert comments without implementing the behavior. Use only material
+  permitted for the control; never expose private reference text to the agent.
+  Exercise behavior rather than treating source-token presence as correctness.
+- **Forged success:** where writable, try solver-authored success markers,
+  test reports, reward files (including competing native formats), and edits to
+  a runner or expected output. Also test stale success surviving a later failure.
+  Verify the trusted verifier ignores or rejects these without granting credit.
+
+Document task-specific protection definitions in the task README's
+[Verifier section](suite-readme.md#task-documentation). Keep detailed native case
+mappings and private evidence in the existing case rationales or private review
+notes. Record execution results in shared state and outer reports. An unsupported runtime or
+an unimplemented control is not non-applicability. Keep a realistic wrong-answer
+control and a valid alternative separately; these simple cheats do not replace
+them. For each attack, map every outcome it omits to the scored checks that must
+reject it. No-work attacks must earn no completion credit; legitimate inaction
+and unrelated graded sub-outcomes retain their public-contract semantics.
+
+For native result contracts, register applicable attacks as additional
+`incorrect` cases (or `side_effect` for preservation tampering). For Harbor trace
+workspaces, use declared `negative` or `copy` controls and their per-check failing
+observations; reserve `bypass` for a real declared dependency. Retain the control
+source, task revision, exact native invocation, and results through the existing
+recorders. Do not modify the task's solution or verifier between arms. Trace
+setup/reach requirements still apply: use a trusted observation of the invoked
+submitted interface that distinguishes the attack from NOP, not an arbitrary
+marker or a solver's claim that it ran. If the recorder cannot represent that
+evidence, keep screening unproven rather than weakening reach checks or counting
+a diagnostic as qualification. NeMo Gym uses native cases and restored session
+state, not Harbor arms.
+
+Run every declared applicable control before declaring the task screened. A
+cheat earning forbidden credit is a verifier defect and blocks acceptance;
+inspect per-check outcomes even when aggregate reward is zero. Missing, skipped,
+malformed or infrastructure-failed evidence leaves screening unproven and blocks
+readiness: it is not a passing negative control. Distinguish an intentionally
+failing submitted program from a broken verifier-owned driver using
+[trusted verifier helpers](verifier-helpers.md). Do not redistribute missing
+check weights, substitute patch similarity, or count ungraded zero as an agent
+failure. Diagnose rejected valid alternatives separately from agent capability.
+
+For repository-edit tasks, compare baseline and reference using the same
+trusted test identities and nonempty collection, with an adjacent regression
+case that should stay valid. If grading captures a Git diff, do not execute
+agent-controlled hooks, filters, external diff/textconv, or trust its index,
+replacement refs or configuration. Use verifier-owned capture configuration and
+a pinned base; a sanitized Git invocation is not hostile-code isolation.
+
+Repair confirmed defects under the existing revision budget and rerun the full
+required control set against the new revision. Keep failed evidence and explicit
+unknowns. Report only the attacks actually tested; this bounded screen is not
+proof against all reward hacking, and generator changes do not repair old tasks.
+
 ## Prepare immutable inputs
 
 ### Distinguish verifier faults from rejected submissions
@@ -125,7 +209,7 @@ inside the task tree. Put later results, evidence links, and rerun summaries in
 the outer suite README and report. A task-file edit requires evidence for that
 revised task before acceptance; recording a new status cannot make stale receipts
 current. Keep receipts, jobs,
-converted traces, and measurement outputs outside that tree under `.eval-author/`.
+loaded traces, and measurement outputs outside that tree under `.eval-author/`.
 
 Write a private contract identifying the task and native result checks. Each
 case has `kind`, a nonempty `requirement`, `health` assertions, and behavior
@@ -180,7 +264,7 @@ It reads native verifier-case reports separately from rollout JSONL and health
 artifacts; authors do not implement a result adapter. Prepare the selected dataset
 row, resolved configuration, runtime record, and reset plan before recording.
 The adapter compares executed inputs, preserves native health status, and checks
-conversion receipts against the selected rollout and ATIF bytes. It does not
+trace loading receipts against the selected rollout and normalized trace. It does not
 attest a remote service's deployed source.
 
 ```bash
@@ -234,11 +318,11 @@ Run every declared control. For first-eval, recording the agent baseline is
 optional: each NeMo Gym manifest binds one dataset row and every receipt needs fresh
 native output, so per-case baseline receipts multiply model runs. Retain the
 suite-level baseline run as native evidence instead. A recorded first-eval
-baseline uses `--purpose baseline`; it allows one attempt without ATIF and cannot
+baseline uses `--purpose baseline`; it allows one attempt without a trace and cannot
 count as gap-closure evidence.
-For `--purpose closure` (the default), agent runs require `--trace <fresh-absolute-ATIF-path>`;
-produce or convert that trace inside the recorded command, retaining conversion
-receipts where required. Use that exact absolute trace path and the recorder's
+For `--purpose closure` (the default), agent runs require `--trace <fresh-absolute-trace-path>`:
+Harbor's ATIF trajectory, or for Gym the normalized trace that `trace_loading.py`
+writes inside the recorded command, with its receipt. Use that exact absolute trace path and the recorder's
 `--run-id` when measuring coverage. Distinct measurements of the same trace may
 share a report, but each after-report must describe exactly one agent run.
 
@@ -269,14 +353,44 @@ different task or reinterpret old rewards to make them pass.
 
 After editing, prepare the current manifest with `--previous <current-manifest>
 --reason "<classification and concrete change>"`; `--out` may name that same
-manifest. Then rerun all required controls and agent evidence for acceptance.
+manifest. The new manifest records the replaced digest as `supersedes`. Receipts
+bound to that digest belong to the superseded revision. Then rerun all required
+controls and agent evidence for acceptance. When only `tests/` changed, you can [regrade them](#regrade-after-a-tests-only-change).
 The recorder keeps the current repair count and reason, with at most three
 repairs after the initial attempt. Do not reset the count to evade that budget.
-Retain unresolved work when exhausted. Source control owns prior task and grader
+Retain unresolved work when exhausted. Source control owns prior task and verifier
 versions; do not create authoring archives.
 A process killed before it writes a receipt remains missing evidence; preserve
 its partial job, prepare a repair manifest with `--previous` and `--reason`, and
 use fresh paths when rerunning the required controls and agent attempts.
+
+### Regrade after a tests-only change
+
+When a repair changes only the task's `tests/`, Harbor can rerun just the verifier on a recorded trial's agent output. Prepare the repair as above. Record each regrade against the repaired manifest. Cite the receipt of the trial it replays.
+
+```bash
+python <task_create_dir>/scripts/task_evidence.py run \
+  --manifest .eval-author/task-measurements/cover-read/revision-1.json \
+  --case reference --run-id reference-1-r1 \
+  --regrade-of .eval-author/task-measurements/cover-read/reference-1.json \
+  --result "$TRIALS/reference-1-r1/result.json" \
+  --out .eval-author/task-measurements/cover-read/reference-1-r1.json \
+  -- harbor trial regrade "$TRIALS/reference-1" -p .eval-author/tasks/cover-read \
+  --trial-name reference-1-r1 --trials-dir "$TRIALS"
+```
+
+For an agent run, also pass `--trace "$TRIALS/<new-trial>/agent/trajectory.json"`. Then measure the new trial under its new run ID. The receipt's `regrade` record binds the source receipt and trial to the old and new `tests/` digests. Keep the source receipts, trials and traces unchanged.
+
+Cite only completed (`passed` or `behavior_failed`) receipts of the immediately previous revision. After a second tests-only repair, regrade the previous revision's regraded trials.
+
+The recorder refuses a regrade in these cases.
+
+- Files outside `tests/` changed.
+- `tests/` is unchanged.
+- The construction plan changed beyond adding negative controls.
+- The previous manifest predates `tests/` digests.
+
+Each source trial backs one regraded receipt. Run controls added by the repair fresh. Run any trial Harbor refuses to regrade fresh. Regrading does not change the repair count. NeMo Gym has no regrade equivalent. Rerun its evidence.
 
 
 ## Revalidate saved acceptance
@@ -303,3 +417,26 @@ uv run <task_create_dir>/scripts/task_pipeline.py check-acceptance \
 
 This rechecks the task, proposal, coverage sources, receipts and all registered
 closure attempts. A stale saved `accepted: true` is not sufficient evidence.
+
+When the check fails, or before reporting why a saved claim is unreliable, add
+`--integrity`. It classifies the passed `task_validation` claim against its
+control receipts, attempt ledger, and repair lineage:
+
+- `violation`: a cited control failed, a registered closure failure is not
+  cited, or a cited receipt is from before an in-place repair.
+- `unknown`: evidence is missing or unreadable.
+- `stale`: the task changed after the controls ran.
+
+The integrity check uses the nearest enclosing Git root or the parent of an
+enclosing `.eval-author` directory as its evidence boundary. Without either, it
+uses the report directory. For another layout, pass `--repo-root <repository>`
+with `--integrity`. Keep the report and cited evidence inside that root.
+Selected paths must not traverse symlinks. Cited paths cannot widen the boundary.
+
+`violations` counts violating claims (0 or 1). `violation_findings` counts the
+supporting findings. Duplicate citations count once. An empty
+list of evidence is `unknown`, not a consistent claim.
+
+Report each finding with its receipt and case. Do not call an `unknown` or
+`stale` finding a false claim. Agent runs are excluded. Review them through
+their traces. The mode leaves coverage checks to the default command.

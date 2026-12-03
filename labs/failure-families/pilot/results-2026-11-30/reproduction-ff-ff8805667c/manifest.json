@@ -1,0 +1,128 @@
+{
+  "commands": [
+    "python labs/failure-families/pilot/run_pilot.py reproduce --out <dir> --family ff-ff8805667c --trials 12"
+  ],
+  "controls": [
+    {
+      "expected": "reject",
+      "name": "known_failing",
+      "reason": "wrong_quantity",
+      "reward": 0.0
+    },
+    {
+      "expected": "pass",
+      "name": "corrected",
+      "reason": null,
+      "reward": 1.0
+    }
+  ],
+  "family_id": "ff-ff8805667c",
+  "fresh": {
+    "results": [
+      {
+        "reason": "wrong_quantity",
+        "reward": 0.0,
+        "trace_id": "ff-ff8805667c-fresh-00"
+      },
+      {
+        "reason": "wrong_quantity",
+        "reward": 0.0,
+        "trace_id": "ff-ff8805667c-fresh-01"
+      },
+      {
+        "reason": "wrong_quantity",
+        "reward": 0.0,
+        "trace_id": "ff-ff8805667c-fresh-02"
+      },
+      {
+        "reason": "wrong_quantity",
+        "reward": 0.0,
+        "trace_id": "ff-ff8805667c-fresh-03"
+      },
+      {
+        "reason": "wrong_quantity",
+        "reward": 0.0,
+        "trace_id": "ff-ff8805667c-fresh-04"
+      },
+      {
+        "reason": "wrong_quantity",
+        "reward": 0.0,
+        "trace_id": "ff-ff8805667c-fresh-05"
+      },
+      {
+        "reason": "wrong_quantity",
+        "reward": 0.0,
+        "trace_id": "ff-ff8805667c-fresh-06"
+      },
+      {
+        "reason": "wrong_quantity",
+        "reward": 0.0,
+        "trace_id": "ff-ff8805667c-fresh-07"
+      },
+      {
+        "reason": "wrong_quantity",
+        "reward": 0.0,
+        "trace_id": "ff-ff8805667c-fresh-08"
+      },
+      {
+        "reason": "wrong_quantity",
+        "reward": 0.0,
+        "trace_id": "ff-ff8805667c-fresh-09"
+      },
+      {
+        "reason": "wrong_quantity",
+        "reward": 0.0,
+        "trace_id": "ff-ff8805667c-fresh-10"
+      },
+      {
+        "reason": "wrong_quantity",
+        "reward": 0.0,
+        "trace_id": "ff-ff8805667c-fresh-11"
+      }
+    ],
+    "source_kind": "atif",
+    "traces": "fresh.atif.jsonl"
+  },
+  "infrastructure_errors": [],
+  "intended_reason": "wrong_quantity",
+  "minimization": {
+    "after": [
+      "SCREW-3"
+    ],
+    "before": [
+      "BOLT-17",
+      "CLIP-5",
+      "NUT-4",
+      "PIN-2",
+      "SCREW-3",
+      "WASHER-9"
+    ],
+    "criterion": "recorded calls keep the intended reason in-process; corrected and alternative pass; the minimized task is then re-checked in Harbor",
+    "dimension": "catalog items",
+    "removed": [
+      "BOLT-17",
+      "CLIP-5",
+      "NUT-4",
+      "PIN-2",
+      "WASHER-9"
+    ]
+  },
+  "missing_state": [],
+  "reconstructed_state": [
+    "catalog ['SCREW-3'] taken from the pilot world; the agent sees it only via tools",
+    "world fault stock_unit_hidden restores the recorded tool contract"
+  ],
+  "replay": {
+    "results": [
+      {
+        "reason": "wrong_quantity",
+        "reward": 0.0,
+        "trace_id": "ff-ff8805667c-replay"
+      }
+    ],
+    "source_kind": "atif",
+    "traces": "replay.atif.jsonl"
+  },
+  "task": "count-screws",
+  "task_version": "sha256:5a6f5bb2c144fec290a93a940374f5110a92ff430d58364ea1b17f8f64b9f965"
+}

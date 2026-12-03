@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import subprocess
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -29,11 +30,13 @@ def _invalid_number(value: str) -> None:
     raise ValueError(f"non-finite JSON number: {value}")
 
 
+def parse_json(text: str | bytes) -> object:
+    """Parse JSON without silently dropping duplicate keys or accepting NaN."""
+    return json.loads(text, object_pairs_hook=_unique_object, parse_constant=_invalid_number)
+
+
 def read_json(path: Path) -> object:
-    """Read JSON without silently dropping duplicate keys or accepting NaN."""
-    return json.loads(
-        path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object, parse_constant=_invalid_number
-    )
+    return parse_json(path.read_text(encoding="utf-8"))
 
 
 def json_bytes(value: BaseModel | dict | list) -> bytes:
@@ -70,12 +73,38 @@ def input_digest(path: Path) -> str:
     return digest_bytes(json_bytes(file_manifest(path))) if path.is_dir() else digest_file(path)
 
 
+def _ignored_input_files(path: Path, names: dict[str, str]) -> str:
+    if not names:
+        return "; no files in directory"
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(path.resolve()), "check-ignore", "--stdin", "-z"],
+            input=b"\0".join(os.fsencode(name) for name in names) + b"\0",
+            capture_output=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        result = None
+    if result is None or result.returncode not in (0, 1):
+        return "; Git ignore information unavailable; all ordinary files are hashed"
+    ignored = sorted(os.fsdecode(name) for name in result.stdout.split(b"\0") if name)
+    return "; files ignored by Git (still hashed): " + json.dumps(ignored)
+
+
 def verify_input(path: Path, expected: str | None, *, allow_unsigned: bool = False, label: str | None = None) -> None:
     """Require a content pin by default and always verify any supplied pin."""
     if expected is None and not allow_unsigned:
         raise ValueError(f"missing SHA for input: {label if label is not None else path}")
-    if expected is not None and input_digest(path) != expected:
-        raise ValueError(f"input digest differs: {label if label is not None else path}")
+    if expected is not None:
+        manifest = file_manifest(path) if path.is_dir() else None
+        actual = digest_bytes(json_bytes(manifest)) if manifest is not None else digest_file(path)
+        if actual != expected:
+            raise ValueError(
+                f"input digest differs: {label if label is not None else path}; "
+                f"expected {expected}, actual {actual}"
+                + (_ignored_input_files(path, manifest) if manifest is not None else "")
+            )
 
 
 def write_json(path: Path, value: BaseModel | dict | list) -> None:

@@ -3,7 +3,6 @@
 
 """Validate matrix accounting, native Harbor observations, and evidence paths."""
 
-import argparse
 import warnings
 from pathlib import Path
 
@@ -14,14 +13,13 @@ from harbor.models.trial.result import TrialResult
 from metric_benchmark.config import (
     Agent,
     Case,
-    LoadedBenchmark,
+    LoadedCases,
     ScoringConfig,
     ScoringPolicy,
     file_manifest,
-    load_benchmark,
 )
-from metric_benchmark.io import cli, read_json, write_json
-from metric_benchmark.models import ExecutionManifest, RawResults, Score, resolve_evidence
+from metric_benchmark.io import read_json
+from metric_benchmark.models import ExecutionManifest, RawResults, Score, resolve_evidence, unique
 
 
 def agent_config(
@@ -52,7 +50,7 @@ def agent_config(
 def task_checksum(task: HarborTask) -> str:
     # Compare the legacy checksum carried by native result.json. Lock digests
     # are a different identity and cannot be substituted when validating saved
-    # results. This compatibility path is pinned to Harbor 0.20.0.
+    # results. This compatibility path is pinned to Harbor 0.24.0.
     with warnings.catch_warnings(action="ignore", category=DeprecationWarning):
         return task.checksum
 
@@ -61,16 +59,25 @@ def native_observation(trial: TrialResult, metric: str) -> tuple[str, Score]:
     if trial.finished_at is None:
         raise ValueError("native trial has not finished")
     if trial.exception_info is not None:
-        return "error", Score(value=None, reason=f"execution error: {trial.exception_info.exception_type}")
+        return "error", Score(
+            value=None, missing_score_reason=f"execution error: {trial.exception_info.exception_type}"
+        )
     if trial.step_results:
         raise ValueError("multi-step Harbor observations need an explicit aggregation policy")
     rewards = trial.verifier_result.rewards if trial.verifier_result else None
     if not rewards or metric not in rewards or rewards[metric] is None:
-        return "succeeded", Score(value=None, reason=f"native verifier metric absent: {metric}")
+        return "succeeded", Score(value=None, missing_score_reason=f"native verifier metric absent: {metric}")
     return "succeeded", Score(value=rewards[metric])
 
 
-def selection_for_results(case: Case, raw: RawResults, scoring: ScoringPolicy) -> ScoringConfig:
+def native_measurements(trial: TrialResult) -> tuple[str, dict[str, Score]]:
+    rewards = trial.verifier_result.rewards if trial.verifier_result else None
+    measurements = {metric: native_observation(trial, metric)[1] for metric in (rewards or {"reward": None})}
+    status, _ = native_observation(trial, next(iter(measurements)))
+    return status, measurements
+
+
+def validate_matrix_run_ids(case: Case, raw: RawResults) -> dict[str, str]:
     if raw.task_inventory != case.task_inventory.tasks:
         raise ValueError("results task inventory differs from benchmark case")
     runs: dict[str, str] = {}
@@ -80,10 +87,15 @@ def selection_for_results(case: Case, raw: RawResults, scoring: ScoringPolicy) -
     expected = {agent.agent_bundle_id for agent in case.agents()}
     if set(runs) != expected:
         raise ValueError(
-            f"case {case.case_id}: incomplete agent x task matrix; "
+            f"case {case.case_id}: incomplete agent x task x repetition matrix; "
             f"missing agents: {sorted(expected - runs.keys())}; unexpected agents: {sorted(runs.keys() - expected)}"
         )
-    return case.selection(runs, scoring)
+    unique(list(runs.values()), "selected run IDs")
+    return runs
+
+
+def selection_for_results(case: Case, raw: RawResults, scoring: ScoringPolicy) -> ScoringConfig:
+    return case.selection(validate_matrix_run_ids(case, raw), scoring)
 
 
 def recorded_input_root(task_path: Path | None, relative: str) -> Path:
@@ -100,7 +112,7 @@ def recorded_input_root(task_path: Path | None, relative: str) -> Path:
 
 
 def validate_results(
-    raw: RawResults, case: Case, root: Path, input_root: Path, scoring: ScoringPolicy, *, allow_unsigned: bool = False
+    raw: RawResults, case: Case, root: Path, input_root: Path, *, allow_unsigned: bool = False
 ) -> dict:
     """Validate an accounted matrix; unavailable observations remain unavailable.
 
@@ -109,9 +121,14 @@ def validate_results(
     """
     # Revalidate callers' mutable model instances as well as file inputs.
     raw = RawResults.model_validate(raw.model_dump())
-    selection = selection_for_results(case, raw, scoring)
+    validate_matrix_run_ids(case, raw)
     agents = {a.agent_bundle_id: a for a in case.agents()}
-    expected = {(a, t.task_id, t.revision) for a in agents for t in case.task_inventory.tasks}
+    expected = {
+        (a, t.task_id, t.revision, repetition)
+        for a in agents
+        for t in case.task_inventory.tasks
+        for repetition in range(1, case.repetitions + 1)
+    }
     tasks = {
         tid: HarborTask(source.resolve(input_root, allow_unsigned=allow_unsigned))
         for tid, source in case.task_sources.items()
@@ -123,15 +140,16 @@ def validate_results(
     unavailable = []
     for row in raw.execution_results:
         try:
-            key = (row.agent_bundle_id, *row.evaluation.task.key())
+            key = (row.agent_bundle_id, *row.evaluation.task.key(), row.evaluation.repetition)
             if key not in expected:
                 raise ValueError("unexpected agent or task in results")
             groups.setdefault(key, []).append(row)
-            if scoring.metric not in row.metrics:
-                raise ValueError("measurement must be numeric or explicitly unavailable")
-            score = row.metrics[scoring.metric]
             if row.status == "missing":
-                if score.value is not None or not row.unavailable_evidence.get("native_results"):
+                if (
+                    not row.metrics
+                    or any(score.value is not None for score in row.metrics.values())
+                    or not row.unavailable_evidence.get("native_results")
+                ):
                     raise ValueError("missing execution needs unavailable score and evidence reason")
                 if (root / row.native_results_path).exists():
                     raise ValueError("missing execution unexpectedly has native evidence")
@@ -160,30 +178,31 @@ def validate_results(
                     )
                 if trial.config.agent != configs[config_key]:
                     raise ValueError("native agent configuration differs from benchmark")
-                status, observed = native_observation(trial, scoring.metric)
-                if status != row.status or score != observed:
+                status, observed = native_measurements(trial)
+                if status != row.status or row.metrics != observed:
                     raise ValueError("native status or measurement differs from index")
-            if score.value is None:
-                unavailable.append(
-                    {
-                        "agent": row.agent_bundle_id,
-                        "task": key[1],
-                        "attempt": row.evaluation.execution,
-                        "reason": score.reason,
-                    }
-                )
+            for metric, score in row.metrics.items():
+                if score.value is None:
+                    unavailable.append(
+                        {
+                            "agent": row.agent_bundle_id,
+                            "task": key[1],
+                            "attempt": row.evaluation.execution,
+                            "repetition": row.evaluation.repetition,
+                            "metric": metric,
+                            "missing_score_reason": score.missing_score_reason,
+                        }
+                    )
         except (OSError, ValueError) as error:
             raise ValueError(
                 f"case {case.case_id}, agent {row.agent_bundle_id}, task {row.evaluation.task.task_id}, "
                 f"evidence {row.native_results_path}: {error}"
             ) from error
     if set(groups) != expected:
-        raise ValueError("results do not account for the complete agent x task matrix")
+        raise ValueError("results do not account for the complete agent x task x repetition matrix")
     for rows in groups.values():
         if len({r.evaluation.evaluation_id for r in rows}) != 1:
-            raise ValueError("ambiguous repetitions for agent/task")
-        if len(rows) != 1 and selection.attempt_policy == "only":
-            raise ValueError("multiple attempts with attempt_policy=only")
+            raise ValueError("ambiguous evaluations for agent/task repetition")
     manifest = file_manifest(root)
     # Derived reports are outside this root. The index is hashed separately by
     # consumers, so it may be published after validation by an execution backend.
@@ -198,8 +217,25 @@ def validate_results(
     }
 
 
-def validate_experiment_results(loaded: LoadedBenchmark, root: Path, *, case_id: str | None = None) -> dict:
+def read_case_index(root: Path, manifest: ExecutionManifest, case_id: str) -> tuple[Path, RawResults]:
+    try:
+        if case_id not in manifest.cases:
+            raise ValueError("missing from execution.json")
+        index = resolve_evidence(root, manifest.cases[case_id])
+        if index.name != "results.json":
+            raise ValueError("index must be named results.json")
+        raw = RawResults.model_validate(read_json(index))
+        if raw.run_id != manifest.run_id:
+            raise ValueError("run_id differs from execution.json")
+        return index, raw
+    except (OSError, ValueError) as error:
+        raise ValueError(f"case {case_id}: {error}") from error
+
+
+def validate_experiment_results(loaded: LoadedCases, root: Path, *, case_id: str | None = None) -> dict:
     manifest = ExecutionManifest.model_validate(read_json(resolve_evidence(root, "execution.json")))
+    if manifest.cases_sha256 != loaded.identity:
+        raise ValueError("execution case definitions differ from supplied cases")
     selected = {case_id: loaded.case(case_id)} if case_id is not None else loaded.cases
     missing = selected.keys() - manifest.cases.keys()
     unexpected = manifest.cases.keys() - loaded.cases.keys()
@@ -210,41 +246,18 @@ def validate_experiment_results(loaded: LoadedBenchmark, root: Path, *, case_id:
     reports = {}
     directories = set()
     for selected_id, prepared in selected.items():
+        index, raw = read_case_index(root, manifest, selected_id)
         try:
-            index = resolve_evidence(root, manifest.cases[selected_id])
-            if index.name != "results.json":
-                raise ValueError("case index must be named results.json")
             if index.parent in directories:
                 raise ValueError("results directory reused by multiple cases")
             directories.add(index.parent)
-            raw = RawResults.model_validate(read_json(index))
-            if raw.run_id != manifest.run_id:
-                raise ValueError("case run_id differs from execution.json")
             reports[selected_id] = validate_results(
                 raw,
                 prepared.case,
                 index.parent,
                 prepared.root,
-                loaded.definition.scoring,
                 allow_unsigned=prepared.allow_unsigned,
             )
         except (OSError, ValueError) as error:
             raise ValueError(f"case {selected_id}: {error}") from error
     return {"run_id": manifest.run_id, "cases": reports}
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--benchmark", type=Path, required=True)
-    parser.add_argument(
-        "--allow-unsigned", action="store_true", help="allow missing input pins; still verify supplied SHAs"
-    )
-    parser.add_argument("--case", help="validate only this case; default: all configured cases")
-    parser.add_argument("--results-root", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-
-    def run(args):
-        loaded = load_benchmark(args.benchmark, allow_unsigned=args.allow_unsigned)
-        write_json(args.output, validate_experiment_results(loaded, args.results_root, case_id=args.case))
-
-    cli(parser, run)

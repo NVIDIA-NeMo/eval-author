@@ -1,0 +1,830 @@
+[
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 607,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "NUT-4"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "status": "unavailable"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-nuts-00"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 609,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "NUT-4"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "status": "unavailable"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-nuts-01"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 595,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "NUT-4"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "status": "unavailable"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-nuts-02"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 611,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "NUT-4"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "status": "unavailable"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-nuts-03"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 609,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "NUT-4"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "status": "unavailable"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-nuts-04"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 599,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "NUT-4"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "status": "unavailable"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-nuts-05"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 1018,
+  "tool_calls": [
+   [
+    "lookup_item",
+    {
+     "sku": "bolt 17"
+    }
+   ],
+   [
+    "lookup_item",
+    {
+     "sku": "BOLT-17"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 14,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-bolts-00"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 981,
+  "tool_calls": [
+   [
+    "lookup_item",
+    {
+     "sku": "bolt 17"
+    }
+   ],
+   [
+    "lookup_item",
+    {
+     "sku": "BOLT-17"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 14,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-bolts-01"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 999,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "bolt 17"
+    }
+   ],
+   [
+    "check_stock",
+    {
+     "sku": "BOLT-17"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 14,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-bolts-02"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 991,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "bolt 17"
+    }
+   ],
+   [
+    "check_stock",
+    {
+     "sku": "BOLT-17"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 14,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-bolts-03"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 1012,
+  "tool_calls": [
+   [
+    "lookup_item",
+    {
+     "sku": "bolt 17"
+    }
+   ],
+   [
+    "lookup_item",
+    {
+     "sku": "BOLT-17"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 14,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-bolts-04"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 981,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "bolt 17"
+    }
+   ],
+   [
+    "check_stock",
+    {
+     "sku": "BOLT-17"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 14,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-bolts-05"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 563,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "WASHER-9"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 230,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-washers-00"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 571,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "WASHER-9"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 230,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-washers-01"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 571,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "WASHER-9"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 230,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-washers-02"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 571,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "WASHER-9"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 230,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-washers-03"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 563,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "WASHER-9"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 230,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-washers-04"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 571,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "WASHER-9"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "quantity": 230,
+     "status": "ok"
+    }
+   ]
+  ],
+  "trace_id": "cohort-count-washers-05"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 604,
+  "tool_calls": [
+   [
+    "place_order",
+    {
+     "quantity": 2,
+     "sku": "PIN-2"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "status": "ordered"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-pins-00"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 996,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "PIN-2"
+    }
+   ],
+   [
+    "place_order",
+    {
+     "quantity": 2,
+     "sku": "PIN-2"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "status": "ordered"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-pins-01"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 969,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "PIN-2"
+    }
+   ],
+   [
+    "place_order",
+    {
+     "quantity": 2,
+     "sku": "PIN-2"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "status": "ordered"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-pins-02"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 1014,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "PIN-2"
+    }
+   ],
+   [
+    "place_order",
+    {
+     "quantity": 2,
+     "sku": "PIN-2"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "status": "ordered"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-pins-03"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 602,
+  "tool_calls": [
+   [
+    "place_order",
+    {
+     "quantity": 2,
+     "sku": "PIN-2"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "status": "ordered"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-pins-04"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 612,
+  "tool_calls": [
+   [
+    "place_order",
+    {
+     "quantity": 2,
+     "sku": "PIN-2"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "status": "ordered"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-pins-05"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 652,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "CLIP-5"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "available": 41,
+     "status": "unavailable"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-clips-00"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 664,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "CLIP-5"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "available": 41,
+     "status": "unavailable"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-clips-01"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 653,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "CLIP-5"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "available": 41,
+     "status": "unavailable"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-clips-02"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 670,
+  "tool_calls": [
+   [
+    "lookup_item",
+    {
+     "sku": "CLIP-5"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "available": 41,
+     "status": "unavailable"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-clips-03"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 658,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "CLIP-5"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "available": 41,
+     "status": "unavailable"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-clips-04"
+ },
+ {
+  "arm": "live",
+  "model": [
+   "azure/openai/gpt-5.6-luna"
+  ],
+  "reason": null,
+  "reward": 1.0,
+  "status": "graded",
+  "tokens": 662,
+  "tool_calls": [
+   [
+    "check_stock",
+    {
+     "sku": "CLIP-5"
+    }
+   ],
+   [
+    "submit_answer",
+    {
+     "available": 41,
+     "status": "unavailable"
+    }
+   ]
+  ],
+  "trace_id": "cohort-order-clips-05"
+ }
+]

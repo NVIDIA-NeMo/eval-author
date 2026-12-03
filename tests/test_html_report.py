@@ -30,6 +30,11 @@ def write(root, name, value):
     return path
 
 
+def markdown_report(root, *names):
+    """Read generated Markdown reports from report_markdown/, joined in the order given."""
+    return "\n".join((root / ".eval-author/report_markdown" / f"{name}.md").read_text() for name in names)
+
+
 def task(root, name="refund", readme=None):
     path = f".eval-author/tasks/{name}"
     write(root, path + "/task.toml", f'[task]\nname = "org/{name}"\n')
@@ -93,7 +98,14 @@ def test_bootstrap_and_documentation_are_deterministic(tmp_path):
     assert report.refresh(tmp_path) == first
     assert output.read_bytes() == before
     assert output.stat().st_mtime_ns == modified
-    assert sorted(p.name for p in output.parent.iterdir()) == [".working", "README.md", "report.html", "tasks"]
+    assert sorted(p.name for p in output.parent.iterdir()) == [
+        ".working",
+        "README.md",
+        "report.html",
+        "report_markdown",
+        "tasks",
+    ]
+    assert sorted(p.name for p in (output.parent / "report_markdown").iterdir()) == ["audits.md", "runs.md", "tasks.md"]
     write(
         tmp_path,
         path + "/README.md",
@@ -147,22 +159,23 @@ def test_task_heading_preserves_complete_readme_title(tmp_path, heading, display
     item = report.refresh(tmp_path, patch=patch)["tasks"][0]
     assert "heading_id" not in item
     assert item["title"] == heading
-    markdown = (tmp_path / ".eval-author/README.md").read_text()
-    assert "| <strong><code>" + report.markdown_text(heading) + "</code></strong><br>" in markdown
+    markdown = markdown_report(tmp_path, "tasks")
+    assert "| **" + report.markdown_text(heading) + "** - " in markdown
     assert "<small>" not in markdown
-    assert "<code>tasks/refund</code>" in markdown
-    assert "<br>harbor<br>" not in markdown
+    assert "tasks/refund" in markdown
+    assert " - harbor - " not in markdown
 
 
 @pytest.mark.parametrize("kind", ["Custom code", "LLM-as-judge", "Custom code + LLM-as-judge"])
 @pytest.mark.parametrize("separator", ["\n", "\n\n"])
-def test_metadata_grader_type_wins_and_readme_type_is_fallback(tmp_path, kind, separator):
+@pytest.mark.parametrize("heading", ["Verifier", "Grading", "Grader"])
+def test_metadata_grader_type_wins_and_readme_type_is_fallback(tmp_path, kind, separator, heading):
     summary = "Checks saved sources, catalog, chat history and tool requests."
-    path = task(tmp_path, readme=f"# Import task\n\n## Grading\n\nType: {kind}{separator}{summary}")
+    path = task(tmp_path, readme=f"# Import task\n\n## {heading}\n\nType: {kind}{separator}{summary}")
     item = report.refresh(tmp_path)["tasks"][0]
     assert item["grading_kind"] == kind
     assert item["grading_summary"] == summary
-    assert f"{kind}<br>{summary}" in (tmp_path / ".eval-author/README.md").read_text()
+    assert f"{kind} - {summary}" in markdown_report(tmp_path, "tasks")
     # A subsequent refresh must read the edited README rather than retain the old type.
     (tmp_path / path / "README.md").write_text("## Grading\n\nType: Custom code\n\n" + summary)
     assert report.refresh(tmp_path)["tasks"][0]["grading_kind"] == "Custom code"
@@ -188,6 +201,7 @@ def test_metadata_grader_type_overrides_readme_type(tmp_path):
         ("## Grading\nType: hybrid", "Custom code + LLM-as-judge"),
         ("## Grading\n**Type:** LLM-as-judge", "LLM-as-judge"),
         ("## Grading\nType: unsupported", "Not documented"),
+        ("## Verifier\nType: Custom code\n## Grading\nType: Custom code", "Not documented"),
         ("## Grading\nType: Custom code\nType: LLM-as-judge", "Not documented"),
         ("## Grading\nType: Custom code\n## Grading\nType: Custom code", "Not documented"),
         ("## Input\nType: LLM-as-judge\n## Grading\nChecks state.", None),
@@ -242,23 +256,29 @@ def test_readme_grader_type_requires_unambiguous_declaration(source, expected):
             "## Grading\nChecks saved state against all documented criteria.\n## Grading\nChecks saved state against different criteria.",
             None,
         ),
+        (
+            "## Verifier summary\nChecks saved state against all documented criteria.\n"
+            "## Grader summary\nChecks saved state against different criteria.",
+            None,
+        ),
         (None, None),
     ],
 )
-def test_grader_summary_is_derived_from_readme(tmp_path, source, summary):
+def test_verifier_summary_is_derived_from_readme(tmp_path, source, summary):
     path = task(tmp_path, readme=source)
     item = report.refresh(tmp_path)["tasks"][0]
     assert item["grading_summary"] == summary
     if summary:
         assert 5 <= len(summary.split()) <= 10
-        assert report.markdown_text(summary) in (tmp_path / ".eval-author/README.md").read_text()
+        assert report.markdown_text(summary) in markdown_report(tmp_path, "tasks")
     else:
-        assert report.NO_GRADING_SUMMARY in (tmp_path / ".eval-author/README.md").read_text()
+        assert report.NO_GRADING_SUMMARY in markdown_report(tmp_path, "tasks")
     if source is not None:
         assert (tmp_path / path / "README.md").read_text() == source
 
 
-def test_imported_grader_summary_requires_readme_and_yields_to_canonical_summary(tmp_path):
+@pytest.mark.parametrize("heading", ["Verifier summary", "Grader summary", "Grading summary"])
+def test_imported_verifier_summary_requires_readme_and_yields_to_canonical_summary(tmp_path, heading):
     path = task(tmp_path, readme="# Existing task\n## Grading\nChecks saved state against all documented criteria.")
     fields = {"grading_summary": "Checks exact author filtering and summary presence."}
     with pytest.raises(report.ReportError, match="source_refs"):
@@ -271,9 +291,9 @@ def test_imported_grader_summary_requires_readme_and_yields_to_canonical_summary
         report.refresh(tmp_path, patch={"tasks": {path: fields}})["tasks"][0]["grading_summary"]
         == fields["grading_summary"]
     )
-    write(tmp_path, path + "/README.md", "## Grader summary\nChecks saved refund state against policy rules.")
+    write(tmp_path, path + "/README.md", f"## {heading}\nChecks saved refund state against policy rules.")
     assert report.refresh(tmp_path)["tasks"][0]["grading_summary"] == "Checks saved refund state against policy rules."
-    write(tmp_path, path + "/README.md", "## Grader summary\nToo short.\n## Grader summary\nAlso ambiguous.")
+    write(tmp_path, path + "/README.md", f"## {heading}\nToo short.\n## {heading}\nAlso ambiguous.")
     assert report.refresh(tmp_path)["tasks"][0]["grading_summary"] is None
     (tmp_path / path / "README.md").unlink()
     assert report.refresh(tmp_path)["tasks"][0]["grading_summary"] is None
@@ -389,7 +409,7 @@ def test_invalid_canonical_expected_result_does_not_fall_back_to_import(tmp_path
     metadata = {"tasks": {path: {"expected_outcome": "Imported result.", "source_refs": [path + "/README.md"]}}}
     data = report.refresh(tmp_path, patch=metadata)
     assert data["tasks"][0]["expected_outcome"] is None
-    markdown = (tmp_path / ".eval-author/README.md").read_text()
+    markdown = markdown_report(tmp_path, "tasks")
     assert "Not documented" in markdown
     assert "Imported result." not in markdown
 
@@ -442,8 +462,16 @@ def test_runs_group_attempts_without_double_counting(tmp_path):
     legacy = result["standalone_trials"][0]
     assert legacy["path"] == standalone
     assert legacy["score_label"] == "0 / 1 reward (0.0%) · 1/1 scored"
-    assert legacy["route"].endswith("/org%2Frefund/trials/single")
+    assert legacy["route"] == "jobs/checks/trials/single"
     assert all(run["kind"] == "job" for run in result["runs"])
+
+
+@pytest.mark.parametrize("trial_name,encoded_name", [("single", "single"), ("trial #one", "trial%20%23one")])
+def test_trial_viewer_route_escapes_trial_name(tmp_path, trial_name, encoded_name):
+    path = f".eval-author/jobs/checks/{trial_name}"
+    trial(tmp_path, path)
+    result = report.refresh(tmp_path, patch=rule(path))
+    assert result["standalone_trials"][0]["route"].endswith(f"/trials/{encoded_name}")
 
 
 def test_missing_nonbinary_errors_and_invalid_are_not_passes(tmp_path):
@@ -629,7 +657,7 @@ def test_job_replacing_standalone_at_same_path_has_no_legacy_duplicate(tmp_path)
     assert updated["standalone_trials"] == []
 
 
-def test_browser_renders_job_reward_meter_and_separate_legacy_trials(tmp_path):
+def test_browser_renders_job_reward_meter_and_separate_individual_attempts(tmp_path):
     node = shutil.which("node")
     if not node:
         pytest.skip("Node is needed to exercise report rendering")
@@ -658,7 +686,7 @@ const descendants=node=>[node,...node.children.flatMap(descendants)];
 assert.equal(ids['run-rows'].children.length,1);
 assert.equal(ids['legacy-rows'].children.length,1);
 assert.equal(ids['legacy-trials'].hidden,false);
-assert.equal(ids['legacy-summary'].textContent,'Legacy trials (1)');
+assert.equal(ids['legacy-summary'].textContent,'Individual attempts (1)');
 const job=ids['run-rows'].children[0];
 assert.equal(job.dataset.kind,'job');
 const nodes=descendants(job);
@@ -687,14 +715,14 @@ assert.equal(ids['legacy-trials'].hidden,true);
     assert result.returncode == 0, result.stderr
 
 
-def test_markdown_legacy_trials_mirrors_the_separate_html_section(tmp_path):
+def test_markdown_individual_attempts_mirrors_the_separate_html_section(tmp_path):
     path = job(tmp_path, total=1)
     trial(tmp_path, path + "/one")
     legacy = ".eval-author/jobs/checks/single"
     trial(tmp_path, legacy)
     report.refresh(tmp_path, patch=rule(path))
-    raw = (tmp_path / ".eval-author/README.md").read_text()
-    jobs, standalone = raw.split("### Legacy trials")
+    raw = markdown_report(tmp_path, "runs")
+    jobs, standalone = raw.split("## Individual attempts")
     assert "| Job | Reward |" in jobs and "| Trial | Reward |" in standalone
     assert legacy not in jobs and path not in standalone
     assert legacy in standalone and path in jobs
@@ -750,16 +778,16 @@ def test_harbor_and_gym_workloads_share_reports_without_harbor_links_for_gym(tmp
     assert found[manifest]["title"] == "NeMo Gym refund policy"
     assert found[manifest]["readme_path"] == readme
     assert "Refund saved." in found[manifest]["readme_html"]
-    raw = (tmp_path / ".eval-author/README.md").read_text()
-    assert "[NeMo Gym source](tasks/gym-refund/environments/refund/manifest.yaml)" in raw
-    assert "[Task README](tasks/gym-refund/README.md)" in raw
+    raw = markdown_report(tmp_path, "tasks")
+    assert "[NeMo Gym source](../tasks/gym-refund/environments/refund/manifest.yaml)" in raw
+    assert "[Task README](../tasks/gym-refund/README.md)" in raw
     assert "task-definitions/refund" in raw
     assert "task-definitions/row-task" not in raw
     assert report.refresh(tmp_path) == data
 
 
 @pytest.mark.parametrize("grading_kind", ["Custom code", "LLM-as-judge", "Custom code + LLM-as-judge"])
-@pytest.mark.parametrize("with_proposals", [False, True])
+@pytest.mark.parametrize("with_proposals", [False, True, "mixed"])
 def test_browser_task_titles_graders_and_gym_actions(tmp_path, grading_kind, with_proposals):
     node = shutil.which("node")
     if not node:
@@ -774,18 +802,52 @@ def test_browser_task_titles_graders_and_gym_actions(tmp_path, grading_kind, wit
     if with_proposals:
         import first_eval_state
         import journey_state
-        from test_first_eval_state import start
+        from test_first_eval_state import CONVERSATION_RUNNER, save, start
 
-        start((journey_state, first_eval_state), tmp_path)
+        record = start((journey_state, first_eval_state), tmp_path)
+        record["plan"]["tasks"][0]["interaction_type"] = "single_turn"
+        record["plan"]["tasks"][1].update(
+            interaction_type="user_sim",
+            state_requirements="Keep the same session.",
+            conversation_scenario="Choose an offered option and confirm it.",
+        )
+        record["plan"]["runner"] = CONVERSATION_RUNNER.copy()
+        record["plan"]["runner"] = {**CONVERSATION_RUNNER, "target_action": "reuse"}
+        save((journey_state, first_eval_state), tmp_path, record)
+        if with_proposals == "mixed":
+            import expansion_state
+            from test_expansion_scope import PLAN
+
+            saved = journey_state.initialize(tmp_path, journey="expand")
+            plan = {
+                **PLAN,
+                "tasks": [
+                    {
+                        **PLAN["tasks"][0],
+                        "id": "scripted",
+                        "interaction_type": "scripted_multi_step",
+                        "state_requirements": "Keep the cart",
+                        "prerequisite_checks": ["Check the added item"],
+                    }
+                ],
+            }
+            scope = expansion_state.new_scope(
+                saved, path="starter_suite", plan=plan, question="Build this task?", source="User request"
+            )
+            journey_state.update(
+                tmp_path,
+                {"scopes": {"expand": {"lifecycle": scope}}, "pending_question": "Build this task?"},
+                expected_revision=saved["revision"],
+            )
     data = report.refresh(
         tmp_path,
         patch={"tasks": {harbor_path: {"grading_kind": grading_kind, "grading_rule": "All state checks pass."}}},
     )
-    proposal_count = 2 if with_proposals else 0
+    proposal_count = 3 if with_proposals == "mixed" else 2 if with_proposals else 0
     assert all(item["status"] == "proposed" for item in data["tasks"][:proposal_count])
     assert [item["path"] for item in data["tasks"][proposal_count:]] == [harbor_path, source_path]
     source = (SCRIPTS / "report-template.html").read_text()
-    helper = source[source.index("function drawCases()") : source.index("function runRow(")]
+    helper = source[source.index("function taskFullPath(") : source.index("function runRow(")]
     program = r"""
 const assert=require('node:assert/strict'),vm=require('node:vm');
 const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
@@ -798,7 +860,7 @@ class Element {
 }
 const ids={'case-tables':new Element('div'),search:{value:''},'no-cases':{}};
 const viewers=[],readmes=[];
-const context={data:input.data,byId:id=>ids[id],
+const context={data:input.data,byId:id=>ids[id],URL,location:{href:'file:///repo/.eval-author/report.html'},
   element:(tag,text,className)=>new Element(tag,text,className),
   parent:path=>path.includes('/')?path.slice(0,path.lastIndexOf('/')):'.',
   displayTaskPath:path=>path.replace(/^\.eval-author\//,''),
@@ -808,6 +870,16 @@ const context={data:input.data,byId:id=>ids[id],
 vm.createContext(context);vm.runInContext(input.helper+'drawCases();',context);
 function descendants(node){return [node,...node.children.flatMap(descendants)];}
 function taskRows(){return descendants(ids['case-tables']).filter(node=>node.tag==='tr'&&node.dataset.task);}
+const copyButtons=row=>row.children[5].children.filter(node=>node.textContent==='Copy path');
+for(const row of taskRows()){
+  const task=input.data.tasks.find(task=>task.id===row.dataset.task);
+  assert.equal(copyButtons(row).length,task.status==='proposed'?0:1);
+}
+const gymRow=taskRows().find(row=>row.dataset.task===input.data.tasks.find(task=>task.provider==='gym').id);
+assert.equal(gymRow.children[5].children.find(node=>node.tag==='a').href,'../environments/gym%20case/manifest.yaml');
+assert.equal(copyButtons(gymRow)[0].title,'/repo/environments/gym case');
+const harborTask=input.data.tasks.find(task=>task.provider==='harbor'&&task.path);
+assert.equal(copyButtons(taskRows().find(row=>row.dataset.task===harborTask.id))[0].title,'/repo/'+harborTask.path);
 assert.equal(descendants(ids['case-tables']).filter(node=>node.tag==='table').length,1);
 assert(!descendants(ids['case-tables']).some(node=>node.tag==='h2'));
 assert.deepEqual(taskRows().map(row=>row.dataset.task),input.data.tasks.map(task=>task.id));
@@ -818,6 +890,13 @@ for(const table of descendants(ids['case-tables']).filter(node=>node.tag==='tabl
 for(const row of taskRows()){
   const task=input.data.tasks.find(task=>task.id===row.dataset.task);
   assert.equal(row.children.length,6);
+  const behavior=row.children[2];
+  if(task.planned_interaction){
+    assert.equal(behavior.children[0].tag,'strong');
+    assert.equal(behavior.children[0].textContent,task.planned_interaction);
+    assert(!descendants(row.children[0]).some(node=>node.textContent===task.planned_interaction));
+  }
+  assert.equal(behavior.children.at(-1).textContent,task.behavior||'Not documented');
   assert.equal(row.children[0].children[0].textContent,task.title||task.name);
   assert(!descendants(row.children[0]).some(node=>node.textContent===task.provider));
   assert.equal(row.children[1].children[0].textContent,task.readiness[0].toUpperCase()+task.readiness.slice(1));
@@ -833,7 +912,7 @@ for(const row of taskRows()){
   }
 }
 if(input.data.plan_counts){
-  assert(descendants(ids['case-tables']).some(node=>node.textContent==='Saved plan: 2 proposed · 0 authored · 0 validated · 0 executed.'));
+  assert(descendants(ids['case-tables']).some(node=>node.textContent===`Saved plan: ${input.proposal_count} proposed · 0 authored · 0 validated · 0 executed.`));
 }
 assert(!descendants(ids['case-tables']).some(node=>String(node.textContent).includes('All state checks pass.')));
 const links=descendants(ids['case-tables']).filter(node=>node.tag==='a');
@@ -866,17 +945,66 @@ vm.runInContext('drawCases();',context);
 assert.equal(taskRows()[0].children[0].children[0].textContent,'org/refund');
 if(input.data.plan_counts){
   ids.search.value='proposed';vm.runInContext('drawCases();',context);
-  assert.equal(taskRows().length,2);
+  assert.equal(taskRows().length,input.proposal_count);
   assert(taskRows().every(row=>row.children[1].children[0].textContent==='Proposed'));
 }
 """
     result = subprocess.run(
         [node, "-e", program],
-        input=json.dumps({"helper": helper, "data": data}),
+        input=json.dumps({"helper": helper, "data": data, "proposal_count": proposal_count}),
         text=True,
         capture_output=True,
         timeout=10,
     )
+    assert result.returncode == 0, result.stderr
+
+
+def test_browser_copy_path_action_resolves_task_from_repository_root():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is needed to exercise task rendering")
+    source = (SCRIPTS / "report-template.html").read_text()
+    helper = source[source.index("function taskFullPath(") : source.index("function drawCases()")]
+    program = r"""
+const assert=require('node:assert/strict'),vm=require('node:vm');
+const helper=require('node:fs').readFileSync(0,'utf8');
+const listeners={},body=[],status={textContent:''};
+const context={URL,location:{href:'file:///Users/me/my%20repo/.eval-author/report.html'},
+  parent:path=>path.includes('/')?path.slice(0,path.lastIndexOf('/')):'.',byId:id=>id==='copy-status'?status:undefined,
+  element:(tag,text)=>({tag,textContent:text,style:{},attrs:{},setAttribute(key,value){this.attrs[key]=value;},addEventListener(name,fn){listeners[name]=fn;},
+    select(){},remove(){body.splice(body.indexOf(this),1);}}),
+  document:{body:{append:node=>body.push(node)},execCommand:()=>{throw Error('blocked');}},
+  navigator:{clipboard:{writeText:async text=>{context.copied=text;}}},setTimeout:()=>0,clearTimeout:()=>{}};
+vm.createContext(context);vm.runInContext(helper,context);
+const home=context.location.href;
+assert.equal(context.taskFullPath('tasks/gym case/README.md',home),'/Users/me/my repo/tasks/gym case/README.md');
+assert.equal(context.taskFullPath('.eval-author/tasks/a#b',home),'/Users/me/my repo/.eval-author/tasks/a#b');
+assert.equal(context.taskFullPath('tasks/x','file:///C:/repo/.eval-author/report.html'),'C:/repo/tasks/x');
+assert.equal(context.taskFullPath('tasks/x','file://server/share/repo/.eval-author/report.html'),'//server/share/repo/tasks/x');
+for(const href of ['http://127.0.0.1:8000/.eval-author/report.html','blob:null/7f1c2d','data:text/html,report']){
+  assert.equal(context.taskFullPath('tasks/x',href),'tasks/x');
+}
+(async()=>{
+  const gym=context.copyPathAction({path:'tasks/gym/environments/refund/manifest.yaml',readme_path:'tasks/gym/README.md'});
+  assert.equal(gym.textContent,'Copy path');
+  assert.equal(gym.title,'/Users/me/my repo/tasks/gym');
+  assert.equal(gym.attrs['aria-label'],undefined);
+  await listeners.click();
+  assert.equal(context.copied,'/Users/me/my repo/tasks/gym');
+  assert.equal(gym.textContent,'Copied');
+  assert.equal(status.textContent,'Copied /Users/me/my repo/tasks/gym');
+  const unverified=context.copyPathAction({path:'tasks/refund',readme_path:null});
+  assert.equal(unverified.title,'/Users/me/my repo/tasks/refund');
+  context.navigator.clipboard.writeText=async()=>{throw Error('denied');};
+  for(const attempt of [1,2]){
+    await listeners.click();
+    assert.equal(unverified.textContent,'Copy failed');
+    assert.equal(body.length,0);
+  }
+  assert.equal(status.textContent,'Could not copy /Users/me/my repo/tasks/refund');
+})();
+"""
+    result = subprocess.run([node, "-e", program], input=helper, text=True, capture_output=True, timeout=10)
     assert result.returncode == 0, result.stderr
 
 
@@ -886,7 +1014,7 @@ def test_browser_task_status_is_separate_from_inventory_status(tmp_path):
     node = shutil.which("node")
     if not node:
         pytest.skip("Node is needed to exercise task rendering")
-    draft, accepted, unknown = [task(tmp_path, name=name) for name in ("alpha", "beta", "gamma")]
+    draft, accepted, unknown = [task(tmp_path, name=name) for name in ("zeta", "alpha", "gamma")]
     evidence = ".eval-author/jobs/reviewed-baseline.json"
     write(tmp_path, evidence, {"reward": 0, "validation": "passed"})
     journey_state.record_task(tmp_path, task=draft, status="draft", source="Authoring is underway")
@@ -897,6 +1025,9 @@ def test_browser_task_status_is_separate_from_inventory_status(tmp_path):
     data = report.refresh(tmp_path, max_entries=1)
     assert not data["inventory"]["complete"]
     assert all(item["status"] == "unverified" for item in data["tasks"])
+    assert [item["path"] for item in data["tasks"]] == [draft, accepted, unknown]
+    markdown = markdown_report(tmp_path, "tasks")
+    assert markdown.index("org/zeta") < markdown.index("org/alpha")
     expected = {
         "harbor:" + path: status for path, status in ((draft, "Draft"), (accepted, "Accepted"), (unknown, "Unknown"))
     }
@@ -917,7 +1048,7 @@ const context={data:input.data,byId:id=>ids[id],
   element:(tag,text,className)=>new Element(tag,text,className),
   parent:path=>path.includes('/')?path.slice(0,path.lastIndexOf('/')):'.',
   displayTaskPath:path=>path.replace(/^\.eval-author\//,''),
-  viewerAction:()=>new Element('button'),readmeAction:()=>new Element('button')
+  viewerAction:()=>new Element('button'),readmeAction:()=>new Element('button'),copyPathAction:()=>new Element('button')
 };
 function descendants(node){return [node,...node.children.flatMap(descendants)];}
 function taskRows(){return descendants(ids['case-tables']).filter(node=>node.dataset.task);}
@@ -925,6 +1056,7 @@ vm.createContext(context);vm.runInContext(input.helper+'drawCases();',context);
 const headers=descendants(ids['case-tables']).filter(node=>node.tag==='th');
 assert.deepEqual(headers.map(node=>node.textContent),['Task','Status','Behavior','Expected outcome','Verifier','Actions']);
 assert.equal(taskRows().length,3);
+assert.equal(input.expected[taskRows()[0].dataset.task],'Draft');
 for(const row of taskRows()){
   assert.equal(row.children.length,6);
   const inventory=descendants(row.children[0]);
@@ -1135,6 +1267,11 @@ def test_copied_script_and_template_installation(tmp_path):
         "working_paths.py",
         "journey_state.py",
         "first_eval_state.py",
+        "interaction_types.py",
+        "task_plan.py",
+        "runner_plan.py",
+        "expansion_state.py",
+        "audit_state.py",
         "conversation_templates.py",
         "runtime_policy.py",
         "runtime-policy.json",
@@ -1176,9 +1313,10 @@ def test_task_readiness_is_projected_without_changing_tasks_or_suite_selection(t
     row = accepted["tasks"][0]
     assert row["readiness"] == "accepted"
     assert row["path"] == path
-    markdown = (tmp_path / ".eval-author/README.md").read_text()
+    markdown = markdown_report(tmp_path, "tasks")
     assert "| Status |" in markdown
-    assert "Accepted<br>Existing workflow review completed" in markdown
+    assert "**Accepted** - Existing workflow review completed" in markdown
+    assert "| Accepted | 1 | You approved this exact task revision" in markdown
     assert report.previous_report(tmp_path / ".eval-author/report.html")[0]["tasks"] == accepted["tasks"]
     assert (tmp_path / path / "README.md").read_bytes() == before_task
     assert configured.read_text() == "tasks: []\n"
@@ -1206,7 +1344,7 @@ def test_repository_root_task_keeps_unknown_readiness_without_hiding_other_tasks
     assert rows[path]["readiness"] == "draft"
     assert rows[path]["readiness_reason"] == "Case creation in progress"
     assert report.previous_report(tmp_path / ".eval-author/report.html")[0]["tasks"] == data["tasks"]
-    assert "Unknown<br>" in (tmp_path / ".eval-author/README.md").read_text()
+    assert "**Unknown** - " in markdown_report(tmp_path, "tasks")
     assert state_path.read_bytes() == before_state
     assert report.refresh(tmp_path) == data
 
@@ -1263,10 +1401,10 @@ def test_incomplete_inventory_recomputes_retained_task_readiness(tmp_path, chang
     assert row["readiness"] == "draft"
     assert row["readiness_reason"] != "Workflow review complete"
     assert report.previous_report(tmp_path / ".eval-author/report.html")[0]["tasks"] == data["tasks"]
-    markdown = (tmp_path / ".eval-author/README.md").read_text()
+    markdown = markdown_report(tmp_path, "tasks")
     assert "Inventory unverified" in markdown
-    assert "Draft<br>" in markdown
-    assert "Accepted<br>" not in markdown
+    assert "**Draft** - " in markdown
+    assert "**Accepted** - " not in markdown
     assert journey_state.state_path(tmp_path).read_bytes() == before_state
 
 
@@ -1330,6 +1468,10 @@ def test_invalid_or_missing_workflow_state_cannot_reuse_report_acceptance(tmp_pa
         assert not state_path.exists()
     else:
         assert "workflow state" in " ".join(refreshed["warnings"])
+        html = (tmp_path / ".eval-author/report.html").read_text()
+        notices = html.split('<div id="warnings" role="status">', 1)[1].split("</div>", 1)[0]
+        assert "Shared workflow state is unavailable or invalid" in notices
+        assert '<p class="notice">' in notices
         assert state_path.read_text() == '{"invalid": true}'
 
 
@@ -1352,7 +1494,7 @@ def test_native_harbor_viewer_routes_match_pinned_manifest():
     source = manifests[0].read_text()
     assert '"path":"jobs/:jobName"' in source
     assert '"path":"task-definitions/:taskName"' in source
-    assert "tasks/:source/:agent/:modelProvider/:modelName/:taskName/trials/:trialName" in source
+    assert '"path":"jobs/:jobName/trials/:trialName"' in source
 
 
 @pytest.mark.parametrize("complete", [True, False])
@@ -1397,7 +1539,10 @@ def test_removed_evidence_requires_incomplete_inventory_to_be_retained(tmp_path,
         ("different-job", "different"),
         ("non-harbor", "response"),
         ("server-error", "response"),
-        ("blocked", "unreachable"),
+        ("blocked", "ok"),
+        ("blocked-job", "ok"),
+        ("blocked-trial", "ok"),
+        ("blocked-same-origin", "unreachable"),
         ("timeout", "unreachable"),
     ],
 )
@@ -1406,23 +1551,36 @@ def test_viewer_checks_mode_item_and_identity_before_navigation(scenario, expect
     if not node:
         pytest.skip("Node is needed to exercise the browser's viewer check")
     source = (SCRIPTS / "report-template.html").read_text()
-    helper = source[source.index("function viewerFailure(") : source.index("let retryViewer=null;")]
+    helper = source[source.index("function viewerFailure(") : source.index("const readmeDialog=")]
     program = r"""
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 const scenario=input.scenario;
-const jobs=['job','trial','different-job'].includes(scenario);
+const jobs=['job','trial','different-job','blocked-job','blocked-trial'].includes(scenario);
 const mode=jobs?'jobs':'tasks';
 const record=jobs?{id:'native-id',path:'.eval-author/jobs/example'}:{path:'.eval-author/tasks/example'};
-const route=jobs?'jobs/example'+(scenario==='trial'?'/tasks/_/agent/_/model/task/trials/attempt':''):'task-definitions/example';
+const route=jobs?'jobs/example'+(scenario.endsWith('trial')?'/trials/attempt':''):'task-definitions/example';
 const calls=[];
-const context={AbortController,clearTimeout,setTimeout:(fn,ms)=>{
+class Element{
+  constructor(){this.listeners={};this.attrs={};}
+  addEventListener(type,listener){this.listeners[type]=listener;}
+  setAttribute(key,value){this.attrs[key]=value;}
+  removeAttribute(key){delete this.attrs[key];}
+  showModal(){this.open=true;}
+}
+const ids={};const byId=id=>ids[id]||(ids[id]=new Element());
+let destination=null;
+const base='http://localhost:8082';
+const context={AbortController,TypeError,URL,byId,dialog:byId('viewer-help'),element:()=>new Element(),
+  settings:{tasksURL:base,jobsURL:base},shellQuote:value=>value,
+  location:{origin:scenario==='blocked-same-origin'?base:'null',assign:url=>{destination=url;}},
+  clearTimeout,setTimeout:(fn,ms)=>{
   assert.equal(ms,3000);return setTimeout(fn,scenario==='timeout'?10:ms);
 },fetch:async(url,options)=>{
   calls.push(url);assert.equal(options.credentials,'omit');assert.equal(options.mode,'cors');
   assert.equal(options.cache,'no-store');
-  if(scenario==='blocked')throw new TypeError('Browser blocked request');
+  if(scenario.startsWith('blocked'))throw new TypeError('Browser blocked request');
   if(scenario==='timeout')return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(new Error('aborted'))));
   const config=url.endsWith('/api/config');
   const status=scenario==='server-error'?500:(!config&&scenario==='missing'?404:200);
@@ -1435,11 +1593,22 @@ const context={AbortController,clearTimeout,setTimeout:(fn,ms)=>{
 }};
 vm.createContext(context);vm.runInContext(input.helper,context);
 (async()=>{
-  let actual='ok';try{await context.checkViewer('http://localhost:8082',mode,route,record);}catch(error){actual=error.kind;}
-  assert.equal(actual,input.expected);
+  const button=context.viewerAction('Open viewer',mode,'.eval-author/tasks',route,true,record);
+  await button.listeners.click();
+  if(input.expected==='ok'){
+    assert.equal(destination,base+'/'+route);
+    assert(!ids['viewer-help'].open);
+  }else{
+    assert.equal(destination,null);
+    assert.equal(ids['viewer-help'].open,true);
+    const titles={missing:'Item not found in viewer',mode:'Different viewer mode',different:'Different evaluation source',
+      response:'Viewer check failed',unreachable:'Could not reach Harbor viewer'};
+    assert.equal(ids['viewer-help-title'].textContent,titles[input.expected]);
+  }
+  assert.equal(button.disabled,false);assert(!('aria-busy' in button.attrs));
   assert.equal(calls[0],'http://localhost:8082/api/config');
   if(scenario==='trial')assert.equal(calls[1],'http://localhost:8082/api/jobs/example/trials/attempt');
-  if(['blocked','timeout','wrong-mode','non-harbor','server-error'].includes(scenario))assert.equal(calls.length,1);
+  if(scenario.startsWith('blocked')||['timeout','wrong-mode','non-harbor','server-error'].includes(scenario))assert.equal(calls.length,1);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """
     result = subprocess.run(
@@ -1452,14 +1621,20 @@ vm.createContext(context);vm.runInContext(input.helper,context);
     assert result.returncode == 0, result.stderr
 
 
-def markdown_tokens(tmp_path):
+def markdown_tokens(tmp_path, name="tasks"):
     from markdown_it import MarkdownIt
 
-    return MarkdownIt("commonmark").enable("table").parse((tmp_path / ".eval-author/README.md").read_text())
+    return MarkdownIt("commonmark").enable("table").parse(markdown_report(tmp_path, name))
+
+
+def headings_of(tokens):
+    return [(token.tag, tokens[i + 1].content) for i, token in enumerate(tokens) if token.type == "heading_open"]
 
 
 @pytest.mark.parametrize("with_proposals", [False, True])
 def test_markdown_mirrors_report_tabs_rows_and_links(tmp_path, with_proposals):
+    import journey_state
+
     path = task(
         tmp_path,
         readme="# Refund policy\n## Behavior under test\nRefund authorization.\n## Expected result\nOnly approved refunds are stored.\n",
@@ -1469,10 +1644,10 @@ def test_markdown_mirrors_report_tabs_rows_and_links(tmp_path, with_proposals):
     sibling = task(tmp_path, name="alpha", readme="# Alpha task\n")
     if with_proposals:
         import first_eval_state
-        import journey_state
         from test_first_eval_state import start
 
         start((journey_state, first_eval_state), tmp_path)
+    journey_state.record_task(tmp_path, task=sibling, status="draft", source="Awaiting task acceptance")
     run_path = job(tmp_path)
     trial(tmp_path, run_path + "/pass")
     trial(tmp_path, run_path + "/fail", reward=0)
@@ -1484,22 +1659,26 @@ def test_markdown_mirrors_report_tabs_rows_and_links(tmp_path, with_proposals):
     }
     data = report.refresh(tmp_path, patch=patch)
     proposal_count = 2 if with_proposals else 0
-    assert all(item["status"] == "proposed" for item in data["tasks"][:proposal_count])
-    assert [item["path"] for item in data["tasks"][proposal_count:]] == [path, sibling, other]
-    tokens = markdown_tokens(tmp_path)
-    headings = [(token.tag, tokens[i + 1].content) for i, token in enumerate(tokens) if token.type == "heading_open"]
-    assert [(tag, text) for tag, text in headings if tag == "h2"] == [("h2", "Tasks"), ("h2", "Runs")]
-    assert len([token for token in tokens if token.type == "table_open"]) == 2
-    assert not any(tag == "h3" for tag, _ in headings)
-    raw = (tmp_path / ".eval-author/README.md").read_text()
-    rows = [line for line in raw.splitlines() if line.startswith("| <strong><code>")]
+    assert data["tasks"][0]["path"] == sibling
+    assert data["tasks"][0]["readiness"] == "draft"
+    assert all(item["status"] == "proposed" for item in data["tasks"][1 : proposal_count + 1])
+    assert [item["path"] for item in data["tasks"][proposal_count + 1 :]] == [path, other]
+    tokens = markdown_tokens(tmp_path) + markdown_tokens(tmp_path, "runs")
+    children = [child for token in tokens for child in token.children or []]
+    assert not any(child.type == "html_inline" for child in children)
+    headings = headings_of(tokens)
+    assert headings == [("h1", "Tasks"), ("h2", "Status summary"), ("h2", "Task list"), ("h1", "Runs")]
+    # Status summary, task list, and runs.
+    assert len([token for token in tokens if token.type == "table_open"]) == 3
+    raw = markdown_report(tmp_path, "tasks", "runs")
+    rows = [line for line in raw.splitlines() if line.startswith("| **")]
     assert len(rows) == len(data["tasks"])
     for row, item in zip(rows, data["tasks"], strict=True):
-        assert row.startswith("| <strong><code>" + report.markdown_text(item["title"] or item["name"]) + "</code>")
+        assert row.startswith("| **" + report.markdown_text(item["title"] or item["name"]) + "**")
     assert "Settings" not in raw
     assert "http://127.0.0.1:8081/task-definitions/with%20%23%20fragment" in raw
-    assert "[Task README](../evals/other%20suite/tasks/with%20%23%20fragment/README.md)" in raw
-    assert "[Task README](tasks/refund/README.md)" in raw
+    assert "[Task README](../../evals/other%20suite/tasks/with%20%23%20fragment/README.md)" in raw
+    assert "[Task README](../tasks/refund/README.md)" in raw
     assert "http://127.0.0.1:8080/jobs/baseline" in raw
     # Compare rendered text to the HTML report's source records, not independently authored content.
     text = " ".join(child.content for token in tokens for child in token.children or [] if child.type == "text")
@@ -1508,16 +1687,21 @@ def test_markdown_mirrors_report_tabs_rows_and_links(tmp_path, with_proposals):
             if item[field]:
                 assert item[field] in text
     assert raw.count("| Task | Status | Behavior | Expected outcome | Verifier | Actions |") == 1
-    assert "| Custom code<br>" in raw
+    assert "| Custom code - " in raw
     assert "All state checks pass." not in text
-    assert "| Not documented<br>" in raw
+    assert "| Not documented - " in raw
     assert "1/2 passed" in text
     assert "agent · completed" in text
     assert all(part in text for part in data["runs"][0]["date"].split("T"))
+    # Each content tab of the HTML has its own Markdown report, and every report links back to the others.
     template = (SCRIPTS / "report-template.html").read_text()
     html_tabs = re.findall(r'<button role="tab"[^>]*>([^<]+)</button>', template)
-    assert [text for tag, text in headings if tag == "h2"] == [name for name in html_tabs if name != "Settings"]
-    assert headings[0] == ("h1", "NeMo Eval Author Report")
+    assert html_tabs == ["Tasks", "Runs", "Audit", "Settings"]
+    for name, anchor in (("tasks", "cases"), ("runs", "runs"), ("audits", "audit")):
+        page = markdown_report(tmp_path, name)
+        assert f"[HTML report](../report.html#{anchor})" in page
+        assert "[Suite README](../README.md)" in page
+        assert "[Tasks](tasks.md) · [Runs](runs.md) · [Audits](audits.md)" in page
 
 
 def test_markdown_refresh_repairs_missing_or_edited_mirror_without_touching_html(tmp_path):
@@ -1544,9 +1728,18 @@ def test_markdown_refresh_repairs_missing_or_edited_mirror_without_touching_html
         assert html_path.stat().st_mtime_ns == html_stamp
     write(tmp_path, path + "/README.md", "## Behavior under test\nUpdated.\n## Expected result\nSaved.")
     report.refresh(tmp_path)
-    assert "Updated" in md_path.read_text()
-    assert "Original" not in md_path.read_text()
+    assert "Updated" in markdown_report(tmp_path, "tasks")
+    assert "Original" not in markdown_report(tmp_path, "tasks")
     assert plan.read_text() == "Existing planning and run summary."
+    # Generated reports are repaired from the report data when deleted or edited.
+    tasks_path = tmp_path / ".eval-author/report_markdown/tasks.md"
+    expected_tasks = tasks_path.read_bytes()
+    tasks_path.write_text("Hand edit")
+    report.refresh(tmp_path)
+    assert tasks_path.read_bytes() == expected_tasks
+    tasks_path.unlink()
+    report.refresh(tmp_path)
+    assert tasks_path.read_bytes() == expected_tasks
 
 
 def test_refresh_preserves_authored_readme_bytes_before_and_after_report(tmp_path):
@@ -1563,7 +1756,8 @@ def test_refresh_preserves_authored_readme_bytes_before_and_after_report(tmp_pat
     raw = markdown.read_bytes()
     assert raw.startswith(prefix) and raw.endswith(suffix)
     assert raw.count(report.README_BEGIN) == raw.count(report.README_END) == 1
-    assert b"Before." not in raw and b"After." in raw
+    tasks = markdown_report(tmp_path, "tasks")
+    assert "Before." not in tasks and "After." in tasks
     stamp = markdown.stat().st_mtime_ns
     assert report.refresh(tmp_path) == data
     assert markdown.read_bytes() == raw
@@ -1596,8 +1790,8 @@ def test_readme_sections_preserve_paragraphs_and_lists_in_both_reports(tmp_path)
     task(tmp_path, readme=f"## Behavior under test\n{behavior}\n\n## Expected result\nSaved.")
     data = report.refresh(tmp_path)
     assert data["tasks"][0]["behavior"] == behavior
-    raw = (tmp_path / ".eval-author/README.md").read_text()
-    assert "First paragraph.<br><br>- Check one.<br>- Check two." in raw
+    raw = markdown_report(tmp_path, "tasks")
+    assert "First paragraph. - Check one. - Check two." in raw
 
 
 def test_expected_result_summary_is_shared_by_reports_and_preserves_readme_details(tmp_path):
@@ -1634,7 +1828,7 @@ def test_expected_result_summary_is_shared_by_reports_and_preserves_readme_detai
     ):
         assert text in preview
         assert text not in data["tasks"][0]["expected_outcome"]
-    markdown = (tmp_path / ".eval-author/README.md").read_text()
+    markdown = markdown_report(tmp_path, "tasks")
     assert report.markdown_text(expected) in markdown
     assert "Compare the saved bytes" not in markdown
     assert "Example output" not in markdown
@@ -1653,7 +1847,8 @@ def test_markdown_text_cannot_inject_tables_headings_links_or_html(tmp_path):
         tmp_path, patch={"tasks": {path: {"behavior": dangerous, "source_refs": [path + "/instruction.md"]}}}
     )
     tokens = markdown_tokens(tmp_path)
-    assert len([token for token in tokens if token.type == "tr_open"]) == 2  # Header and one task.
+    # The status summary's header and four statuses, then the task list's header and one task.
+    assert len([token for token in tokens if token.type == "tr_open"]) == 5 + 2
     assert not any(
         token.type == "heading_open" and token.tag == "h2" and tokens[i + 1].content == "forged"
         for i, token in enumerate(tokens)
@@ -1670,24 +1865,25 @@ def test_markdown_preserves_warnings_missing_data_and_stale_status(tmp_path):
     run_path = job(tmp_path, total=1)
     trial(tmp_path, run_path + "/one", reward=0.65)
     report.refresh(tmp_path)
-    raw = (tmp_path / ".eval-author/README.md").read_text()
+    raw = markdown_report(tmp_path, "tasks", "runs")
     assert "Not documented" in raw
     assert "reward: 0.65 total" in raw
     shutil.rmtree(tmp_path / path)
     shutil.rmtree(tmp_path / run_path)
     data = report.refresh(tmp_path, max_entries=1)
-    raw = (tmp_path / ".eval-author/README.md").read_text()
+    raw = markdown_report(tmp_path, "tasks", "runs")
     for warning in data["warnings"]:
         assert report.markdown_text(warning) in raw
     assert "Inventory unverified" in raw
     assert "Saved Task README snapshot" in raw
     assert "Review saved artifacts" not in raw
-    assert f"[Task README](tasks/{Path(path).name}/README.md)" not in raw
+    assert "[Saved Task README snapshot](../report.html#cases)" in raw
+    assert f"[Task README](../tasks/{Path(path).name}/README.md)" not in raw
     assert "[View task]" not in raw
     assert "http://127.0.0.1" not in raw
     assert "Source artifacts were not found in this scan" in raw
     report.refresh(tmp_path, task_roots=["empty"], jobs_roots=["empty"])
-    raw = (tmp_path / ".eval-author/README.md").read_text()
+    raw = markdown_report(tmp_path, "tasks", "runs")
     assert "No tasks match." in raw
     assert "No recorded evaluation jobs." in raw
 
@@ -1700,7 +1896,7 @@ def test_markdown_runs_include_error_invalid_pending_and_dates(tmp_path):
     metadata = rule(run_path)
     metadata["runs"][run_path]["invalid_attempts"] = {"invalid": "Invalid evidence"}
     report.refresh(tmp_path, patch=metadata)
-    raw = (tmp_path / ".eval-author/README.md").read_text()
+    raw = markdown_report(tmp_path, "runs")
     for label in ("1 execution errors", "1 invalid", "2 pending or unscored", "incomplete", "Score unavailable"):
         assert label in raw
     assert "0/4 passed" not in raw
@@ -1709,14 +1905,17 @@ def test_markdown_runs_include_error_invalid_pending_and_dates(tmp_path):
 def test_markdown_render_failure_preserves_both_outputs(tmp_path, monkeypatch):
     path = task(tmp_path)
     report.refresh(tmp_path)
-    paths = [tmp_path / ".eval-author" / name for name in ("report.html", "README.md")]
+    paths = [
+        tmp_path / ".eval-author" / name
+        for name in ("report.html", "README.md", "report_markdown/tasks.md", "report_markdown/runs.md")
+    ]
     before = [p.read_bytes() for p in paths]
     write(tmp_path, path + "/README.md", "## Behavior under test\nNew content")
 
     def fail(_):
         raise report.ReportError("Synthetic Markdown rendering failure")
 
-    monkeypatch.setattr(report, "render_markdown", fail)
+    monkeypatch.setattr(report, "render_tasks_markdown", fail)
     with pytest.raises(report.ReportError, match="Synthetic"):
         report.refresh(tmp_path)
     assert [p.read_bytes() for p in paths] == before
@@ -1744,7 +1943,7 @@ def test_interrupted_publication_is_repaired_on_next_refresh(tmp_path, monkeypat
     path = task(tmp_path, readme="## Behavior under test\nBefore")
     report.refresh(tmp_path)
     html_path = tmp_path / ".eval-author/report.html"
-    md_path = tmp_path / ".eval-author/README.md"
+    md_path = tmp_path / ".eval-author/report_markdown/tasks.md"
     html_before = html_path.read_bytes()
     write(tmp_path, path + "/README.md", "## Behavior under test\nAfter")
     replace = report.os.replace
@@ -1764,22 +1963,22 @@ def test_interrupted_publication_is_repaired_on_next_refresh(tmp_path, monkeypat
     report.refresh(tmp_path)
     data, _ = report.previous_report(html_path)
     assert data["tasks"][0]["behavior"] == "After"
-    assert md_path.read_text() == report.render_markdown(data)
+    assert md_path.read_text() == report.render_tasks_markdown(data)
 
 
 def test_concurrent_markdown_edit_is_not_overwritten(tmp_path, monkeypatch):
     task(tmp_path)
     report.refresh(tmp_path)
     html = tmp_path / ".eval-author/report.html"
-    markdown = tmp_path / ".eval-author/README.md"
+    markdown = tmp_path / ".eval-author/report_markdown/tasks.md"
     before = html.read_bytes()
-    render = report.render_markdown
+    render = report.render_tasks_markdown
 
     def concurrent_edit(data):
         markdown.write_text("Concurrent edit")
         return render(data)
 
-    monkeypatch.setattr(report, "render_markdown", concurrent_edit)
+    monkeypatch.setattr(report, "render_tasks_markdown", concurrent_edit)
     with pytest.raises(report.ReportError, match="changed during refresh"):
         report.refresh(tmp_path)
     assert markdown.read_text() == "Concurrent edit"
@@ -1873,3 +2072,207 @@ def test_legacy_import_retains_unfinished_task_and_directs_explicit_resume(tmp_p
     assert any("--task-root .eval-author/task-drafts" in warning for warning in refreshed["warnings"])
     assert not state.with_name("legacy-import.json").exists()
     assert report.refresh(tmp_path, task_roots=[path])["tasks"][0]["path"] == path
+
+
+def test_suite_refresh_shows_a_legacy_audit_without_changing_it(tmp_path):
+    path = task(tmp_path, readme="## Verifier\nChecks saved refund state against policy rules.\n")
+    audit = write(
+        tmp_path,
+        ".eval-author/audit-coverage-report.md",
+        "# Audit coverage report\n\n## Key findings\n"
+        "A forged success artifact received credit in the selected control.\n\n"
+        "## Next actions and open questions\n"
+        "1. R1: Fix trusted-ledger verification. Selected, screening remains unproven.\n",
+    )
+    original_audit = audit.read_bytes()
+    original_task = (tmp_path / path / "README.md").read_bytes()
+    first = report.refresh(tmp_path)
+    trial(tmp_path, ".eval-author/jobs/screen/forged", reward=0)
+    second = report.refresh(tmp_path)
+    assert second["standalone_trials"] != first["standalone_trials"]
+    assert audit.read_bytes() == original_audit
+    assert (tmp_path / path / "README.md").read_bytes() == original_task
+    # The hand-written legacy audit appears in the Audit tab, labeled, and is never rewritten or moved.
+    assert second["audit"]["path"] == ".eval-author/audit-coverage-report.md"
+    assert second["audit"]["legacy_location"] and not second["audit"]["generated"]
+    assert "Fix trusted-ledger verification" in second["audit"]["html"]
+    assert report.previous_report(tmp_path / ".eval-author/report.html")[0]["audit"] == second["audit"]
+    placeholder = markdown_report(tmp_path, "audits")
+    assert placeholder.startswith(report.AUDIT_PLACEHOLDER)
+    assert "[audit-coverage-report.md](../audit-coverage-report.md)" in placeholder
+    readme = (tmp_path / ".eval-author/README.md").read_text()
+    assert "Fix trusted-ledger verification" not in readme
+    assert "audit_recommendations" not in second
+    assert not (tmp_path / ".eval-author/proposals/dataset-recommendations.md").exists()
+
+
+def generated_audit(body: str) -> str:
+    """A rendered audit report: the renderer's metadata header and its Markdown body."""
+    import hashlib
+    from urllib.parse import quote
+
+    header = {"body_sha256": hashlib.sha256(body.encode()).hexdigest()}
+    return report.AUDIT_HEADER + quote(json.dumps(header), safe="") + "\n\n" + body
+
+
+def test_readme_introduces_the_suite_and_always_links_every_report(tmp_path):
+    task(tmp_path, readme="# Refund\n")
+    run_path = job(tmp_path, total=1)
+    trial(tmp_path, run_path + "/one")
+    report.refresh(tmp_path, patch=rule(run_path))
+    readme = (tmp_path / ".eval-author/README.md").read_text()
+    for target in (
+        "report.html",
+        "report_markdown/tasks.md",
+        "report_markdown/runs.md",
+        "report_markdown/audits.md",
+    ):
+        assert f"]({target})" in readme
+    # Nothing in the README may change from report to report: no counts, dates, run names, or paths.
+    for volatile in ("1 tasks", "1 evaluation jobs", "No audit recorded", "harbor view", "Current state"):
+        assert volatile not in readme
+    for tab in ("**Tasks**", "**Runs**", "**Audit**", "**Settings**"):
+        assert tab in readme
+    # The README describes the suite; task and run tables live only in the Markdown reports.
+    assert "| Task | Status |" not in readme
+    assert "- `tasks/`:" in readme and "- `jobs/`:" in readme and "- `.working/`:" in readme
+    audits = markdown_report(tmp_path, "audits")
+    assert audits.startswith(report.AUDIT_PLACEHOLDER)
+    assert "No audit has been recorded for this suite yet." in audits
+    assert report.refresh(tmp_path)["audit"] is None
+
+
+def test_audit_links_keep_encoded_paths_and_external_urls_intact(tmp_path):
+    base = ".eval-author/report_markdown"
+    task_rows = {".eval-author/tasks/refund#policy": "#task:row"}
+    link, external = report.audit_link("../tasks/refund%23policy/README.md", base, task_rows)
+    assert link == "tasks/refund%23policy/README.md" and not external
+    link, external = report.audit_link("../tasks/refund%23policy", base, task_rows)
+    assert link == "#task:row" and not external
+    url = "https://example.test/a?next=%2Fx%3Fy%3D1#frag%20x"
+    assert report.audit_link(url, base, {}) == (url, True)
+    assert report.audit_link("#finding-%231", base, {}) == ("#audit-finding-#1", False)
+
+
+def test_audit_links_map_a_dotted_task_folder_to_its_own_row(tmp_path):
+    from urllib.parse import quote
+
+    path = task(tmp_path, name="v1.2-refund", readme="# Refund v1.2\n")
+    body = (
+        "# Audit coverage report: assistant\n\n"
+        "[folder](../tasks/v1.2-refund) [readme](../tasks/v1.2-refund/README.md) "
+        "[instruction](../tasks/v1.2-refund/instruction.md) [config](../tasks/v1.2-refund/task.toml) "
+        "[suite](../tasks/README.md)\n"
+    )
+    (tmp_path / ".eval-author/report_markdown").mkdir(parents=True, exist_ok=True)
+    (tmp_path / ".eval-author/report_markdown/audits.md").write_text(generated_audit(body))
+    html = report.refresh(tmp_path)["audit"]["html"]
+    row = quote("harbor:" + path, safe="")
+    for label in ("folder", "readme", "instruction", "config"):
+        assert f'href="#task:{row}">{label}</a>' in html
+    assert f'href="#task:{row}">suite</a>' not in html
+
+
+def test_missing_markdown_renderer_is_a_report_error(monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def without_markdown_it(name, *args, **kwargs):
+        if name == "markdown_it":
+            raise ImportError("No module named 'markdown_it'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", without_markdown_it)
+    with pytest.raises(report.ReportError, match="markdown-it-py"):
+        report.render_audit_html("# Audit\n", report.AUDIT_MARKDOWN, [], [], Path("."))
+
+
+def test_audit_tab_links_tasks_runs_and_sections_to_report_views(tmp_path):
+    path = task(tmp_path, readme="# Refund\n")
+    run_path = job(tmp_path, total=1)
+    trial(tmp_path, run_path + "/one")
+    report.refresh(tmp_path, patch=rule(run_path))
+    body = (
+        "# Audit coverage report: assistant\n\n"
+        "- **Date:** 2026-11-12\n"
+        "- **Suite reports:** [HTML report](../report.html#audit), [Tasks](tasks.md), [Runs](runs.md)\n\n"
+        "## Findings\n\n"
+        "### Finding 1 - Coverage gaps\n\n"
+        "[refund](../tasks/refund/README.md) misses a case. See [Finding 1](#finding-1---coverage-gaps). "
+        "Verifier: [refund Verifier section](../tasks/refund/README.md#verifier). "
+        "Runs: [.eval-author/jobs/](../jobs) and [baseline](../jobs/baseline). "
+        "[Ethos](../../ETHOS.md). [Eval Author](https://example.test/eval-author). "
+        "[bad](javascript:alert(1)) <img src=x onerror=alert(1)>\n"
+    )
+    audit_path = tmp_path / ".eval-author/report_markdown/audits.md"
+    audit_path.write_text(generated_audit(body))
+    data = report.refresh(tmp_path)
+    audit = data["audit"]
+    assert audit["path"] == ".eval-author/report_markdown/audits.md"
+    assert audit["generated"] and not audit["edited"] and not audit["legacy_location"]
+    assert audit["date"] == "2026-11-12"
+    assert audit["title"] == "Audit coverage report: assistant"
+    html = audit["html"]
+    task_id = "harbor:" + path
+    from urllib.parse import quote
+
+    assert f'href="#task:{quote(task_id, safe="")}">refund</a>' in html
+    assert 'id="audit-finding-1---coverage-gaps"' in html
+    assert 'href="#audit-finding-1---coverage-gaps"' in html
+    assert 'href="tasks/refund/README.md#verifier"' in html
+    assert 'href="#runs">.eval-author/jobs/</a>' in html
+    assert f'href="#run:{quote(run_path, safe="")}">baseline</a>' in html
+    assert 'href="#audit">HTML report</a>' in html and 'href="#cases">Tasks</a>' in html
+    assert 'href="../ETHOS.md"' in html
+    assert 'href="https://example.test/eval-author" target="_blank" rel="noopener noreferrer"' in html
+    # Unsafe links and raw HTML stay inert text.
+    assert 'href="javascript' not in html and "<img" not in html and "&lt;img src=x" in html
+    # Refresh never rewrites a rendered audit, and the README carries nothing from it.
+    assert audit_path.read_text() == generated_audit(body)
+    readme = (tmp_path / ".eval-author/README.md").read_text()
+    assert "2026-11-12" not in readme and "Saved " not in readme
+    # An edited report is still shown, flagged as edited.
+    audit_path.write_text(generated_audit(body).replace("misses a case", "was edited"))
+    assert report.refresh(tmp_path)["audit"]["edited"]
+
+
+def test_audit_finding_anchors_keep_duplicate_titles_and_folded_findings_linkable(tmp_path):
+    body = (
+        '### <a name="finding-f2"></a>Shared title (High)\n\n'
+        '### <a name="finding-f1"></a>Shared title (High)\n\n'
+        '### <a name="finding-coverage-gaps"></a>Coverage gaps (Medium)\n\n'
+        '- <a name="finding-f3"></a>**Missing task (Medium).** No match in the suite.\n\n'
+        "[Second finding](#finding-f2), [first finding](#finding-f1), "
+        "[coverage gaps](#finding-coverage-gaps), and [missing task](#finding-f3).\n\n"
+        '<a name="finding-f4" onclick="bad()"></a>Unexpected attribute.\n\n'
+        'Unexpected position <a name="finding-f5"></a>.\n\n'
+        '<img src=x onerror="bad()">\n'
+    )
+    html = report.render_audit_html(body, report.AUDIT_MARKDOWN, [], [], tmp_path)
+
+    for fragment in ("f2", "f1"):
+        assert f'<h3><a id="audit-finding-{fragment}"></a>Shared title (High)</h3>' in html
+    assert '<h3><a id="audit-finding-coverage-gaps"></a>Coverage gaps (Medium)</h3>' in html
+    assert '<li><a id="audit-finding-f3"></a><strong>Missing task (Medium).</strong>' in html
+    for fragment, title in (
+        ("f2", "Second finding"),
+        ("f1", "first finding"),
+        ("coverage-gaps", "coverage gaps"),
+        ("f3", "missing task"),
+    ):
+        assert f'<a href="#audit-finding-{fragment}">{title}</a>' in html
+
+    assert "&lt;a name=&quot;finding-f4&quot; onclick=&quot;bad()&quot;&gt;" in html
+    assert "&lt;a name=&quot;finding-f5&quot;&gt;" in html
+    assert "&lt;img" in html and "<img" not in html
+
+
+def test_browser_audit_tab_imports_only_allowlisted_markup():
+    source = (SCRIPTS / "report-template.html").read_text()
+    assert "audit-body').replaceChildren(...safeNodes(" in source
+    assert "new DOMParser().parseFromString(audit.html,'text/html')" in source
+    allowed = re.search(r"const auditTags=new Set\(\[([^\]]+)\]\)", source)
+    assert allowed and "'SCRIPT'" not in allowed[1] and "'IMG'" not in allowed[1] and "'IFRAME'" not in allowed[1]
+    for route in ("'#task:'", "'#run:'", "'#audit-'"):
+        assert route in source

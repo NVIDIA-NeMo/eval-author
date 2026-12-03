@@ -1,9 +1,8 @@
 ---
 name: eval-author-first-eval
 description: >-
-  For a fresh start, read the eval-author core skill at ../eval-author/SKILL.md,
-  use its pure conversation renderer for orientation and end the turn before
-  repository inspection or prerequisite work.
+  For a fresh start, read the eval-author core skill at ../eval-author/SKILL.md
+  and follow its entry rules before repository inspection or prerequisite work.
   Confirm ETHOS.md, plan evaluation tasks, and build first evals or
   expand a starter NeMo Gym or Harbor suite while explaining
   its parts. No prior traces or coverage reports are required. Missing selected
@@ -15,7 +14,7 @@ triggers:
   - create an evaluation suite from scratch
 not-for:
   - eval-author (use for the shared standard and routing)
-  - eval-author-task-create (use for measured audit coverage gaps or ATIF-source tasks)
+  - eval-author-task-create (use for measured audit coverage gaps or trace-source tasks)
   - eval-author-discover (use to check an existing suite)
 compatibility: >-
   ETHOS.md is required before evaluation design and is saved and checked locally
@@ -38,9 +37,12 @@ metadata:
 
 # Eval Author: first evaluations
 
-## ATIF as a starting source
+Apply the shared [simulation opt-in gate](../eval-author/references/coverage-planning.md#enable-experimental-user-simulation)
+when selecting interaction types and before simulation authoring or execution.
 
-For a user-selected ATIF trace, follow the shared [ATIF source handoff](../eval-author/references/trace-input.md).
+## A recorded trace as a starting source
+
+For a user-selected recorded trace, follow the shared [trace source handoff](../eval-author/references/trace-input.md).
 Confirm `ETHOS.md` and admit the selected source before constructing its task;
 preserve privacy decisions, provenance, and the environment-kit handoff. A rejected
 source remains a recorded outcome, not a reason to invent a replacement task.
@@ -48,8 +50,8 @@ source remains a recorded outcome, not a reason to invent a replacement task.
 ## Purpose and conversation
 
 Read the [core skill](../eval-author/SKILL.md) for shared boundaries and onboarding.
-Fresh invocations use its pure onboarding renderer and stop at its orientation
-checkpoint. Complete the saved state-only prerequisite pass before target
+Follow its entry rules for fresh creation and selected starter expansion.
+Complete the saved state-only prerequisite pass before target
 `ETHOS.md` inspection, then reconcile artifacts normally. Reuse current
 [ETHOS.md confirmation](../eval-author/references/ethos-confirmation.md)
 and source choices through the shared completion pause. For fresh creation with
@@ -130,17 +132,22 @@ truth or replace subjective quality with brittle wording checks.
 Follow the [first_eval task table contract](../eval-author/references/conversations/first_eval_templates.md)
 when saving each proposed task's verifier type and scoring rule, before resolving
 its validation setup.
+Choose and retain each task's interaction type using
+[coverage planning](../eval-author/references/coverage-planning.md#choose-the-interaction-type)
+before saving the proposal.
 
 Reuse prerequisite findings and the selected source to make the proposal.
 Read only the additional agent interface or selected evidence needed to describe
-its input, observable result, and verifier. Defer adapter investigation, hook
+its input, observable result, and verifier, plus the read-only
+[runner assessment](../eval-author/references/runner-creation.md#assess-during-planning)
+saved as `plan.runner`. Defer runner building, hook
 design, environment preparation, and runtime implementation until design approval;
 unresolved execution details do not prevent this design review. Consult
 [execution dependencies](../eval-author/references/execution-dependencies.md) and
 [environment preparation](../eval-author-environment/SKILL.md) when that work is due.
 Retain an untestable requirement as blocked; only the user can change its scope.
 
-Save the proposed design, refresh its [report projection](../eval-author/references/suite-readme.md#saved-first-evaluation-plan),
+Save the proposed design, refresh its [report projection](../eval-author/references/suite-readme.md#saved-task-plans),
 and render `first_eval_proposal`. The initial review
 starts with the overall progress checklist, then the task table, scope explanation,
 chosen first task, and final feedback question defined by the template. It contains
@@ -152,20 +159,30 @@ pausing for its review before the remainder. Emit this proposal as the final
 reply and end the turn. Do not continue inspection, delegate implementation,
 or generate task files while awaiting the user's response.
 
-Incorporate feedback until the design is approved. Record actual approval for the
-current plan digest before any scaffolding, fixtures, instructions, graders, or
-delegated authoring. Do not create a separate user-facing planning document.
-An approved design is not paid-execution authorization. Expansion preserves
+Incorporate feedback until the design is approved. At that approval, collect the
+build-only or build-and-run choice using the [build/run decision](../eval-author/references/conversations/first-eval.md#buildrun-decision).
+A bare approval without a choice needs a focused follow-up; do not infer execution
+scope. Save actual design approval and the choice for the current plan digest
+before any scaffolding, fixtures, instructions, verifiers, or delegated authoring.
+Do not create a separate user-facing planning document.
+Follow the shared [model-call policy](../eval-author/references/shared-prerequisites.md#model-calls-for-requested-work)
+throughout authoring and execution. Expansion preserves
 retained tasks and source choices and reviews only affected design changes.
 
 ## 3. Build and review exactly the first task
 
+For build-and-run, resolve and save missing agent, model, attempts, and run limits
+through `first_eval_execution_settings` before building. Follow the linked build/run
+contract to retain settings and execution authority without another permission
+question. Build-only skips target-agent run settings. Both choices retain the
+first-task and whole-suite review pauses.
+
 After design approval, resolve the [validation inputs before task creation](../eval-author/references/conversations/first-eval.md#validation-setup-before-task-creation).
-Save the inspected setup and ask for any missing judge configuration, access,
-or bounded validation authorization through `first_eval_validation_setup` before
+Save the inspected setup and ask for any missing judge configuration or access
+through `first_eval_validation_setup` before
 creating task files or initializing build work. Reuse existing answers and
 authorization; ready deterministic or configured model grading needs no extra
-approval pause. Keep target-agent execution settings after suite approval.
+approval pause. Verifier validation is required for both build choices.
 Once validation setup is ready, render `first_eval_prepare_first`.
 Initialize the saved build activity and use the [build-progress contract](../eval-author/references/conversations/first-eval.md#first-task-build-progress)
 for coordinator-owned renderer updates throughout authoring and delegated work.
@@ -179,10 +196,16 @@ Do not generate remaining tasks or Gym rows before first-task approval, includin
 through delegation. A reviewed native Gym task may contain several agreed rows.
 
 Complete and prove the [environment kit](../eval-author-environment/SKILL.md)
-before writing the task's grader or reference solution. Its realistic starting
+before writing the task's verifier or reference solution. Its realistic starting
 data, observable state, isolation, and smoke evidence establish environment
 readiness; task controls never prove the kit. Build on that proven kit and keep reference
 answers and verifier-only information outside the agent's initial environment.
+
+Prepare the task-specific fixtures and README Verifier section before the scenario handoff.
+For an approved `user_sim` task, call
+[`eval-author-user-sim`](../eval-author-user-sim/SKILL.md) after environment proof
+to author the neutral scenario and conversation-dependent checks. Preserve its
+runtime blockers and this flow's first-task review and native validation gates.
 
 Use [private construction declarations](../eval-author/references/construction-plan.md)
 for grading authority, authored or copied inputs, and observable checks. Validate
@@ -194,9 +217,9 @@ including input, behavior, expected result, verifier, a meaningful limitation,
 and setup/rerun instructions. Finalize it before revision-bound execution evidence;
 put later run results and evidence links in the outer suite README.
 
-Satisfy [grader validation before authored-task review](../eval-author/references/conversations/first-eval.md#grader-validation-before-authored-task-review)
+Satisfy [verifier validation before authored-task review](../eval-author/references/conversations/first-eval.md#verifier-validation-before-authored-task-review)
 for this task, including its actual model-based judge when used. Generate the
-report and Markdown mirror using [Report generation](../eval-author/references/suite-readme.md#report-generation)
+report and Markdown reports using [Report generation](../eval-author/references/suite-readme.md#report-generation)
 before `first_eval_review_first`. Link the actual Tasks view and task README,
 and report environment proof, verifier validation, and actual-agent execution
 separately. Missing or stale required validation or artifacts block review.
@@ -224,6 +247,8 @@ reviewed approach; it does not claim individual review of every later task.
 Only after current first-task approval, render `first_eval_prepare_remaining`
 and build the remaining agreed tasks with the approved pattern. Reuse applicable
 proof and controls, refreshing the report after authoring, revisions, and validation.
+For every remaining `user_sim` task, use the same scenario-authoring handoff after
+its environment proof, prepared fixtures, and README Verifier section are ready.
 Read every authored row with `first_eval_table_data.py --stage review_suite`
 after the refresh and pass the returned `task_rows` to the renderer.
 Keep task paths stable; a blocked first task never unlocks remaining authoring.
@@ -235,7 +260,7 @@ Follow [task validation](../eval-author/references/task-validation.md) and
 task files and README instructions before preparing immutable evidence. Use
 provider-native checks with known correct results and relevant incorrect-result controls, including
 valid alternatives and state preservation where applicable. Keep controls separate
-from target-agent attempts. Confirming that graders accept the correct results
+from target-agent attempts. Confirming that verifiers accept the correct results
 and reject the incorrect results tested validates grading; it does not measure
 the agent's quality. Do not import audit gap closure or two successful agent attempts.
 
@@ -246,42 +271,46 @@ reopen affected approval and validation; configuration changes reopen affected
 execution claims. Unknown or missing evidence never establishes completion.
 
 Once all agreed tasks are authored, their environments are proven, and every
-task satisfies the [pre-review validation gate](../eval-author/references/conversations/first-eval.md#grader-validation-before-authored-task-review),
-refresh the report and Markdown mirror and use the [suite review checkpoint](../eval-author/references/conversations/first-eval.md#review-the-authored-suite-before-execution-settings).
+task satisfies the [pre-review validation gate](../eval-author/references/conversations/first-eval.md#verifier-validation-before-authored-task-review),
+refresh the report and Markdown reports and use the [suite review checkpoint](../eval-author/references/conversations/first-eval.md#review-the-authored-suite-before-execution).
 Render `first_eval_review_suite` as the final reply and end the turn. Wait for
-approval of the whole suite before discussing target-agent execution models,
-budgets, credentials, attempt settings, or run authorization. Grader-validation
-inputs were resolved before authoring. First-task approval does not approve the
-remaining authored tasks. Revisions reopen the affected review.
+approval of the whole suite before any target-agent execution. Build-and-run
+settings and verifier-validation inputs were resolved before authoring.
+First-task approval does not approve the remaining authored tasks. Revisions reopen the affected review.
 
 Do not offer review while required model-based grading or calibration is
 pending. If a previously ready validation dependency changes, resolve only that
-dependency before more authoring or validation work. Successful grader controls
+dependency before more authoring or validation work. Successful verifier controls
 do not establish agent performance.
 
 ## 5. Agree on and execute concrete runs
 
-After approval of the authored suite, resolve [saving evaluation trajectories](../eval-author/references/conversations/first-eval.md#save-evaluation-trajectories)
-through `first_eval_trajectory_settings` before the other execution settings.
-An earlier custom-adapter handoff can proceed with saving disabled and pending.
-Wait for an optional-saving answer in that
-separate check-in; follow the shared contract for disclosure, persistence, and reuse.
+For build-only, after current whole-suite approval render `first_eval_build_complete`
+and stop. Mark creation complete through the state helper when its derived
+`build_complete` is true. Report creation and validation without claiming agent
+performance or treating missing agent access as unfinished authoring. Save the
+review and rerun guide so the user can request execution later. On that actual
+request, follow the [build/run decision](../eval-author/references/conversations/first-eval.md#buildrun-decision)
+to update the saved choice to build-and-run and resolve only missing run settings.
+Reuse completed task reviews and validation.
 
-Then use `first_eval_execution_settings` when concrete agent runs are ready.
-The conversation contract owns its
-settings checklist; record the actual target/model, task/example mapping, repeats,
-validation work, time/cost bounds, and unresolved questions. Mark costs unknown
-without supported estimates. Settings are separate from design and never gate
-task generation or either task review. Required grading validation has already
-passed before either authored-task review; it does not wait for this checkpoint.
-Reuse applicable previously displayed settings and prior authorization without
-another generic approval gate. This checklist includes only a concise summary
-of the saved trajectory choice and directory.
+Before target-agent execution after suite approval, resolve
+[saving evaluation trajectories](../eval-author/references/conversations/first-eval.md#save-evaluation-trajectories)
+through `first_eval_trajectory_settings`. Wait for an optional-saving answer in that
+separate check-in. Reuse automatic capture, including the mandatory ATIF emitted by
+Eval Author runners. An early integration handoff can proceed with optional saving
+pending. Follow the shared contract for capture configuration, display, and reuse.
 
-Paid work requires explicit authorization within its concrete displayed bounds.
-Design approval, task approval, or positive feedback alone grants no spending
-consent. Ask only about the missing authorization or execution setting, preserving
-independent work. Do not ask again when current authorization already covers it.
+For build-and-run, reuse the early settings and saved choice. After suite approval,
+materialize the native selection from `execution_plan`, bind it to the current
+settings digest, and verify it matches the agreed agent, model, cases, and attempts.
+Do not ask for execution permission again while the saved choice remains authorized.
+If simulation permission was revoked, restore it through the linked build/run decision
+before execution. Resolve changed scope or settings using only the actual missing
+decision; preserve applicable task reviews and evidence.
+For a resumed workflow with prior concrete execution authorization, reuse it
+within its existing bounds rather than manufacturing a new build/run choice.
+Required model calls follow the shared model-call policy.
 
 Use the actual repository agent through its supported integration. Save and
 inspect explicit provider-native selection, agent/model settings, attempts, reset,
@@ -290,8 +319,9 @@ never selects tasks. Native Gym retains native composition, complete selected
 dataset rows, and repeats. A Gym–Harbor run must use its configured bridge.
 Never substitute another agent or direct Harbor execution for that requirement.
 When the supported connection is missing, follow the
-[external integration handoff](../eval-author/references/conversations/first-eval.md#missing-actual-agent-integration-handoff)
-instead of requesting permission to implement it inside Eval Author.
+[missing-integration procedure](../eval-author/references/conversations/first-eval.md#missing-actual-agent-integration-handoff):
+build the runner here when the saved runner assessment allows it, or use the
+external handoff when it doesn't.
 
 After successful checks, render `first_eval_ready_to_run`. Announce execution only
 when current authorization, selected configuration, and actual access are ready;
@@ -333,9 +363,9 @@ changes results, or advances workflow state.
 Only after all agreed work and required artifacts are complete, render
 `first_eval_results` with its completed checklist and saved pending audit invitation.
 Follow [completed run review](../eval-author/references/conversations/first-eval.md#completed-run-review)
-for artifact navigation and invitation order. When creation is incomplete, lead
-with unfinished work and actual **Blockers**, preserving progress, and retain
-the shared report closing sentence.
+for artifact navigation and invitation order, including incomplete creation.
+Lead with the rendered HTML report navigation, then preserve unfinished work,
+progress, and actual **Blockers**. Do not append a shared report closing sentence.
 
 Wait for the user's audit decision. Acceptance enters the existing audit flow
 with confirmed `ETHOS.md`, task paths, provider, exact reviewed run/attempt,
@@ -343,7 +373,7 @@ selected sources, evidence limits, and preferences. Reuse unchanged prerequisite
 and resolve only audit-specific or changed needs. Missing audit evidence blocks
 only the audit; never silently run evaluations to create traces. Declining keeps
 the completed suite and does not start or repeatedly offer an audit. Audit consent
-does not authorize more tasks, agent edits, or additional paid runs.
+does not authorize more tasks, agent edits, or unrequested agent runs.
 
 ## Starter expansion
 
@@ -356,17 +386,24 @@ prerequisites; an audit is optional rather than an entry gate.
 
 Review retained and added tasks, distinct examples, grading, breadth, exclusions,
 and meaningful difficulty changes before generating additions. Record the actual
-scope agreement in `scopes.expand`. Apply the authoring, environment, construction,
+scope agreement in `scopes.expand` using the
+[saved scope checkpoint](../eval-author/references/conversations/expansion.md#existing-scope-checkpoint).
+During agreed authoring, use the shared
+[creation and validation progress checkpoint](../eval-author/references/conversations/expansion.md#creation-and-validation-progress).
+Apply the authoring, environment, construction,
 first-task review, validation, explicit selection, and evidence standards above
 without invoking the create-only `first_eval_*` stages. Reuse an already-approved
 first-task pattern where it remains applicable; reopen only affected review and
 validation claims rather than requiring new approval of unchanged tasks.
 
 Use the provider references for native authoring and execution, preserving main's
-Draft/Accepted lifecycle and finalized task documentation. Show concrete execution
-settings when paid work is ready and reuse existing bounded authorization. Update
-the suite README/report outside validated task trees, reconcile retained versus
-added work, and retain the existing expansion progress and handoff. Do not claim
+Draft/Accepted lifecycle and finalized task documentation. Use the
+[task review and execution approval checkpoint](../eval-author/references/conversations/expansion.md#task-review-and-execution-approval), reusing applicable authorization. Update
+the suite README/report outside validated task trees. After execution, use
+[results review and task acceptance](../eval-author/references/conversations/expansion.md#results-review-and-task-acceptance)
+for the attempt table and explicit post-run user approval before changing Draft
+to Accepted; a valid low-scoring baseline remains eligible for that decision.
+Reconcile retained versus added work, and retain the existing expansion progress and handoff. Do not claim
 that the create-only renderer or record establishes expansion completion.
 
 ## Blocked work and resume

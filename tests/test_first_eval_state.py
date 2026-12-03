@@ -28,12 +28,16 @@ def evidence(repo, path, content="retained native evidence"):
 
 
 def save(modules, repo, value, **changes):
-    state, _ = modules
-    return state.update(
+    state, creation = modules
+    saved = state.update(
         repo,
         {"scopes": {"create": {"first_eval": value}}, **changes},
         expected_revision=state.load_state(repo)["revision"],
     )
+    checkpoint = creation.record(saved).get("construction_setup")
+    if checkpoint is not None:
+        value["construction_setup"] = copy.deepcopy(checkpoint)
+    return saved
 
 
 def save_legacy(modules, repo, value):
@@ -51,6 +55,15 @@ def assert_current_record_only(repo, value):
     assert "history" not in value and "history_head" not in value
     assert not (repo / ".eval-author/.working/history").exists()
     assert not (repo / ".eval-author/.working/archives").exists()
+
+
+CONVERSATION_RUNNER = {
+    "target_action": "create",
+    "transport": "python",
+    "capability": "conversation",
+    "reason": "agent.chat(session_id, message) keeps history and returns tool events.",
+    "source": "src/agent/app.py",
+}
 
 
 def start(modules, repo, provider="harbor", examples=None):
@@ -80,14 +93,31 @@ def start(modules, repo, provider="harbor", examples=None):
         "run_review": None,
         "audit_invitation": None,
     }
+    for task in value["plan"]["tasks"]:
+        task.setdefault("behavior", "Respect refund policy")
+        task.setdefault("expected_result", "Policy-compliant refund state")
+        task.setdefault("grading", "Check persisted refund state")
+        task.setdefault("interaction_type", "single_turn")
+    if any(task.get("interaction_type") == "user_sim" for task in value["plan"]["tasks"]):
+        value["plan"]["runner"] = CONVERSATION_RUNNER.copy()
     save(modules, repo, value)
     return value
 
 
-def approve(modules, repo, value, *, setup=True):
+def approve(modules, repo, value, *, setup=True, mode=None):
+    """Seed a pre-choice approval snapshot, or record a new approval with its mode."""
     digest = facts(modules, repo)["plan_digest"]
     value["plan_approval"] = {"digest": digest, "source": "User approves this task design"}
-    approved_state = save(modules, repo, value)
+    if mode is None:
+        state = modules[0]
+        retained = state.load_state(repo)
+        retained["scopes"]["create"]["first_eval"] = copy.deepcopy(value)
+        state.validate(retained)
+        state.state_path(repo).write_text(json.dumps(retained))
+        approved_state = state.load_state(repo)
+    else:
+        value["build_choice"] = {"mode": mode, "digest": digest, "source": f"User selects {mode} for {digest}"}
+        approved_state = save(modules, repo, value)
     if setup and facts(modules, repo)["scope_approved"]:
         value["validation_setup"] = {
             "plan_digest": digest,
@@ -121,6 +151,94 @@ def test_retargeting_same_content_ethos_does_not_reuse_creation_approval(modules
     progress = creation.progress(tmp_path, confirmed)
     assert not progress["scope_approved"]
     assert confirmed["scopes"]["create"]["needs_review"]
+
+
+USER_SIM_TASK = {
+    "id": "refund",
+    "example_ids": ["refund-1"],
+    "interaction_type": "user_sim",
+    "state_requirements": "Keep the same session.",
+    "conversation_scenario": "Choose an offered option and confirm it.",
+}
+
+
+@pytest.mark.parametrize(
+    ("runner", "message"),
+    [
+        (None, "Assess the conversational target runner"),
+        ({"capability": "single_turn"}, "requires a conversational target runner"),
+        ({"target_action": "delegate"}, "Unknown runner target_action"),
+        ({"source": " "}, "finding and inspected source"),
+        ({"unmet": ["Isolation"]}, "requires target_action"),
+    ],
+)
+def test_user_sim_design_requires_a_conversational_runner_assessment(modules, tmp_path, runner, message):
+    value = start(modules, tmp_path, examples=[USER_SIM_TASK])
+    if runner is None:
+        value["plan"].pop("runner")
+    else:
+        value["plan"]["runner"].update(runner)
+    with pytest.raises(ValueError, match=message):
+        save(modules, tmp_path, value)
+
+
+def test_runner_assessment_is_optional_for_single_turn_designs_and_binds_approval(modules, tmp_path):
+    value = start(modules, tmp_path)
+    approve(modules, tmp_path, value)
+    value["plan"]["runner"] = {**CONVERSATION_RUNNER, "capability": "single_turn"}
+    save(modules, tmp_path, value)
+    assert not facts(modules, tmp_path)["scope_approved"]
+
+
+@pytest.mark.parametrize(
+    ("action", "handoff", "error"),
+    [
+        ("create", {"reason": "No turn completion signal", "source": "src/chat.py:40"}, None),
+        ("handoff", {"reason": "No turn completion signal", "source": "src/chat.py:40"}, "in-chat runner build"),
+        ("create", {"reason": " ", "source": "src/chat.py:40"}, "unmet check"),
+    ],
+)
+def test_build_time_runner_handoff_keeps_design_approval(modules, tmp_path, action, handoff, error):
+    value = start(modules, tmp_path)
+    value["plan"]["runner"] = {**CONVERSATION_RUNNER, "capability": "single_turn", "target_action": action}
+    save(modules, tmp_path, value)
+    approve(modules, tmp_path, value)
+    value["runner_handoff"] = handoff
+    if error:
+        with pytest.raises(ValueError, match=error):
+            save(modules, tmp_path, value)
+        return
+    save(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["scope_approved"]
+
+
+@pytest.mark.parametrize(("action", "error"), [("create", "Harbor-only"), ("extend", "Harbor-only"), ("handoff", None)])
+def test_gym_runner_gaps_use_the_external_handoff(modules, tmp_path, action, error):
+    value = start(modules, tmp_path)
+    value["provider"] = "gym"
+    value["plan"]["runner"] = {**CONVERSATION_RUNNER, "capability": "single_turn", "target_action": action}
+    if error:
+        with pytest.raises(ValueError, match=error):
+            modules[1].validate(value)
+    else:
+        modules[1].validate(value)
+
+
+def test_interaction_change_invalidates_design_approval(modules, tmp_path):
+    value = start(modules, tmp_path)
+    value["plan"]["tasks"][0].update(interaction_type="single_turn")
+    save(modules, tmp_path, value)
+    approve(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["scope_approved"]
+    value["plan"]["tasks"][0].update(
+        interaction_type="user_sim",
+        state_requirements="Preserve the same session and cart.",
+        conversation_scenario="Choose a returned option and confirm it when asked.",
+    )
+    value["plan"]["runner"] = CONVERSATION_RUNNER.copy()
+    saved = save(modules, tmp_path, value)
+    assert saved["scopes"]["create"]["first_eval"]["plan"]["tasks"][0]["interaction_type"] == "user_sim"
+    assert not facts(modules, tmp_path)["scope_approved"]
 
 
 def author(modules, repo, value, task_id):
@@ -159,9 +277,17 @@ def review_first(modules, repo, value):
     return save(modules, repo, value)
 
 
-def ready(modules, repo, provider="harbor", examples=None):
+def ready(modules, repo, provider="harbor", examples=None, *, simulation=False, mode=None):
     value = start(modules, repo, provider, examples)
-    approve(modules, repo, value)
+    if simulation:
+        state = modules[0]
+        state.update(
+            repo,
+            {"scopes": {"create": {"user_simulation": {"enabled": True, "source": "enable user simulation"}}}},
+            expected_revision=state.load_state(repo)["revision"],
+            state_only=True,
+        )
+    approve(modules, repo, value, mode=mode)
     author(modules, repo, value, "refund")
     check(modules, repo, value, "refund", "environment")
     check(modules, repo, value, "refund", "validation")
@@ -192,30 +318,55 @@ def authorize_execution(
     return (save_legacy if legacy else save)(modules, repo, value)
 
 
-def select(modules, repo, value, repeats=1, *, capture=None, authorize=True, legacy=False):
-    value["execution_settings"] = {
+def run_settings(repeats):
+    return {
         "agent_model": "actual-agent / configured-model",
         "attempts": str(repeats),
         "validation": "Native controls",
         "limits": "180 seconds; no retries; $1 maximum",
         "open_questions": [],
     }
+
+
+def planned_execution(value, repeats):
+    return {
+        "agent": "actual-agent",
+        "model": "configured-model",
+        "cases": [
+            {"task_id": task["id"], "example_ids": task["example_ids"], "attempts": repeats}
+            for task in value["plan"]["tasks"]
+        ],
+    }
+
+
+def select(
+    modules,
+    repo,
+    value,
+    repeats=1,
+    *,
+    user_sim_bindings=None,
+    user_sim_settings=None,
+    authorize=True,
+    capture=None,
+    legacy=False,
+):
+    value["execution_settings"] = run_settings(repeats)
+    if user_sim_settings is not None:
+        value["execution_settings"]["user_sim"] = user_sim_settings
     if not legacy:
         value["execution_settings"]["trajectory_capture"] = copy.deepcopy(capture or capture_settings("automatic"))
     save(modules, repo, value)
     if modules[1].trajectory_capture_resolved(value):
         present_execution_settings(modules, repo, value)
     value["selection"] = {
+        **planned_execution(value, repeats),
         "config": evidence(repo, ".eval-author/run.yaml", "explicit task selection"),
-        "cases": [
-            {"task_id": task["id"], "example_ids": task["example_ids"], "attempts": repeats}
-            for task in value["plan"]["tasks"]
-        ],
-        "agent": "actual-agent",
-        "model": "configured-model",
         "source": "Inspected provider-resolved explicit selection",
         "settings_digest": facts(modules, repo)["settings_digest"],
     }
+    if user_sim_bindings is not None:
+        value["selection"].update(user_sim_bindings)
     if value["provider"] == "gym":
         value["selection"]["inputs"] = [evidence(repo, ".eval-author/selected.jsonl", "complete selected rows")]
         for case in value["selection"]["cases"]:
@@ -327,10 +478,10 @@ def start_remaining(modules, repo, value):
 def refresh_remaining_artifacts(modules, repo, value):
     value["remaining_build"]["artifacts"] = {
         "digest": facts(modules, repo)["remaining_build_digest"],
-        "source": "Refreshed and inspected the suite report and Markdown mirror",
+        "source": "Refreshed and inspected the suite report and Markdown task report",
         "evidence": [
             evidence(repo, ".eval-author/report.html", "Current task report"),
-            evidence(repo, ".eval-author/README.md", "Current Markdown mirror"),
+            evidence(repo, ".eval-author/report_markdown/tasks.md", "Current Markdown task report"),
         ],
     }
     value["remaining_build"]["active_step"] = None
@@ -395,7 +546,7 @@ def test_full_suite_review_requires_validation_before_later_execution_settings(m
     approve_suite(modules, tmp_path, value)
     progress = facts(modules, tmp_path)
     assert progress["suite_approved"]
-    assert progress["next_stage"] == "execution_settings"
+    assert progress["next_stage"] == "trajectory_settings"
     assert not progress["execution_authorized"]
     assert all(task["validated"] for task in progress["tasks"].values())
     assert not any(task["executed"] for task in progress["tasks"].values())
@@ -451,6 +602,11 @@ def test_changed_suite_needs_a_separately_saved_current_presentation(modules, tm
     value["plan"]["tasks"].pop()
     revised = revised_progress()
     value["plan_approval"] = {"digest": revised["plan_digest"], "source": "User approves the smaller task design"}
+    value["build_choice"] = {
+        "mode": "build_only",
+        "digest": revised["plan_digest"],
+        "source": "User selects build-only",
+    }
     value["validation_setup"]["plan_digest"] = revised["plan_digest"]
     value["remaining_build"]["plan_digest"] = revised["plan_digest"]
     revised = revised_progress()
@@ -500,11 +656,11 @@ def test_suite_approval_is_revision_bound_but_survives_validation_and_report_ref
     assert progress["next_stage"] == "remaining_progress"
 
 
-def test_suite_review_approval_needs_the_current_report_and_markdown_mirror(modules, tmp_path):
+def test_suite_review_approval_needs_the_current_report_and_markdown_task_report(modules, tmp_path):
     value = ready(modules, tmp_path)
     value["suite_approval"] = None
     save(modules, tmp_path, value)
-    (tmp_path / ".eval-author/README.md").write_text("Changed after the review request")
+    (tmp_path / ".eval-author/report_markdown/tasks.md").write_text("Changed after the review request")
     value["suite_approval"] = {"digest": facts(modules, tmp_path)["suite_digest"], "source": "New actual task approval"}
     with pytest.raises(ValueError, match="Present the current full suite"):
         save(modules, tmp_path, value)
@@ -641,7 +797,7 @@ def test_remaining_artifacts_bind_validation_and_report_changes_without_restarti
     progress = facts(modules, tmp_path)
     assert progress["remaining_build_digest"] != prior_digest
     assert not progress["remaining_build"]["artifacts_current"]
-    assert progress["next_stage"] == "execution_settings"
+    assert progress["next_stage"] == "trajectory_settings"
     select(modules, tmp_path, value)
     assert facts(modules, tmp_path)["next_stage"] == "remaining_progress"
     refresh_remaining_artifacts(modules, tmp_path, value)
@@ -675,18 +831,45 @@ def test_remaining_build_plan_changes_and_first_task_changes_reopen_the_right_st
     assert progress["next_stage"] == "prepare_first"
 
 
-@pytest.mark.parametrize("missing", [".eval-author/report.html", ".eval-author/README.md"])
+@pytest.mark.parametrize("missing", [".eval-author/report.html", ".eval-author/report_markdown/tasks.md"])
 def test_remaining_artifact_receipt_requires_both_current_review_files(modules, tmp_path, missing):
     value = ready(modules, tmp_path)
     start_remaining(modules, tmp_path, value)
     refresh_remaining_artifacts(modules, tmp_path, value)
     (tmp_path / missing).unlink()
     assert not facts(modules, tmp_path)["remaining_build"]["artifacts_current"]
-    assert facts(modules, tmp_path)["next_stage"] == "execution_settings"
+    assert facts(modules, tmp_path)["next_stage"] == "trajectory_settings"
     value["remaining_build"]["artifacts"]["evidence"] = [
         ref for ref in value["remaining_build"]["artifacts"]["evidence"] if ref["path"] != missing
     ]
-    with pytest.raises(ValueError, match="actual suite report and its Markdown mirror"):
+    with pytest.raises(ValueError, match="actual suite report and its Markdown task report"):
+        save(modules, tmp_path, value)
+
+
+def test_legacy_readme_artifact_receipt_loads_but_needs_a_new_refresh(modules, tmp_path):
+    value = ready(modules, tmp_path)
+    start_remaining(modules, tmp_path, value)
+    refresh_remaining_artifacts(modules, tmp_path, value)
+    path = modules[0].state_path(tmp_path)
+    state = json.loads(path.read_text())
+    receipt = state["scopes"]["create"]["first_eval"]["remaining_build"]["artifacts"]
+    receipt["evidence"][1] = evidence(tmp_path, ".eval-author/README.md", "Former Markdown mirror")
+    path.write_text(json.dumps(state))
+    assert not facts(modules, tmp_path)["remaining_build"]["artifacts_current"]
+
+
+def test_new_artifact_receipts_must_retain_the_markdown_task_report(modules, tmp_path):
+    value = ready(modules, tmp_path)
+    start_remaining(modules, tmp_path, value)
+    value["remaining_build"]["artifacts"] = {
+        "digest": facts(modules, tmp_path)["remaining_build_digest"],
+        "source": "Refreshed and inspected the suite report and former Markdown mirror",
+        "evidence": [
+            evidence(tmp_path, ".eval-author/report.html", "Current task report"),
+            evidence(tmp_path, ".eval-author/README.md", "Former Markdown mirror"),
+        ],
+    }
+    with pytest.raises(ValueError, match="actual suite report and its Markdown task report"):
         save(modules, tmp_path, value)
 
 
@@ -974,7 +1157,7 @@ def test_first_task_approval_requires_saved_current_grader_validation(modules, t
             (tmp_path / task["validation"]["evidence"][0]["path"]).unlink()
     before = modules[0].state_path(tmp_path).read_bytes()
     assert facts(modules, tmp_path)["next_stage"] == "prepare_first"
-    with pytest.raises(ValueError, match="validation"):
+    with pytest.raises(ValueError, match="current verifier validation"):
         review_first(modules, tmp_path, value)
     assert modules[0].state_path(tmp_path).read_bytes() == before
     assert not facts(modules, tmp_path)["first_task_approved"]
@@ -1225,8 +1408,20 @@ def test_audit_decision_preserves_complete_creation_and_missing_audit_evidence_b
         audit = modules[0].update(
             tmp_path, {"blockers": [{"id": "data", "phase": "audit", "message": "No audit traces selected"}]}
         )
-        for field in ("ethos", "scopes", "journey_status"):
+        for field in ("ethos", "journey_status"):
             assert audit[field] == saved[field]
+        assert audit["scopes"] == {
+            **saved["scopes"],
+            "create": {
+                **saved["scopes"]["create"],
+                "audit_entry": {
+                    "agent": saved["agent"],
+                    "revision": saved["revision"],
+                    "pending_question": saved["pending_question"],
+                    "next_handoff": saved["next_handoff"],
+                },
+            },
+        }
         assert facts(modules, tmp_path)["complete"]
     else:
         assert saved["journey"] == "create"
@@ -1324,7 +1519,8 @@ def test_normal_audit_metadata_operations_preserve_creation_without_reading_its_
         assert updated["ethos"]["stage"] == "review" and updated["ethos"]["confirmed_digest"] is None
         assert updated["next_handoff"] == "ethos-orchestrate"
         assert question == "ETHOS.md changed or is unavailable; review its intended behavior again."
-        assert not updated["journey_status"]
+        assert updated["journey_status"]["create"] == "complete"
+        assert updated["scopes"]["create"]["needs_review"]
     else:
         assert updated["ethos"] == original["ethos"]
         assert updated["journey_status"]["create"] == "complete"
@@ -1639,9 +1835,7 @@ def test_execution_settings_display_cannot_skip_the_saved_capture_answer(modules
     with pytest.raises(ValueError, match="Save the trajectory capture answer before displaying execution settings"):
         save(modules, tmp_path, value)
     assert modules[0].state_path(tmp_path).read_bytes() == before
-    assert facts(modules, tmp_path)["next_stage"] == (
-        "ready_to_run" if capture_state == "new" else "trajectory_settings"
-    )
+    assert facts(modules, tmp_path)["next_stage"] == "trajectory_settings"
 
 
 @pytest.mark.parametrize("choice", [False, True])
@@ -1893,6 +2087,7 @@ def test_existing_legacy_job_remains_observable_without_retroactive_capture_sett
         value["runs"][0]["source"] = "Observed another update from the same legacy native job"
     saved = save(modules, tmp_path, value)
     assert modules[1].trajectory_capture(saved["scopes"]["create"]["first_eval"]) is None
+    assert facts(modules, tmp_path)["next_stage"] != "trajectory_settings"
     assert facts(modules, tmp_path)["execution_authorized"]
     if observation == "activity":
         assert facts(modules, tmp_path)["run_progress"]["current"]
@@ -1926,6 +2121,8 @@ def test_capture_settings_reject_malformed_choices_paths_and_outcome_metadata(mo
     value = ready(modules, tmp_path)
     select(modules, tmp_path, value, authorize=False)
     value["execution_settings"]["trajectory_capture"] = {**capture_settings(), **patch}
+    with pytest.raises(ValueError):
+        modules[1].validate_execution_settings(value["execution_settings"])
     with pytest.raises(ValueError):
         save(modules, tmp_path, value)
 
@@ -2016,6 +2213,12 @@ def test_saved_design_revise_or_new_preserves_artifacts_runs_and_reopens_the_rig
         {"scopes": {"create": {"trace_choice": "none"}}},
         expected_revision=modules[0].load_state(tmp_path)["revision"],
     )
+    modules[0].update(
+        tmp_path,
+        {"scopes": {"create": {"user_simulation": {"enabled": True, "source": "enable user simulation"}}}},
+        expected_revision=modules[0].load_state(tmp_path)["revision"],
+        state_only=True,
+    )
     prior = copy.deepcopy(value)
     task_bytes = {
         key: (tmp_path / task["path"] / "instruction.md").read_bytes() for key, task in value["tasks"].items()
@@ -2033,6 +2236,7 @@ def test_saved_design_revise_or_new_preserves_artifacts_runs_and_reopens_the_rig
     assert facts(modules, tmp_path)["next_stage"] == ("traces" if decision == "new" else "proposal")
     assert not facts(modules, tmp_path)["execution_authorized"]
     assert (modules[1].trace_choice(updated) is None) is (decision == "new")
+    assert ("user_simulation" in updated["scopes"]["create"]) is (decision != "new")
     retained["plan"]["trace_choice"] = "none"
     save(modules, tmp_path, retained)
     approve(modules, tmp_path, retained)
@@ -2797,6 +3001,7 @@ def test_replacing_ready_validation_setup_requires_separate_save_before_dependen
         proposal["scopes"]["create"]["first_eval"] = value
         digest = modules[1].derive(proposal, modules[1].observe(tmp_path, proposal))["plan_digest"]
         value["plan_approval"] = {"digest": digest, "source": "User approved the revised proposal"}
+        value["build_choice"] = {"mode": "build_only", "digest": digest, "source": "User selects build-only"}
         value["validation_setup"]["plan_digest"] = digest
     setup_update = copy.deepcopy(value)
     before = modules[0].load_state(tmp_path)
@@ -2852,7 +3057,7 @@ def test_validated_legacy_suite_can_finish_report_bookkeeping_and_review_without
     assert facts(modules, tmp_path)["next_stage"] == "review_suite"
     approve_suite(modules, tmp_path, value)
     assert facts(modules, tmp_path)["suite_approved"]
-    assert facts(modules, tmp_path)["next_stage"] == "execution_settings"
+    assert facts(modules, tmp_path)["next_stage"] == "trajectory_settings"
     assert value["tasks"] == task_evidence and "validation_setup" not in value
 
 
@@ -2888,3 +3093,510 @@ def test_legacy_reporting_exemption_does_not_allow_restarting_task_construction(
             value["remaining_build"]["source"] = "Restart task authoring"
             save(modules, tmp_path, value)
     assert modules[0].load_state(tmp_path) == before
+
+
+def choose_build(modules, repo, value, mode):
+    value["build_choice"] = {
+        "digest": facts(modules, repo)["plan_digest"],
+        "mode": mode,
+        "source": "User chooses " + mode,
+    }
+    return save(modules, repo, value)
+
+
+def configure_build_run(modules, repo, value, *, user_sim_settings=None, confirm: bool = True):
+    capture = modules[1].trajectory_capture(value)
+    value["execution_settings"] = run_settings(1)
+    if capture is not None:
+        value["execution_settings"]["trajectory_capture"] = copy.deepcopy(capture)
+    if user_sim_settings is not None:
+        value["execution_settings"]["user_sim"] = user_sim_settings
+    value["execution_plan"] = planned_execution(value, 1)
+    save(modules, repo, value)
+    digest = facts(modules, repo)["settings_digest"]
+    value["execution_settings_presented"] = {
+        "digest": facts(modules, repo)["presentation_digest"],
+        "source": "Displayed early run settings",
+    }
+    shown = save(modules, repo, value)
+    if not confirm:
+        return shown
+    value["execution_settings_confirmed"] = {
+        "digest": digest,
+        "source": "User supplies the missing model and attempts within their build-and-run choice",
+    }
+    return save(modules, repo, value)
+
+
+@pytest.mark.parametrize("provider", ["harbor", "gym"])
+def test_build_and_run_collects_settings_before_build_and_retains_permission(modules, tmp_path, provider):
+    value = start(modules, tmp_path, provider)
+    approve(modules, tmp_path, value, mode="build_and_run")
+    assert facts(modules, tmp_path)["next_stage"] == "execution_settings"
+    with pytest.raises(ValueError, match="Resolve build-and-run settings"):
+        author(modules, tmp_path, value, "refund")
+    value["tasks"].clear()
+    configure_build_run(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["next_stage"] == "prepare_first"
+    for index, task in enumerate(value["plan"]["tasks"]):
+        key = task["id"]
+        author(modules, tmp_path, value, key)
+        check(modules, tmp_path, value, key, "environment")
+        check(modules, tmp_path, value, key, "validation")
+        assert not facts(modules, tmp_path)["execution_authorized"]
+        if index == 0:
+            assert facts(modules, tmp_path)["next_stage"] == "review_first"
+            review_first(modules, tmp_path, value)
+    start_remaining(modules, tmp_path, value)
+    refresh_remaining_artifacts(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["next_stage"] == "review_suite"
+    approve_suite(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["next_stage"] == "trajectory_settings"
+    original_choice = copy.deepcopy(value["build_choice"])
+    original_confirmation = copy.deepcopy(value["execution_settings_confirmed"])
+    select(modules, tmp_path, value, authorize=False, capture=capture_settings())
+    assert not facts(modules, tmp_path)["execution_authorized"]
+    value["execution_settings"]["trajectory_capture"].update(choice=False, source="User declines optional capture")
+    save(modules, tmp_path, value)
+    present_execution_settings(modules, tmp_path, value)
+    progress = facts(modules, tmp_path)
+    assert value["build_choice"] == original_choice
+    assert value["execution_settings_confirmed"] == original_confirmation
+    assert "authorization" not in value["selection"]
+    assert progress["execution_authorized"]
+    assert progress["next_stage"] == "ready_to_run"
+    assert modules[1].progress(tmp_path, modules[0].load_state(tmp_path))["execution_authorized"]
+    value["selection"]["cases"].reverse()
+    save(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["execution_authorized"]
+
+
+@pytest.mark.parametrize("provider", ["harbor", "gym"])
+@pytest.mark.parametrize("pending_capture", [False, True])
+def test_build_only_completes_after_suite_review_without_agent_selection(modules, tmp_path, provider, pending_capture):
+    value = ready(modules, tmp_path, provider, mode="build_only")
+    if pending_capture:
+        value["execution_settings"] = {**run_settings(1), "trajectory_capture": capture_settings()}
+        save(modules, tmp_path, value)
+    progress = facts(modules, tmp_path)
+    assert progress["build_complete"] and progress["complete"]
+    assert progress["next_stage"] == "build_complete"
+    assert value["selection"] is None
+    assert not progress["execution_authorized"]
+    assert not any(task["executed"] for task in progress["tasks"].values())
+    modules[0].update(tmp_path, {"journey_status": {"create": "complete"}})
+    assert modules[0].load_state(tmp_path)["journey_status"]["create"] == "complete"
+    task_path = tmp_path / value["tasks"]["policy"]["path"] / "instruction.md"
+    task_path.write_text("Changed task")
+    assert not facts(modules, tmp_path)["complete"]
+    assert modules[0].load_state(tmp_path)["journey_status"]["create"] == "in_progress"
+
+
+@pytest.mark.parametrize(
+    "change", ["model", "attempts", "limits", "choice", "suite", "settings_display", "plan", "task", "config"]
+)
+def test_build_run_permission_does_not_cover_changed_scope(modules, tmp_path, change):
+    value = ready(modules, tmp_path)
+    choose_build(modules, tmp_path, value, "build_and_run")
+    configure_build_run(modules, tmp_path, value)
+    select(modules, tmp_path, value)
+    value["selection"].pop("authorization")
+    save(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["execution_authorized"]
+    if change == "model":
+        value["selection"]["model"] = "another-model"
+    elif change == "attempts":
+        value["selection"]["cases"][0]["attempts"] = 2
+    elif change == "limits":
+        value["execution_settings"]["limits"] = "A different limit"
+    elif change == "choice":
+        choose_build(modules, tmp_path, value, "build_only")
+    elif change == "suite":
+        value["suite_approval"] = None
+    elif change == "plan":
+        value["plan"]["tasks"][0]["expected_result"] = "A revised expected result"
+    elif change == "task":
+        (tmp_path / value["tasks"]["refund"]["path"] / "instruction.md").write_text("Revised task")
+    elif change == "config":
+        (tmp_path / value["selection"]["config"]["path"]).write_text("Changed native settings")
+    else:
+        value["execution_settings_presented"] = None
+    save(modules, tmp_path, value)
+    assert not facts(modules, tmp_path)["execution_authorized"]
+
+
+@pytest.mark.parametrize("field", ["mode", "digest", "source"])
+def test_build_choice_requires_current_plan_and_actual_reply(modules, tmp_path, field):
+    value = start(modules, tmp_path)
+    approve(modules, tmp_path, value)
+    value["build_choice"] = {
+        "mode": "build_only",
+        "digest": facts(modules, tmp_path)["plan_digest"],
+        "source": "User reply",
+    }
+    value["build_choice"][field] = {"mode": "guess", "digest": "a" * 64, "source": " "}[field]
+    with pytest.raises(ValueError):
+        save(modules, tmp_path, value)
+
+
+@pytest.mark.parametrize("mode", ["build_only", "build_and_run"])
+def test_null_execution_plan_has_the_same_settings_digest_as_absence(modules, tmp_path, mode):
+    value = start(modules, tmp_path)
+    approve(modules, tmp_path, value)
+    choose_build(modules, tmp_path, value, mode)
+    original = facts(modules, tmp_path)
+    value["execution_plan"] = None
+    save(modules, tmp_path, value)
+    assert facts(modules, tmp_path) == original
+
+
+@pytest.mark.parametrize("provider", ["harbor", "gym"])
+@pytest.mark.parametrize("repair", [None, "task", "environment"])
+def test_later_run_request_updates_build_only_choice_and_keeps_reviews(modules, tmp_path, provider, repair):
+    value = ready(modules, tmp_path, provider, mode="build_only")
+    modules[0].update(tmp_path, {"journey_status": {"create": "complete"}})
+    first_review = copy.deepcopy(value["tasks"]["refund"]["review"])
+    suite_review = copy.deepcopy(value["suite_approval"])
+    choose_build(modules, tmp_path, value, "build_and_run")
+    assert facts(modules, tmp_path)["next_stage"] == "trajectory_settings"
+    assert modules[0].load_state(tmp_path)["journey_status"]["create"] == "in_progress"
+    if repair:
+        task = value["tasks"]["refund"]
+        path = task["path"] + "/instruction.md" if repair == "task" else task["environment"]["evidence"][0]["path"]
+        (tmp_path / path).write_text("Repair built tasks before collecting run settings")
+        assert facts(modules, tmp_path)["next_stage"] == "prepare_first"
+        assert not facts(modules, tmp_path)["execution_build_setup_needed"]
+        task["sha256"] = modules[0].task_digest(tmp_path, task["path"])
+        save(modules, tmp_path, value)
+        check(modules, tmp_path, value, "refund", "environment")
+        check(modules, tmp_path, value, "refund", "validation")
+        if repair == "task":
+            review_first(modules, tmp_path, value)
+            approve_suite(modules, tmp_path, value)
+    configure_build_run(modules, tmp_path, value)
+    select(modules, tmp_path, value, authorize=False)
+    progress = facts(modules, tmp_path)
+    assert progress["execution_authorized"] and progress["next_stage"] == "ready_to_run"
+    assert "authorization" not in value["selection"]
+    if repair != "task":
+        assert value["tasks"]["refund"]["review"] == first_review
+        assert value["suite_approval"] == suite_review
+
+
+def test_answered_settings_need_a_current_display_before_retained_confirmation(modules, tmp_path):
+    value = start(modules, tmp_path)
+    approve(modules, tmp_path, value)
+    choose_build(modules, tmp_path, value, "build_and_run")
+    value["execution_settings"] = {**run_settings(1), "open_questions": ["Which model?"]}
+    save(modules, tmp_path, value)
+    unanswered_digest = facts(modules, tmp_path)["settings_digest"]
+    value["execution_settings_presented"] = {"digest": unanswered_digest, "source": "Displayed missing model"}
+    save(modules, tmp_path, value)
+    value["execution_settings"] = run_settings(1)
+    value["execution_plan"] = planned_execution(value, 1)
+    save(modules, tmp_path, value)
+    answered_digest = facts(modules, tmp_path)["settings_digest"]
+    assert answered_digest != unanswered_digest
+    value["execution_settings_confirmed"] = {
+        "digest": answered_digest,
+        "source": "User supplies model",
+    }
+    with pytest.raises(ValueError, match="Display and resolve the current run settings"):
+        save(modules, tmp_path, value)
+    value["execution_settings_confirmed"] = None
+    value["execution_settings_presented"] = {
+        "digest": answered_digest,
+        "source": "Displayed resolved model and settings",
+    }
+    save(modules, tmp_path, value)
+    value["execution_settings_confirmed"] = {"digest": answered_digest, "source": "User supplies model"}
+    save(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["next_stage"] == "prepare_first"
+
+
+@pytest.mark.parametrize("existing_approval", [False, True])
+def test_new_bare_approval_cannot_start_first_task(modules, tmp_path, existing_approval):
+    value = start(modules, tmp_path)
+    if existing_approval:
+        approve(modules, tmp_path, value, mode="build_only")
+        value["plan"]["presentation"]["coverage_note"] = "User revises the proposed scope"
+        save(modules, tmp_path, value)
+    before = modules[0].state_path(tmp_path).read_bytes()
+    value["plan_approval"] = {"digest": facts(modules, tmp_path)["plan_digest"], "source": "Approve this plan"}
+    with pytest.raises(ValueError, match="Choose build_only or build_and_run"):
+        save(modules, tmp_path, value)
+    with pytest.raises(ValueError, match="Choose build_only or build_and_run"):
+        start_build(modules, tmp_path, value)
+    assert modules[0].state_path(tmp_path).read_bytes() == before
+    value.pop("first_task_build")
+    approve(modules, tmp_path, value, mode="build_only")
+    start_build(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["first_task_build"]["current"]
+
+
+def test_retained_approval_without_build_choice_can_continue(modules, tmp_path):
+    value = start(modules, tmp_path)
+    approve(modules, tmp_path, value)
+    assert "build_choice" not in value and facts(modules, tmp_path)["scope_approved"]
+    start_build(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["first_task_build"]["current"]
+
+
+@pytest.mark.parametrize("phase", ["setup", "building", "first_reviewed"])
+@pytest.mark.parametrize("changed", ["model", "attempts", "simulation", "simulation_mode_roundtrip"])
+@pytest.mark.parametrize("repair", [None, "task", "environment"])
+def test_run_decision_changes_preserve_independent_authoring(modules, tmp_path, phase, changed, repair):
+    examples = (
+        [USER_SIM_TASK.copy(), {"id": "policy", "example_ids": ["policy-1"]}]
+        if changed.startswith("simulation")
+        else None
+    )
+    value = start(modules, tmp_path, examples=examples)
+    if changed.startswith("simulation"):
+        modules[0].update(
+            tmp_path,
+            {"scopes": {"create": {"user_simulation": {"enabled": True, "source": "Enable user simulation"}}}},
+            expected_revision=modules[0].load_state(tmp_path, state_only=True)["revision"],
+            state_only=True,
+        )
+    approve(modules, tmp_path, value, mode="build_and_run")
+    simulator = {"agent_model": "user-simulator", "conversation_limits": "6 exchanges"} if examples else None
+    configure_build_run(modules, tmp_path, value, user_sim_settings=simulator)
+    if phase != "setup":
+        author(modules, tmp_path, value, "refund")
+        check(modules, tmp_path, value, "refund", "environment")
+        check(modules, tmp_path, value, "refund", "validation")
+        if phase == "first_reviewed":
+            review_first(modules, tmp_path, value)
+    if changed == "model":
+        value["execution_plan"]["model"] = "another-model"
+        value["execution_settings"]["agent_model"] = "actual-agent / another-model"
+    elif changed == "attempts":
+        value["execution_plan"]["cases"][0]["attempts"] = 2
+        value["execution_settings"]["attempts"] = "2 for refund, 1 for policy"
+    else:
+        confirmation = copy.deepcopy(value["execution_settings_confirmed"])
+        for enabled in (False, True):
+            updated = modules[0].update(
+                tmp_path,
+                {"scopes": {"create": {"user_simulation": {"enabled": enabled, "source": "Toggle simulation"}}}},
+                expected_revision=modules[0].load_state(tmp_path, state_only=True)["revision"],
+                state_only=True,
+            )
+        value.update(modules[1].record(updated))
+        assert value["execution_settings_confirmed"] == confirmation
+        assert value["build_choice"]["revoked_authorization"] == value["build_choice"]["source"]
+        if changed == "simulation_mode_roundtrip":
+            saved = choose_build(modules, tmp_path, value, "build_only")
+            value.update(modules[1].record(saved))
+            assert value["build_choice"]["revoked_authorization"]
+            saved = choose_build(modules, tmp_path, value, "build_and_run")
+            value.update(modules[1].record(saved))
+            assert value["build_choice"]["revoked_authorization"]
+    save(modules, tmp_path, value)
+    progress = facts(modules, tmp_path)
+    assert progress["execution_setup_needed"] and not progress["execution_build_setup_needed"]
+    assert (
+        progress["next_stage"]
+        == {"setup": "prepare_first", "building": "review_first", "first_reviewed": "prepare_remaining"}[phase]
+    )
+    if phase == "setup":
+        author(modules, tmp_path, value, "refund")
+        check(modules, tmp_path, value, "refund", "environment")
+        check(modules, tmp_path, value, "refund", "validation")
+    if phase != "first_reviewed":
+        review_first(modules, tmp_path, value)
+    first_review = copy.deepcopy(value["tasks"]["refund"]["review"])
+    start_remaining(modules, tmp_path, value)
+    if repair:
+        value["execution_settings"]["open_questions"] = ["Which model?"]
+        save(modules, tmp_path, value)
+        task = value["tasks"]["refund"]
+        path = task["path"] + "/instruction.md" if repair == "task" else task["environment"]["evidence"][0]["path"]
+        (tmp_path / path).write_text("Revised first-task evidence")
+        progress = facts(modules, tmp_path)
+        assert not progress["first_task_approved"]
+        assert progress["next_stage"] == "prepare_first"
+        assert not progress["execution_build_setup_needed"] and not progress["execution_authorized"]
+        task["sha256"] = modules[0].task_digest(tmp_path, task["path"])
+        save(modules, tmp_path, value)
+        check(modules, tmp_path, value, "refund", "environment")
+        check(modules, tmp_path, value, "refund", "validation")
+        if repair == "task":
+            assert facts(modules, tmp_path)["next_stage"] == "review_first"
+            review_first(modules, tmp_path, value)
+        start_remaining(modules, tmp_path, value)
+    author(modules, tmp_path, value, "policy")
+    check(modules, tmp_path, value, "policy", "environment")
+    check(modules, tmp_path, value, "policy", "validation")
+    approve_suite(modules, tmp_path, value)
+    progress = facts(modules, tmp_path)
+    if repair != "task":
+        assert value["tasks"]["refund"]["review"] == first_review
+    assert progress["next_stage"] == "trajectory_settings" and not progress["execution_authorized"]
+    if changed.startswith("simulation"):
+        value["execution_settings"]["open_questions"] = []
+        save(modules, tmp_path, value)
+        digest = facts(modules, tmp_path)["settings_digest"]
+        value["execution_settings_presented"] = {"digest": digest, "source": "Display after simulation toggle"}
+        save(modules, tmp_path, value)
+        assert facts(modules, tmp_path)["execution_permission_revoked"]
+        retained = copy.deepcopy(value["execution_settings_confirmed"])
+        checkpoint = copy.deepcopy(modules[1].record(modules[0].load_state(tmp_path))["construction_setup"])
+        value["execution_settings_confirmed"] = None
+        value.pop("construction_setup", None)
+        save(modules, tmp_path, value)
+        assert not facts(modules, tmp_path)["execution_build_setup_needed"]
+        assert modules[1].record(modules[0].load_state(tmp_path))["construction_setup"] == checkpoint
+        assert facts(modules, tmp_path)["execution_permission_revoked"]
+        value["execution_settings_confirmed"] = retained
+        value["execution_settings_confirmed"]["digest"] = digest
+        save(modules, tmp_path, value)
+        assert facts(modules, tmp_path)["execution_settings_confirmed"]
+        assert facts(modules, tmp_path)["execution_permission_revoked"]
+        revoked = value["build_choice"].pop("revoked_authorization")
+        for invalid in (
+            revoked,
+            value["build_choice"]["source"],
+            value["execution_settings_presented"]["source"],
+            "Toggle simulation",
+        ):
+            value["build_choice"]["source"] = invalid
+            with pytest.raises(ValueError, match="new user reply"):
+                save(modules, tmp_path, value)
+        value["build_choice"]["source"] = "User authorizes the run in reply to the post-toggle display"
+        save(modules, tmp_path, value)
+        assert not facts(modules, tmp_path)["execution_permission_revoked"]
+
+
+@pytest.mark.parametrize("change", ["plan", "first_task"])
+@pytest.mark.parametrize("revoked", [False, True])
+@pytest.mark.parametrize("approval_path", ["direct", "via_build_only", "via_build_only_with_work"])
+def test_initial_run_setup_cannot_be_reused_for_another_plan(
+    modules, tmp_path: Path, change: str, revoked: bool, approval_path: str
+) -> None:
+    value = start(modules, tmp_path)
+    approve(modules, tmp_path, value, mode="build_and_run")
+    configure_build_run(modules, tmp_path, value)
+    start_build(modules, tmp_path, value)
+    author(modules, tmp_path, value, "refund")
+    if revoked:
+        modules[1].revoke_execution(value)
+        save(modules, tmp_path, value)
+    if change == "plan":
+        value["plan"]["presentation"]["coverage_note"] = "Revised coverage"
+    else:
+        value["first_task"] = "policy"
+    save(modules, tmp_path, value)
+    approve(modules, tmp_path, value, mode="build_and_run" if approval_path == "direct" else "build_only")
+    assert not facts(modules, tmp_path)["construction_setup_saved"]
+    if approval_path == "via_build_only_with_work":
+        first = value["first_task"]
+        if first in value["tasks"]:
+            task = value["tasks"][first]
+            (tmp_path / task["path"] / "instruction.md").write_text("Construction for the revised plan")
+            task["sha256"] = modules[0].task_digest(tmp_path, task["path"])
+            save(modules, tmp_path, value)
+        else:
+            author(modules, tmp_path, value, first)
+        assert facts(modules, tmp_path)["construction_setup_saved"]
+    if approval_path != "direct":
+        choose_build(modules, tmp_path, value, "build_and_run")
+    progress = facts(modules, tmp_path)
+    needs_setup = approval_path != "via_build_only_with_work"
+    assert progress["execution_build_setup_needed"] is needs_setup
+    assert not progress["execution_authorized"]
+    if needs_setup:
+        assert progress["next_stage"] == "execution_settings"
+        saved_build = copy.deepcopy(value["first_task_build"])
+        with pytest.raises(ValueError, match="Resolve build-and-run settings"):
+            start_build(modules, tmp_path, value)
+        value["first_task_build"] = saved_build
+    else:
+        start_build(modules, tmp_path, value)
+    configure_build_run(modules, tmp_path, value)
+    start_build(modules, tmp_path, value)
+    assert not facts(modules, tmp_path)["execution_build_setup_needed"]
+
+
+@pytest.mark.parametrize("operation", ["task", "build_progress", "forged_checkpoint", "revision"])
+def test_initial_settings_must_be_saved_before_construction(modules, tmp_path: Path, operation: str) -> None:
+    if operation == "revision":
+        value = ready(modules, tmp_path, mode="build_only")
+        value["plan"]["presentation"]["coverage_note"] = "Revised construction scope"
+        save(modules, tmp_path, value)
+    else:
+        value = start(modules, tmp_path)
+    approve(modules, tmp_path, value, mode="build_and_run")
+    configure_build_run(modules, tmp_path, value, confirm=False)
+    progress = facts(modules, tmp_path)
+    value["execution_settings_confirmed"] = {
+        "digest": progress["settings_digest"],
+        "source": "User supplies resolved run settings",
+    }
+    if operation == "forged_checkpoint":
+        value.pop("execution_settings_confirmed")
+        value["construction_setup"] = {"digest": progress["plan_digest"], "source": "Caller claims setup was saved"}
+    with pytest.raises(ValueError, match="Resolve build-and-run settings"):
+        if operation == "build_progress":
+            start_build(modules, tmp_path, value)
+        elif operation == "revision":
+            task = value["tasks"]["refund"]
+            (tmp_path / task["path"] / "instruction.md").write_text("Revise existing first task for the new plan")
+            task["sha256"] = modules[0].task_digest(tmp_path, task["path"])
+            save(modules, tmp_path, value)
+        else:
+            author(modules, tmp_path, value, "refund")
+    assert not modules[1].record(modules[0].load_state(tmp_path)).get("execution_settings_confirmed")
+
+
+@pytest.mark.parametrize("change", ["mode", "plan"])
+@pytest.mark.parametrize("reply", ["current", "revoked"])
+def test_changed_build_choice_cannot_reuse_the_previous_reply(modules, tmp_path: Path, change: str, reply: str) -> None:
+    value = start(modules, tmp_path)
+    approve(modules, tmp_path, value, mode="build_and_run" if reply == "revoked" else "build_only")
+    old_source = value["build_choice"]["source"]
+    if reply == "revoked":
+        modules[1].revoke_execution(value)
+        save(modules, tmp_path, value)
+        choose_build(modules, tmp_path, value, "build_only")
+        value.update(modules[1].record(modules[0].load_state(tmp_path)))
+    if change == "mode":
+        value["build_choice"]["mode"] = "build_and_run"
+    else:
+        value["plan"]["presentation"]["coverage_note"] = "Revised planned coverage"
+        save(modules, tmp_path, value)
+        digest = facts(modules, tmp_path)["plan_digest"]
+        value["plan_approval"]["digest"] = digest
+        value["build_choice"]["digest"] = digest
+        value["build_choice"].pop("revoked_authorization", None)
+    value["build_choice"]["source"] = old_source
+    with pytest.raises(ValueError, match="actual new user reply"):
+        save(modules, tmp_path, value)
+    value["build_choice"]["source"] = "User replies to the revised plan or mode question"
+    save(modules, tmp_path, value)
+    assert facts(modules, tmp_path)["build_choice_current"]
+
+
+@pytest.mark.parametrize("provider", ["harbor", "gym"])
+def test_retained_legacy_task_can_be_repaired_before_collecting_run_settings(
+    modules, tmp_path: Path, provider: str
+) -> None:
+    state, helper = modules
+    value = ready(modules, tmp_path, provider, examples=[{"id": "refund", "example_ids": ["refund-1"]}])
+    retained = state.load_state(tmp_path)
+    helper.record(retained).pop("construction_setup")
+    state.state_path(tmp_path).write_text(json.dumps(retained))
+    value.pop("construction_setup")
+    task = value["tasks"]["refund"]
+    (tmp_path / task["path"] / "instruction.md").write_text("Revise a retained task before choosing a run model")
+    choose_build(modules, tmp_path, value, "build_and_run")
+    progress = facts(modules, tmp_path)
+    assert progress["construction_setup_saved"] and not progress["execution_build_setup_needed"]
+    assert progress["next_stage"] == "prepare_first" and not progress["execution_authorized"]
+    assert not progress["execution_settings_confirmed"]
+    task["sha256"] = state.task_digest(tmp_path, task["path"])
+    save(modules, tmp_path, value)
+    check(modules, tmp_path, value, "refund", "environment")
+    check(modules, tmp_path, value, "refund", "validation")
+    assert facts(modules, tmp_path)["next_stage"] == "review_first"
