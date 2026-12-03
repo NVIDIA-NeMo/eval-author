@@ -79,13 +79,21 @@ def file_manifest(root: Path) -> dict[str, str]:
     """Hash ordinary files only; reject symlinks and special entries."""
     if root.is_symlink() or not root.is_dir():
         raise ValueError("evidence root must be an ordinary directory")
-    result = {}
-    for path in sorted(root.rglob("*")):
-        if path.is_symlink() or not (path.is_file() or path.is_dir()):
-            raise ValueError("evidence must contain only ordinary files and directories")
-        if path.is_file():
-            result[path.relative_to(root).as_posix()] = digest_file(path)
-    return result
+    result: dict[str, str] = {}
+    pending = [root]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                if entry.is_symlink():
+                    raise ValueError("evidence must contain only ordinary files and directories")
+                if entry.is_file(follow_symlinks=False):
+                    result[path.relative_to(root).as_posix()] = digest_file(path)
+                elif entry.is_dir(follow_symlinks=False):
+                    pending.append(path)
+                else:
+                    raise ValueError("evidence must contain only ordinary files and directories")
+    return dict(sorted(result.items(), key=lambda item: Path(item[0])))
 
 
 def input_digest(path: Path) -> str:
