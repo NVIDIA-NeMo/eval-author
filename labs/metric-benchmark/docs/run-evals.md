@@ -23,6 +23,42 @@ settings do not reference cases or analysis. All inputs require SHA pins by defa
 add `--allow-unsigned` while iterating to permit missing pins, while still
 verifying any supplied pins.
 
+## OpenSandbox execution
+
+Harbor supports remote OpenSandbox task environments with the existing
+`local_harbor` backend. The experiment coordinator stays on the machine running
+this command; Harbor creates a separate remote sandbox for each agent/task trial,
+runs the agent and verifier there, and collects results. Inference credentials
+and model settings remain part of the prepared agent configuration.
+
+Use the [OpenSandbox execution settings](../examples/opensandbox/execution.yml)
+and supply the endpoint and credential in the coordinator's environment:
+
+```bash
+export OPENSANDBOX_DOMAIN="https://opensandbox.example.com"
+export OPENSANDBOX_API_KEY="<your-api-key>"
+
+uv run --locked --with 'harbor[opensandbox]==0.24.0' python labs/metric-benchmark/run_evals.py \
+  --cases cases.yml \
+  --execution labs/metric-benchmark/examples/opensandbox/execution.yml \
+  --run-id opensandbox-1 --output private-opensandbox-run
+```
+
+The `--with` option supplies Harbor's optional OpenSandbox SDK. Keep credentials
+out of execution YAML and committed files. The endpoint must present a TLS
+certificate trusted by the coordinator. Server proxy mode routes sandbox traffic
+through that endpoint, so the coordinator does not need direct access to sandbox
+addresses. Each task must specify `environment.docker_image` in its `task.toml`,
+with an image accessible to the OpenSandbox service; Harbor does not build the
+task's Dockerfile for this backend. The example starts a long-lived shell in
+`/app` for the agent workspace.
+
+For the full metric pipeline, pass this execution file to
+[`create_benchmark_config.py`](create-benchmark-config.md) with your prepared
+benchmark source. Then run `run_experiment.py` with the same environment variables
+and `uv run --locked --with 'harbor[opensandbox]==0.24.0'` prefix. Generate a new
+bundle instead of editing an execution file whose SHA is already pinned.
+
 ## Baseline-only execution
 
 Use the same agent manifest with `baseline: ...` and an explicit `mutants: []`
