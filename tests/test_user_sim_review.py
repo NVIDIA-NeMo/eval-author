@@ -395,11 +395,19 @@ def test_simulation_setting_is_scoped_revision_checked_and_metadata_only(modules
         state_helper.update(tmp_path, patch, expected_revision=before["revision"], state_only=True)
 
 
-def test_disabling_retains_results_and_reenabling_requires_fresh_run_authorization(modules, tmp_path):
+@pytest.mark.parametrize("mode", ["legacy", "build_and_run"])
+def test_disabling_retains_results_and_reenabling_requires_fresh_run_authorization(modules, tmp_path, mode):
     value = selected_user_sim(modules, tmp_path)
+    state_helper, helper = modules
+    if mode == "build_and_run":
+        creation.choose_build(modules, tmp_path, value, mode)
+        creation.configure_build_run(modules, tmp_path, value, user_sim_settings=SIMULATOR_SETTINGS.copy())
+        value["selection"].pop("authorization")
+        value["selection"]["settings_digest"] = creation.facts(modules, tmp_path)["settings_digest"]
+        creation.save(modules, tmp_path, value)
+        assert creation.facts(modules, tmp_path)["execution_authorized"]
     creation.run(modules, tmp_path, value)
     creation.review_run(modules, tmp_path, value)
-    state_helper, helper = modules
     before = state_helper.load_state(tmp_path)
     historical = copy.deepcopy(helper.record(before))
     for enabled, source in ((False, "disable user simulation"), (True, "enable user simulation")):
@@ -420,6 +428,24 @@ def test_disabling_retains_results_and_reenabling_requires_fresh_run_authorizati
         assert progress["scope_approved"] and progress["suite_approved"]
         if not enabled:
             assert progress["next_stage"] == "simulation_disabled"
+    if mode == "build_and_run":
+        value = helper.record(state_helper.load_state(tmp_path))
+        setup = copy.deepcopy(value["execution_settings_confirmed"])
+        choice = copy.deepcopy(value["build_choice"])
+        assert progress["next_stage"] == "execution_settings"
+        assert not progress["execution_build_setup_needed"]
+        value["execution_settings_presented"] = {"digest": progress["settings_digest"], "source": "Post-toggle display"}
+        creation.save(modules, tmp_path, value)
+        assert creation.facts(modules, tmp_path)["execution_settings_confirmed"]
+        assert not creation.facts(modules, tmp_path)["execution_authorized"]
+        value["build_choice"].pop("revoked_authorization")
+        with pytest.raises(ValueError, match="new user reply"):
+            creation.save(modules, tmp_path, value)
+        value["build_choice"]["source"] = "User replies yes to the post-toggle run question"
+        creation.save(modules, tmp_path, value)
+        assert creation.facts(modules, tmp_path)["execution_authorized"]
+        assert value["execution_settings_confirmed"] == setup
+        assert value["build_choice"]["digest"] == choice["digest"]
 
 
 def test_legacy_simulation_suite_is_readable_but_off_without_explicit_choice(modules, tmp_path):
@@ -554,3 +580,31 @@ def test_bound_working_directory_must_remain_present_and_inside_repository(modul
         (tmp_path / "work").mkdir()
     progress = creation.facts(modules, tmp_path)
     assert not progress["selection_current"] and not progress["execution_authorized"]
+
+
+def test_simulation_revocation_before_setup_does_not_grant_or_discard_setup(modules, tmp_path: Path) -> None:
+    state, helper = modules
+    value = creation.start(modules, tmp_path, examples=design())
+    state.update(
+        tmp_path,
+        {"scopes": {"create": {"user_simulation": {"enabled": True, "source": "Initial simulation choice"}}}},
+        expected_revision=state.load_state(tmp_path, state_only=True)["revision"],
+        state_only=True,
+    )
+    creation.approve(modules, tmp_path, value, mode="build_and_run")
+    for enabled in (False, True):
+        updated = state.update(
+            tmp_path,
+            {"scopes": {"create": {"user_simulation": {"enabled": enabled, "source": "Toggle before setup"}}}},
+            expected_revision=state.load_state(tmp_path, state_only=True)["revision"],
+            state_only=True,
+        )
+    value.update(helper.record(updated))
+    progress = creation.facts(modules, tmp_path)
+    assert progress["execution_build_setup_needed"] and progress["execution_permission_revoked"]
+    creation.configure_build_run(modules, tmp_path, value, user_sim_settings=SIMULATOR_SETTINGS.copy())
+    progress = creation.facts(modules, tmp_path)
+    assert progress["execution_settings_confirmed"] and not progress["execution_build_setup_needed"]
+    assert progress["execution_permission_revoked"] and not progress["execution_authorized"]
+    creation.author(modules, tmp_path, value, "refund")
+    assert creation.facts(modules, tmp_path)["tasks"]["refund"]["created"]

@@ -174,7 +174,7 @@ def checkpoint(modules, stage):
                     ("tools", "Look up refund eligibility.", "A recorded eligibility lookup."),
                     ("capabilities", "Complete an eligible refund.", "The correct refund transaction."),
                     ("failure_cases", "Decline unverified requests.", "No refund after identity verification fails."),
-                    ("grading", "Reject misleading success messages.", "A grader checking transaction state."),
+                    ("grading", "Reject misleading success messages.", "A verifier checking transaction state."),
                 ]
             },
             validation="passed",
@@ -187,7 +187,7 @@ def checkpoint(modules, stage):
         report_links(payload, modules, findings=True)
         facts.update(
             conclusion=(
-                "The selected traces exercise successful refunds. I recommend improving the grader’s transaction "
+                "The selected traces exercise successful refunds. I recommend improving the verifier’s transaction "
                 "checks and adding a scenario for failed identity verification."
             ),
             findings=[
@@ -198,8 +198,8 @@ def checkpoint(modules, stage):
                 },
                 {
                     "kind": "grading_weakness",
-                    "label": "The grader checks a success keyword",
-                    "evidence": "The inspected grader checks the final message without verifying transaction state.",
+                    "label": "The verifier checks a success keyword",
+                    "evidence": "The inspected verifier checks the final message without verifying transaction state.",
                 },
                 {
                     "kind": "missing_scenario",
@@ -209,7 +209,7 @@ def checkpoint(modules, stage):
             ],
             limits=[
                 "These findings apply only to the selected refund suite and traces.",
-                "The grading weakness is based on inspecting grader logic; this audit has not tested whether "
+                "The grading weakness is based on inspecting verifier logic; this audit has not tested whether "
                 "an incorrect result would receive a passing grade.",
             ],
             recommendations=[
@@ -282,7 +282,7 @@ def continuation(modules, scenario):
     elif scenario == "corrected_findings":
         facts["conclusion"] = (
             "I corrected the report: failed identity verification already has a selected case and trace. "
-            "I recommend improving the grader’s transaction checks."
+            "I recommend improving the verifier’s transaction checks."
         )
         facts["findings"] = [
             {
@@ -303,7 +303,7 @@ def continuation(modules, scenario):
         facts["recommendations"] = []
     elif scenario == "single_recommendation":
         facts["conclusion"] = (
-            "The selected traces exercise successful refunds. I recommend strengthening the grader’s transaction checks."
+            "The selected traces exercise successful refunds. I recommend strengthening the verifier’s transaction checks."
         )
         facts["findings"] = facts["findings"][:2]
         facts["recommendations"] = facts["recommendations"][:1]
@@ -719,7 +719,7 @@ def test_deferred_blocker_only_preempts_a_started_audit(modules, status):
 
 def test_explicit_pending_next_action_still_resumes(modules):
     payload = checkpoint(modules, "next_action")
-    question = "Would you like to finish here or plan the proposed grader improvement?"
+    question = "Would you like to finish here or plan the proposed verifier improvement?"
     remember_question(payload, modules, question)
     payload["stage"] = "audit_resume"
     assert modules[2].render(payload).rstrip().endswith(question)

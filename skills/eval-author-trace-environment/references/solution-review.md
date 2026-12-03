@@ -260,7 +260,7 @@ Capture handoff detection recognizes direct calls only when the task bundles the
 current helper bytes. Older or modified copies do not trigger that static gate;
 `record-review-inputs` still rejects producer mismatches. Refresh the helper and
 rerun before reviewing. Inspection failures of a present current helper or its
-Python graders fail validation rather than silently disabling the handoff check.
+Python verifiers fail validation rather than silently disabling the handoff check.
 Handoff may be declared at task root or step root; an `artifacts` key in any other
 table is rejected as misplaced, including metadata tables. Rename informational
 metadata keys rather than relying on ignored handoff declarations.

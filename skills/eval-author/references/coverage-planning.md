@@ -258,7 +258,7 @@ the user intends and any agreed threshold. A cheap failing answer is not success
 unless it satisfies the agreed behavior and grading criteria.
 
 Present the concrete proposed plan before creating fixtures, instructions, or
-graders. Summarize cases, outcomes, grading, priorities, breadth and difficulty,
+verifiers. Summarize cases, outcomes, grading, priorities, breadth and difficulty,
 exclusions, and execution cost. Use the calling flow's scope check-in to ask
 explicitly what the user wants to change or prioritize. Name relevant choices
 and their tradeoffs, such as lower ongoing cost with fewer examples or repeats,

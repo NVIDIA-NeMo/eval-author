@@ -20,7 +20,7 @@ policies stand in for agents. One fault switch makes the order service return 50
 
 The script builds a 61-trace corpus by running those policies and grading each
 run with the task's verifier. Three corpus traces get an `invalid` grade on
-purpose, to stand in for a broken grader. The fresh-agent trials pick a policy
+purpose, to stand in for a broken verifier. The fresh-agent trials pick a policy
 at random for each run, at fixed rates, from a seeded generator.
 
 ## What is real

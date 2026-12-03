@@ -303,8 +303,8 @@ from the task README's unique Verifier section (legacy Grading and Grader also w
 guess from prose. Recording the type in metadata does not change the task revision.
 The type line is excluded from the short verifier description.
 
-The verifier description comes from a unique `## Grader summary` or
-`## Grading summary` section when present. Otherwise, an imported `grading_summary`
+The verifier description comes from a unique `## Verifier summary` section
+(legacy `## Grader summary` and `## Grading summary` also work) when present. Otherwise, an imported `grading_summary`
 may supply a 5–10 word summary derived from the task README, with that README
 listed in `source_refs`. Without either, refresh takes up to ten words from the
 first suitable prose sentence of a unique `## Verifier`, `## Grading`, or `## Grader` section, omitting fenced

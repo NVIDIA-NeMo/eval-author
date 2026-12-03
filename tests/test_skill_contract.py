@@ -1098,11 +1098,11 @@ def test_first_eval_fresh_request_confirms_saved_design_before_reuse() -> None:
     assert "block dependent stages until the saved-design choice is resolved" in saved
 
 
-def test_first_eval_waits_for_suite_review_before_execution_questions() -> None:
+def test_first_eval_collects_build_run_choice_and_settings_before_construction() -> None:
     _, body = _frontmatter_and_body(_FIRST_EVAL_DIR)
     remainder = " ".join(body.split("## 4. Build and validate the remainder", 1)[1].split("\n## ", 1)[0].split())
     assert "Render `first_eval_review_suite` as the final reply and end the turn" in remainder
-    assert "Wait for approval of the whole suite before discussing target-agent execution models" in remainder
+    assert "Wait for approval of the whole suite before any target-agent execution" in remainder
     assert "Do not offer review while required model-based grading or calibration is pending" in remainder
     first_task = " ".join(
         body.split("## 3. Build and review exactly the first task", 1)[1].split("\n## ", 1)[0].split()
@@ -1110,7 +1110,10 @@ def test_first_eval_waits_for_suite_review_before_execution_questions() -> None:
     assert "#validation-setup-before-task-creation" in first_task
     assert "through `first_eval_validation_setup` before creating task files" in first_task
     execution = " ".join(body.split("## 5. Agree on and execute concrete runs", 1)[1].split("\n## ", 1)[0].split())
-    assert "Use `first_eval_execution_settings` only after approval of the authored suite" in execution
+    assert "For build-only" in execution and "first_eval_build_complete" in execution
+    assert "For build-and-run, reuse the early settings and saved choice" in execution
+    assert "Do not ask for execution permission again" in execution
+    assert "before building" in first_task and "first_eval_execution_settings" in first_task
 
 
 def test_first_eval_builds_and_proves_the_kit_before_tests() -> None:
@@ -1119,7 +1122,7 @@ def test_first_eval_builds_and_proves_the_kit_before_tests() -> None:
     first_task = body.split("## 3. Build and review exactly the first task", 1)[1].split("\n## ", 1)[0]
     first_task = " ".join(first_task.split())
     assert "../eval-author-environment/SKILL.md" in first_task
-    assert "before writing the task's grader or reference solution" in first_task
+    assert "before writing the task's verifier or reference solution" in first_task
     assert "smoke evidence" in first_task
     assert "task controls never prove the kit" in first_task
     harbor = (_FIRST_EVAL_DIR / "references" / "harbor-first-eval.md").read_text(encoding="utf-8")

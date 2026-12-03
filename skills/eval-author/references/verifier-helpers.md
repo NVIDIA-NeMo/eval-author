@@ -3,7 +3,7 @@
 
 # Trusted verifier helpers
 
-Use this boundary when a grader delegates evaluation to its own helper. A missing
+Use this boundary when a verifier delegates evaluation to its own helper. A missing
 file, syntax error, failed import, malformed response or unexpected helper exit
 must propagate as a verifier error. A reserved error exit alone is insufficient:
 startup failures can happen before the helper installs its error handler.
@@ -84,7 +84,7 @@ should report an observed violation as data; an unexpected callback exception
 means the instrumentation failed. The guard re-raises a retained failure on exit,
 even if submission handling swallowed it or a later callback succeeded. It does
 not establish process isolation, detect swallowed exceptions inside the callback,
-or protect a grader that catches the guard's outer error and emits a score anyway.
+or protect a verifier that catches the guard's outer error and emits a score anyway.
 Self-test the installed instrumentation with known-valid and known-invalid inputs
 before grading, including the APIs it hooks. Correct code must not be rejected
 because the verifier inspected an object before initialization.

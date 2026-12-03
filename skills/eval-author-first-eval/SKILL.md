@@ -159,21 +159,30 @@ pausing for its review before the remainder. Emit this proposal as the final
 reply and end the turn. Do not continue inspection, delegate implementation,
 or generate task files while awaiting the user's response.
 
-Incorporate feedback until the design is approved. Record actual approval for the
-current plan digest before any scaffolding, fixtures, instructions, graders, or
-delegated authoring. Do not create a separate user-facing planning document.
+Incorporate feedback until the design is approved. At that approval, collect the
+build-only or build-and-run choice using the [build/run decision](../eval-author/references/conversations/first-eval.md#buildrun-decision).
+A bare approval without a choice needs a focused follow-up; do not infer execution
+scope. Save actual design approval and the choice for the current plan digest
+before any scaffolding, fixtures, instructions, verifiers, or delegated authoring.
+Do not create a separate user-facing planning document.
 Follow the shared [model-call policy](../eval-author/references/shared-prerequisites.md#model-calls-for-requested-work)
 throughout authoring and execution. Expansion preserves
 retained tasks and source choices and reviews only affected design changes.
 
 ## 3. Build and review exactly the first task
 
+For build-and-run, resolve and save missing agent, model, attempts, and run limits
+through `first_eval_execution_settings` before building. Follow the linked build/run
+contract to retain settings and execution authority without another permission
+question. Build-only skips target-agent run settings. Both choices retain the
+first-task and whole-suite review pauses.
+
 After design approval, resolve the [validation inputs before task creation](../eval-author/references/conversations/first-eval.md#validation-setup-before-task-creation).
 Save the inspected setup and ask for any missing judge configuration or access
 through `first_eval_validation_setup` before
 creating task files or initializing build work. Reuse existing answers and
 authorization; ready deterministic or configured model grading needs no extra
-approval pause. Keep target-agent execution settings after suite approval.
+approval pause. Verifier validation is required for both build choices.
 Once validation setup is ready, render `first_eval_prepare_first`.
 Initialize the saved build activity and use the [build-progress contract](../eval-author/references/conversations/first-eval.md#first-task-build-progress)
 for coordinator-owned renderer updates throughout authoring and delegated work.
@@ -187,7 +196,7 @@ Do not generate remaining tasks or Gym rows before first-task approval, includin
 through delegation. A reviewed native Gym task may contain several agreed rows.
 
 Complete and prove the [environment kit](../eval-author-environment/SKILL.md)
-before writing the task's grader or reference solution. Its realistic starting
+before writing the task's verifier or reference solution. Its realistic starting
 data, observable state, isolation, and smoke evidence establish environment
 readiness; task controls never prove the kit. Build on that proven kit and keep reference
 answers and verifier-only information outside the agent's initial environment.
@@ -208,7 +217,7 @@ including input, behavior, expected result, verifier, a meaningful limitation,
 and setup/rerun instructions. Finalize it before revision-bound execution evidence;
 put later run results and evidence links in the outer suite README.
 
-Satisfy [grader validation before authored-task review](../eval-author/references/conversations/first-eval.md#grader-validation-before-authored-task-review)
+Satisfy [verifier validation before authored-task review](../eval-author/references/conversations/first-eval.md#verifier-validation-before-authored-task-review)
 for this task, including its actual model-based judge when used. Generate the
 report and Markdown reports using [Report generation](../eval-author/references/suite-readme.md#report-generation)
 before `first_eval_review_first`. Link the actual Tasks view and task README,
@@ -251,7 +260,7 @@ Follow [task validation](../eval-author/references/task-validation.md) and
 task files and README instructions before preparing immutable evidence. Use
 provider-native checks with known correct results and relevant incorrect-result controls, including
 valid alternatives and state preservation where applicable. Keep controls separate
-from target-agent attempts. Confirming that graders accept the correct results
+from target-agent attempts. Confirming that verifiers accept the correct results
 and reject the incorrect results tested validates grading; it does not measure
 the agent's quality. Do not import audit gap closure or two successful agent attempts.
 
@@ -262,34 +271,39 @@ reopen affected approval and validation; configuration changes reopen affected
 execution claims. Unknown or missing evidence never establishes completion.
 
 Once all agreed tasks are authored, their environments are proven, and every
-task satisfies the [pre-review validation gate](../eval-author/references/conversations/first-eval.md#grader-validation-before-authored-task-review),
-refresh the report and Markdown reports and use the [suite review checkpoint](../eval-author/references/conversations/first-eval.md#review-the-authored-suite-before-execution-settings).
+task satisfies the [pre-review validation gate](../eval-author/references/conversations/first-eval.md#verifier-validation-before-authored-task-review),
+refresh the report and Markdown reports and use the [suite review checkpoint](../eval-author/references/conversations/first-eval.md#review-the-authored-suite-before-execution).
 Render `first_eval_review_suite` as the final reply and end the turn. Wait for
-approval of the whole suite before discussing target-agent execution models,
-credentials, attempt settings, or run authorization. Grader-validation
-inputs were resolved before authoring. First-task approval does not approve the
-remaining authored tasks. Revisions reopen the affected review.
+approval of the whole suite before any target-agent execution. Build-and-run
+settings and verifier-validation inputs were resolved before authoring.
+First-task approval does not approve the remaining authored tasks. Revisions reopen the affected review.
 
 Do not offer review while required model-based grading or calibration is
 pending. If a previously ready validation dependency changes, resolve only that
-dependency before more authoring or validation work. Successful grader controls
+dependency before more authoring or validation work. Successful verifier controls
 do not establish agent performance.
 
 ## 5. Agree on and execute concrete runs
 
-Use `first_eval_execution_settings` only after approval of the authored suite when
-concrete agent runs are ready. The conversation contract owns its
-settings checklist; record the actual target/model, task/example mapping, repeats,
-validation work, user-specified limits, and unresolved questions.
-Settings are separate from design and never gate
-task generation or either task review. Required grading validation has already
-passed before either authored-task review; it does not wait for this checkpoint.
-Reuse applicable previously displayed settings and prior authorization without
-another generic approval gate.
+For build-only, after current whole-suite approval render `first_eval_build_complete`
+and stop. Mark creation complete through the state helper when its derived
+`build_complete` is true. Report creation and validation without claiming agent
+performance or treating missing agent access as unfinished authoring. Save the
+review and rerun guide so the user can request execution later. On that actual
+request, follow the [build/run decision](../eval-author/references/conversations/first-eval.md#buildrun-decision)
+to update the saved choice to build-and-run and resolve only missing run settings.
+Reuse completed task reviews and validation.
 
-Ask only about missing execution settings or whether agent execution is part of
-the requested scope, preserving independent work. Required model calls follow
-the shared model-call policy. Do not add a spending approval checkpoint.
+For build-and-run, reuse the early settings and saved choice. After suite approval,
+materialize the native selection from `execution_plan`, bind it to the current
+settings digest, and verify it matches the agreed agent, model, cases, and attempts.
+Do not ask for execution permission again while the saved choice remains authorized.
+If simulation permission was revoked, restore it through the linked build/run decision
+before execution. Resolve changed scope or settings using only the actual missing
+decision; preserve applicable task reviews and evidence.
+For a resumed workflow with prior concrete execution authorization, reuse it
+within its existing bounds rather than manufacturing a new build/run choice.
+Required model calls follow the shared model-call policy.
 
 Use the actual repository agent through its supported integration. Save and
 inspect explicit provider-native selection, agent/model settings, attempts, reset,

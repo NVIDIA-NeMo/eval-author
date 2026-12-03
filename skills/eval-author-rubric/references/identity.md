@@ -237,8 +237,8 @@ agent `file` and line. It never copies the matched content.
 Layout diagnostics from a selected task, such as a symlinked `tests/`, and
 missing, unreadable, or non-UTF-8 agent files leave the result unknown, never
 clean. A match shows that task-specific text reaches the agent, not how it got
-there. Generalized advice tuned to one grader, such as always writing a file the
-grader checks for, is not detected.
+there. Generalized advice tuned to one verifier, such as always writing a file the
+verifier checks for, is not detected.
 
 ## Construction authority references
 
@@ -296,7 +296,7 @@ The first supported dispatch format is a selected JSON file with `selector` and
 follows only the selected branch, then its declared transitive dependencies. It
 compares the selected scorer to the expected scorer. Null/dynamic selectors,
 unsupported dispatch formats and absent dependencies stay unresolved; never guess
-which grader ran. `executed_scorer` stays null. Arbitrary Python/shell import analysis,
+which scorer ran. `executed_scorer` stays null. Arbitrary Python/shell import analysis,
 provider-native dispatch adapters, and runtime selection attestation are not
 implemented. A declaration of dependency closure does not prove source completeness.
 

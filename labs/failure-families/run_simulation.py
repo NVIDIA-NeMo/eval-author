@@ -88,7 +88,7 @@ STUDY: dict[str, dict[str, Any]] = {
 
 MISSING_STATE = {
     "tool_service_failure": "Order-service availability at run time is not recorded; the trace shows only the 503.",
-    "invalid_evaluation": "The grader's expected value is not recorded, so the false failure cannot be rebuilt.",
+    "invalid_evaluation": "The verifier's expected value is not recorded, so the false failure cannot be rebuilt.",
     "unknown": "No recorded tool error, repeat or tool difference separates agent, tool and evaluation causes.",
 }
 

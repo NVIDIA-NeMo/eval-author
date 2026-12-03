@@ -77,7 +77,7 @@ script, model credentials, network connection, or upload is required.
 The report presents NeMo Gym input and instructions separately from other row fields,
 including verifier expectations. Recorded Responses messages, tool calls and
 results, rewards, errors, and provider indices appear when present. It preserves
-unknown data for inspection; it cannot infer hidden grader behavior from fields
+unknown data for inspection; it cannot infer hidden verifier behavior from fields
 alone. Missing capture remains missing, and a reward is not relabeled as a
 successful run.
 

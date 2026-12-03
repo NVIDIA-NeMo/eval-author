@@ -247,7 +247,7 @@ state explicitly; a post-action trace snapshot cannot establish the pre-action
 state. Keep unresolved domain rules visible. Kit smoke evidence establishes setup
 health, not that a negative control reached the behavior it was meant to test.
 
-Graders need the resulting state, not the agent's account of it. Declare exactly
+Verifiers need the resulting state, not the agent's account of it. Declare exactly
 what reaches the verifier and which volatile fields, such as timestamps and
 generated identifiers, it should ignore.
 
@@ -332,7 +332,7 @@ cases) in the plan's proof table; without them the outcome is `unproven`.
   this session built; a NeMo Gym task reuses the backend and seeds its records per
   session.
 - Return to the calling step. A proven environment shows the world works; it
-  does not validate a task's grader or measure the agent.
+  does not validate a task's verifier or measure the agent.
 
 ## Prerequisites
 
@@ -348,7 +348,7 @@ discovery require execution to be in the requested scope. Follow the shared
 The environment reproduces what the repository, traces, and authorized
 sandboxes reveal. Stateful fakes model only the operations and errors they
 implement, and replay covers only recorded inputs; the fidelity card names those
-gaps. A proven environment does not establish task correctness, grader
+gaps. A proven environment does not establish task correctness, verifier
 soundness, or agent performance.
 
 ## Troubleshooting

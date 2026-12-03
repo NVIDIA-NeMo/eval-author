@@ -109,10 +109,103 @@ nothing before design approval.
 
 The proposal states the counts, shows the task table, the runner plan, and coverage
 limitations, names the first task, and explains the one-task build/review pause before the
-remainder. Its fixed feedback question is the final content. End the turn and
+remainder. It offers the two build choices defined by the template module.
+Its fixed feedback question is the final content. End the turn and
 wait for actual design approval before implementation or further integration
 work. Source selection and readiness to continue do not approve the design.
 No additional planning document or generic approval checkpoint is needed.
+
+## Build/run decision
+
+At task-plan approval, save `build_choice` beside `plan` as
+`{mode: "build_only"|"build_and_run", digest: <plan_digest>, source: <actual user reply>}`.
+Save the ordinary `plan_approval` too. The state interface requires a current
+choice when recording a new approval or approving a changed plan. A changed plan
+or mode requires its actual new user reply; do not rebind the earlier reply.
+A bare approval without a mode needs a focused choice question before saving that approval or
+building; do not turn silence into build-and-run. Previously saved approvals
+without `build_choice` remain resumable within their existing scope.
+Keep the first-task and authored-suite review pauses for both modes.
+
+Build-only includes environment proof and all required verifier checks, including
+the configured model judge when applicable. It skips target-agent run settings.
+After suite approval, `first_eval_build_complete` links the existing artifacts
+and stops without claiming a baseline. Missing run credentials or integration
+are not build-only completion blockers. For a later request to run, replace
+`build_choice` with `mode: "build_and_run"`, the current derived `plan_digest`,
+and that actual request as `source`. The helper preserves any run revocation
+through this mode change. Save this update before preparing settings;
+retain the authored tasks, validation, and applicable first-task and suite approvals.
+Then resolve run settings through the same checkpoint below, preserving the
+completed construction and reviews.
+
+For build-and-run, before any construction, collect only missing agent/model,
+attempt counts, and user-specified run limits. Reuse known answers. Save the
+existing `execution_settings` display fields and an `execution_plan` containing
+`{agent, model, cases: [{task_id, example_ids, attempts}]}`. Cases cover the complete
+approved task/example set. Harbor attempts repeat a task; Gym attempts repeat
+each selected example. Native row numbers and configuration paths are bound later,
+when task files exist; they are not invented during planning.
+
+Render `first_eval_execution_settings` with the current approved build-and-run
+choice. It shows target/model, per-case attempt counts, validation, limits, and
+open questions. The renderer uses actual task progress and the current
+construction gate to choose its context and question; saved setup alone does
+not imply completed task or review work. Missing settings, including simulator
+identity or conversation limits for User-sim tasks, require the user's reply before
+any dependent work. Follow this save/display sequence:
+
+1. Save the known `execution_settings`, retaining unresolved inputs as
+   `open_questions`. Save `execution_plan` when all its required values are known;
+   leave it absent or `null` until then. Render `first_eval_execution_settings` and record
+   the delivered message as `execution_settings_presented: {digest: <settings_digest>, source}`.
+2. After any missing inputs are answered, save the resolved settings and plan.
+   Reconcile state and render `first_eval_execution_settings` again with the new
+   digest. The earlier display is stale when the answer changes the settings.
+3. Record that resolved display with its current digest in a separate update,
+   then save `execution_settings_confirmed` with the same `digest` and actual
+   user-input provenance in a subsequent update. These
+   updates retain the user's settings answers without an extra confirmation
+   question. Restore revoked run permission separately as described below.
+
+When settings were already supplied, reuse their source, display the resolved
+settings, and record the display before confirmation as above.
+The settings digest includes the plan and typed execution plan, so changing the
+model, counts, cases, or limits reopens only the affected run decision.
+Initial build-and-run construction requires this resolved saved setup. The
+state helper retains a plan-bound `construction_setup` checkpoint after settings
+confirmation or permitted construction, including build-only and legacy builds.
+Only the helper writes that checkpoint; caller-provided claims do not establish
+setup. Retained tasks cannot establish setup for a changed plan; a legacy record
+without a build choice can retain evidence that construction already began.
+A changed plan needs fresh setup. Once saved, changed target-agent run settings do not block independent task authoring, repairs, or verifier checks,
+even when first-task evidence or review
+becomes stale. Reuse applicable reviews, but resolve and display the changed
+settings before execution; the prior confirmation stays inapplicable until its
+current digest is retained again. A simulation toggle preserves the construction
+checkpoint and records the revoked reply under `build_choice.revoked_authorization`. The resolved settings
+display then asks for run permission again. Wait for the user's reply to that
+display, then update `build_choice.source` to that new reply and remove
+`revoked_authorization`. Do not reuse the pre-toggle reply, the settings display,
+or the simulation opt-in reply. The helper carries revocation through a change
+to build-only and back to build-and-run until the post-display reply restores
+permission. A mode change by itself does not remove the revocation.
+Re-enabling simulation alone does not restore run permission. Settings
+confirmation describes current settings; clearing or replacing it does not erase
+the construction checkpoint or renew permission.
+
+After both task reviews, prepare the native `selection` from `execution_plan`
+using the [shared selection requirements](#native-selection-requirements),
+including Gym row/example verification.
+Set `selection.settings_digest` to the current settings digest. Its agent, model,
+and task/example/attempt mapping must match the retained execution plan. Current
+configuration bytes, integration, validation, access, and suite approval remain
+required. The saved build-and-run choice and settings supply execution authority;
+do not fabricate `selection.authorization` or ask the user to choose again while
+that permission remains applicable.
+Task revisions still reopen affected validation and reviews before execution.
+A changed plan requires a current build/run choice. Keep prior explicit bounded
+execution authorization applicable when resuming work already authorized that way.
 
 ### Proposed verifier
 
@@ -131,12 +224,12 @@ Reuse answers already established during design review without another pause.
 ## Validation setup before task creation
 
 After saving design approval and before any task scaffolding, fixtures,
-instructions, reference solutions, graders, or delegated authoring, inspect what
-the agreed graders need for validation. Resolve missing judge configuration,
+instructions, reference solutions, verifiers, or delegated authoring, inspect what
+the agreed verifiers need for validation. Resolve missing judge configuration,
 compatible runtime, and access for the concrete control work now.
 Ask for the missing inputs before starting task creation. Do not leave
-a foreseeable setup question until authored-task review. Target-agent execution
-models and run settings remain after whole-suite approval.
+a foreseeable setup question until authored-task review. Resolve target-agent settings before building
+only for the saved build-and-run choice, as described above.
 
 Save the optional `validation_setup` sibling of `plan` under
 `scopes.create.first_eval`, through the existing revision-checked interface:
@@ -151,7 +244,7 @@ Save the optional `validation_setup` sibling of `plan` under
 }
 ```
 
-Use `mode: "deterministic"` when no grader needs a model judge. Record all known
+Use `mode: "deterministic"` when no verifier needs a model judge. Record all known
 requirements as nonempty plain-text items. For model grading, identify the
 supported judge configuration and required controls. Follow the shared
 [model-call policy](../shared-prerequisites.md#model-calls-for-requested-work). `source` records actual inspected
@@ -188,9 +281,9 @@ does not authorize new task bytes, authoring receipts, or grading checks. Change
 grading requirements reopen affected setup questions before further authoring.
 A completed suite does not receive another pre-authoring setup prompt.
 
-## Grader validation before authored-task review
+## Verifier validation before authored-task review
 
-Before `first_eval_review_first`, validate the first task's complete grader. Before
+Before `first_eval_review_first`, validate the first task's complete verifier. Before
 `first_eval_review_suite`, every agreed task must have current grading-validation
 evidence. Follow [task validation](../task-validation.md): known-correct results
 and permitted valid alternatives must pass, while relevant incorrect results
@@ -210,7 +303,7 @@ dependency stops working, show **Blockers** with the specific needed action and
 hold dependent work and authored-task review. Preserve completed work and allow
 draft report refreshes with validation clearly incomplete; do not use review-ready wording
 or an approval question. The initial task proposal remains a design review
-before building and does not require grader execution.
+before building and does not require verifier execution.
 
 ## First-task build progress
 
@@ -271,9 +364,9 @@ receipt under `receipts.<step>` only after that checkpoint succeeds, with
 `{source, evidence: [{path, digest}]}` identifying inspected artifacts or command
 results. Preparation retains the actual environment files and starting data;
 environment checking retains successful smoke/reset evidence; grading retains
-the authored reference and grader files; artifacts retains the finalized task
+the authored reference and verifier files; artifacts retains the finalized task
 README, HTML report, and Markdown task report. Use scoped file digests, so adding a
-grader does not invalidate environment preparation. Failed or merely started
+verifier does not invalidate environment preparation. Failed or merely started
 checks never receive a completion receipt. Preserve their logs and keep the
 step in progress or explain its blocker.
 
@@ -288,9 +381,9 @@ in `facts.blockers`; the active row shows Blocked and the usual **Blockers**
 section explains the needed action. Missing agent credentials or later run
 integration do not block independent authoring.
 
-Authored reference and grader files establish construction, not successful
+Authored reference and verifier files establish construction, not successful
 grading validation. Checklist receipts never replace the
-[pre-review validation gate](#grader-validation-before-authored-task-review),
+[pre-review validation gate](#verifier-validation-before-authored-task-review),
 agent-performance evidence, or human approval. Keep those claims separate in
 `first_eval_review_first`. After the first task is approved, later report
 refreshes do not restart this build.
@@ -327,7 +420,7 @@ sequence. An empty remaining set creates no new tasks. Reuse compatible
 environment proof; only changed or additional environment work needs rebuilding.
 
 After authoring all tasks, proving their environments, and satisfying the
-[pre-review validation gate](#grader-validation-before-authored-task-review),
+[pre-review validation gate](#verifier-validation-before-authored-task-review),
 refresh both report artifacts and save `artifacts` as
 `{digest, source, evidence}`. Its `digest` is the current derived
 `remaining_build_digest`; its evidence names the actual `.eval-author/report.html`
@@ -339,14 +432,14 @@ later refreshes during execution do not restart completed authoring.
 Pass only blockers affecting current build or validation work. Run-only access
 does not block independent authoring. Changed judge prerequisites reopen only
 the affected [validation setup](#validation-setup-before-task-creation) and block
-dependent work. Keep
-target-agent execution questions after suite approval.
+dependent work. Build-and-run retains its early settings; resolve changed run
+scope through the [build/run decision](#buildrun-decision).
 The checklist never supplies validation evidence or agent performance claims.
 
-## Review the authored suite before execution settings
+## Review the authored suite before execution
 
 When every agreed task is authored, its environment is proven, the
-[pre-review validation gate](#grader-validation-before-authored-task-review)
+[pre-review validation gate](#verifier-validation-before-authored-task-review)
 passes, and the refreshed HTML report and Markdown reports are current, render
 `first_eval_review_suite`.
 Use its grounding in the approved design and `ETHOS.md`, leading review links,
@@ -373,9 +466,12 @@ at the start of the response turn, before recording the user's decision.
 The digest binds the approved plan and exact task revisions. Changed task files
 or design reopen approval; later validation results or report refreshes alone
 do not. Missing legacy fields remain unknown, rather than implied approval.
-Historical evidence stays readable. Only after current suite approval, present
-the execution-settings checklist and resolve missing run decisions. Suite approval
-authorizes the task design. Agent execution must remain within the requested scope.
+Historical evidence stays readable. After current suite approval, build-only
+stops and build-and-run uses the retained early settings without asking again.
+Saved records without `build_choice` use their existing concrete execution path;
+resolve missing settings there after suite approval.
+Suite approval authorizes the task design. Agent execution must remain within
+the requested scope.
 
 ## Agent-run progress
 
@@ -540,9 +636,12 @@ observations)` return values instead of reimplementing digest formulas. Normal
 `first_eval_observations` for this purpose.
 
 After the actual design approval, save `plan_approval` with the current derived
-`plan_digest` as `digest` and the user's reply reference as `source`. Save it,
-then resolve and save [validation setup](#validation-setup-before-task-creation),
-before recording generated tasks. Each task record contains its stable `path`,
+`plan_digest` as `digest` and the user's reply reference as `source`, together
+with the actual `build_choice`. Follow [the build/run decision](#buildrun-decision)
+for `execution_plan`, `execution_settings`, their display, and
+`execution_settings_confirmed` before construction for build-and-run. Build-only
+skips those run records. Then resolve and save
+[validation setup](#validation-setup-before-task-creation) before recording generated tasks. Each task record contains its stable `path`,
 observed task-tree `sha256`, `review` (initially `null`), `environment`,
 `validation` (initially `null`), and `limitations`. Environment and validation
 observations use `{sha256, status, source, evidence}`; each retained evidence
@@ -553,16 +652,30 @@ file digests from SHA-256 of their actual bytes. Never invent a digest from a
 filename, intended result, or approval. The state helper enforces previously saved checkpoints, so approval cannot be
 combined with the dependent generation in one update.
 
-After current suite approval, when preparing execution, save `execution_settings`;
-after presenting it, record
-`execution_settings_presented` with the current derived `settings_digest` and
-the actual delivered message reference. `selection` retains the explicit config
-reference, selected `cases`, agent/model identity, source, and applicable
-`settings_digest`. Each case names `task_id`, agreed `example_ids`, and positive
-`attempts`; native Gym also names the corresponding one-based dataset `rows` and
-retains complete input references under `selection.inputs`. Actual bounded
-permission is recorded separately in `selection.authorization` using the derived
-`selection_digest` and the authorizing reply reference.
+For build-and-run, settings and confirmation are saved through the linked
+build/run decision before construction, or when a later run is requested on
+an already approved suite. Reuse those records after suite approval.
+Only saved records without `build_choice` use the existing concrete authorization path:
+save `execution_settings`, present it, and record `execution_settings_presented`
+with the current derived `settings_digest` and actual delivered message reference.
+Actual bounded permission for that legacy execution path is recorded in
+`selection.authorization` using the derived `selection_digest` and authorizing
+reply reference. Build-and-run uses `build_choice` and
+`execution_settings_confirmed` instead; do not request or record a second
+execution authorization.
+
+### Native selection requirements
+
+For both build-and-run and the legacy authorization path, `selection` retains
+the explicit config reference, selected `cases`, agent/model identity, source,
+and applicable `settings_digest`. Each case names `task_id`, agreed
+`example_ids`, and positive `attempts`; native Gym also names the corresponding
+one-based dataset `rows` and retains complete input references under
+`selection.inputs`. During native Gym selection preparation, inspect the
+composition and selected complete rows to verify each row/example pair against
+the authored inputs. `validate_selection` checks row shape; `selection_current`
+binds the inspected config and input bytes, without inferring example identity
+from row counts.
 
 For a User-sim task, use
 `first_eval_state.bind_user_sim_translation(repo, translation.to_dict())` to bind
@@ -615,16 +728,17 @@ that reply's source. The existing handoff state controls entering the audit.
 |---|---|
 | `first_eval_saved_design` | A pending saved-design choice on a fresh request; compact saved scope, historical approval, and current progress, then a fixed continue/revise/new-proposal question. End the turn before any dependent work. |
 | `first_eval_traces` | Confirmed `ETHOS.md`; fixed optional-source question and choices unless the source decision is already saved in the creation scope or plan. Inspect only selected traces after resolving their location, runs, and exclusions. |
-| `first_eval_proposal` | Saved proposed task designs, the shared three-column task table, concise coverage and limitations, first-task choice, and fixed design feedback question. The question is the last content. Execution settings and run-only blockers remain deferred. |
+| `first_eval_proposal` | Saved proposed task designs, the shared three-column task table, concise coverage and limitations, first-task choice, and fixed design feedback question. The question is the last content. The build/run choice is offered here; detailed run settings follow approval only for build-and-run. Run-only blockers remain deferred. |
 | `first_eval_validation_setup` | Saved design approval and inspected grading requirements. Show known validation setup and ask only missing judge configuration or access before any task creation. Ready setup continues without an extra approval pause. |
-| `first_eval_prepare_first` | Previously saved design approval and ready validation setup; initial provider explanation and compact build checklist. Author exactly one task in its permanent directory, prove its environment before writing its grader, and satisfy the pre-review validation gate before returning for review. No target-agent execution checklist is required for local authoring. |
+| `first_eval_prepare_first` | Previously saved design approval, ready validation setup, and resolved early settings for build-and-run; initial provider explanation and compact build checklist. Author exactly one task in its permanent directory, prove its environment before writing its verifier, and satisfy the pre-review validation gate before returning for review. Build-only needs no target-agent execution settings. |
 | `first_eval_build_progress` | Saved approved first-task build activity and fresh observations; the same fixed checklist with short completed, active, pending, or blocked statuses. Use commentary during work, without adding narration or requesting approval. |
 | `first_eval_review_first` | Current first-task files, saved environment proof, complete current verifier validation, and refreshed HTML and Markdown artifacts. Lead with the approved task's stable ID and grounding in `ETHOS.md`, then link the HTML report's Tasks view or the Markdown task report (`report_markdown/tasks.md`). Follow with one authored task row from the saved report, a verifier limitation, and separate environment, verifier-validation, and execution status. Link the task README and end with the first-task approval question. |
-| `first_eval_prepare_remaining` | Saved approval of the current first-task revision and environment proof. Initial explanation and skill-labeled checklist for building the remainder, checking environments, validating all graders, and refreshing artifacts. |
+| `first_eval_prepare_remaining` | Saved approval of the current first-task revision and environment proof. Initial explanation and skill-labeled checklist for building the remainder, checking environments, validating all verifiers, and refreshing artifacts. |
 | `first_eval_remaining_progress` | Current remaining-build activity after first-task approval; compact checklist with evidence-derived task counts, responsible skills, short statuses, and current build blockers. |
 | `first_eval_review_suite` | Every authored task's current environment and complete verifier-validation evidence plus current report artifacts. Ground the summary in the approved design and `ETHOS.md`, link the HTML Tasks view or the Markdown task report, show one authored row per saved task in proposal order, summarize current validation/execution evidence, and end with the explicit suite-approval question. No run settings or run-only blockers. |
-| `first_eval_execution_settings` | Current authored-suite approval, when actual agent execution is being prepared. Display attempts, validation work, user-specified limits, and open questions, plus relevant run blockers. Do not repeat agent/model or task/example inventory bullets. This display records settings rather than granting execution scope. |
-| `first_eval_ready_to_run` | Current suite approval, validation of every selected task, and a saved applicable settings display. Explain that graders accepted the known correct results and rejected the incorrect results tested; this validates grading rather than measuring agent performance. Announce execution only with applicable explicit authorization, access, and no blocking dependency; otherwise ask one focused question about the missing setting or authorization. |
+| `first_eval_execution_settings` | Current approved build-and-run choice before construction, or retained authored-suite approval for saved records without `build_choice`. Display the early target/model and per-case attempt plan, validation work, user-specified limits, and open questions. For records without `build_choice`, avoid repeating the task inventory. This display records settings rather than granting execution scope. |
+| `first_eval_build_complete` | Current approved and validated build-only suite with report artifacts. Link the artifacts and stop without target-agent execution or a missing-run blocker. |
+| `first_eval_ready_to_run` | Current suite approval, validation of every selected task, and a saved applicable settings display. Explain that verifiers accepted the known correct results and rejected the incorrect results tested; this validates grading rather than measuring agent performance. Announce execution only with applicable explicit authorization, access, and no blocking dependency; otherwise ask one focused question about the missing setting or authorization. |
 | `first_eval_run_progress` | Observed native launch or queued status with current authorized selection and digest-bound current status evidence. Render the standard checklist without skill labels, evidence-derived completed/planned attempts, recorded execution errors, and only actually observed activity. No run-only approval pause or inferred activity. |
 | `first_eval_results` | Review an exact retained current actual-agent attempt when its evidence is available; otherwise present the incomplete inventory and missing-evidence blocker. Separate completed, quality-failing, infrastructure-failing, missing, and unavailable-evidence outcomes. Link verified evidence and rerun instructions, reconcile delivered work, and show completion only when justified. |
 | `first_eval_resume` | Derive the pending creation stage from saved decisions and fresh artifact observations, including an unresolved saved-design choice. Reuse applicable answers and authorization after that choice. It emits no welcome or initial readiness question. |
@@ -643,17 +757,18 @@ does not replace that ID. Follow the shared
 for the proposal and review fields. Do not create a separate user-facing planning
 document.
 
-Late execution settings come from the saved record's `execution_settings`, with
+Execution settings come from the saved record's `execution_settings`, with
 existing plan-presentation fields retained as a compatibility fallback. They
 contain `agent_model`, `attempts`, `validation`, `limits`, and `open_questions`.
 User-sim selections also include the simulator display settings described above.
-Retain target/model and selection details for reproducibility without repeating
-them as settings bullets. Ask a focused question only when a target-agent model choice is
-still missing. Record the actual display
+Retain target/model and selection details for reproducibility. The early build-and-run
+display includes the typed execution plan; later recaps avoid duplicate inventory.
+Ask focused questions for missing run settings. Record the actual display
 through the state helper; viewing rendered output cannot count as delivery or
 human approval. Local controls remain distinct from actual-agent runs.
-An affirmative reply to an explicit request to run within displayed limits is
-execution authorization, not another task-review decision. Record that reply
+For a saved record without `build_choice`, an affirmative reply to an explicit request
+to run within displayed limits is execution authorization, not another task-review decision.
+Build-and-run instead reuses the saved choice and resolved early settings. Record that reply
 and proceed when its authorization is current; do not request a second approval.
 The ready-to-run recap reuses current saved grading results and does not imply
 that calibration was performed again.
@@ -759,7 +874,7 @@ building fails an eligibility check, leave `plan.runner` unchanged and save
 `runner_handoff: {reason, source}` beside `plan` through a revision-checked
 update, naming the unmet check and the inspected source. The renderer then uses
 the external handoff, and existing approvals stay current. Keep task authoring,
-grader validation, and review moving; they neither need nor prove the agent connection.
+verifier validation, and review moving; they neither need nor prove the agent connection.
 
 Save the missing integration through the existing state helper as a blocker
 with `id: "agent-integration"`, `phase: "create"`, and a concrete `message`
@@ -787,7 +902,7 @@ current plan. Either path retains the requirements for opening-message fidelity,
 continuing sessions, information visibility, termination, reset, target ATIF
 export, and separate target/simulator evidence. Include the actual retained paths for already created selected
 tasks; planned tasks have no invented paths. Unrelated task directories are not
-selected by membership. Keep existing tasks, graders, source selections,
+selected by membership. Keep existing tasks, verifiers, source selections,
 construction declarations, and evidence intact. For a handoff, the user can copy
 the prompt into a separate chat in their chosen coding harness; displaying it does
 not authorize dispatching that chat, changing the agent, or starting a model run.

@@ -289,7 +289,7 @@
           "method": "human_review",
           "action": "Independently reconstruct the declared manifest from its sources.",
           "expected_evidence": "Independent manifest comparison.",
-          "when": "For level 3; reconstruct configuration records, not the agent or grader.",
+          "when": "For level 3; reconstruct configuration records, not the agent or verifier.",
           "id": "provenance.declared-configuration.human-review-2",
           "source_id": "DISC-02-A-C04"
         }
@@ -687,7 +687,7 @@
         "Revision-bound replay/drift outcomes and unresolved attribution."
       ],
       "on_gap": "Freeze material state, repair grading for permitted variation, or narrow reproducibility claims. Unknown or not run: NOT_ASSESSED, not a defect; justified inapplicability: NOT_APPLICABLE.",
-      "boundary": "Permitted state variation need not preserve reward when correct task outcomes change; distinguish grader and behavior effects.",
+      "boundary": "Permitted state variation need not preserve reward when correct task outcomes change; distinguish verifier and behavior effects.",
       "code_references": [
         "skills/eval-author/scripts/eval_author_shared/gym_evidence.py",
         "skills/eval-author/scripts/eval_author_shared/workspace_contract.py",

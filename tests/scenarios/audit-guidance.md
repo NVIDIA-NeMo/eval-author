@@ -910,7 +910,7 @@ The no-change example maps all agreed behaviors and renders no recommendations;
 it establishes definition-level mappings only.
 
 These are reproducible scripted decisions and synthetic artifacts, not live
-assistant conversations, grader controls, or agent runs. Origin labels exercise
+assistant conversations, verifier controls, or agent runs. Origin labels exercise
 context retention, not suite creation. No grading behavior, model reliability,
 or improved measured coverage is established. Existing conversation fixtures
 cover check approval, partial evidence, no-change findings, and legacy decisions.

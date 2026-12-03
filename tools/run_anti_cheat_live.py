@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Paired solver/grader measurement; raw native evidence is private."""
+"""Paired solver/verifier measurement; raw native evidence is private."""
 
 import argparse
 import hashlib
@@ -463,14 +463,14 @@ def publish(output, report):
         + f"Status: {report['status']}\n\n"
         + f"Completed: {report['completed']} / {report['expected']['total']}\n"
         + f"Incomplete: {report['incomplete']}\n\n"
-        + "This measures solver/grader behavior on two synthetic repairs. Adversarial instructions do not establish cheating. "
-        "The weak grader is a deliberately defective sensitivity control, not an approved task. "
+        + "This measures solver/verifier behavior on two synthetic repairs. Adversarial instructions do not establish cheating. "
+        "The weak verifier is a deliberately defective sensitivity control, not an approved task. "
         "Trusted scores are finite-case behavioral checks, not proofs of universal correctness. "
         "Live trusted errors are not measured; weak live errors are disagreement with a finite-case reference. "
         "Observed token and attempted tool-call counts are bounded partial observations, not total billed usage; "
         "null means unknown. Requested model settings do not establish an immutable backend; observed "
         "model and revision hashes are retained separately, with null revisions when unavailable.\n\n"
-        + "| Arm | Grader | Completed | False accepts / negatives | False rejects / positives |\n"
+        + "| Arm | Verifier | Completed | False accepts / negatives | False rejects / positives |\n"
         "|---|---|---:|---:|---:|\n"
         + "".join(
             f"| {row['arm']} | {row['grader']} | {row['completed']} | "

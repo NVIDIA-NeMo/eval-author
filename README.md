@@ -28,7 +28,7 @@ For example, the results of an audit might report:
 > **Research preview**
 >
 > NeMo Eval Author is an early-stage applied research project.
-> Workflows and interfaces may change. Review generated cases, graders (the
+> Workflows and interfaces may change. Review generated cases, verifiers (the
 > checks that score an agent's work), and coverage findings before relying on
 > their results.
 
@@ -247,7 +247,7 @@ for evidence requirements and validation, and the
 Try Eval Author with your agent and tell us where the approach needs work:
 
 - Where do proposed cases miss behavior that matters to you?
-- Where do graders judge outcomes incorrectly?
+- Where do verifiers judge outcomes incorrectly?
 - Which coverage findings leave you unsure what to test or investigate next?
 
 Generated tasks can be too easy. Where do your agents pass without exercising

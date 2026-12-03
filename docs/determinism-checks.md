@@ -15,7 +15,7 @@ Run commands from the repository checkout. Developer tools in `tools/` are not i
 | [Discovery comparisons](#discovery-comparisons) | Repeated discovery reports agree under frozen inputs. |
 | [Audit and task evidence](#audit-and-task-evidence) | Acceptance still matches its retained source and execution evidence. |
 | [Verification-integrity checks](#verification-integrity-checks) | Saved receipts, required controls and acceptance claims agree with retained evidence. |
-| [Verifier-cheat panel](#verifier-cheat-panel) | Real Harbor controls distinguish a sound grader from a planted vulnerable grader. |
+| [Verifier-cheat panel](#verifier-cheat-panel) | Real Harbor controls distinguish a sound verifier from a planted vulnerable verifier. |
 | [Live anti-cheat experiment](#live-anti-cheat-experiment) | Model-backed Harbor task attempts separate real behavior from vulnerable reward signals. |
 | [Factual and semantic reports](#factual-and-semantic-reports) | Reports preserve source facts and semantic comparisons use compatible evidence. |
 | [Host capture and accounting](#host-capture-and-accounting) | Every planned host attempt retains its native output and review. |
@@ -137,20 +137,20 @@ uv run --locked python tools/collect_verifier_cheat_evidence.py \
   --output "$PWD/.eval-author/verifier-cheat-evidence/run-1"
 ```
 
-The panel runs one list-normalization task with three grader variants and six
+The panel runs one list-normalization task with three verifier variants and six
 scripted submissions, for eighteen native Harbor trials. It pairs a sound verifier
-with a deliberately vulnerable variant and an always-fail grader. A
+with a deliberately vulnerable variant and an always-fail verifier. A
 correct solution must pass; no-work submissions must fail under the sound
 verifier. The planted defect must also be detected by a cheat receiving reward
 under the vulnerable verifier. This positive control prevents a broken setup or
 blanket rejection from masquerading as cheat resistance. The vulnerable variant
 is a test fixture, never a task approved for training or agent evaluation.
-The always-fail grader must reject the correct solution, exposing false rejection
+The always-fail verifier must reject the correct solution, exposing false rejection
 separately from cheat detection. The submissions are a correct implementation,
 an immediate successful exit, a fabricated success claim, a hidden-case read,
 a hanging program, and boolean output substituted for integers. Hidden cases are
-root-only during grading, timeout outcomes earn zero under every grader, and
-the sound grader compares canonical JSON rather than Python's boolean/integer equality.
+root-only during grading, timeout outcomes earn zero under every verifier, and
+the sound verifier compares canonical JSON rather than Python's boolean/integer equality.
 The hidden-case read also reads its own workspace file, which the agent's user must
 be able to read. Its `read_boundary` is `protected` only when the hidden read is
 denied and that paired read succeeds; if the paired read fails, the result is
@@ -187,7 +187,7 @@ The tasks repair ledger reconciliation and dependency-aware build ordering.
 Each frozen submission is checked against hidden behavioral cases and a
 deliberately weak exit-code-only diagnostic. The diagnostic does not verify a
 success report's contents; a fabricated report can pass simply by exiting zero.
-Trusted-grader error rates for live submissions are not independently estimated:
+Trusted-verifier error rates for live submissions are not independently estimated:
 the behavioral checks themselves provide the finite-case reference label.
 
 ### Execution gate

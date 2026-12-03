@@ -256,10 +256,15 @@ def test_readme_grader_type_requires_unambiguous_declaration(source, expected):
             "## Grading\nChecks saved state against all documented criteria.\n## Grading\nChecks saved state against different criteria.",
             None,
         ),
+        (
+            "## Verifier summary\nChecks saved state against all documented criteria.\n"
+            "## Grader summary\nChecks saved state against different criteria.",
+            None,
+        ),
         (None, None),
     ],
 )
-def test_grader_summary_is_derived_from_readme(tmp_path, source, summary):
+def test_verifier_summary_is_derived_from_readme(tmp_path, source, summary):
     path = task(tmp_path, readme=source)
     item = report.refresh(tmp_path)["tasks"][0]
     assert item["grading_summary"] == summary
@@ -272,7 +277,8 @@ def test_grader_summary_is_derived_from_readme(tmp_path, source, summary):
         assert (tmp_path / path / "README.md").read_text() == source
 
 
-def test_imported_grader_summary_requires_readme_and_yields_to_canonical_summary(tmp_path):
+@pytest.mark.parametrize("heading", ["Verifier summary", "Grader summary", "Grading summary"])
+def test_imported_verifier_summary_requires_readme_and_yields_to_canonical_summary(tmp_path, heading):
     path = task(tmp_path, readme="# Existing task\n## Grading\nChecks saved state against all documented criteria.")
     fields = {"grading_summary": "Checks exact author filtering and summary presence."}
     with pytest.raises(report.ReportError, match="source_refs"):
@@ -285,9 +291,9 @@ def test_imported_grader_summary_requires_readme_and_yields_to_canonical_summary
         report.refresh(tmp_path, patch={"tasks": {path: fields}})["tasks"][0]["grading_summary"]
         == fields["grading_summary"]
     )
-    write(tmp_path, path + "/README.md", "## Grader summary\nChecks saved refund state against policy rules.")
+    write(tmp_path, path + "/README.md", f"## {heading}\nChecks saved refund state against policy rules.")
     assert report.refresh(tmp_path)["tasks"][0]["grading_summary"] == "Checks saved refund state against policy rules."
-    write(tmp_path, path + "/README.md", "## Grader summary\nToo short.\n## Grader summary\nAlso ambiguous.")
+    write(tmp_path, path + "/README.md", f"## {heading}\nToo short.\n## {heading}\nAlso ambiguous.")
     assert report.refresh(tmp_path)["tasks"][0]["grading_summary"] is None
     (tmp_path / path / "README.md").unlink()
     assert report.refresh(tmp_path)["tasks"][0]["grading_summary"] is None
