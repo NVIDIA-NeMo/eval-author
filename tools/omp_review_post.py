@@ -84,8 +84,8 @@ def _check_finding(index: int, finding: Any) -> None:
     start, end = finding["line_start"], finding["line_end"]
     if not _is_int(start) or start < 1:
         raise ValueError(f"{where}.line_start must be an integer >= 1")
-    if not _is_int(end) or not start <= end <= start + MAX_SPAN:
-        raise ValueError(f"{where}.line_end must be within line_start..line_start+{MAX_SPAN}")
+    if not _is_int(end) or end < start:
+        raise ValueError(f"{where}.line_end must be an integer >= line_start")
 
 
 def load_review(path: Path, head_sha: str) -> dict[str, Any]:
@@ -185,6 +185,9 @@ def hunk_lines(patch: str) -> list[set[int]]:
 
 
 def placeable(finding: dict[str, Any], files: dict[str, list[set[int]]]) -> bool:
+    """Whether the finding can be an inline comment; longer spans are listed in the review body instead."""
+    if finding["line_end"] - finding["line_start"] > MAX_SPAN:
+        return False
     wanted = set(range(finding["line_start"], finding["line_end"] + 1))
     return any(wanted <= hunk for hunk in files.get(finding["file_path"], []))
 
@@ -301,7 +304,7 @@ def review_request(
     return {
         "commit_id": head_sha,
         "event": "COMMENT",
-        "body": review_body(review, unplaced, "#### Findings outside the diff", head_sha, run_url, status),
+        "body": review_body(review, unplaced, "#### Findings not placed inline", head_sha, run_url, status),
         "comments": [inline_comment(finding) for finding in placed],
     }
 
