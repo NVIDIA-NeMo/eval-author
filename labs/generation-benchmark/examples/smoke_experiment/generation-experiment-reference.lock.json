@@ -64,7 +64,7 @@
     "generation": {
       "path": "generation-experiment-reference.yml",
       "selector": "generation",
-      "sha256": "sha256:27b7d3a40dd442ff41cc5ead2c246ea5e82efc3f16aad166d6264e73449f48b2",
+      "sha256": "sha256:08df0de0c5d815fd880965ad0b4b7857dab568379a97274a9770532e6712d490",
       "type": "block"
     },
     "generation.digest": {
@@ -86,19 +86,19 @@
     "metric": {
       "path": "generation-experiment-reference.yml",
       "selector": "metric",
-      "sha256": "sha256:5a9fe3e2d1d89260ed7597736c4621f4a265983fcac7aa4a3007675cc3745e3d",
+      "sha256": "sha256:c50de095bf98b2e912544144aaf590957cc47e4eda91dd3040e582f7b39be54a",
       "type": "block"
     },
     "metric.score.output.type": {
       "path": "../../generation_benchmark/reference_metric.py",
       "selector": "ToolCallsScoreOutput",
-      "sha256": "sha256:7c58ca6027ba269ab478f2ecd762b956a62cbedddd96269de9f9bb5f7eab3685",
+      "sha256": "sha256:8c63fc61b3faad74b7214496acf0846430289e4602dde5333953f6f7c9943ea4",
       "type": "module"
     },
     "metric.setup.output.type": {
       "path": "../../generation_benchmark/reference_metric.py",
       "selector": "ToolCallsSetupOutput",
-      "sha256": "sha256:7c58ca6027ba269ab478f2ecd762b956a62cbedddd96269de9f9bb5f7eab3685",
+      "sha256": "sha256:8c63fc61b3faad74b7214496acf0846430289e4602dde5333953f6f7c9943ea4",
       "type": "module"
     }
   },

@@ -31,7 +31,7 @@ generation:
     command: [python3, -m, generator.source_digest, generation-experiment-reference.yml]
   timeout_seconds: 1800
   settings:
-    image_id: sha256:7369f43581690d4ccd669a6ba97524a0aefa0034a00cd077e4153f5152b69d4f
+    image_id: sha256:e392f3a77437639eb50f02cb75456e97bf98f24b50b6f5a798cca9ce3bf1b2be
     prompt:
       path: prompt.md
     operator_answers:
