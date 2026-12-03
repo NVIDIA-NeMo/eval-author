@@ -64,7 +64,7 @@
     "generation": {
       "path": "generation-experiment-reference.yml",
       "selector": "generation",
-      "sha256": "sha256:e196b13cde2363f048550e873b5b1f2088055287e59b41d97cbbbd55b0241f5c",
+      "sha256": "sha256:27b7d3a40dd442ff41cc5ead2c246ea5e82efc3f16aad166d6264e73449f48b2",
       "type": "block"
     },
     "generation.digest": {
@@ -80,7 +80,7 @@
     },
     "generation.settings.prompt": {
       "path": "prompt.md",
-      "sha256": "sha256:cce85809601617d17436f865ccd4565212d370f8fee6409ec696a81fcea5b257",
+      "sha256": "sha256:52e29e929eb85e22f79de2ffcfe3e78934a1ec0dbcbf1d515c84ad85b903fde9",
       "type": "file"
     },
     "metric": {

@@ -122,6 +122,12 @@ def test_entrypoint_compares_the_agent_under_test_covered_set() -> None:
         covered_tools({})
 
 
+def test_reference_prompt_tells_the_agent_to_record_the_verification_evidence() -> None:
+    prompt = (SMOKE_EXPERIMENT_DIR / "prompt.md").read_text(encoding="utf-8")
+    assert "`verification.json`" in prompt
+    assert "`--evidence`" in prompt
+
+
 def test_build_context_ships_the_generation_code_outside_the_label_digest(tmp_path: Path) -> None:
     stage_build_context(REPO_ROOT, tmp_path)
     generation = tmp_path / "generation"
