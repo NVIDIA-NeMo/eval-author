@@ -158,7 +158,7 @@ In our November 19 run, all 18 outcomes matched expectations. The sound verifier
 
 <img src="assets/rubrics-cheats-and-traces/deterministic-controls.svg" width="720" alt="The sound verifier accepts valid work and rejects invalid submissions. The vulnerable verifier awards false credit, while the always-fail verifier rejects correct work.">
 
-*Several checks cover the same trials, so adding their counts would double-count some of the 18 trials.*
+*These four checks cover 11 distinct trials. The figure omits the other seven.*
 
 In a separate experiment, models worked on repository repairs under ordinary and adversarial prompts. Every submission in the reported batch passed both the behavioral checks and the weak exit-code check. We saw no cheating in that batch. Scripted controls exercise known failure paths more reliably because we can test each path without waiting for the model to choose it. Benchmarks such as [ImpossibleBench](https://arxiv.org/abs/2510.20270) and [EvilGenie](https://arxiv.org/abs/2511.21654) build tasks that tempt a model to cheat and measure how often it does.
 
@@ -184,7 +184,7 @@ Even without the leak, 177 of the 300 tasks passed all three trials, leaving no 
 | --- | ---: | ---: | ---: |
 | BIRD | 31.2% | 7.1 pp | about 23% |
 | Customer service | 32.9% | 10.0 pp | about 30% |
-| USACO | 3.7% | 1.2 pp | about 32% |
+| USACO | 3.7% | 1.2 pp | about 33% (3 of 9) |
 
 USACO's small gain reflects a pass rate already near its ceiling. It tells us little about resistance to leaks. The averages also hide tasks where the leak decided the outcome: on 18 tasks, the leaked version passed every trial and the clean version passed none.
 

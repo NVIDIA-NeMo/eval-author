@@ -17,5 +17,7 @@ Engineering notes on what we're building, testing, and learning in Eval Author.
 
 ## Notes
 
+- [Rubrics, reward hacking and traces: study details](rubrics-cheats-and-traces-details.md)
+
 - [NeMo Compass trace integration: known gaps](compass-trace-gaps.md): what the
   Compass trace loading still lacks, in Eval Author and upstream.
