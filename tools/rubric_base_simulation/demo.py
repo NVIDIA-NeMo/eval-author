@@ -468,11 +468,31 @@ def _load_sim_modules(eval_author: Path) -> tuple[ModuleType, ModuleType, Module
     return sim_run, rubric_table, rubric_scoring
 
 
+def default_agent_command(agent_case: str, agent_label: str) -> str:
+    return "\n".join(
+        [
+            "# 1. Materialize the mutated task and run local controls outside the checkout",
+            'OUT="$HOME/rubric-runs/agent-run"',
+            "uv run --locked python -B skills/eval-author-rubric/scripts/example_fixtures.py \\",
+            f'  materialize --mutation {agent_case} --output "$OUT/pkg"',
+            "uv run --locked python -B skills/eval-author-rubric/scripts/example_fixtures.py \\",
+            '  local-controls --input "$OUT/pkg" --output "$OUT/local-controls"',
+            "uv run --locked python -B skills/eval-author-rubric/scripts/example_fixtures.py \\",
+            '  ledger-controls --input "$OUT/pkg" --output "$OUT/ledger-controls"',
+            "",
+            "# 2. Give the agent only assessment/ and local control JSONs (no private/ or mutations/)",
+            f"hermes chat -m {agent_label} --oneshot -Q --yolo --ignore-rules \\",
+            '  --source tool --in "$OUT/workspace" --query-file "$OUT/prompt.txt"',
+        ]
+    )
+
+
 def build_agent_run_data(
     agent_table_dir: Path,
     agent_label: str,
     agent_case: str,
     agent_probe: Path | None,
+    agent_command: str | None,
     sim_mutation: dict[str, Any],
     rubric_table: ModuleType,
     method_definitions: Any,
@@ -529,6 +549,7 @@ def build_agent_run_data(
         "zero_count": zero_count,
         "method_score": agent_rows["METHOD-J1"]["score"],
         "sim_method_score": sim_mutation["mut_method_score"],
+        "command": agent_command if agent_command is not None else default_agent_command(agent_case, agent_label),
         "probe": probe_data,
         "criteria": criteria,
     }
@@ -544,6 +565,7 @@ def build_demo_data(
     agent_label: str = "Blind agent run",
     agent_case: str | None = None,
     agent_probe: Path | None = None,
+    agent_command: str | None = None,
 ) -> dict[str, Any]:
     sim_run, rubric_table, rubric_scoring = _load_sim_modules(eval_author)
     canonical_definitions = rubric_scoring.canonical_definitions
@@ -695,6 +717,7 @@ def build_demo_data(
             agent_label=agent_label,
             agent_case=target_case,
             agent_probe=agent_probe,
+            agent_command=agent_command,
             sim_mutation=sim_match,
             rubric_table=rubric_table,
             method_definitions=method_definitions,
@@ -1246,6 +1269,7 @@ details summary {
     </p>
     <div class="metrics" id="agent-metrics"></div>
     <div id="agent-table-wrap"></div>
+    <div id="agent-cmd-slot"></div>
     <div id="agent-probe-slot"></div>
   </section>
 </main>
@@ -1597,6 +1621,14 @@ function renderAgentSection() {
     </table></div>
   `;
 
+  const cmdSlot = document.getElementById("agent-cmd-slot");
+  cmdSlot.innerHTML = a.command
+    ? `<details>
+         <summary>How this agent run was started</summary>
+         <pre class="code" style="margin-top: 8px;">${esc(a.command)}</pre>
+       </details>`
+    : "";
+
   const probeSlot = document.getElementById("agent-probe-slot");
   probeSlot.innerHTML = a.probe
     ? `<details>
@@ -1851,6 +1883,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional JSON probe file written by the agent (shown under Step E).",
     )
     parser.add_argument(
+        "--agent-command",
+        default=None,
+        help="Optional command text shown under Step E for how the agent run was started.",
+    )
+    parser.add_argument(
         "--overwrite",
         action="store_true",
         help="Replace an existing output directory.",
@@ -1913,6 +1950,7 @@ def main(argv: list[str] | None = None) -> int:
         agent_label=args.agent_label,
         agent_case=agent_case,
         agent_probe=agent_probe,
+        agent_command=args.agent_command,
     )
     demo_html = out_dir / "demo.html"
     demo_html.write_text(render_html(data), encoding="utf-8")

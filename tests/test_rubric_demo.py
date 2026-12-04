@@ -192,6 +192,8 @@ def test_demo_attaches_optional_agent_run_as_step_e(tmp_path: Path) -> None:
     assert agent["label"] == "gpt-5.6-luna (blind run)"
     assert agent["case"] == "completion-only"
     assert agent["total"] == 46
+    assert "example_fixtures.py" in agent["command"]
+    assert "hermes chat" in agent["command"]
     assert agent["probe"]["name"] == "probe.json"
     assert '"probe": "call"' in agent["probe"]["content"]
 
