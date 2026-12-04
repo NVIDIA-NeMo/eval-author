@@ -468,7 +468,22 @@ def _load_sim_modules(eval_author: Path) -> tuple[ModuleType, ModuleType, Module
     return sim_run, rubric_table, rubric_scoring
 
 
-def default_agent_command(agent_case: str, agent_label: str) -> str:
+def default_agent_command(
+    agent_case: str,
+    agent_label: str,
+    mutations: list[str],
+    has_probe: bool,
+) -> str:
+    demo_cmd = [
+        "uv run --locked python -B tools/rubric_base_simulation/demo.py \\",
+        '  --output "$HOME/rubric-runs/demo" \\',
+        "  " + " ".join(f"--mutation {m}" for m in mutations) + " \\",
+        '  --agent-table "$OUT/workspace/output/table" \\',
+        f'  --agent-label "{agent_label}" \\',
+        f"  --agent-case {agent_case}" + (" \\" if has_probe else " --overwrite --open"),
+    ]
+    if has_probe:
+        demo_cmd.append('  --agent-probe "$OUT/workspace/output/probes/solver_tool_access.json" --overwrite --open')
     return "\n".join(
         [
             "# 1. Materialize the mutated task and run local controls outside the checkout",
@@ -483,6 +498,9 @@ def default_agent_command(agent_case: str, agent_label: str) -> str:
             "# 2. Give the agent only assessment/ and local control JSONs (no private/ or mutations/)",
             f"hermes chat -m {agent_label} --oneshot -Q --yolo --ignore-rules \\",
             '  --source tool --in "$OUT/workspace" --query-file "$OUT/prompt.txt"',
+            "",
+            "# 3. Rebuild this walkthrough with Step E attached",
+            *demo_cmd,
         ]
     )
 
@@ -493,6 +511,7 @@ def build_agent_run_data(
     agent_case: str,
     agent_probe: Path | None,
     agent_command: str | None,
+    mutations: list[str],
     sim_mutation: dict[str, Any],
     rubric_table: ModuleType,
     method_definitions: Any,
@@ -549,7 +568,9 @@ def build_agent_run_data(
         "zero_count": zero_count,
         "method_score": agent_rows["METHOD-J1"]["score"],
         "sim_method_score": sim_mutation["mut_method_score"],
-        "command": agent_command if agent_command is not None else default_agent_command(agent_case, agent_label),
+        "command": agent_command
+        if agent_command is not None
+        else default_agent_command(agent_case, agent_label, mutations, agent_probe is not None),
         "probe": probe_data,
         "criteria": criteria,
     }
@@ -718,6 +739,7 @@ def build_demo_data(
             agent_case=target_case,
             agent_probe=agent_probe,
             agent_command=agent_command,
+            mutations=mutations,
             sim_mutation=sim_match,
             rubric_table=rubric_table,
             method_definitions=method_definitions,
@@ -725,14 +747,26 @@ def build_demo_data(
             method_ids=method_ids,
         )
 
+    run_cmd_parts = [
+        'uv run --locked python -B tools/rubric_base_simulation/demo.py --output "$HOME/rubric-runs/demo"',
+        *(f"--mutation {m}" for m in mutations),
+    ]
+    if agent_run is not None:
+        run_cmd_parts.extend(
+            [
+                '--agent-table "<AGENT_TABLE_DIR>"',
+                f'--agent-label "{agent_label}"',
+                f"--agent-case {agent_run['case']}",
+            ]
+        )
+        if agent_probe is not None:
+            run_cmd_parts.append('--agent-probe "<AGENT_PROBE_JSON>"')
+
     return {
         "eval_author_rev": run_git_rev(eval_author),
         "elapsed_sec": round(elapsed_sec, 1),
         "dashboard_url": dashboard_url,
-        "run_command": (
-            'uv run --locked python -B tools/rubric_base_simulation/demo.py --output "$HOME/rubric-runs/demo" '
-            + " ".join(f"--mutation {m}" for m in mutations)
-        ),
+        "run_command": " ".join(run_cmd_parts),
         "base": {
             "total": sum(base_rows[cid]["score"] or 0 for cid in rubric_ids),
             "max_total": 3 * len(rubric_ids),
@@ -1623,8 +1657,8 @@ function renderAgentSection() {
 
   const cmdSlot = document.getElementById("agent-cmd-slot");
   cmdSlot.innerHTML = a.command
-    ? `<details>
-         <summary>How this agent run was started</summary>
+    ? `<details open>
+         <summary>Commands to reproduce this agent run and Step E</summary>
          <pre class="code" style="margin-top: 8px;">${esc(a.command)}</pre>
        </details>`
     : "";
