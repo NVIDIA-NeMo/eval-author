@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+backend: local_harbor
+harbor_version: 0.24.0
+n_concurrent_trials: 3
+environment:
+  type: opensandbox
+  kwargs:
+    use_server_proxy: true
+    request_timeout_sec: 90
