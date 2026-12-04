@@ -9,4 +9,3 @@ environment:
   kwargs:
     use_server_proxy: true
     request_timeout_sec: 90
-    entrypoint: [sh, -c, "mkdir -p /app && cd /app && exec sleep infinity"]
