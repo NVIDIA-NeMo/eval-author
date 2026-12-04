@@ -46,6 +46,14 @@ Choose a new directory outside the checkout. Open `summary.html` first: it shows
 
 The `rubric-simulation` CI job runs this command with `--collect-native` and uploads `summary.html`.
 
+To generate a single-page HTML walkthrough covering the overview, base refund rules and files, mutated diffs, verifier control changes, and rubric score comparison offline:
+
+```bash
+uv run --locked python -B tools/rubric_base_simulation/demo.py --output "$HOME/rubric-runs/demo" --open
+```
+
+Pass `--mutation <id>` one or more times to select specific mutations. Omit `--mutation` to include the four default contrasts (`completion-only`, `approval-after-effect`, `unpinned-image`, and `undisclosed-self-corroboration`).
+
 ## Verification-integrity checks
 
 These checks find contradictions between saved records and gaps in the evidence.
