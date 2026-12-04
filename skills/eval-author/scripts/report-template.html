@@ -41,17 +41,32 @@ tr.highlight td{background:#f6fbe9;transition:background .6s}tr.highlight td:fir
 #audit-body h1:target,#audit-body h2:target,#audit-body h3:target,#audit-body h4:target{background:#f6fbe9}
 @media(max-width:1100px){header{flex-wrap:wrap}nav{width:100%;flex-wrap:wrap;gap:12px}}@media(max-width:650px){header,main{padding:18px}h1{font-size:26px}.section-header{align-items:stretch;flex-direction:column}#search{width:100%}}
 @media print{nav,#search,#settings,dialog{display:none!important}[role=tabpanel]{display:block!important}body{background:white}}
+.tg-block{margin:0 0 30px}.tg-block h3{font-size:19px;margin:0 0 6px}.tg-block h4{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:15px}.tg-table{font-size:13px}.tg-table th,.tg-table td{padding:10px 12px;border-bottom:1px solid #e4e7df}
+.tg-nowrap th,.tg-nowrap td{white-space:nowrap;padding:10px 22px}.tg-sort{all:unset;cursor:pointer;font-weight:600;display:inline-flex;align-items:center}.tg-sort:focus-visible{outline:2px solid #548200;outline-offset:2px}
+.tg-dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px}.tg-flag{margin-left:8px;padding:1px 8px;border:1px solid #b3261e;border-radius:999px;color:#b3261e;font-size:11px;font-weight:650}
+.tg-matrix th{font-size:11px;min-width:92px;vertical-align:bottom}.tg-matrix th:first-child{min-width:190px}.tg-matrix td{padding:3px}.tg-cell{display:block;width:100%;border:0;border-radius:4px;padding:7px 6px;font:12px ui-monospace,monospace;color:#203029;white-space:nowrap;background:color-mix(in srgb,#76b900 calc(var(--rate)*.55%),#fff)}.tg-cell[data-empty]{background:repeating-linear-gradient(135deg,#f6f7f5 0 5px,#e4e8e4 5px 7px)}.tg-cell:hover{outline:2px solid #4b7400}
+.tg-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:18px;margin-top:14px}.tg-col{min-width:0}.tg-col select{width:100%;margin-bottom:8px}.tg-frame{position:relative;max-height:560px;overflow:hidden;border-block:1px solid #dce1d8;background:#fff}.tg-frame:not(.open)::after{content:"";position:absolute;inset:auto 0 0 0;height:90px;background:linear-gradient(transparent,#fff);pointer-events:none}.tg-frame.open{max-height:none}.tg-expand{margin-top:8px}.tg-nosample{padding:18px;border:1px dashed #cdd5cb;border-radius:6px;background:repeating-linear-gradient(135deg,#fafbf8 0 6px,#f0f2ed 6px 8px)}
+.tg-svg{display:block}.tg-lane{font:11px system-ui;fill:#65736b}.tg-box{fill:none;stroke:#727f74;stroke-width:1.3}.tg-box.tg-judge{stroke-dasharray:5 4}.tg-box.tg-bad{stroke:#b3261e}.tg-boxlabel{font:11px system-ui;fill:#4a584e}.tg-boxlabel.tg-bad{fill:#b3261e}.tg-retry{fill:none;stroke:#b3261e;stroke-width:1.2;stroke-dasharray:4 3}
+.tg-node{cursor:default;outline:none}.tg-node circle,.tg-node rect{fill:#fff;stroke-width:1.5}.tg-node text{font:600 10.5px system-ui;pointer-events:none}.tg-u circle{stroke:#197f6a}.tg-u text{fill:#197f6a}.tg-a circle{stroke:#6a4b9b}.tg-a text{fill:#6a4b9b}.tg-c rect{stroke:#965c1c}.tg-c text{fill:#965c1c}.tg-r circle{stroke:#26704e}.tg-r text{fill:#26704e}.tg-node:focus circle,.tg-node:focus rect,.tg-node:hover circle,.tg-node:hover rect{stroke-width:3}
+.tg-tip{position:fixed;z-index:50;max-width:min(440px,94vw);max-height:300px;overflow:auto;padding:12px 14px;background:#fff;border:1px solid #bccbbf;border-radius:8px;box-shadow:0 8px 24px #0003;font-size:13px}.tg-tip pre{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.45 ui-monospace,monospace}.tg-gaps{padding-left:20px}.tg-gaps li{margin:0 0 10px}
+.tg-controls{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}.tg-block h4{margin:18px 0 8px}.tg-plot{display:block;background:#fff;border-radius:6px}.tg-axis{font:11px system-ui;fill:#4a584e}.tg-tick{font:9.5px system-ui;fill:#65736b}.tg-ptitle{font:600 12.5px system-ui;color:#203029;margin:0 0 2px}.tg-plot:not(.tg-small){max-width:920px}
+.tg-panels{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}.tg-panel{min-width:0}.tg-nosample2{margin:2px 0 0;padding:3px 8px;background:repeating-linear-gradient(135deg,#fafbf8 0 6px,#f0f2ed 6px 8px);border-radius:4px}.tg-dot2{outline:none;cursor:pointer}.tg-dot2:focus>*,.tg-dot2:hover>*{stroke:#203029;stroke-width:2}
+.tg-toggle{display:inline-flex;align-items:center;gap:4px;padding:8px 14px;border:1px solid #cdd5cb;border-radius:999px;background:#fff;color:#4a584e}.tg-toggle[aria-pressed=true]{border-color:#4b7400;background:rgb(239,247,223);color:#203029;font-weight:600}.tg-toggle[aria-pressed=false] .tg-dot{opacity:.3}.tg-desc{margin:6px 0 4px}.tg-notes{margin:0 0 6px;padding-left:20px;font-size:14px}.tg-open{margin:0 0 8px;font-style:italic}.tg-area{fill:none;stroke-width:2}.tg-area-hover{stroke:#65736b;stroke-dasharray:4 3}.tg-area-sel{stroke:#203029}.tg-review{margin:14px 0 6px;scroll-margin-top:12px}
+#tg-learn{width:min(760px,94vw)}#tg-learn ol{padding-left:20px}#tg-learn li{margin:0 0 10px}#tg-learn h3{font-size:16px;margin:16px 0 4px}
+.tg-toggle-insight[aria-pressed=false] .tg-diamond{opacity:.3}.tg-diamond{display:inline-block;width:9px;height:9px;background:#e08a00;transform:rotate(45deg);margin-right:7px}.tg-area-gap{stroke:#e08a00;stroke-dasharray:6 4;stroke-width:2.2}.tg-gaplist{margin:4px 0 12px;padding-left:20px;font-size:14px}.tg-gaps2{margin:6px 0}.tg-insights{margin:10px 0}.tg-insight{border:1px solid #e0c58f;background:#fff8ea;border-radius:8px;padding:10px 14px;margin:0 0 8px}.tg-insight p{margin:3px 0}.tg-insight-on{border-color:#e08a00;box-shadow:inset 3px 0 #e08a00}.tg-sev{padding:1px 8px;border-radius:999px;font-size:11px;font-weight:650;border:1px solid #c7b27a;background:#fff}.tg-sev-high{border-color:#b3261e;color:#b3261e}
+.tg-swatch-fr{display:inline-block;width:10px;height:10px;border-radius:2px;background:#c4511f;margin-right:7px}.tg-toggle-fr[aria-pressed=false] .tg-swatch-fr{opacity:.3}.tg-frus{margin:6px 0;padding:8px 14px;border:1px solid #e3b9a5;background:#fdf1ec;border-radius:8px}.tg-frus p{margin:3px 0}.tg-quotes{margin:4px 0 2px;padding-left:20px;font-size:14px;font-style:italic}
 </style>
 </head>
 <body>
 <header><div><h1>NeMo Eval Author Report</h1><p class="muted">Eval suite documentation, run results, test case directory, and audit coverage.</p></div>
-<nav role="tablist" aria-label="Evaluation report"><button role="tab" id="tab-cases" aria-controls="cases" aria-selected="true" tabindex="0">Tasks</button><button role="tab" id="tab-runs" aria-controls="runs" aria-selected="false" tabindex="-1">Runs</button><button role="tab" id="tab-audit" aria-controls="audit" aria-selected="false" tabindex="-1">Audit</button><button role="tab" id="tab-settings" aria-controls="settings" aria-selected="false" tabindex="-1">Settings</button></nav></header>
+<nav role="tablist" aria-label="Evaluation report"><button role="tab" id="tab-cases" aria-controls="cases" aria-selected="true" tabindex="0">Tasks</button><button role="tab" id="tab-runs" aria-controls="runs" aria-selected="false" tabindex="-1">Runs</button><button role="tab" id="tab-audit" aria-controls="audit" aria-selected="false" tabindex="-1">Audit</button><button role="tab" id="tab-traces" aria-controls="traces" aria-selected="false" tabindex="-1">Traces</button><button role="tab" id="tab-settings" aria-controls="settings" aria-selected="false" tabindex="-1">Settings</button></nav></header>
 <main><div id="warnings" role="status"><!--REPORT_WARNINGS--></div><p id="copy-status" class="visually-hidden" role="status"></p>
 <section id="cases" role="tabpanel" aria-labelledby="tab-cases"><div class="section-header"><h2>Tasks</h2><input id="search" type="search" aria-label="Search tasks" placeholder="Search tasks…"></div><div class="panel-intro"><p class="muted">Every task in the suite, grouped by status, with its behavior and verifier.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/tasks.md">tasks.md</a></span></div><div id="case-tables"></div><p id="no-cases" class="empty muted" hidden>No tasks match.</p></section>
 <section id="runs" role="tabpanel" aria-labelledby="tab-runs" hidden><h2>Runs</h2><div class="panel-intro"><p class="muted">One row per evaluation job. Rewards combine the scored trials within that job.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/runs.md">runs.md</a></span></div>
 <div class="card table-card"><table class="run-table"><thead><tr><th>Date / time</th><th>Job</th><th>Reward</th><th>Actions</th></tr></thead><tbody id="run-rows"></tbody></table></div><p id="no-runs" class="empty muted" hidden>No recorded evaluation jobs.</p>
 <details id="legacy-trials" class="legacy-trials" hidden><summary id="legacy-summary">Individual attempts</summary><p class="muted">Standalone trials are not evaluation jobs.</p><div class="card table-card"><table class="run-table"><thead><tr><th>Date / time</th><th>Trial</th><th>Reward</th><th>Actions</th></tr></thead><tbody id="legacy-rows"></tbody></table></div></details></section>
 <section id="audit" role="tabpanel" aria-labelledby="tab-audit" hidden><h2>Audit</h2><div class="panel-intro"><p class="muted">The latest audit coverage report. Task names open their rows in Tasks, and run evidence opens Runs.</p><span class="agent-md muted">Agent markdown: <a id="audit-md" href="report_markdown/audits.md">audits.md</a></span></div><div id="audit-notices"></div><div id="audit-body" class="card" hidden></div><p id="no-audit" class="empty muted" hidden>No audit has been recorded for this suite yet. Ask Eval Author to audit your evals; the report appears here and in report_markdown/audits.md.</p></section>
+<section id="traces" role="tabpanel" aria-labelledby="tab-traces" hidden><h2>Traces</h2><div class="panel-intro"><p class="muted">How this suite's conversations compare with real or reference traces. Information only; nothing here is a check.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/traces.md">traces.md</a></span></div><p id="traces-empty" class="empty muted" hidden>No trace comparison has been recorded for this suite yet. Ask Eval Author to compare your evals with production traces; the result appears here.</p><div id="traces-body"></div></section>
 <section id="settings" role="tabpanel" aria-labelledby="tab-settings" hidden><h2>Harbor viewer settings</h2><form id="settings-form" class="card"><div class="settings-row"><div><label for="jobs-url">Jobs viewer URL</label><input id="jobs-url" type="url" required></div><div><label for="tasks-url">Task viewer URL</label><input id="tasks-url" type="url" required></div><button type="submit" class="action">Save settings</button></div><p id="settings-status" class="muted" role="status"></p></form></section>
 </main>
 <dialog id="viewer-help" aria-labelledby="viewer-help-title"><button class="action close" id="close-help">Close</button><h2 id="viewer-help-title">Open Harbor viewer</h2><p id="viewer-help-text"></p><pre id="viewer-command"></pre><button class="action" id="retry-viewer">Try again</button> <button class="action" id="configure-viewer">Configure viewer</button> <a class="text-link" id="open-viewer-directly" hidden>Open directly</a></dialog>
@@ -317,6 +332,365 @@ function safeNodes(nodes){
   return result;
 }
 byId('search').addEventListener('input',drawCases);drawCases();drawRuns();drawAudit();fromURL();
+// Traces tab: reference-versus-evaluation comparison. Information only; nothing here is a check.
+(function(){
+const tg=data.trace_graph;const root=byId('traces-body');
+if(!tg){byId('traces-empty').hidden=false;return;}
+const COLORS={reference:'#197f6a',baseline:'#727f74',highlight:'#548200'};
+const sets=tg.sets,byIdSet=Object.fromEntries(sets.map(s=>[s.id,s]));
+const refSet=sets.find(s=>s.role==='reference'),evalSets=sets.filter(s=>s.role==='evaluation');
+const setColor=s=>s.role==='reference'?COLORS.reference:(s.id===tg.highlight?COLORS.highlight:COLORS.baseline);
+const pct=(n,d)=>d?Math.round(100*n/d)+'%':'0%';
+const fx=(v,d=1)=>Number(v).toFixed(d);
+const human=s=>s.replace(/_/g,' ');
+const SVG='http://www.w3.org/2000/svg';
+function svg(tag,attrs,text){const n=document.createElementNS(SVG,tag);for(const k in attrs)n.setAttribute(k,attrs[k]);if(text!==undefined)n.textContent=text;return n;}
+function section(title,intro){const box=element('section',undefined,'tg-block');box.append(element('h3',title));if(intro)box.append(element('p',intro,'muted'));root.append(box);return box;}
+function tableOf(head,rows,cls){const t=element('table',undefined,cls||'tg-table');const h=element('tr');for(const c of head)h.append(element('th',c));t.append(h);for(const r of rows){const tr=element('tr');r.forEach(c=>{const td=element('td');if(c instanceof Node)td.append(c);else td.textContent=c;tr.append(td);});t.append(tr);}const wrap=element('div',undefined,'card table-card');wrap.append(t);return wrap;}
+function sortableTable(head,rows,firstDirections){
+  const t=element('table',undefined,'tg-table tg-nowrap');const headRow=element('tr');
+  const body=element('tbody');let sorted=null;
+  const ths=head.map((label,col)=>{
+    const th=element('th');th.setAttribute('aria-sort','none');
+    const button=element('button',undefined,'tg-sort');button.type='button';
+    button.append(document.createTextNode(label));const arrow=element('span','','tg-arrow');arrow.setAttribute('aria-hidden','true');button.append(arrow);
+    button.addEventListener('click',()=>{
+      const dir=sorted&&sorted.col===col?-sorted.dir:firstDirections[col];
+      sorted={col,dir};draw();
+    });
+    th.append(button);headRow.append(th);return th;
+  });
+  function draw(){
+    const order=rows.map((r,i)=>i);
+    if(sorted)order.sort((a,b)=>{
+      const x=rows[a].keys[sorted.col],y=rows[b].keys[sorted.col];
+      const c=typeof x==='string'?x.localeCompare(y):x-y;
+      return c?c*sorted.dir:a-b;
+    });
+    body.replaceChildren(...order.map(i=>{const tr=element('tr');for(const c of rows[i].cells)tr.append(element('td',c));return tr;}));
+    ths.forEach((th,col)=>{
+      const active=sorted&&sorted.col===col;
+      th.setAttribute('aria-sort',active?(sorted.dir>0?'ascending':'descending'):'none');
+      th.querySelector('.tg-arrow').textContent=active?(sorted.dir>0?' ▲':' ▼'):'';
+    });
+  }
+  t.append(headRow,body);draw();
+  const wrap=element('div',undefined,'card table-card');wrap.append(t);return wrap;
+}
+function swatch(s){const i=element('i',undefined,'tg-dot');i.style.background=setColor(s);return i;}
+
+// 1. Summary
+(function(){
+  const box=section('How far the evaluations are from the reference','Graph-shape distance: the smaller, the more alike. A same-size sample drawn from the reference itself is the floor; no real evaluation set reaches it, so compare the sets with each other.');
+  const rows=evalSets.map(s=>{const d=tg.distance[s.id];const name=element('span');name.append(swatch(s),document.createTextNode(s.label));return[name,String(s.conversations),fx(d.mmd2,3),fx(d.evaluation_bootstrap_5_95[0],3)+' to '+fx(d.evaluation_bootstrap_5_95[1],3),fx(d.null_median,4)+' (95th '+fx(d.null_95th,4)+')'];});
+  box.append(tableOf(['Evaluation set','Conversations (runs)','Graph distance','Range (bootstrap 5 to 95%)','Same-size reference sample'],rows));
+  box.append(element('p','Reference: '+refSet.label+', '+refSet.conversations+' conversations from '+Object.keys(tg.reference_models).length+' agent models. The reference customer is a simulator, and so is the evaluation customer; part of any distance comes from that difference.','muted small'));
+})();
+
+// 2. Shape statistics
+(function(){
+  const box=section('Conversation shape','Eight simple counts for each conversation: turns, customer messages, agent turns, tool calls, writes (calls to a write tool), distinct tools used, errors (tool results that failed), and the longest run of tool calls before the customer speaks again. The reference column is its average. For each evaluation set, the first number is its average and the number in brackets is how far its whole spread of values sits from the reference\u2019s, in reference standard deviations: the area between the two cumulative distributions (1-D Wasserstein distance) divided by the reference\u2019s standard deviation. 0 means the same spread, 1 means about one standard deviation apart.');
+  const head=['Measure',refSet.label].concat(evalSets.map(s=>s.label+' (distance in reference SDs)'));
+  const rows=tg.statistics.map(r=>[human(r.key),fx(r.reference)].concat(evalSets.map(s=>fx(r.arms[s.id].mean)+'  ('+fx(r.arms[s.id].sd,2)+')')));
+  box.append(tableOf(head,rows));
+})();
+
+// 3. Behavior motifs: what the agent does, found by clustering the reference conversations
+(function(){
+  const bh=tg.behaviors;if(!bh)return;
+  const LEVEL={named:'Yes',partial:'Partly',none:'None'};
+  const box=section('Behavioral Motifs in reference and eval traces','What the agent does, found by clustering what the customer and the agent say in the reference conversations, then naming the clusters. Each row is the share of each set with the motif, how often reference conversations with it ended in a transfer to a human, and whether an audit item already names it. A motif no audit item names is a candidate for the evaluation set. Information only.');
+  if(!bh.categories.length){box.append(element('p','No behavior motifs yet: run the naming step, then build again.','muted'));return;}
+  const KIND_ORDER=['expected','complexity','error','violation','failure'];
+  const RANK={named:1,partial:2,none:3};
+  const ref=bh.reference;
+  const rows=bh.categories.map(c=>{
+    const audit=c.audit?(LEVEL[c.audit.level]+(c.audit.items.length?': '+c.audit.items.map(human).join(', '):'')):'Audit not read';
+    const shares=sets.map(s=>{const v=c.sets[s.id];return v&&v.total?v.conversations/v.total:0;});
+    const cells=sets.map(s=>{const v=c.sets[s.id];return v?pct(v.conversations,v.total)+' ('+v.conversations+')':'';});
+    const moved=c.transferred==null?'–':pct(c.transferred*100,100);
+    return{cells:[c.label,c.kind,...cells,moved,audit],keys:[c.label,KIND_ORDER.indexOf(c.kind),...shares,c.transferred==null?-1:c.transferred,c.audit?RANK[c.audit.level]:4]};
+  });
+  // Share and transfer columns sort high to low on the first click; the others sort ascending (audit: Yes, Partly, None).
+  const head=['Behavior','Kind',...sets.map(s=>s.label),'Transferred','Audit capability overlap'];
+  box.append(sortableTable(head,rows,head.map((h,i)=>i>=2&&i<head.length-1?-1:1)));
+  const ofSet=sets.find(s=>s.id===ref);
+  box.append(element('p','Transferred is for '+(ofSet?ofSet.label:ref)+' conversations with the motif ('+pct((bh.transferred||0)*100,100)+' of all of them). A row ending in \u201Cwith a \u2026\u201D is a tool problem inside the motif that changes how often conversations end in a transfer. '+pct(bh.unlabeled_share*100,100)+' of reference exchanges match no motif.','muted'));
+})();
+
+// 3b. Plots: where the evaluation runs sit against the reference.
+(function(){
+  const pl=tg.plots;if(!pl)return;
+  const runs=pl.runs;const R=pl.regions;
+  const box=section('Where the evaluation runs sit','Two views of the same distance. The map shows every conversation as a point and the panels compare each run with its nearest reference conversations. Use the toggles to show or hide each evaluation set. Information only.');
+  (function learnMore(){
+    const ex=pl.projection.explained,kept=Math.round(100*(ex[0]+ex[1]));
+    const dlg=element('dialog');dlg.id='tg-learn';dlg.setAttribute('aria-labelledby','tg-learn-title');
+    const close=element('button','Close','action close');close.type='button';close.addEventListener('click',()=>dlg.close());
+    const h=element('h2','How the map is made');h.id='tg-learn-title';
+    const steps=[
+      ['Give every conversation a fingerprint.','Each conversation is first a typed graph: customer messages, agent steps, tool calls and results, linked by order, \u201Cagent made this call\u201D, \u201Ccall returned this\u201D and \u201Cretry\u201D. Graph part: Weisfeiler-Lehman subtree features, three rounds, where each node\u2019s label is repeatedly merged with its neighbors\u2019 labels so the fingerprint counts small local patterns. The counts are scaled to unit length so a long conversation does not win just by being long. Behavior part: a presence vector over the agreed motif outcomes (for example write_confirmation:confirmed), found by rules and a few text patterns. The two halves are joined, each weighted 0.5.'],
+      ['Measure how alike any two are.','The distance is squared Euclidean distance between the combined fingerprints. With unit-length halves this equals the cosine-style distance behind the coverage numbers, so the map and the tables agree.'],
+      ['Find the two directions where the reference varies most.','Principal components analysis, written in plain Python with no numerical libraries: power iteration on sparse vectors (multiply by the data, renormalize, repeat until the direction stops moving), then deflation to remove that direction and find the second. Think of the shadow of a 3-D object, with the angle chosen to cast the most informative shadow. The two axes keep '+Math.round(100*ex[0])+'% and '+Math.round(100*ex[1])+'% of the variation, '+kept+'% in all.'],
+      ['Place the reference.','The projection is fitted on the '+refSet.conversations.toLocaleString()+' reference conversations only. Each one is drawn at its coordinates. A 44 by 28 grid counts how many land in each cell, and darkness follows the logarithm of the count.'],
+      ['Place the evaluation runs.','The same projection is applied to the '+runs.length+' evaluation runs afterwards, so the reference sets the layout and the evaluations cannot bend it toward themselves.'],
+      ['Cut it into areas.','A 12 by 8 grid defines the clickable areas. For each, the typical conversations are the ones nearest the area\u2019s median point, picked to differ by workflow and agent model, and the description compares the area\u2019s behavior rates with the whole reference.']
+    ];
+    const ol=element('ol');for(const [title,body] of steps){const li=element('li');li.append(element('strong',title+' '),document.createTextNode(body));ol.append(li);}
+    const quality=[
+      element('h3','How well it is checked'),
+      element('p','Every conversation is on the map: all '+refSet.conversations.toLocaleString()+' reference conversations and all '+runs.length+' evaluation runs. The quality number says how well the map keeps closeness. For a sample of reference conversations, take the '+pl.projection.neighbors+' most similar conversations by the full fingerprint, then the '+pl.projection.neighbors+' nearest dots on the map. On average only about '+fx(pl.projection.neighbor_overlap*pl.projection.neighbors,1)+' of those '+pl.projection.neighbors+' are the same. So two nearby dots may not really be alike, and two similar conversations may sit far apart. This is common when thousands of dimensions are squeezed into two, which is why the map is a rough guide and the workflow panels below it do not depend on it.'),
+      element('h3','What position means'),
+      element('p','Nothing, in the sense of left-right or up-down. Only closeness means anything, and even that is approximate.'),
+      element('h3','Tools'),
+      element('p','Python standard library only for the scripts. The map is plain SVG drawn in the browser inside this one HTML page, with no plotting library.')
+    ];
+    dlg.append(close,h,element('p','The map is a flattened picture of how alike conversations are.','muted'),ol,...quality);document.body.append(dlg);
+    const link=element('button','Learn more','text-link');link.type='button';link.addEventListener('click',()=>dlg.showModal());
+    box.querySelector('p').append(document.createTextNode(' '),link);
+  })();
+  const visible=Object.fromEntries(evalSets.map(s=>[s.id,true]));
+  const toggles=element('div',undefined,'tg-controls');toggles.setAttribute('role','group');toggles.setAttribute('aria-label','Evaluation sets shown');
+  for(const s of evalSets){const b=element('button',undefined,'tg-toggle');b.type='button';b.setAttribute('aria-pressed','true');b.append(swatch(s),document.createTextNode(s.label+' ('+new Set(runs.filter(r=>r.set===s.id).map(r=>r.task)).size+' tasks, '+runs.filter(r=>r.set===s.id).length+' runs)'));
+    b.addEventListener('click',()=>{visible[s.id]=!visible[s.id];b.setAttribute('aria-pressed',String(visible[s.id]));redraw();});toggles.append(b);}
+  const insights=pl.insights||[];const insightById=Object.fromEntries(insights.map(i=>[i.id,i]));let showInsights=true;const WEIGHT={low:1,med:2,high:3};
+  if(insights.length){const b=element('button',undefined,'tg-toggle tg-toggle-insight');b.type='button';b.setAttribute('aria-pressed','true');const d=element('i',undefined,'tg-diamond');b.append(d,document.createTextNode('Insights seen ('+insights.length+')'));b.addEventListener('click',()=>{showInsights=!showInsights;b.setAttribute('aria-pressed',String(showInsights));redraw();});toggles.append(b);}
+  const fr=pl.frustration;let shadeFrustration=false;
+  if(fr){const b=element('button',undefined,'tg-toggle tg-toggle-fr');b.type='button';b.setAttribute('aria-pressed','false');b.append(element('i',undefined,'tg-swatch-fr'),document.createTextNode('Shade by user frustration'));b.addEventListener('click',()=>{shadeFrustration=!shadeFrustration;b.setAttribute('aria-pressed',String(shadeFrustration));redraw();});toggles.append(b);}
+  const gapHost=element('div',undefined,'tg-gaps2');
+  const mapHost=element('div');const reviewHost=element('div',undefined,'tg-review');const panelHost=element('div');
+  box.append(toggles,element('h4','A. The map'),gapHost,mapHost,reviewHost,element('h4','B. Realistic and complex enough, by workflow'),panelHost);
+  const check=element('p',undefined,'muted small');
+  let selected=null;let pickedRun=null;let pickedInsight=null;const pickedProd={};
+  const shown=()=>runs.filter(r=>visible[r.set]);
+
+  const runsIn=(cx,cy)=>shown().filter(r=>{const a=areaOf(r.x,r.y);return a.cx===cx&&a.cy===cy;});
+  const areaScore=a=>(showInsights?(a.insights||[]).reduce((n,id)=>n+(WEIGHT[insightById[id].severity]||1),0):0)+(hot(a)?2:0);
+  const hot=a=>fr&&a.frustration&&a.n>=15&&a.frustration.rate>=Math.max(0.3,1.5*fr.overall_rate);
+  const flagged=()=>R.areas.filter(a=>((showInsights&&a.insights&&a.insights.length)||hot(a))&&!runsIn(a.cx,a.cy).length).sort((p,q)=>areaScore(q)-areaScore(p)||q.n-p.n);
+  function areaOf(x,y){const cx=Math.min(R.columns-1,Math.max(0,Math.floor((x-R.x[0])/((R.x[1]-R.x[0])||1)*R.columns)));const cy=Math.min(R.rows-1,Math.max(0,Math.floor((y-R.y[0])/((R.y[1]-R.y[0])||1)*R.rows)));return{cx,cy};}
+  const areaInfo=(cx,cy)=>R.areas.find(a=>a.cx===cx&&a.cy===cy);
+  function makeDot(r,x,y,rad,onClick){
+    const g=svg('g',{class:'tg-dot2',tabindex:0,role:'button','aria-label':r.task+' '+byIdSet[r.set].label});
+    const c=svg('circle',{cx:x,cy:y,r:rad,fill:setColor(byIdSet[r.set]),'fill-opacity':.88,stroke:'#fff','stroke-width':1.2});g.append(c);
+    const tip=()=>showTip(g,{head:byIdSet[r.set].label+' · '+r.task,body:human(r.family)+(r.near!=null?'\nNearness to reference: '+fx(r.near,3):'')+'\nWork: '+fx(r.required,1)+' distinct successful calls, '+fx(r.observed,1)+' calls in all'+'\nClick to open the conversation'});
+    g.addEventListener('mouseenter',tip);g.addEventListener('focus',tip);g.addEventListener('mouseleave',hideTip);g.addEventListener('blur',hideTip);
+    g.addEventListener('click',e=>{e.stopPropagation();onClick(r);});g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();onClick(r);}});
+    return g;
+  }
+
+  function drawMap(){
+    const W=760,H=470,M={l:10,r:10,t:10,b:10};
+    const sx=v=>M.l+(v-R.x[0])/((R.x[1]-R.x[0])||1)*(W-M.l-M.r),sy=v=>H-M.b-(v-R.y[0])/((R.y[1]-R.y[0])||1)*(H-M.t-M.b);
+    const ref=pl.reference;const s=svg('svg',{viewBox:'0 0 '+W+' '+H,width:'100%',role:'application',tabindex:0,'aria-label':'Map of reference conversations. Arrow keys move between areas and show their conversations.',class:'tg-svg tg-plot'});
+    const GX=44,GY=28,cells={},flaggedCells={};let top=0;
+    ref.x.forEach((x,i)=>{const cx=Math.min(GX-1,Math.floor((x-R.x[0])/((R.x[1]-R.x[0])||1)*GX)),cy=Math.min(GY-1,Math.floor((ref.y[i]-R.y[0])/((R.y[1]-R.y[0])||1)*GY));const k=cx+','+cy;cells[k]=(cells[k]||0)+1;if(fr&&ref.frustrated[i])flaggedCells[k]=(flaggedCells[k]||0)+1;top=Math.max(top,cells[k]);});
+    const cw=(W-M.l-M.r)/GX,ch=(H-M.t-M.b)/GY;
+    for(const k in cells){const [cx,cy]=k.split(',').map(Number);s.append(svg('rect',{x:M.l+cx*cw,y:H-M.b-(cy+1)*ch,width:cw+.5,height:ch+.5,fill:shadeFrustration?'#c4511f':COLORS.reference,'fill-opacity':(shadeFrustration?(cells[k]<3?0.1:0.12+0.8*(flaggedCells[k]||0)/cells[k]):0.12+0.78*Math.log(1+cells[k])/Math.log(1+top)).toFixed(2),'pointer-events':'none'}));}
+    const aw=(W-M.l-M.r)/R.columns,ah=(H-M.t-M.b)/R.rows;
+    const areaRect=(cx,cy,cls)=>svg('rect',{x:M.l+cx*aw,y:H-M.b-(cy+1)*ah,width:aw,height:ah,class:cls,'pointer-events':'none'});
+    const hover=areaRect(0,0,'tg-area tg-area-hover');hover.setAttribute('visibility','hidden');s.append(hover);
+    if(selected)s.append(areaRect(selected.cx,selected.cy,'tg-area tg-area-sel'));
+    const pointToArea=e=>{const b=s.getBoundingClientRect();const px=(e.clientX-b.left)/b.width*W,py=(e.clientY-b.top)/b.height*H;return areaOf(R.x[0]+(px-M.l)/(W-M.l-M.r)*(R.x[1]-R.x[0]),R.y[0]+(H-M.b-py)/(H-M.t-M.b)*(R.y[1]-R.y[0]));};
+    s.addEventListener('mousemove',e=>{const a=pointToArea(e);hover.setAttribute('x',M.l+a.cx*aw);hover.setAttribute('y',H-M.b-(a.cy+1)*ah);hover.setAttribute('visibility',areaInfo(a.cx,a.cy)?'visible':'hidden');});
+    s.addEventListener('mouseleave',()=>hover.setAttribute('visibility','hidden'));
+    s.addEventListener('click',e=>{select(pointToArea(e));});
+    s.addEventListener('keydown',e=>{const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,1],ArrowDown:[0,-1]}[e.key];if(!d)return;e.preventDefault();const from=selected||{cx:Math.floor(R.columns/2),cy:Math.floor(R.rows/2)};select({cx:Math.min(R.columns-1,Math.max(0,from.cx+d[0])),cy:Math.min(R.rows-1,Math.max(0,from.cy+d[1]))});});
+    for(const a of flagged())s.append(areaRect(a.cx,a.cy,'tg-area tg-area-gap'));
+    for(const r of shown())s.append(makeDot(r,sx(r.x),sy(r.y),5,run=>{const a=areaOf(run.x,run.y);pickedRun=run.id;select(a);}));
+    if(showInsights)for(const ins of insights)for(const pt of ins.points){
+      const g=svg('g',{class:'tg-dot2',tabindex:0,role:'button','aria-label':'Insight: '+ins.name});const X=sx(pt.x),Y=sy(pt.y);
+      g.append(svg('path',{d:'M'+X+' '+(Y-7)+' L'+(X+6)+' '+Y+' L'+X+' '+(Y+7)+' L'+(X-6)+' '+Y+' Z',fill:'#e08a00','fill-opacity':.92,stroke:'#fff','stroke-width':1.2}));
+      const tip=()=>showTip(g,{head:'Insight \u00b7 '+ins.name,body:(ins.severity?'Severity: '+ins.severity+'\n':'')+ins.description.slice(0,300)+'\nClick to review this area'});
+      g.addEventListener('mouseenter',tip);g.addEventListener('focus',tip);g.addEventListener('mouseleave',hideTip);g.addEventListener('blur',hideTip);
+      const go=()=>{pickedInsight=ins.id;select({cx:pt.cx,cy:pt.cy});};g.addEventListener('click',e=>{e.stopPropagation();go();});g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();go();}});s.append(g);}
+    mapHost.replaceChildren(s,element('p','The map keeps '+Math.round(100*(pl.projection.explained[0]+pl.projection.explained[1]))+'% of the variation and, on average, '+fx(pl.projection.neighbor_overlap*pl.projection.neighbors,1)+' of each conversation’s '+pl.projection.neighbors+' nearest neighbors, so treat distances on it as a rough guide. Its directions have no fixed meaning. Darker means more reference conversations. An area is a square of the map, not a classified group: its conversations are alike only as far as the map is. Each area is described from the conversations in it. Click an area, or use the arrow keys, to review it.'+(insights.length?' Amber diamonds are conversations that NeMo Compass cited as evidence for an insight. An insight lists a few example conversations, not every one it affects, so a diamond shows where a problem was seen, not how common it is. A dashed amber area has an insight and no evaluation run among those shown.':'')+(fr?' \u201CShade by user frustration\u201D recolors the map by the share of conversations with a customer message that Compass\u2019s complaint classifier flags; areas with fewer than 3 conversations stay pale.':'')+'','muted small'));
+  }
+
+  function traceById(id){return tg.traces.find(t=>t.id===id);}
+  function select(a){
+    selected=a;drawGaps();drawMap();drawReview();
+    reviewHost.scrollIntoView({block:'nearest'});
+  }
+  function column(titleNode,items,key,emptyText){
+    const col=element('div',undefined,'tg-col');col.append(titleNode);
+    if(!items.length){col.append(element('p',emptyText,'muted small tg-nosample'));return col;}
+    const sel=element('select');sel.setAttribute('aria-label',key);items.forEach(t=>sel.append(new Option(human(t.family)+' · '+t.task+(t.model?' · '+t.model.replace(/-\d{4}-\d{2}-\d{2}$/,''):'')+' · '+t.nodes.length+' events'+(t.reward!=null?' · reward '+t.reward:''),t.id)));
+    const frame=element('div',undefined,'tg-frame');const toggle=element('button','Show full trace','action tg-expand');toggle.type='button';
+    const render=()=>{drawGraph(items.find(t=>t.id===sel.value),frame);};
+    if(key==='Production conversation'&&pickedProd[selected.cx+','+selected.cy])sel.value=pickedProd[selected.cx+','+selected.cy];
+    if(key==='Evaluation run'&&pickedRun&&items.some(t=>t.id===pickedRun))sel.value=pickedRun;
+    sel.addEventListener('change',()=>{if(key==='Production conversation')pickedProd[selected.cx+','+selected.cy]=sel.value;render();});
+    toggle.addEventListener('click',()=>{const open=frame.classList.toggle('open');toggle.textContent=open?'Show less':'Show full trace';});
+    const opening=element('p',undefined,'muted small tg-open');const showOpening=()=>{const t=items.find(t=>t.id===sel.value);const first=t.nodes.find(n=>n.k==='u');opening.textContent=first&&first.x?'Opens with: “'+(first.x.length>170?first.x.slice(0,169)+'…':first.x)+'”':'';};sel.addEventListener('change',showOpening);
+    col.append(sel,opening,frame,toggle);render();showOpening();return col;
+  }
+  function drawReview(){
+    reviewHost.replaceChildren();if(!selected)return;
+    const info=areaInfo(selected.cx,selected.cy);
+    const inHere=shown().filter(r=>{const a=areaOf(r.x,r.y);return a.cx===selected.cx&&a.cy===selected.cy;});
+    const head=element('p');head.append(element('strong',info?info.n+' reference conversations in this area':'No reference conversation in this area'));
+    if(info)head.append(document.createTextNode(' ('+pct(info.n,refSet.conversations)+' of the reference), mostly '+Object.entries(info.families).map(([f,n])=>human(f)+' '+n).join(', ')+'. '));
+    head.append(document.createTextNode(inHere.length?inHere.length+' evaluation runs shown here.':'No evaluation run shown here.'));
+    reviewHost.append(head);
+    if(info){reviewHost.append(element('p',info.description,'tg-desc'));if(info.notes.length){const ul=element('ul',undefined,'tg-notes');for(const n of info.notes)ul.append(element('li',n));reviewHost.append(ul);}reviewHost.append(element('p','Compared with the whole reference. * marks a behavior detected with a text heuristic that still needs confirming.','muted small'));}
+    if(info&&info.frustration){const f=info.frustration;const sec=element('div',undefined,'tg-frus');
+      sec.append(element('p','User frustration: '+f.flagged+' of '+info.n+' conversations here ('+Math.round(100*f.rate)+'%) have a customer message flagged as a complaint, against '+Math.round(100*fr.overall_rate)+'% of the whole reference. Flagged by NeMo Compass\u2019s complaint classifier (scores are uncalibrated).','small'));
+      if(f.quotes.length){const ul=element('ul',undefined,'tg-quotes');for(const q of f.quotes){const li=element('li');li.append(document.createTextNode('\u201C'+(q.text.length>200?q.text.slice(0,199)+'\u2026':q.text)+'\u201D '));const b=element('button','Open conversation','text-link');b.type='button';b.addEventListener('click',()=>{pickedProd[selected.cx+','+selected.cy]=q.id;drawReview();});li.append(b);ul.append(li);}sec.append(ul);}
+      reviewHost.append(sec);}
+    const here=info&&info.insights?info.insights.map(id=>insightById[id]):[];
+    if(here.length&&showInsights){
+      const sec=element('div',undefined,'tg-insights');sec.append(element('h4','Insights seen in this area'));
+      for(const ins of here){const card=element('div',undefined,'tg-insight'+(pickedInsight===ins.id?' tg-insight-on':''));
+        const head=element('p');head.append(element('strong',ins.name));if(ins.severity){head.append(document.createTextNode(' '),element('span',ins.severity,'tg-sev tg-sev-'+ins.severity));}card.append(head,element('p',ins.description,'small'));
+        if(ins.severity_reason)card.append(element('p','Consequence: '+ins.severity_reason,'muted small'));
+        const mine=ins.points.filter(p=>p.cx===selected.cx&&p.cy===selected.cy);
+        for(const pt of mine){const b=element('button','Open evidence conversation','text-link');b.type='button';b.addEventListener('click',()=>{pickedProd[selected.cx+','+selected.cy]=pt.id;pickedInsight=ins.id;drawReview();});card.append(b,document.createTextNode(' '));}
+        sec.append(card);}
+      sec.append(element('p',(runsIn(selected.cx,selected.cy).length?'This area has evaluation runs shown.':'No evaluation run shown in this area: an insight was seen here and nothing evaluates it. Whether to cover it is your call.'),'muted small'));
+      reviewHost.append(sec);}
+    const grid=element('div',undefined,'tg-columns');
+    const refTitle=element('h4');refTitle.append(swatch(refSet),document.createTextNode(refSet.label+' · typical for this area'));
+    const evidenceIds=[...here.flatMap(i=>i.points.filter(p=>p.cx===selected.cx&&p.cy===selected.cy).map(p=>p.id)),...((info&&info.frustration)?info.frustration.quotes.map(q=>q.id):[])];
+    const prodItems=[...new Set([...evidenceIds,...(info?info.typical:[])])].map(traceById).filter(Boolean);
+    grid.append(column(refTitle,prodItems,'Production conversation','No reference conversation in this area.'));
+    const evTitle=element('h4',(inHere.length?'Evaluation runs in this area':'Evaluation runs'));
+    grid.append(column(evTitle,inHere.map(r=>traceById(r.id)).filter(Boolean),'Evaluation run',info?'No evaluation run in this area. Production does this here and none of the shown runs do.':'Nothing here.'));
+    reviewHost.append(grid);
+    if(!inHere.length&&info)reviewHost.append(element('p','Whether an evaluation needs to cover this area is your call. Open the typical conversations to see what happens here.','muted small'));
+  }
+
+  function drawPanels(){
+    const key='required';const pts=shown();const fams=pl.reference.families;
+    const sortedNear=runs.map(r=>r.near).filter(v=>v!=null).sort((a,b)=>a-b);const xmax=Math.max(sortedNear[Math.floor(0.95*(sortedNear.length-1))]||0,...fams.map(f=>pl.families[f].loo?pl.families[f].loo[3]*1.6:0))||1;
+    const ymax=Math.max(...runs.map(r=>r[key]),...fams.map(f=>pl.families[f][key][2]))+1;
+    const grid=element('div',undefined,'tg-panels');
+    for(const fam of fams){
+      const info=pl.families[fam];const W=250,H=180,M={l:30,r:8,t:8,b:30};
+      const sx=v=>M.l+v/xmax*(W-M.l-M.r),sy=v=>H-M.b-v/ymax*(H-M.t-M.b);
+      const s=svg('svg',{viewBox:'0 0 '+W+' '+H,width:'100%',class:'tg-svg tg-plot tg-small',role:'group','aria-label':human(fam)+' runs against the reference'});
+      const [q1,md,q3]=info[key];
+      s.append(svg('rect',{x:M.l,y:sy(q3),width:W-M.l-M.r,height:Math.max(1,sy(q1)-sy(q3)),fill:COLORS.reference,'fill-opacity':.16}),svg('line',{x1:M.l,x2:W-M.r,y1:sy(md),y2:sy(md),stroke:COLORS.reference,'stroke-width':1.2}));
+      if(info.loo){for(const [v,dash] of [[info.loo[1],'2 3'],[info.loo[3],'4 3']]){const px=sx(Math.min(v,xmax));s.append(svg('line',{x1:px,x2:px,y1:M.t,y2:H-M.b,stroke:'#65736b','stroke-dasharray':dash,'stroke-width':1}));}}
+      s.append(svg('line',{x1:M.l,y1:H-M.b,x2:W-M.r,y2:H-M.b,stroke:'#9aa59c'}),svg('line',{x1:M.l,y1:M.t,x2:M.l,y2:H-M.b,stroke:'#9aa59c'}));
+      s.append(svg('text',{x:M.l,y:H-M.b+12,class:'tg-tick'},'0'),svg('text',{x:W-M.r,y:H-M.b+12,class:'tg-tick','text-anchor':'end'},fx(xmax,2)),svg('text',{x:(M.l+W-M.r)/2,y:H-3,'text-anchor':'middle',class:'tg-tick'},'farther from the reference →'));
+      s.append(svg('text',{x:M.l-4,y:sy(0)+3,class:'tg-tick','text-anchor':'end'},'0'),svg('text',{x:M.l-4,y:sy(ymax-1)+3,class:'tg-tick','text-anchor':'end'},String(Math.round(ymax-1))));
+      for(const r of pts.filter(r=>r.family===fam&&r.near!=null)){
+        const d=makeDot(r,sx(Math.min(r.near,xmax)),sy(r[key]),4.6,run=>{const t=traceById(run.id);if(!t)return;famSelect.value=t.family;picked[t.set+t.family]=t.id;drawCompare();byId('tg-compare').scrollIntoView({block:'start'});});
+        if(r.near>xmax)d.setAttribute('opacity','.55');s.append(d);}
+      const missing=evalSets.filter(e=>visible[e.id]&&!pts.some(r=>r.family===fam&&r.set===e.id));
+      const wrap=element('div',undefined,'tg-panel');wrap.append(element('div',human(fam)+' · '+info.n,'tg-ptitle'),s);
+      if(missing.length)wrap.append(element('p','No sample: '+missing.map(a=>a.label).join(', '),'muted small tg-nosample2'));
+      grid.append(wrap);
+    }
+    panelHost.replaceChildren(grid,element('p','Each panel is one workflow, filed by the first state-changing tool; the number after its name is how many reference conversations it has. Horizontal: the median distance to the 5 nearest reference conversations in the same workflow, so left is more like production. The two dashed vertical lines show how near a reference conversation is to the rest of the reference (median, then 90th percentile), which is the scale for “near”. Dots past the right edge are drawn faded at the edge. The green band is the middle half of the reference’s work in that workflow, with its median as a line. Higher is more work (distinct successful tool calls). Click a dot to open its conversation.','muted small'));
+  }
+  function drawChecks(){
+    const v=pl.validation;const parts=[];
+    for(const s of evalSets){const a=v.arms[s.id],p=v.pretend[String(a.runs)];if(!p||a.median_near==null)continue;
+      parts.push(s.label+': median nearness '+fx(a.median_near,3)+' and '+Math.round(100*a.share_beyond_p90)+'% of runs beyond the reference’s 90th percentile, against '+fx(p.median_near_5_50_95[1],3)+' (5 to 95%: '+fx(p.median_near_5_50_95[0],3)+' to '+fx(p.median_near_5_50_95[2],3)+') and '+Math.round(100*p.share_beyond_p90_5_50_95[1])+'% for random reference conversations of the same number.');}
+    check.textContent='Check: '+parts.join(' ');panelHost.after(check);
+  }
+  function drawGaps(){
+    gapHost.replaceChildren();if(!insights.length&&!fr)return;const list=flagged().slice(0,6);
+    const head=element('p');head.append(element('strong','Areas to consider evaluating'),document.createTextNode(' \u2014 an insight was seen or customers were often frustrated, and no shown evaluation run is there. '+(list.length?'Highest priority first.':'None with the sets currently shown.')));gapHost.append(head);
+    if(!list.length)return;const ul=element('ul',undefined,'tg-gaplist');
+    for(const a of list){const li=element('li');const b=element('button',undefined,'text-link');b.type='button';b.textContent=a.n+' conversations ('+Object.keys(a.families).slice(0,2).map(human).join(', ')+')';b.addEventListener('click',()=>{pickedInsight=(a.insights||[])[0]||null;select({cx:a.cx,cy:a.cy});});
+      const why=[];if(showInsights&&a.insights)for(const id of a.insights)why.push('insight: '+insightById[id].name+(insightById[id].severity?' ('+insightById[id].severity+')':''));if(hot(a))why.push('frustration: '+Math.round(100*a.frustration.rate)+'% of conversations, against '+Math.round(100*fr.overall_rate)+'% overall');li.append(b,document.createTextNode(': '+why.join('; ')));ul.append(li);}
+    gapHost.append(ul);
+  }
+  function redraw(){drawGaps();drawMap();drawReview();drawPanels();}
+  redraw();drawChecks();
+})();
+
+// 4. Coverage matrix
+let matrixBox;
+(function(){
+  const hl=byIdSet[tg.highlight]||evalSets[evalSets.length-1];
+  const box=matrixBox=section('Where each behavior shows up','Each cell: '+sets.map(s=>s.label[0]).join(' / ')+' = '+sets.map(s=>s.label).join(' / ')+'. Rows are filed by the first state-changing tool the conversation tried. Shading is the '+hl.label+' rate: white for none, green for all. Hatched means that set has no conversation in the row. Select a cell to compare its traces.');
+  const t=element('table',undefined,'tg-table tg-matrix');const h=element('tr');h.append(element('th','Workflow'));for(const c of tg.columns)h.append(element('th',c.type==='motif'?human(c.label):c.label));t.append(h);
+  for(const fam of tg.families){
+    const tr=element('tr');const th=element('th',human(fam)+' ('+tg.matrix[fam][tg.columns[0].id][refSet.id][1]+')');tr.append(th);
+    for(const c of tg.columns){
+      const cell=tg.matrix[fam][c.id];const td=element('td');const b=element('button',undefined,'tg-cell');
+      const mine=cell[hl.id];b.style.setProperty('--rate',mine[1]?100*mine[0]/mine[1]:0);if(!mine[1])b.dataset.empty='1';
+      b.textContent=sets.map(s=>cell[s.id][1]?pct(cell[s.id][0],cell[s.id][1]):'–').join(' / ');
+      b.title=sets.map(s=>s.label+': '+cell[s.id][0]+' of '+cell[s.id][1]).join('\n');
+      b.addEventListener('click',()=>{famSelect.value=fam;drawCompare();byId('tg-compare').scrollIntoView({block:'start'});});
+      td.append(b);tr.append(td);}
+    t.append(tr);}
+  const wrap=element('div',undefined,'card table-card');wrap.append(t);box.append(wrap);
+})();
+
+// 5. Side by side
+const tip=element('div',undefined,'tg-tip');tip.hidden=true;tip.setAttribute('role','tooltip');document.body.append(tip);
+function showTip(node,d,e){tip.replaceChildren(element('strong',d.head),element('pre',d.body||'(no text recorded)'));tip.hidden=false;const r=node.getBoundingClientRect();const w=tip.offsetWidth,hgt=tip.offsetHeight;let left=Math.min(Math.max(8,r.left+r.width/2-w/2),innerWidth-w-8);let top=r.top-hgt-8;if(top<8)top=r.bottom+8;tip.style.left=left+'px';tip.style.top=top+'px';}
+function hideTip(){tip.hidden=true;}
+addEventListener('keydown',e=>{if(e.key==='Escape')hideTip();});addEventListener('scroll',hideTip,{passive:true,capture:true});
+function nodeText(t,n){return n.k==='c'?(n.t+'('+(n.x||'')+')'):(n.x||'');}
+function drawGraph(trace,mount){
+  const ROW=30,TOP=26,X={u:34,a:110,c:215,r:318},W=356,G=230;
+  const ys=trace.nodes.map((_,i)=>TOP+i*ROW);const H=TOP+trace.nodes.length*ROW+10;
+  const s=svg('svg',{viewBox:'0 0 '+(W+G)+' '+H,width:'100%',role:'group','aria-label':'Conversation graph with '+trace.nodes.length+' events',class:'tg-svg'});
+  for(const [k,l] of [['u','Customer'],['a','Agent'],['c','Tool call'],['r','Result']])s.append(svg('text',{x:X[k],y:14,class:'tg-lane','text-anchor':'middle'},l));
+  // motif boxes first so nodes sit on top
+  const ends=[];const boxes=[...trace.boxes].sort((a,b)=>a.from-b.from);
+  boxes.forEach(b=>{let lane=ends.findIndex(e=>e<b.from);if(lane<0)lane=ends.length;ends[lane]=b.to;b.lane=lane;});
+  boxes.forEach(b=>{const inset=4+5*b.lane;const y1=ys[b.from]-ROW/2+2,y2=ys[b.to]+ROW/2-2;
+    const bad=!!(b.attribute&&b.attribute.includes('error'));s.append(svg('rect',{x:inset,y:y1,width:W-2*inset+4,height:y2-y1,rx:6,class:'tg-box'+(bad?' tg-bad':'')}));
+    const label=b.motif+(b.attribute?' · '+b.attribute:'');
+    s.append(svg('text',{x:W+10,y:y1+13+b.lane*0,class:'tg-boxlabel'+(bad?' tg-bad':''),'data-lane':b.lane},label));});
+  const kindColor={f:'#9aa59c',i:'#9aa59c',r:'#9aa59c',t:'#b3261e'};
+  for(const [a,b,k] of trace.edges){const A=trace.nodes[a],B=trace.nodes[b];const x1=X[A.k],y1=ys[a],x2=X[B.k],y2=ys[b];
+    if(k==='t')s.append(svg('path',{d:'M'+(x1+44)+' '+y1+' C'+(x1+90)+' '+y1+' '+(x2+90)+' '+y2+' '+(x2+44)+' '+y2,class:'tg-retry'}));
+    else s.append(svg('line',{x1,y1,x2,y2,stroke:kindColor[k],'stroke-width':1.2}));}
+  trace.nodes.forEach((n,i)=>{const g=svg('g',{class:'tg-node tg-'+n.k,tabindex:0,role:'button','aria-label':n.l+(n.t?' '+n.t:'')});const x=X[n.k],y=ys[i];
+    if(n.k==='c'){g.append(svg('rect',{x:x-52,y:y-10,width:104,height:20,rx:5}));g.append(svg('text',{x,y:y+4,'text-anchor':'middle'},n.t.length>17?n.t.slice(0,16)+'…':n.t));}
+    else{g.append(svg('circle',{cx:x,cy:y,r:10}));g.append(svg('text',{x,y:y+4,'text-anchor':'middle'},n.k==='u'?'U':n.k==='a'?'A':(n.l==='result:error'?'E':'R')));}
+    const d={head:(n.k==='u'?'Customer':n.k==='a'?'Agent':n.k==='c'?'Tool call · '+n.t:'Result'+(n.l==='result:error'?' (error)':'')+(n.t?' · '+n.t:'')),body:nodeText(trace,n)};
+    g.addEventListener('mouseenter',e=>showTip(g,d,e));g.addEventListener('focus',e=>showTip(g,d,e));g.addEventListener('mouseleave',hideTip);g.addEventListener('blur',hideTip);
+    s.append(g);});
+  mount.replaceChildren(s);
+}
+let famSelect;const picked={};
+function drawCompare(){
+  const body=byId('tg-compare-body');body.replaceChildren();const fam=famSelect.value;
+  const grid=element('div',undefined,'tg-columns');
+  for(const s of sets){
+    const col=element('div',undefined,'tg-col');const list=tg.traces.filter(t=>t.set===s.id&&t.family===fam);
+    const head=element('h4');head.append(swatch(s),document.createTextNode(s.label));col.append(head);
+    if(!list.length){const n=tg.matrix[fam][tg.columns[0].id][s.id][1];col.append(element('p',n?'No example saved for this row ('+n+' conversations).':'No sample: '+s.label+' has no conversation in this row.','muted small tg-nosample'));grid.append(col);continue;}
+    const sel=element('select');sel.setAttribute('aria-label',s.label+' trace');list.forEach((t,i)=>sel.append(new Option(t.task+(t.model?' · '+t.model.replace(/-\d{4}-\d{2}-\d{2}$/,''):'')+' · '+t.nodes.length+' events'+(t.reward!=null?' · reward '+t.reward:''),t.id)));
+    if(picked[s.id+fam]&&list.some(t=>t.id===picked[s.id+fam]))sel.value=picked[s.id+fam];
+    const frame=element('div',undefined,'tg-frame');const toggle=element('button','Show full trace','action tg-expand');
+    const render=()=>{picked[s.id+fam]=sel.value;drawGraph(list.find(t=>t.id===sel.value),frame);};
+    sel.addEventListener('change',render);toggle.addEventListener('click',()=>{const open=frame.classList.toggle('open');toggle.textContent=open?'Show less':'Show full trace';});
+    col.append(sel,frame,toggle);render();grid.append(col);}
+  body.append(grid);
+}
+(function(){
+  const box=section('Compare conversations side by side','Pick a workflow, then a conversation in each column. Boxes surround each exchange and name its behavior motif. Hover or focus an event to read it.');box.id='tg-compare';
+  famSelect=element('select');famSelect.id='tg-family';famSelect.setAttribute('aria-label','Workflow');tg.families.forEach(f=>famSelect.append(new Option(human(f),f)));
+  famSelect.addEventListener('change',drawCompare);const label=element('label','Workflow ');label.append(famSelect);box.append(label,element('div'));
+  const body=element('div');body.id='tg-compare-body';box.append(body);
+  box.append(element('p','Legend: U customer message, A agent step, rounded box a tool call, R result, E error result. A red curve is a retry of a tool after an error.','muted small'));
+  drawCompare();
+})();
+
+// 6. Differences (information only)
+(function(){
+  const box=section('Where the evaluations differ from the reference','Behaviors the reference shows far more often than an evaluation set does. This is information, not a check: some differences are by design, because each evaluation task is built to exercise particular items.');
+  if(!tg.gaps.length){box.append(element('p','No differences above the report threshold.','muted'));return;}
+  const list=element('ul',undefined,'tg-gaps');
+  for(const g of tg.gaps){
+    const li=element('li');
+    if(g.type==='motif'){li.append(element('strong',g.label),document.createTextNode(': '+refSet.label+' '+pct(g.reference*100,100)+' of conversations; '+evalSets.map(s=>s.label+' '+pct(g.arms[s.id]*100,100)).join(', ')+'.'));}
+    else li.append(element('strong',human(g.key)+' conversations'),document.createTextNode(': '+refSet.label+' '+pct(g.reference*100,100)+' of conversations; '+evalSets.map(s=>s.label+' '+g.counts[s.id]+' conversations').join(', ')+' (filed by first state-changing tool).'));
+    if(g.example){const ex=tg.traces.find(t=>t.id===g.example);if(ex){const b=element('button','See an example','text-link');b.addEventListener('click',()=>{famSelect.value=ex.family;picked[ex.set+ex.family]=ex.id;drawCompare();byId('tg-compare').scrollIntoView({block:'start'});});li.append(document.createTextNode(' '),b);}}
+    list.append(li);}
+  box.append(list);
+})();
+})();
 </script>
 </body>
 </html>

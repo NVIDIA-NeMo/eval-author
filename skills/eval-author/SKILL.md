@@ -46,6 +46,7 @@ not-for:
   - eval-author-trace-environment (experimental; use only when explicitly requested or continuing its existing workspace)
   - eval-author-environment (use after an authoring sub-flow hands over its cases to build and prove their task environment)
   - eval-author-user-sim (use inside authoring for an approved User-sim task after environment proof)
+  - eval-author-trace-graph (experimental; use only when asked to find behavior motifs in production or reference traces, or to compare eval traces with them)
   - nemo-intake (use to instrument agents, ingest telemetry, or query Intake outside Eval Author)
   - nemo-experimentalist (use to run insight-driven optimization end to end, which drives the Eval Author agent itself)
   - nemo-evaluator (use to run an existing benchmark rather than work on a repository's own suite)
@@ -149,6 +150,7 @@ instead of repeating orientation.
 | Improve or expand evals | Preserve the expansion goal and use the expansion handoff below; an audit is optional |
 | Create a task from a recorded interaction | [Task-create trace source mode](../eval-author-task-create/SKILL.md#trace-source-mode), or [first-eval](../eval-author-first-eval/SKILL.md#a-recorded-trace-as-a-starting-source) for a new suite; use the [shared trace handoff](references/trace-input.md), without requiring an audit gap |
 | Find recurring failures across many traces and turn them into regression tasks | [Task-create failure-family mode](../eval-author-task-create/references/failure-families.md), then the shared trace handoff for each selected representative |
+| Find behavior motifs in production or reference traces, or compare eval traces with them | [Trace graph](../eval-author-trace-graph/SKILL.md); run only on this request, never as part of an audit |
 | Explicit trace-environment request or existing workspace continuation | [Trace environment](../eval-author-trace-environment/SKILL.md); retain existing artifacts and the compatibility workflow |
 
 Acceptance of the first-evaluation flow's [audit invitation](references/conversations/first-eval.md#blockers-and-the-audit-invitation)
@@ -361,18 +363,17 @@ This file carries the standard and boundaries; the sub-flow carries the steps.
 | `eval-author-trace-environment` | **Experimental.** Continue an existing trace-environment workspace or handle an explicit request for this compatibility workflow |
 | `eval-author-environment` | Build and prove the environment a Harbor or NeMo Gym task runs in: provider fit, how each dependency is provided, starting data and reset, end-state export, and isolation. Not user-invocable; first-eval and task-create hand it their agreed cases |
 | `eval-author-user-sim` | Author and validate the neutral scenario and conversation-dependent checks for an approved Harbor User-sim task after environment proof. Not user-invocable; execution integration remains a separate blocker |
+| `eval-author-trace-graph` | **Experimental.** Find behavior motifs by clustering production or reference conversations, compare an evaluation set's traces with them, and fill the audit report's Traces tab. Runs only when asked; this skill routes to it. Not user-invocable |
 
-`eval-author-audit` works one level above tasks: it generates and validates the
-coverage denominator, measures traces against it, and aggregates deterministic
-coverage reports. For explicit planning requests, `eval-author-task-create` can
-prioritize dataset improvements from those findings across tools, capabilities, and failure
-cases while preserving their measured or unmeasured status. Proposal-only
-requests stop there. Its audit-gap task-creation mode consumes only actionable
-tool gaps and uses the selected NeMo Gym or Harbor native scaffolder rather than guessing a task
-layout. Its trace source mode instead applies privacy and candidate admission without
-requiring an audit gap. Selected audit recommendations follow the existing
-handoff above without another proposal offer. An audit-only request ends with
-the findings and recommendations.
+`eval-author-audit` works one level above tasks: it generates and validates the coverage
+denominator, measures traces against it, and aggregates deterministic coverage reports. For explicit
+planning requests, `eval-author-task-create` can prioritize dataset improvements from those findings
+across tools, capabilities, and failure cases while preserving their measured or unmeasured status.
+Proposal-only requests stop there. Its audit-gap task-creation mode consumes only actionable tool
+gaps and uses the selected NeMo Gym or Harbor native scaffolder rather than guessing a task layout.
+Its trace source mode instead applies privacy and candidate admission without requiring an audit
+gap. Selected audit recommendations follow the existing handoff above without another proposal
+offer. An audit-only request ends with the findings and recommendations.
 
 Sub-flows that read provider traces load them through the shared
 `scripts/trace_loading.py`, which normalizes ATIF, MLflow, NeMo Gym, and Intake

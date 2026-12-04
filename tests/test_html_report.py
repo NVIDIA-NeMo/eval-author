@@ -1696,7 +1696,7 @@ def test_markdown_mirrors_report_tabs_rows_and_links(tmp_path, with_proposals):
     # Each content tab of the HTML has its own Markdown report, and every report links back to the others.
     template = (SCRIPTS / "report-template.html").read_text()
     html_tabs = re.findall(r'<button role="tab"[^>]*>([^<]+)</button>', template)
-    assert html_tabs == ["Tasks", "Runs", "Audit", "Settings"]
+    assert html_tabs == ["Tasks", "Runs", "Audit", "Traces", "Settings"]
     for name, anchor in (("tasks", "cases"), ("runs", "runs"), ("audits", "audit")):
         page = markdown_report(tmp_path, name)
         assert f"[HTML report](../report.html#{anchor})" in page

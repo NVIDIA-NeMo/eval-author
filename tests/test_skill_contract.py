@@ -65,6 +65,7 @@ _INSPECT_DIR = _SKILLS_DIR / "eval-author-inspect-trace"
 _TRACE_ENVIRONMENT_DIR = _SKILLS_DIR / "eval-author-trace-environment"
 _ENVIRONMENT_DIR = _SKILLS_DIR / "eval-author-environment"
 _USER_SIM_DIR = _SKILLS_DIR / "eval-author-user-sim"
+_TRACE_GRAPH_DIR = _SKILLS_DIR / "eval-author-trace-graph"
 _RUBRIC_DIR = _SKILLS_DIR / "eval-author-rubric"
 _ETHOS_SKILLS_DIR = _SKILLS_DIR.parent / "team-skills" / "ethos"
 _ETHOS_DIR = _ETHOS_SKILLS_DIR / "ethos-write"
@@ -97,6 +98,7 @@ _SKILL_DIRS = (
     _TRACE_ENVIRONMENT_DIR,
     _ENVIRONMENT_DIR,
     _USER_SIM_DIR,
+    _TRACE_GRAPH_DIR,
     _RUBRIC_DIR,
 )
 _SUB_FLOW_DIRS = (
@@ -108,6 +110,7 @@ _SUB_FLOW_DIRS = (
     _TRACE_ENVIRONMENT_DIR,
     _ENVIRONMENT_DIR,
     _USER_SIM_DIR,
+    _TRACE_GRAPH_DIR,
     _RUBRIC_DIR,
 )
 _DISCOVER_SCRIPTS_DIR = _DISCOVER_DIR / "scripts"
