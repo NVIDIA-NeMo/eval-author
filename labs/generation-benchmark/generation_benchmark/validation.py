@@ -451,6 +451,13 @@ def _check_task_toml(path: Path) -> None:
             raise ValueError(f"bundle task.toml must not set a prebuilt {label}.docker_image")
 
 
+def _is_compose_directory(parts: tuple[str, ...]) -> bool:
+    """True for directories Harbor can load as an environment_dir (main, verifier, or step verifier)."""
+    if len(parts) == 2 and parts[0] in ("environment", "tests"):
+        return True
+    return len(parts) == 4 and parts[0] == "steps" and parts[2] == "tests"
+
+
 def check_bundle(path: Path, *, session_token: str | None = None) -> None:
     """Reject a task bundle that breaks a sandbox rule; never modify it.
 
@@ -476,7 +483,7 @@ def check_bundle(path: Path, *, session_token: str | None = None) -> None:
                 raise ValueError(f"bundle must not contain the session token: {rel}")
             if not stat.S_ISREG(mode):
                 continue
-            if entry.parent == path / "environment" and _COMPOSE_FILE_RE.match(name):
+            if _is_compose_directory(entry.relative_to(path).parts) and _COMPOSE_FILE_RE.match(name):
                 raise ValueError(f"bundle must not contain a docker-compose file: {rel}")
             if token is not None and token in entry.read_bytes():
                 raise ValueError(f"bundle must not contain the session token: {rel}")

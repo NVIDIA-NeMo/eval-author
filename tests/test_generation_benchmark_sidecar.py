@@ -464,15 +464,28 @@ def _assert_rejected(task: Path, match: str, token: str | None = None) -> None:
     assert _snapshot(task) == before
 
 
-@pytest.mark.parametrize("name", ["docker-compose.yaml", "Docker-Compose.override.yml", "COMPOSE.YML", "compose.yaml"])
-def test_check_bundle_rejects_a_docker_compose_file(tmp_path: Path, name: str) -> None:
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "environment/docker-compose.yaml",
+        "environment/Docker-Compose.override.yml",
+        "environment/COMPOSE.YML",
+        "environment/compose.yaml",
+        "tests/docker-compose.yaml",
+        "tests/compose.yaml",
+        "steps/s1/tests/docker-compose.yaml",
+    ],
+)
+def test_check_bundle_rejects_a_docker_compose_file(tmp_path: Path, relative: str) -> None:
     task = _bundle(tmp_path)
-    (task / "environment" / name).write_text("services: {}\n", encoding="utf-8")
+    target = task / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("services: {}\n", encoding="utf-8")
     _assert_rejected(task, "docker-compose")
 
 
-@pytest.mark.parametrize("relative", ["tests/compose.yaml", "solution/docker-compose.yaml"])
-def test_check_bundle_accepts_compose_names_outside_environment(tmp_path: Path, relative: str) -> None:
+@pytest.mark.parametrize("relative", ["solution/docker-compose.yaml", "tests/fixtures/compose.yaml"])
+def test_check_bundle_accepts_compose_names_outside_environment_dirs(tmp_path: Path, relative: str) -> None:
     task = _bundle(tmp_path)
     (task / relative).parent.mkdir(parents=True, exist_ok=True)
     (task / relative).write_text("services: {}\n", encoding="utf-8")

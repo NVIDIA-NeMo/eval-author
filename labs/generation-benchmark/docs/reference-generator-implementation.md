@@ -238,7 +238,7 @@ sha256. It does not import the class.
 
 **Bundle validation.** The sidecar rejects a bundle that contains any of:
 
-- a docker-compose file in `environment/` (`docker-compose*.yaml` or `.yml`, or `compose.yaml` or `.yml`, any case)
+- a docker-compose file in `environment/`, `tests/`, or `steps/<step>/tests/` (`docker-compose*.yaml` or `.yml`, or `compose.yaml` or `.yml`, any case)
 - a `${…}` template in `[environment].env`, `[verifier]`, `[solution]`, or any
   `[[steps]]` entry of `task.toml`
 - `mcp_servers`
