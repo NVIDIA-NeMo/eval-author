@@ -7,11 +7,11 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: run.sh --repo DIR --context DIR --out DIR [--status FILE] [--selftest-only] [--keep-work]" >&2
+  echo "usage: run.sh --repo DIR --context DIR --out DIR [--status FILE] [--logs DIR] [--selftest-only] [--keep-work]" >&2
   exit 2
 }
 
-REPO="" CONTEXT="" OUT="" STATUS_FILE="" SELFTEST_ONLY=0 KEEP_WORK=0
+REPO="" CONTEXT="" OUT="" STATUS_FILE="" LOGS="" SELFTEST_ONLY=0 KEEP_WORK=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) REPO="${2:-}"; shift 2 ;;
@@ -19,6 +19,8 @@ while [ $# -gt 0 ]; do
     --out) OUT="${2:-}"; shift 2 ;;
     # Run status (phase, exit code, duration, model spend) for the review poster; written outside the sandbox.
     --status) STATUS_FILE="${2:-}"; shift 2 ;;
+    # Diagnostics for maintainers (sidecar logs, omp transcripts and logs); written outside the sandbox.
+    --logs) LOGS="${2:-}"; shift 2 ;;
     --selftest-only) SELFTEST_ONLY=1; shift ;;
     # Local debugging: keep the scratch directory (repo copy, transcript, logs) instead of deleting it.
     --keep-work) KEEP_WORK=1; shift ;;
@@ -84,9 +86,10 @@ try:
 except OSError:
     spend = {}
 status = {"phase": args["--phase"], "exit_code": int(args["--code"]), "seconds": int(args["--seconds"]),
-          "timed_out": args["--timed-out"] == "1", "spent_usd": spend.get("spent_usd"),
-          "budget_usd": spend.get("budget_usd"), "refused": spend.get("refused"), "requests": spend.get("requests"),
-          "hub_key_spend_delta_usd": spend.get("hub_key_spend_delta_usd")}
+          "timed_out": args["--timed-out"] == "1"}
+for key in ("spent_usd", "budget_usd", "refused", "requests", "hub_key_spend_delta_usd", "peak_in_flight",
+            "upstream_failures", "first_upstream_error", "last_upstream_error"):
+    status[key] = spend.get(key)
 print(json.dumps(status))'
   local status
   status=$(docker exec "$ID-model" python3 -c "$summary" "${fields[@]}" 2>/dev/null) || status=$(basic_status "$code")
@@ -94,10 +97,37 @@ print(json.dumps(status))'
   [ -z "$STATUS_FILE" ] || printf '%s\n' "$status" >"$STATUS_FILE"
 }
 
+# Keep what explains a failed run. The sandbox is stopped first, so nothing it runs can change files while they are
+# read. Sandbox-written files are packed as regular files only: find does not follow symlinks, so a link the sandbox
+# planted cannot pull a host file into the artifact (upload-artifact follows symlinks) or into the job log.
+collect_logs() {
+  [ -n "$LOGS" ] || return 0
+  docker ps -aq --filter "label=omp-review-run=$ID" | xargs -r docker rm -f >/dev/null 2>&1 || true
+  mkdir -p "$LOGS"
+  docker logs -t "$ID-model" >"$LOGS/model-proxy.log" 2>&1 || true
+  docker logs -t "$ID-egress" >"$LOGS/egress-proxy.log" 2>&1 || true
+  [ -d "$WORK/tmp" ] || return 0
+  (cd "$WORK" && find tmp home -path home/.cache -prune -o -type f -size -200M \( -path tmp/omp-review/omp.stderr \
+    -o -path tmp/omp-review/events.jsonl -o -path 'tmp/omp-review/uv-sync.*' -o -path 'tmp/omp-review/sessions/*' \
+    -o -path 'home/.omp/logs/*' \) -print0 | tar --null --no-recursion -T - -czf "$LOGS/sandbox.tar.gz") || true
+  [ "$PHASE" = review ] && [ -s "$LOGS/sandbox.tar.gz" ] || return 0
+  # Sandbox text in the job log: stop-commands keeps it from issuing workflow commands.
+  local token
+  token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  echo "::stop-commands::$token"
+  echo "run.sh: omp errors by message (count, sessions and event stream):"
+  tar -xzOf "$LOGS/sandbox.tar.gz" --wildcards 'tmp/omp-review/sessions/*' tmp/omp-review/events.jsonl 2>/dev/null \
+    | grep -o '"errorMessage":"[^"]\{0,300\}' | sort | uniq -c | sort -rn | head -n 20 || true
+  echo "run.sh: omp stderr (last 40 lines):"
+  tar -xzOf "$LOGS/sandbox.tar.gz" tmp/omp-review/omp.stderr 2>/dev/null | tail -n 40 | cut -c1-500 || true
+  echo "::$token::"
+}
+
 # Every container carries the omp-review label so the workflow can stop them even if this script is killed.
 cleanup() {
   local code=$?
   write_status "$code" || true
+  collect_logs || true
   docker rm -f "$ID-model" "$ID-egress" >/dev/null 2>&1 || true
   docker network rm "$ID-int" "$ID-ext" >/dev/null 2>&1 || true
   docker image rm "omp-review-agent:$ID" "omp-review-egress:$ID" >/dev/null 2>&1 || true
@@ -171,7 +201,7 @@ EGRESS_IP=$(sidecar_ip "$ID-egress")
 # The only place the agent container's flags live; the model key is never passed here.
 # gVisor uses about two host PIDs per sandboxed process, hence the PID limit.
 agent_run() {
-  docker run --rm --label omp-review --runtime "$RUNTIME" --network "$ID-int" \
+  docker run --rm --label omp-review --label "omp-review-run=$ID" --runtime "$RUNTIME" --network "$ID-int" \
     --add-host "model-proxy:$MODEL_IP" --add-host "egress-proxy:$EGRESS_IP" \
     --user "$(id -u):$(id -g)" --read-only --cap-drop ALL \
     --security-opt no-new-privileges --pids-limit 8192 --memory "${OMP_REVIEW_MEMORY:-12g}" \

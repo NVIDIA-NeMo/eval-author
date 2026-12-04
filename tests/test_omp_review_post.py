@@ -13,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import omp_review_github as gh
+import omp_review_model_proxy as proxy
 import omp_review_post as post
 
 HEAD = "b" * 40
@@ -211,11 +212,47 @@ def test_malformed_review_posts_failure_review(tmp_path: Path, monkeypatch, raw:
 def test_failure_review_reports_sandbox_status(tmp_path: Path):
     status = {"phase": "review", "exit_code": 1, "seconds": 2843, "timed_out": True}
     path = tmp_path / "status.json"
-    path.write_text(json.dumps(dict(status, spent_usd=15.02, budget_usd=15, refused=3)))
+    failures = {"429": 12, "overloaded_error": 3}
+    errors = {
+        "first_upstream_error": {"cause": "429", "detail": "Rate limit\nexceeded `@user`"},
+        "last_upstream_error": {"cause": "overloaded_error", "detail": ""},
+    }
+    path.write_text(
+        json.dumps(
+            dict(status, spent_usd=15.02, budget_usd=15, refused=3, upstream_failures=failures, peak_in_flight=9)
+            | errors
+        )
+    )
     body = post.failure_request("review.json is missing", HEAD, "https://run", post.load_status(path))["body"]
     assert "sandbox phase review · exit 1 · 47 min · time limit reached" in body
     assert "model spend $15.02 of $15.00 · 3 model calls refused at the budget" in body
+    assert "failed model calls: 429 ×12, overloaded_error ×3 · at most 9 model calls in flight" in body
+    # Upstream text sits in one code span: a backtick or newline in it cannot end the span early.
+    assert "first model error 429 `Rate limit exceeded  @user` · last model error overloaded_error\n" in body
+
+    for invalid in ({"@user": 1}, {"429": 0}):
+        path.write_text(json.dumps(dict(status, upstream_failures=invalid)))
+        assert post.load_status(path) is None
+    path.write_text(json.dumps(dict(status, last_upstream_error={"cause": "429", "detail": "x" * 301})))
+    assert post.load_status(path) is None
 
     path.write_text(json.dumps(dict(status, phase="elsewhere")))
     assert post.load_status(path) is None
     assert "No sandbox status" in post.failure_request("x", HEAD, "https://run", None)["body"]
+
+
+def test_status_from_a_meter_with_many_failure_kinds_still_loads(tmp_path: Path):
+    meter = proxy.Meter(15)
+    for kind in range(25):
+        assert meter.admit(0, 0)
+        meter.settle(0, proxy.Outcome(0, failure=f"5{kind:02d}", detail="x" * 1000))
+    path = tmp_path / "status.json"
+    path.write_text(
+        json.dumps({"phase": "review", "exit_code": 1, "seconds": 60, "timed_out": False} | meter.snapshot())
+    )
+
+    status = post.load_status(path)
+
+    assert status is not None and status.upstream_failures is not None
+    assert len(status.upstream_failures) == 20 and status.upstream_failures["other"] == 6
+    assert status.last_upstream_error == {"cause": "524", "detail": "x" * 300}
