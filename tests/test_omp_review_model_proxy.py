@@ -127,6 +127,7 @@ def test_streams_response_and_meters_every_usage_category(start):
     # 200 written tokens are attributed to the 5-minute TTL; the unattributed 100 are charged the 1-hour rate.
     expected = (1000 * 1 + 300 * 2 + 200 * 3 + 100 * 4 + 500 * 0.5) / 1_000_000
     assert server.meter.snapshot()["spent_usd"] == pytest.approx(expected)
+    assert server.meter.snapshot()["upstream_failures"] == {}
     path, headers, _ = upstream.requests[0]
     assert path == "/v1/messages?beta=true"
     assert headers["Authorization"] == "Bearer sk-real"
@@ -196,7 +197,33 @@ def test_incomplete_stream_is_charged_its_reservation(start):
     server, _ = start(sse_reply(start_only))
 
     assert call(server, max_tokens=8)[0] == 200
-    assert server.meter.snapshot()["spent_usd"] == 8
+    snapshot = server.meter.snapshot()
+    assert snapshot["spent_usd"] == 8 and snapshot["upstream_failures"] == {"incomplete_stream": 1}
+
+
+def status_reply(status: int) -> Callable[[BaseHTTPRequestHandler, dict[str, Any]], None]:
+    def respond(handler: BaseHTTPRequestHandler, _: dict[str, Any]) -> None:
+        handler.send_error(status)
+
+    return respond
+
+
+@pytest.mark.parametrize(
+    ("respond", "status", "failure"),
+    [
+        (status_reply(429), 429, "429"),
+        (sse_reply([{"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}]), 200,
+         "overloaded_error"),
+        (sse_reply([{"type": "error", "error": {"type": "Bad Type!"}}]), 200, "stream_error"),
+    ],
+    ids=["http-status", "stream-error", "unnamed-stream-error"],
+)  # fmt: skip
+def test_counts_failed_upstream_calls_by_cause(start, respond, status: int, failure: str):
+    server, _ = start(respond)
+
+    assert call(server)[0] == status
+    assert call(server)[0] == status
+    assert server.meter.snapshot()["upstream_failures"] == {failure: 2}
 
 
 def test_concurrent_calls_wait_instead_of_jointly_overshooting(start):

@@ -211,10 +211,15 @@ def test_malformed_review_posts_failure_review(tmp_path: Path, monkeypatch, raw:
 def test_failure_review_reports_sandbox_status(tmp_path: Path):
     status = {"phase": "review", "exit_code": 1, "seconds": 2843, "timed_out": True}
     path = tmp_path / "status.json"
-    path.write_text(json.dumps(dict(status, spent_usd=15.02, budget_usd=15, refused=3)))
+    failures = {"429": 12, "overloaded_error": 3}
+    path.write_text(json.dumps(dict(status, spent_usd=15.02, budget_usd=15, refused=3, upstream_failures=failures)))
     body = post.failure_request("review.json is missing", HEAD, "https://run", post.load_status(path))["body"]
     assert "sandbox phase review · exit 1 · 47 min · time limit reached" in body
     assert "model spend $15.02 of $15.00 · 3 model calls refused at the budget" in body
+    assert "failed model calls: 429 ×12, overloaded_error ×3" in body
+
+    path.write_text(json.dumps(dict(status, upstream_failures={"@user": 1})))
+    assert post.load_status(path) is None
 
     path.write_text(json.dumps(dict(status, phase="elsewhere")))
     assert post.load_status(path) is None

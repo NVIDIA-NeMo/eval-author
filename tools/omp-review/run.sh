@@ -86,7 +86,7 @@ except OSError:
 status = {"phase": args["--phase"], "exit_code": int(args["--code"]), "seconds": int(args["--seconds"]),
           "timed_out": args["--timed-out"] == "1", "spent_usd": spend.get("spent_usd"),
           "budget_usd": spend.get("budget_usd"), "refused": spend.get("refused"), "requests": spend.get("requests"),
-          "hub_key_spend_delta_usd": spend.get("hub_key_spend_delta_usd")}
+          "hub_key_spend_delta_usd": spend.get("hub_key_spend_delta_usd"), "upstream_failures": spend.get("upstream_failures")}
 print(json.dumps(status))'
   local status
   status=$(docker exec "$ID-model" python3 -c "$summary" "${fields[@]}" 2>/dev/null) || status=$(basic_status "$code")

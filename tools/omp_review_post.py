@@ -31,6 +31,7 @@ _MENTION = re.compile(r"@(?=[A-Za-z0-9])")
 _ENTITY = re.compile(r"&(?=#|[A-Za-z])")
 _HTML = re.compile(r"<(?=[A-Za-z/!?])")
 _FENCE_OPEN = re.compile(r"(`{3,})[^`]*|(~{3,}).*")
+_FAILURE_KIND = re.compile(r"[a-z0-9_]{1,64}")
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class RunStatus:
     spent_usd: float | None
     budget_usd: float | None
     refused: int | None
+    upstream_failures: dict[str, int] | None
 
 
 def _is_int(value: Any) -> bool:
@@ -142,13 +144,20 @@ def load_status(path: Path | None) -> RunStatus | None:
         data.get("timed_out"),
     )
     spent, budget, refused = data.get("spent_usd"), data.get("budget_usd"), data.get("refused")
+    failures = data.get("upstream_failures")
     if phase not in PHASES or not _is_int(code) or not 0 <= code <= 255 or not _is_int(seconds) or seconds < 0:
         return None
     if not isinstance(timed_out, bool) or not all(value is None or _is_dollars(value) for value in (spent, budget)):
         return None
     if refused is not None and (not _is_int(refused) or refused < 0):
         return None
-    return RunStatus(phase, code, seconds, timed_out, spent, budget, refused)
+    if failures is not None and (
+        not isinstance(failures, dict)
+        or len(failures) > 20
+        or not all(_FAILURE_KIND.fullmatch(kind) and _is_int(n) and n > 0 for kind, n in failures.items())
+    ):
+        return None
+    return RunStatus(phase, code, seconds, timed_out, spent, budget, refused, failures)
 
 
 def status_line(status: RunStatus | None) -> str:
@@ -163,6 +172,9 @@ def status_line(status: RunStatus | None) -> str:
         parts.append(f"model spend ${status.spent_usd:.2f} of ${status.budget_usd:.2f}")
     if status.refused:
         parts.append(f"{status.refused} model calls refused at the budget")
+    if status.upstream_failures:
+        failures = ", ".join(f"{kind} ×{count}" for kind, count in status.upstream_failures.items())
+        parts.append(f"failed model calls: {failures}")
     return " · ".join(parts)
 
 

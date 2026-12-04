@@ -20,6 +20,7 @@ import http.client
 import json
 import math
 import os
+import re
 import ssl
 import sys
 import threading
@@ -67,6 +68,8 @@ CONTEXT_EDITS = ("clear_thinking_20251015", "clear_tool_uses_20250919")
 SKIPPED_RESPONSE_HEADERS = {"connection", "content-encoding", "content-length", "keep-alive", "transfer-encoding"}
 USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 CACHE_SPLIT_FIELDS = ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
+# Upstream error types recorded by name; anything else is recorded as "stream_error".
+ERROR_TYPE = re.compile(r"[a-z_]{1,64}")
 
 
 @dataclass(frozen=True)
@@ -132,6 +135,7 @@ class Usage:
     def __init__(self) -> None:
         self.tokens: dict[str, int] = {}
         self.complete = False
+        self.error: str | None = None
 
     def merge(self, usage: Any, *, final: bool) -> None:
         if not isinstance(usage, dict):
@@ -159,6 +163,18 @@ class Usage:
             self.merge(event["message"].get("usage"), final=False)
         elif event.get("type") == "message_delta":
             self.merge(event.get("usage"), final=True)
+        elif event.get("type") == "error":
+            error = event.get("error")
+            kind = error.get("type") if isinstance(error, dict) else None
+            self.error = kind if isinstance(kind, str) and ERROR_TYPE.fullmatch(kind) else "stream_error"
+
+    def failure(self, status: int) -> str | None:
+        """Why a relayed call failed: no upstream response, an HTTP error status, a stream error, or a cut stream."""
+        if not status:
+            return "connection"
+        if status != 200:
+            return str(status)
+        return self.error or (None if self.complete else "incomplete_stream")
 
     def feed_body(self, body: bytes) -> None:
         try:
@@ -192,6 +208,7 @@ class Meter:
         self.requests = 0
         self.refused = 0
         self.hub_key_spend: list[float] = []
+        self.upstream_failures: dict[str, int] = {}
         self._condition = threading.Condition()
 
     def admit(self, amount: float, wait_seconds: float) -> bool:
@@ -210,13 +227,15 @@ class Meter:
                     return False
                 self._condition.wait(remaining)
 
-    def settle(self, reservation: float, cost: float, hub_key_spend: float | None) -> None:
+    def settle(self, reservation: float, cost: float, hub_key_spend: float | None, failure: str | None) -> None:
         with self._condition:
             self.reserved -= reservation
             self.spent += cost
             self.requests += 1
             if hub_key_spend is not None:
                 self.hub_key_spend.append(hub_key_spend)
+            if failure is not None:
+                self.upstream_failures[failure] = self.upstream_failures.get(failure, 0) + 1
             self._condition.notify_all()
 
     def snapshot(self) -> dict[str, Any]:
@@ -232,6 +251,7 @@ class Meter:
                 "requests": self.requests,
                 "refused": self.refused,
                 "hub_key_spend_delta_usd": round(hub_delta, 6) if hub_delta > 0 else None,
+                "upstream_failures": dict(sorted(self.upstream_failures.items())),
             }
 
 
@@ -279,14 +299,14 @@ class Handler(BaseHTTPRequestHandler):
             self._error(402, "billing_error", f"the omp review budget of ${config.budget_usd:.2f} is spent")
             return
         try:
-            cost, hub_key_spend = self._forward(body, query, reservation)
+            cost, hub_key_spend, failure = self._forward(body, query, reservation)
         except BaseException:
-            self.server.meter.settle(reservation, reservation, None)
+            self.server.meter.settle(reservation, reservation, None, "proxy_error")
             raise
-        self.server.meter.settle(reservation, cost, hub_key_spend)
+        self.server.meter.settle(reservation, cost, hub_key_spend, failure)
 
-    def _forward(self, body: bytes, query: str, reservation: float) -> tuple[float, float | None]:
-        """Relay one call and return its metered cost; incomplete usage on a 200 is charged the reservation."""
+    def _forward(self, body: bytes, query: str, reservation: float) -> tuple[float, float | None, str | None]:
+        """Relay one call; return its metered cost (a 200 with incomplete usage costs the reservation) and failure."""
         config = self.server.config
         connection: http.client.HTTPConnection
         if config.upstream_https:
@@ -337,8 +357,9 @@ class Handler(BaseHTTPRequestHandler):
         cost = usage.cost(config.prices)
         if status == 200 and not usage.complete:
             cost = max(cost, reservation)
-        self.log_message("%s %d cost $%.4f tokens %s", MESSAGES_PATH, status, cost, usage.tokens)
-        return cost, hub_key_spend
+        failure = usage.failure(status)
+        self.log_message("%s %d %s cost $%.4f tokens %s", MESSAGES_PATH, status, failure, cost, usage.tokens)
+        return cost, hub_key_spend, failure
 
     def _json(self, status: int, payload: dict[str, Any]) -> None:
         data = json.dumps(payload).encode()
