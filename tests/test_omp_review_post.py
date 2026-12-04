@@ -13,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import omp_review_github as gh
+import omp_review_model_proxy as proxy
 import omp_review_post as post
 
 HEAD = "b" * 40
@@ -238,3 +239,20 @@ def test_failure_review_reports_sandbox_status(tmp_path: Path):
     path.write_text(json.dumps(dict(status, phase="elsewhere")))
     assert post.load_status(path) is None
     assert "No sandbox status" in post.failure_request("x", HEAD, "https://run", None)["body"]
+
+
+def test_status_from_a_meter_with_many_failure_kinds_still_loads(tmp_path: Path):
+    meter = proxy.Meter(15)
+    for kind in range(25):
+        assert meter.admit(0, 0)
+        meter.settle(0, proxy.Outcome(0, failure=f"5{kind:02d}", detail="x" * 1000))
+    path = tmp_path / "status.json"
+    path.write_text(
+        json.dumps({"phase": "review", "exit_code": 1, "seconds": 60, "timed_out": False} | meter.snapshot())
+    )
+
+    status = post.load_status(path)
+
+    assert status is not None and status.upstream_failures is not None
+    assert len(status.upstream_failures) == 20 and status.upstream_failures["other"] == 6
+    assert status.last_upstream_error == {"cause": "524", "detail": "x" * 300}

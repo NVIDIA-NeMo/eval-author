@@ -269,6 +269,31 @@ def test_omp_closing_a_stream_is_not_reported_as_an_upstream_error(start):
     assert snapshot["first_upstream_error"] is None and snapshot["last_upstream_error"] is None
 
 
+def test_unreachable_upstream_is_a_connection_failure(start):
+    server, upstream = start(json_reply(1))
+    upstream.server.shutdown()
+    upstream.server.server_close()
+
+    assert call(server)[0] == 502
+    snapshot = server.meter.snapshot()
+    assert snapshot["upstream_failures"] == {"connection": 1}
+    assert snapshot["first_upstream_error"]["detail"].startswith("ConnectionRefusedError")
+
+
+def test_proxy_crash_is_recorded_as_proxy_error(start, monkeypatch):
+    def crash(*_: Any) -> None:
+        raise RuntimeError("relay bug")
+
+    monkeypatch.setattr(proxy.Handler, "_forward", crash)
+    server, _ = start(json_reply(1))
+
+    with pytest.raises((http.client.HTTPException, OSError)):
+        call(server)
+    snapshot = server.meter.snapshot()
+    assert snapshot["upstream_failures"] == {"proxy_error": 1} and snapshot["reserved_usd"] == 0
+    assert snapshot["first_upstream_error"] == {"cause": "proxy_error", "detail": "RuntimeError('relay bug')"}
+
+
 def test_concurrent_calls_wait_instead_of_jointly_overshooting(start):
     release = threading.Event()
     active, peak, lock = [0], [0], threading.Lock()

@@ -72,7 +72,9 @@ CACHE_SPLIT_FIELDS = ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
 ERROR_TYPE = re.compile(r"[a-z_]{1,64}")
 # Upstream text kept per failed call: in the proxy log, and in the run status the failure review shows.
 MAX_DETAIL = 2000
+# The run status must stay within omp_review_post.load_status's limits, or the poster discards all of it.
 STATUS_DETAIL = 300
+MAX_FAILURE_KINDS = 20
 # Logged for every call so a failure can be traced in Inference Hub and the provider behind it.
 REQUEST_ID_HEADERS = {"request-id", "x-request-id", "x-litellm-call-id", "x-amzn-requestid"}
 
@@ -251,7 +253,11 @@ class Meter:
             if outcome.hub_key_spend is not None:
                 self.hub_key_spend.append(outcome.hub_key_spend)
             if outcome.failure is not None:
-                self.upstream_failures[outcome.failure] = self.upstream_failures.get(outcome.failure, 0) + 1
+                kind = outcome.failure
+                # The last slot is "other", so the count of kinds never passes MAX_FAILURE_KINDS.
+                if kind not in self.upstream_failures and len(self.upstream_failures) >= MAX_FAILURE_KINDS - 1:
+                    kind = "other"
+                self.upstream_failures[kind] = self.upstream_failures.get(kind, 0) + 1
             # omp closing a call is a consequence, not a cause, so it never becomes the reported error.
             if outcome.failure not in {None, "client_closed"}:
                 error = {"cause": outcome.failure, "detail": outcome.detail[:STATUS_DETAIL]}
