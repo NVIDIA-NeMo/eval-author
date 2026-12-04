@@ -137,6 +137,8 @@ def _case_lock_sha256(lc: LoadedCase, subset: Subset, verified: dict[str, LockEn
         *(f"cases[{cid}].agent.inputs.{name}" for name in sorted(lc.agent_input_paths)),
         *(f"cases[{cid}].tasks.{tid}" for tid in sorted(subset.task_ids)),
     ]
+    if lc.agent_source_path is not None:
+        keys.append(f"cases[{cid}].agent.source")
     if lc.agent.digest is not None:
         keys.append(f"cases[{cid}].agent.digest")
     pins = {key: verified[key].sha256 for key in keys}

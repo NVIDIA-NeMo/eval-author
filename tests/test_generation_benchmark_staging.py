@@ -630,6 +630,24 @@ def test_stage3_reuse_settings_change_deletion_tamper_and_invalidation(
     assert _stage_0_2_digests(work) == upstream
     assert harbor["calls"] == 1
 
+    # Editing A's source tree and re-signing changes cases[smoke_case].agent.source and reruns only stage 3.
+    helper = exp.parent / "agents" / "smoke_case" / "helper.py"
+    helper.write_text("VALUE = 1\n", encoding="utf-8")
+    sign_experiment(exp, resign=True)
+    run_experiment(exp, "run-1", work, runner=runner, max_gaps=1)
+    assert len(launches) == 6
+    assert (published / "workspace" / "agent" / "helper.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert _stage_0_2_digests(work) == upstream
+    assert harbor["calls"] == 1
+
+    helper.write_text("VALUE = 2\n", encoding="utf-8")
+    sign_experiment(exp, resign=True)
+    run_experiment(exp, "run-1", work, runner=runner, max_gaps=1)
+    assert len(launches) == 7
+    assert (published / "workspace" / "agent" / "helper.py").read_text(encoding="utf-8") == "VALUE = 2\n"
+    assert _stage_0_2_digests(work) == upstream
+    assert harbor["calls"] == 1
+
 
 @pytest.mark.parametrize(
     ("scores", "reason"),
