@@ -101,6 +101,14 @@ def call(server: Any, path: str = "/v1/messages", method: str = "POST", **body: 
     return response.status, response.read()
 
 
+def settled(server: Any, requests: int) -> dict[str, Any]:
+    """The meter once it has settled `requests` calls: a proxy-made reply (e.g. its 502) reaches the client first."""
+    deadline = time.monotonic() + 5
+    while (snapshot := server.meter.snapshot())["requests"] < requests and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return snapshot
+
+
 def test_streams_response_and_meters_every_usage_category(start):
     events = [
         {
@@ -260,11 +268,7 @@ def test_omp_closing_a_stream_is_not_reported_as_an_upstream_error(start):
     response.readline()
     response.close()
     closed.set()
-    deadline = time.monotonic() + 5
-    while server.meter.snapshot()["requests"] < 1 and time.monotonic() < deadline:
-        time.sleep(0.05)
-
-    snapshot = server.meter.snapshot()
+    snapshot = settled(server, 1)
     assert snapshot["upstream_failures"] == {"client_closed": 1}
     assert snapshot["first_upstream_error"] is None and snapshot["last_upstream_error"] is None
 
@@ -275,7 +279,7 @@ def test_unreachable_upstream_is_a_connection_failure(start):
     upstream.server.server_close()
 
     assert call(server)[0] == 502
-    snapshot = server.meter.snapshot()
+    snapshot = settled(server, 1)
     assert snapshot["upstream_failures"] == {"connection": 1}
     assert snapshot["first_upstream_error"]["detail"].startswith("ConnectionRefusedError")
 
