@@ -196,14 +196,24 @@ def host_mounts(
     return resolved
 
 
+def _container_user() -> str | None:
+    if hasattr(os, "getuid") and hasattr(os, "getgid"):
+        return f"{os.getuid()}:{os.getgid()}"
+    return None
+
+
 def docker_run_args(
     name: str,
     image_id: str,
     entrypoint: list[str],
     mounts: list[Mount],
     env_names: list[str],
+    *,
+    user: str | None = None,
 ) -> list[str]:
     args = ["run", "--name", name, "--init", "--add-host=host.docker.internal:host-gateway"]
+    if user is not None:
+        args += ["--user", user, "-e", "HOME=/tmp"]
     for mount in mounts:
         args += ["--mount", mount.arg()]
     for env_name in env_names:
@@ -290,7 +300,12 @@ def _launch(
             env_names = [env_name for env_name in settings.provider_env if env_name in os.environ]
             env = {**os.environ, URL_ENV: sidecar.container_url, TOKEN_ENV: sidecar.token}
             args = docker_run_args(
-                name, settings.image_id, settings.entrypoint, mounts, [URL_ENV, TOKEN_ENV, *env_names]
+                name,
+                settings.image_id,
+                settings.entrypoint,
+                mounts,
+                [URL_ENV, TOKEN_ENV, *env_names],
+                user=_container_user(),
             )
             docker.remove(name)
             container = docker.start(args, env)

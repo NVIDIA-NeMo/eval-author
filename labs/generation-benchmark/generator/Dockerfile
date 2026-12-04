@@ -66,10 +66,10 @@ ENV PATH=/usr/local/bin:${PATH}
 # The entrypoint re-executes under /opt/harbor-real/bin/python, which has pydantic, PyYAML, and Harbor.
 COPY generation/ /opt/generation/
 
-# Everything above runs as root. The container runs as an unprivileged user, who
-# owns /workspace because the entrypoint copies /input there.
+# Everything above runs as root. The container runs as an unprivileged user; `/workspace` is
+# writable by any UID so the launcher can also pass `--user uid:gid` matching the host `/output` owner.
 RUN useradd --create-home --uid 10001 --shell /bin/bash generator \
-    && mkdir /workspace \
+    && mkdir -m 0777 /workspace \
     && chown generator:generator /workspace
 USER generator
 WORKDIR /

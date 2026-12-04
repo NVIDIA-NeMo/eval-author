@@ -325,13 +325,16 @@ def test_success_mounts_only_the_named_paths_and_removes_the_container(
     assert re.fullmatch(r"eval-gen-case-0003-subset-000001-[0-9a-f]{12}", name)
     assert docker.calls[1] == docker.calls[3] == ("remove", name)
     assert "--add-host=host.docker.internal:host-gateway" in args
+    if hasattr(os, "getuid") and hasattr(os, "getgid"):
+        assert args[args.index("--user") + 1] == f"{os.getuid()}:{os.getgid()}"
     mounts = [args[i + 1] for i, arg in enumerate(args) if arg == "--mount"]
     parsed = {dict(part.split("=", 1) for part in m.split(",") if "=" in part)["target"]: m for m in mounts}
     assert {target: m.endswith(",readonly") for target, m in parsed.items()} == EXPECTED_MOUNTS
     assert f"source={tree.workspace.resolve()}," in parsed["/input"]
     assert f"source={tree.prompt.resolve()}," in parsed["/mounts/prompt.md"]
     assert not any("docker.sock" in m or f"source={REPO_ROOT}," in m for m in mounts)
-    assert [args[i + 1] for i, arg in enumerate(args) if arg == "-e"] == [URL_ENV, TOKEN_ENV, "PRESENT_KEY"]
+    expected_env = (["HOME=/tmp"] if hasattr(os, "getuid") else []) + [URL_ENV, TOKEN_ENV, "PRESENT_KEY"]
+    assert [args[i + 1] for i, arg in enumerate(args) if arg == "-e"] == expected_env
     assert (docker.env[URL_ENV], docker.env[TOKEN_ENV]) == (sidecar.container_url, sidecar.token)
     assert sidecar.token not in " ".join(args)
     assert args[-3:] == ["python3", IMAGE, "/opt/generation/entrypoint.py"]

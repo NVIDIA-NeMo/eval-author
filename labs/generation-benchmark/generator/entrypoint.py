@@ -139,24 +139,6 @@ def covered_tools(report: object) -> list[str]:
     return sorted(str(name) for name in covered)
 
 
-def match_output_owner(root: Path) -> None:
-    """Give the host user the files a root container wrote into the bind-mounted output."""
-    if not hasattr(os, "geteuid") or os.geteuid() != 0:
-        return
-    try:
-        owner = root.stat()
-    except OSError:
-        return
-    if (owner.st_uid, owner.st_gid) == (0, 0):
-        return
-    for current, dirnames, filenames in os.walk(root):
-        for name in [*dirnames, *filenames]:
-            try:
-                os.lchown(Path(current) / name, owner.st_uid, owner.st_gid)
-            except OSError:
-                pass
-
-
 class Generation:
     def __init__(
         self,
@@ -452,16 +434,13 @@ def _terminate(signum: int, _frame: object) -> None:
 def main() -> int:
     signal.signal(signal.SIGTERM, _terminate)
     try:
-        try:
-            generation = Generation.from_mounts()
-        except (OSError, ValueError) as exc:
-            OUTPUT.mkdir(parents=True, exist_ok=True)
-            write_model(OUTPUT / "response.json", GenerationResponse(error=f"invalid generation inputs: {exc}"))
-            print(str(exc), file=sys.stderr)
-            return 2
-        return generation.run()
-    finally:
-        match_output_owner(OUTPUT)
+        generation = Generation.from_mounts()
+    except (OSError, ValueError) as exc:
+        OUTPUT.mkdir(parents=True, exist_ok=True)
+        write_model(OUTPUT / "response.json", GenerationResponse(error=f"invalid generation inputs: {exc}"))
+        print(str(exc), file=sys.stderr)
+        return 2
+    return generation.run()
 
 
 if __name__ == "__main__":
