@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+- case_id: smoke_case
+  agent:
+    path: agents/smoke_case/agent.yml
+  tasks:
+    path: tasks/smoke_case/tasks.yml
+  subsets:
+    path: tasks/smoke_case/subsets.json
+  ethos:
+    path: agents/smoke_case/ethos.md
+  agent_source_excludes: []
+  settings:
+    items:
+      path: agents/smoke_case/items.yaml

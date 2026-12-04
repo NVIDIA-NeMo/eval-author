@@ -55,7 +55,7 @@ constraint-dependencies = [
 override-dependencies = ["protobuf>=7.36.0"]
 
 [tool.pytest.ini_options]
-pythonpath = ["labs/metric-benchmark"]
+pythonpath = ["labs/metric-benchmark", "labs/generation-benchmark"]
 testpaths = ["tests", "skills/eval-author-trace-environment/evals/tests"]
 
 [tool.ruff]
@@ -69,6 +69,7 @@ select = ["E4", "E7", "E9", "F", "W291", "W292", "W293", "I001", "I002"]
 extra-paths = [
   "labs/failure-families",
   "labs/metric-benchmark",
+  "labs/generation-benchmark",
   "tools",
   "skills/eval-author/scripts",
   "skills/eval-author-rubric/scripts",

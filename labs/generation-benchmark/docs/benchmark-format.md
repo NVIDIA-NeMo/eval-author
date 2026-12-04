@@ -28,7 +28,7 @@ flowchart LR
   E --> Y
 ```
 
-`generation-experiment.lock.json` sits beside the experiment file, which no file references. [Lock file](#lock-file) describes it. The work root has its own `generation-inputs.json`, described under [work root](architecture.md#work-root).
+`generation-experiment.lock.json` sits beside the experiment file, which no file references. The lock takes the experiment file's stem, so `<name>.yml` has `<name>.lock.json`. [Lock file](#lock-file) describes it. The work root has its own `generation-inputs.json`, described under [work root](architecture.md#work-root).
 
 Task and subset files use the same shapes as the metric benchmark. Host Harbor jobs are in [architecture](architecture.md#host-harbor-jobs).
 
@@ -73,6 +73,7 @@ generation:
   command: [/abs/python, /abs/generator]
   digest:                             # optional
     method: glob
+    root: <dir>                       # optional; this file's directory or an ancestor
     patterns: [<glob>]
   timeout_seconds: 14400
   settings:
@@ -87,7 +88,7 @@ generation:
 
 `digest` is optional on each command block (`metric.setup`, `metric.score`, and `generation`). It fingerprints the code that the command runs, which the orchestrator cannot see. Without it, the lock pins the block's fields and not the command's code. `method` is one of:
 
-- `glob`: `patterns` match files relative to the file that declares the digest, and `excludes` removes matches. The [skipped names](#skipped-names) are always excluded. The digest covers the sorted relative paths and the bytes of the matched files. A pattern that matches no file is an error.
+- `glob`: `root` is a directory relative to the file that declares the digest. It defaults to `.`, that file's directory, and must be that directory or one of its ancestors. `patterns` match files under `root`, and they may not contain `..`. Loading the experiment rejects a `root` or a pattern that breaks these rules. `excludes` removes matches. The [skipped names](#skipped-names) are always excluded. The digest covers the sorted paths relative to `root` and the bytes of the matched files. A pattern that matches no file is an error.
 - `command`: `command` is an argv that runs in the directory that contains the file that declares the digest. The digest is of its stdout. A non-zero exit is an error. The command may report anything, such as a git commit, an image id, or a checksum of a tree.
 
 The orchestrator stores the method's result and compares it on later runs. A method that changes while the code it fingerprints has not is the user's responsibility.
@@ -139,7 +140,7 @@ The score is part of the contract. A higher score is better: `Rᵢ` and the nega
 
 ## Lock file
 
-`labs/generation-benchmark/tools/sign-generation <generation-experiment.yml> [--resign | --check]` writes `generation-experiment.lock.json` beside the experiment file. The tool edits no other file.
+`labs/generation-benchmark/tools/sign-generation <name>.yml [--resign | --check]` writes `<name>.lock.json` beside the experiment file. The tool edits no other file. When `generation.settings` names `operator_answers`, the tool validates that file. The tool does not inspect Docker images. A generator that uses an image checks it in the command it declares as `generation.digest`, which runs during signing. The reference implementation does this in [its digest command](reference-generator-implementation.md#generator).
 
 A pin fixes the expected contents of a prepared input, or of the code that produces tasks or scores. A stage reuses its output only while its pins match, and two runs with the same pins read the same inputs. A pin does not authenticate a publisher.
 
@@ -261,15 +262,15 @@ Each entry has these fields:
 
 Moving a file changes its `path`, and the digest and key stay the same. `--check` reports the changed `path`, and `--resign` rewrites it.
 
-A key for a file follows `path` references from the experiment. For `cases[smoke].agent.inputs.script`:
+A key for a file follows `path` references from the experiment. For `cases[smoke_case].agent.inputs.script`:
 
 ```text
-generation-experiment.yml   cases.path              -> cases.yml                  key: cases
-cases.yml                   [smoke].agent.path      -> agents/smoke/agent.yml     key: cases[smoke].agent
-agent.yml                   inputs.script.path      -> agents/smoke/script.py     key: cases[smoke].agent.inputs.script
+generation-experiment.yml   cases.path                   -> cases.yml                       key: cases
+cases.yml                   [smoke_case].agent.path      -> agents/smoke_case/agent.yml     key: cases[smoke_case].agent
+agent.yml                   inputs.script.path           -> agents/smoke_case/script.py     key: cases[smoke_case].agent.inputs.script
 ```
 
-The entry has `type` `file`, `path` `agents/smoke/script.py`, and the digest of `script.py` as `sha256`. Agent input paths resolve from the directory that contains `cases.yml`. When the path is a directory, the entry's `type` is `directory`.
+The entry has `type` `file`, `path` `agents/smoke_case/script.py`, and the digest of `script.py` as `sha256`. Agent input paths resolve from the directory that contains `cases.yml`. When the path is a directory, the entry's `type` is `directory`.
 
 A key for a block names a block in a file. The entry for `generation` has `type` `block`, `path` `generation-experiment.yml`, and `selector` `generation`. Its `sha256` is the identity form of that block, described next. `execution` and `metric` work the same way.
 

@@ -1,0 +1,234 @@
+---
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Launcher lifecycle (eval_author_generation.py): the orchestrator's SIGTERM then SIGKILL,
+# the launcher's SIGTERM handler and cleanup, the docker client (its own session), the
+# container, and the in-process sidecar.
+# Check: fizz labs/generation-benchmark/formal/launcher_lifecycle.fizz
+# Old behavior: --preinit-hook "DEFER_SIGTERM_WHILE_SPAWNING = False" (or CLEANUP_SURVIVES_SIGTERM, RESPONSE_WHEN_TERMINATED_EARLY)
+deadlock_detection: false
+liveness: "false"
+options:
+  max_actions: 40
+  max_concurrent_actions: 1
+---
+
+# Cleanup runs again when the first SIGTERM interrupts it; the steps are idempotent.
+CLEANUP_SURVIVES_SIGTERM = True
+
+# The SIGTERM handler only records the signal between starting the docker client and holding
+# its Popen object, then raises once the object is held.
+DEFER_SIGTERM_WHILE_SPAWNING = True
+
+# run() writes response.json when SIGTERM arrives before _launch starts.
+RESPONSE_WHEN_TERMINATED_EARLY = True
+
+# SIGKILL ends the launcher wherever it is. The orchestrator sends it only after the grace period.
+SIGKILL_POSSIBLE = True
+
+HANDLED = ["image", "resolve", "sidecar", "preclean", "spawn", "assign", "wait", "fail_write"]
+CLEANUP = ["fin_sidecar", "fin_rm"]
+
+action Init:
+    pc = "validate"
+    term_sent = False        # the orchestrator sent SIGTERM
+    handler_fired = False    # the handler ran once; later SIGTERMs are ignored
+    sidecar_up = False
+    client = "none"          # docker client process: none, alive, dead
+    container = "none"       # none, creating, running, exited, created
+    container_ref = False    # the launcher holds the Popen object
+    container_code = None
+    response = "none"        # none, container, launcher
+    exit_code = None
+    killed = False
+
+# --- launcher, in the order of eval_author_generation.run and _launch -------------------------
+
+atomic action Validate:
+    require pc == "validate"
+    ok = oneof [True, False]
+    if ok:
+        pc = "image"
+    else:
+        response = "launcher"
+        exit_code = 2
+        pc = "done"
+
+atomic action Image:
+    require pc == "image"
+    ok = oneof [True, False]
+    if ok:
+        pc = "resolve"
+    else:
+        response = "launcher"
+        exit_code = 2
+        pc = "fin_sidecar"
+
+atomic action Resolve:
+    require pc == "resolve"
+    ok = oneof [True, False]
+    if ok:
+        pc = "sidecar"
+    else:
+        response = "launcher"
+        exit_code = 2
+        pc = "fin_sidecar"
+
+atomic action StartSidecar:
+    require pc == "sidecar"
+    ok = oneof [True, False]
+    if ok:
+        sidecar_up = True
+        pc = "preclean"
+    else:
+        response = "launcher"
+        exit_code = 2
+        pc = "fin_sidecar"
+
+atomic action PreClean:
+    require pc == "preclean"
+    if container in ["running", "exited", "created"]:
+        container = "none"
+    pc = "spawn"
+
+# Popen starts the docker client; the daemon creates and starts the container later.
+atomic action Spawn:
+    require pc == "spawn"
+    client = "alive"
+    container = "creating"
+    pc = "assign"
+
+atomic action Assign:
+    require pc == "assign"
+    container_ref = True
+    pc = "wait"
+
+atomic action Wait:
+    require pc == "wait" and client == "dead"
+    if container_code != 0:
+        pc = "fail_write"
+    else:
+        exit_code = 0
+        pc = "fin_sidecar"
+
+atomic action FailWrite:
+    require pc == "fail_write"
+    if response == "none":
+        response = "launcher"
+    exit_code = container_code
+    pc = "fin_sidecar"
+
+# --- SIGTERM handler: stop the container, write response.json when absent --------------------
+
+atomic action HandlerStop:
+    require pc == "h_stop"
+    if container == "running":
+        container = "exited"
+    client = "dead"
+    pc = "h_write"
+
+atomic action HandlerWrite:
+    require pc == "h_write"
+    if response == "none":
+        response = "launcher"
+    exit_code = 143
+    pc = "fin_sidecar"
+
+# --- cleanup, in `finally`: sidecar.stop(), then docker rm -f --------------------------------
+
+atomic action FinSidecar:
+    require pc == "fin_sidecar"
+    sidecar_up = False
+    pc = "fin_rm"
+
+atomic action FinRm:
+    require pc == "fin_rm"
+    if container in ["running", "exited", "created"]:
+        container = "none"
+    pc = "done"
+
+# --- environment ------------------------------------------------------------------------------
+
+# The orchestrator's timeout: SIGTERM to the launcher's process group. The docker client is in
+# its own session and does not receive it.
+atomic action SigTerm:
+    require not term_sent and pc != "done" and pc != "killed"
+    require not (DEFER_SIGTERM_WHILE_SPAWNING and pc == "assign")
+    term_sent = True
+    if pc == "validate":
+        if RESPONSE_WHEN_TERMINATED_EARLY:
+            response = "launcher"
+        exit_code = 143
+        pc = "done"
+    elif pc in HANDLED:
+        handler_fired = True
+        if container_ref:
+            pc = "h_stop"
+        else:
+            pc = "h_write"
+    elif pc in CLEANUP:
+        handler_fired = True
+        if CLEANUP_SURVIVES_SIGTERM:
+            pc = "fin_sidecar"
+            exit_code = 143
+        else:
+            exit_code = 143
+            pc = "done"
+
+atomic action SigKill:
+    require SIGKILL_POSSIBLE and term_sent and pc != "done" and pc != "killed"
+    killed = True
+    sidecar_up = False
+    pc = "killed"
+
+atomic action DaemonProgress:
+    require container == "creating"
+    if client == "alive":
+        container = "running"
+    else:
+        container = "created"
+
+atomic action ContainerExits:
+    require container == "running"
+    container = "exited"
+    client = "dead"
+    container_code = oneof [0, 1, 3]
+    wrote = oneof [True, False]
+    if wrote and response == "none":
+        response = "container"
+
+# --- properties -------------------------------------------------------------------------------
+
+# After the launcher exits, no container of this run is still running or starting.
+always assertion NoRunningContainerAfterExit:
+    if pc == "done":
+        if container == "running":
+            return False
+        if container == "creating" and client == "alive":
+            return False
+    return True
+
+# `docker ps -a` lists no stopped container either (ASE-1443 timeout criterion).
+always assertion NoStoppedContainerAfterExit:
+    if pc == "done":
+        return container != "exited"
+    return True
+
+always assertion SidecarDownAfterExit:
+    if pc == "done" or killed:
+        return not sidecar_up
+    return True
+
+# Stage 3 never sees a failed launcher without response.json.
+always assertion NonZeroExitHasResponse:
+    if pc == "done" and exit_code != 0:
+        return response != "none"
+    return True
+
+always assertion TerminatedExitsWith143:
+    if pc == "done" and term_sent:
+        return exit_code == 143
+    if pc == "done" and not term_sent:
+        return exit_code != 143
+    return True

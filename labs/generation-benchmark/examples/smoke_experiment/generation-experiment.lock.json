@@ -1,0 +1,90 @@
+{
+  "entries": {
+    "cases": {
+      "path": "cases.yml",
+      "sha256": "sha256:75c746c84b0f343aff934cf7a65fe21433453217dd9a8bfa5f2dd1ff4fb0d84c",
+      "type": "file"
+    },
+    "cases[smoke_case].agent": {
+      "path": "agents/smoke_case/agent.yml",
+      "sha256": "sha256:2fe1c5a4b68e8b19dd4e5ee78fc7a70a76af162d25f1aa9472ba176458e51140",
+      "type": "file"
+    },
+    "cases[smoke_case].agent.inputs.source": {
+      "path": "agents/smoke_case/smoke_agent.py",
+      "sha256": "sha256:f10dffd361d009239970b47cb7c531c40ed04ff0e9ff2e494b324777e14f75af",
+      "type": "file"
+    },
+    "cases[smoke_case].ethos": {
+      "path": "agents/smoke_case/ethos.md",
+      "sha256": "sha256:fd8042ca11dbedf000acb16c1d9808377a363140e2285ff9e9e343af03d28597",
+      "type": "file"
+    },
+    "cases[smoke_case].settings.items": {
+      "path": "agents/smoke_case/items.yaml",
+      "sha256": "sha256:b9ffbc09f91ac9294e9dbf9a295e3bae5b7978b3f32d679028984fed802886a5",
+      "type": "file"
+    },
+    "cases[smoke_case].subsets": {
+      "path": "tasks/smoke_case/subsets.json",
+      "sha256": "sha256:3325bc96ee94e71231b8a9d0745368d0f40a02966c5997b0153b6e4d73f36e6b",
+      "type": "file"
+    },
+    "cases[smoke_case].tasks": {
+      "path": "tasks/smoke_case/tasks.yml",
+      "sha256": "sha256:7d3370477688c117e9f69a3b0f51e844e931fea6c5e958d4a9a938f02596ab66",
+      "type": "file"
+    },
+    "cases[smoke_case].tasks.alpha": {
+      "path": "tasks/smoke_case/alpha",
+      "sha256": "sha256:f480335deba50e16530f39d3420159de88e8198450601c6f5bb9417dde2940b7",
+      "type": "directory"
+    },
+    "cases[smoke_case].tasks.beta": {
+      "path": "tasks/smoke_case/beta",
+      "sha256": "sha256:ecbc98514e44c196b044a1953fb6828734b21e186ab6b0116d9fe61a9a0da1e4",
+      "type": "directory"
+    },
+    "cases[smoke_case].tasks.delta": {
+      "path": "tasks/smoke_case/delta",
+      "sha256": "sha256:a1b6fcb2e4645b428369dd2d92e5f61f9ec9dd1c6e5e1d20d10c91aa791c923f",
+      "type": "directory"
+    },
+    "cases[smoke_case].tasks.gamma": {
+      "path": "tasks/smoke_case/gamma",
+      "sha256": "sha256:8f63da98ba1a145f3eed354e3d4554e678e630bc7fc97c8134ac12c2e26fa99b",
+      "type": "directory"
+    },
+    "execution": {
+      "path": "generation-experiment.yml",
+      "selector": "execution",
+      "sha256": "sha256:021e6a8d49655792c87fa2e0037bd39f0f89dea94dbf84ed25af94ea8b7a16e1",
+      "type": "block"
+    },
+    "generation": {
+      "path": "generation-experiment.yml",
+      "selector": "generation",
+      "sha256": "sha256:3dff2ea90f25801ba0273f1c91199dc5eec013ba4c514c9e7dcbe91f0e9142b0",
+      "type": "block"
+    },
+    "metric": {
+      "path": "generation-experiment.yml",
+      "selector": "metric",
+      "sha256": "sha256:c50de095bf98b2e912544144aaf590957cc47e4eda91dd3040e582f7b39be54a",
+      "type": "block"
+    },
+    "metric.score.output.type": {
+      "path": "../../generation_benchmark/reference_metric.py",
+      "selector": "ToolCallsScoreOutput",
+      "sha256": "sha256:8c63fc61b3faad74b7214496acf0846430289e4602dde5333953f6f7c9943ea4",
+      "type": "module"
+    },
+    "metric.setup.output.type": {
+      "path": "../../generation_benchmark/reference_metric.py",
+      "selector": "ToolCallsSetupOutput",
+      "sha256": "sha256:8c63fc61b3faad74b7214496acf0846430289e4602dde5333953f6f7c9943ea4",
+      "type": "module"
+    }
+  },
+  "schema": "nemo.eval_author.generation_lock.v1"
+}

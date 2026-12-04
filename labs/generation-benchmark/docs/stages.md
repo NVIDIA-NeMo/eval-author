@@ -63,6 +63,8 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
 
 **Completion.** Every inventory task has a succeeded row and an `agent/trajectory.json`. A task that lacks either fails the stage and is listed by id. The metric command wrote `score.json`, and its output loads as `metric.score.output`.
 
+A metric command that exits zero and writes a null score records `M(B)` as `unavailable` with its `missing_score_reason`. The run continues, and stage 3 marks every subset `unavailable` without launching `G`. A failed command or an output that does not load still fails the stage.
+
 ## Stage 2: subset baseline
 
 **Purpose.** Measure `M(Bᵢ)` for each subset from the stage 1 trials.
@@ -109,8 +111,10 @@ A change to Python under `labs/generation-benchmark/` changes the generation rec
    - The directory name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`.
    - The directory name equals the last `/`-separated component of `[task].name`.
    - The directory name is not a task id in `Bᵢ`. The recorded rule is `id_collision`. A colliding directory stays in `Gᵢ` as generator output, but steps 2 and 4 do not run or measure it, so task ids stay unique.
-   - The bundle has no compose file, no `${…}` template in `[environment].env`, `[verifier]`, or `[solution]` of `task.toml`, no `mcp_servers`, and no prebuilt `docker_image`. A `${…}` in a shell script or other bundle file is not a failure.
-2. Run three host Harbor jobs on the `Gᵢ` directories not recorded `id_collision`. `A` writes `agents/agent/`, `oracle` writes `agents/oracle/`, and `nop` writes `agents/nop/`, under `execution-gen/<subset-dir>/execution/`.
+   - The bundle has no compose file in `environment/`, `tests/`, or `steps/<step>/tests/`, no `${…}` template in `[environment].env`, `[verifier]`, `[solution]`, or any `[[steps]]` entry of `task.toml`, no `mcp_servers`, and no prebuilt `docker_image` (including in a verifier environment). A `${…}` in a shell script or other bundle file is not a failure.
+
+   `check_task_directory(path, task_ids)` in `generation_benchmark/validation.py` returns the failing rules by name, so a generator author can run it on a task directory.
+2. Run three host Harbor jobs on the `Gᵢ` directories not recorded `id_collision`. Harbor cannot start a trial on a directory it cannot load, such as one without `task.toml`, and stage 4 refuses to run a directory that breaks a bundle-safety rule (compose file, `task.toml` template, `mcp_servers`, prebuilt `docker_image`, or non-ordinary entry) on the host. That directory gets no trial. It records `oracle_failed`, `nop_no_reward`, `agent_error`, and `agent_no_trace`. `A` writes `agents/agent/`, `oracle` writes `agents/oracle/`, and `nop` writes `agents/nop/`, under `execution-gen/<subset-dir>/execution/`.
 3. Record each task's outcomes. A failed check stays in `Gᵢ`.
 
    | Recorded outcome | When |
@@ -147,7 +151,7 @@ When no `Gᵢ` directory is measured, because `Gᵢ` is empty or every directory
 **Outputs.** `cases/case-NNNN/generation-analysis.json` contains the following.
 
 - Per subset: status `included`, `zero_gap`, or `unavailable`; whether the generation run was partial; `M(Bᵢ)`, `M(Bᵢ⁺)`, `ΔMᵢ`, `Rᵢ`; `m_after_source` `measured` or `unchanged`; and the reason for any missing value.
-- `M(B)`. An `Rᵢ` above 1 means `Gᵢ` covered an item that `B` does not cover.
+- `M(B)`. An `Rᵢ` above 1 means `Gᵢ` covered an item that `B` does not cover. When stage 1 recorded `M(B)` as null, this is null and every subset is `unavailable` with that reason.
 - The case's headline: the median of every defined `Rᵢ` in the case, including `Rᵢ > 1`, and the count of defined values. The raw `ΔMᵢ` values sit beside the headline, because `R` is quantized when `D` is small.
 - Counts of `included`, `partial` (a subset of `included`), `zero_gap`, and `unavailable`.
 - Per subset, the quality counts for `Gᵢ`: `structural_failed`, `oracle_failed`, `nop_passed`, `nop_no_reward`, `agent_error`, and `agent_no_trace`.
