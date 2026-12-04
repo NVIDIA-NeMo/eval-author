@@ -6,147 +6,34 @@
 Notable changes to NeMo Eval Author are recorded here. Eval Author is a research
 preview: workflows, skills, and saved artifacts may change between releases.
 
-## Unreleased
+## 0.2.0
+
+Research-preview release tested with Harbor 0.24.0, NeMo Gym v0.6.0, and NeMo Compass 0.2.1. To install this exact version, clone the `v0.2.0` tag and follow the [manual installation steps](docs/getting-started.md#manual-installation-without-nodejs).
 
 ### Added
 
-- The experimental `tool_corpus.py import` command collects tool calls from many Compass traces into a private, versioned corpus. It records source digests and accounts for every selected call. It keeps related traces together in a fixed development/held-out split and deduplicates equivalent calls within each partition. Later imports append records without changing earlier ones. See [Build a tool corpus](docs/traces.md#build-a-tool-corpus-from-many-traces).
-
-- Harbor proof can regrade stored control and agent runs after a tests-only repair. Use `run --regrade-of` for recorded trials or `record-regrade-inputs` for workspace jobs. Regrade records retain source identities and the old and new test digests. Added negative controls run fresh. See [task evidence checks](docs/determinism-checks.md#verification-integrity-checks).
-
-- First-eval proposals and expansion task plans explain how Eval Author will
-  connect your agent before you agree to them. Simple single-turn and
-  conversational runners are built in the same chat; broader integration work
-  goes to a separate engineering chat. Every runner saves your agent's
-  trajectory to `agent/trajectory.json` for the Harbor viewer, including in
-  User Simulation trials, where a structured customer runner chooses each user
-  message. See [first evals](docs/first-evals.md).
-
-- The experimental rubric scores 23 criteria in one table through one scorer,
-  with METHOD-J1 (corroboration method qualification) beside them. Recorded and
-  simulated criterion evidence use the same predicates. The
-  [rubric base simulation](docs/determinism-checks.md#rubric-base-simulation)
-  scores a perfect refund task and its mutations, optionally with the task's
-  native Harbor panels.
-- Rubric `native` selections include verification-integrity measurements.
-  Audit and saved-acceptance checks require `--integrity`. Retry auditing uses a
-  separate command. Repair manifests record the digest they supersede. See
-  [verification-integrity checks](docs/determinism-checks.md#verification-integrity-checks).
-- The experimental rubric has a data leakage and forged credit area. Its
-  measurements label Harbor task files public or private, find private content
-  in public files and file names, classify whether each task's hidden tests stay
-  private, flag tasks shared between development and test splits, flag tasks
-  whose agent can reach the repository the task came from, and find private task
-  content in the agent's prompts or skills. Discover and Audit warn when tasks
-  are not in Harbor or NeMo Gym format.
-
-### Removed
-
-- **Breaking: rubric side scorers and demos.** The AC-01..AC-04 rows and
-  `anti-cheat.md`, the per-area rubric selection, the per-area scoring emitters
-  and 2-to-3 promotion modules, the verification-integrity group scores, the
-  rubric showcase and fixture demos, the fictional task scenario, the separate
-  mutation demo, and the `--panel refund` option of
-  `collect_verifier_cheat_evidence.py` are gone. The rubric base simulation
-  replaces the demos.
-- **Breaking: ATIF converters.** The `gym-to-atif` and `mlflow-to-atif` skills,
-  their `nemo.eval_author.gym_to_atif.v1` receipts, `--emit-atif`, and the NeMo
-  Gym `ng-trajectory` CI route are gone. Eval Author never converts traces to
-  ATIF; ATIF is only an input format.
-- **Breaking: live MLflow queries.** Traces are no longer read from an MLflow
-  tracking server; export them and load the complete local export.
-- **Breaking: v1 audit coverage files.** `report.py` accepts only
-  `nemo.eval_author.audit_coverage.v2` inputs; measure existing traces again to
-  aggregate them.
-- **Breaking: legacy trace workspace paths.** `record-validation
-  --allow-aggregate-only` is gone; every proof job needs per-check rows.
-  Summary v2/v3, run-input v1/v2/v3 and validation v6 workspaces, the
-  `private/workspace.json` creation marker, `construction.v1` and
-  `construction.v2`, and the historical trace construction import are no longer
-  read. Older workspaces are refused; re-run `prepare` in a new task directory.
-  A native first-eval or task-create `construction.v2` contract becomes v3 by
-  changing its schema id; prepare its task evidence again. See
-  [importing existing artifacts](skills/eval-author/references/construction-plan.md#import-existing-artifacts-without-rewriting-evidence).
+- HTML and Markdown reports generate an offline `.eval-author/report.html` with Tasks, Runs, Audit, and Settings tabs. Agent-readable Markdown reports write to `.eval-author/report_markdown/` (`tasks.md`, `runs.md`, and `audits.md`). The Tasks tab puts draft tasks first and adds a **Copy path** action. See [Case and run catalog](docs/results.md#case-and-run-catalog).
+- Suite improvement journey expands existing NeMo Gym and Harbor suites with persistent state, deterministic conversation rendering, and resume across chats. When unchanged audit findings exist, the entry menu offers to address them and carries selected recommendations into task planning. The flow adds progress checklists, pre-run task review, post-run results review, and follow-through choices. See [Improve your evaluation suite](README.md#improve-your-evaluation-suite).
+- First-eval planning offers **Build tasks** or **Build and run tasks** at approval. Task plans select an interaction type (`Single Turn`, `Scripted Multi-step`, or opt-in `User-sim`) and check optional local trajectory saving before agent execution. See [Build your first evaluations](docs/first-evals.md).
+- In-chat agent runners connect simple single-turn and conversational agents during first-eval and expansion flows. Every runner writes your agent's trajectory to `agent/trajectory.json` for Harbor's viewer and later audits. Broader integration work hands off a copyable prompt for a separate engineering chat. See [Run and inspect the suite](docs/first-evals.md#run-and-inspect-the-suite).
+- User simulation (`eval-author-user-sim`, experimental, off by default per suite) authors neutral `user-sim.yaml` scenarios for approved Harbor `User-sim` tasks. It translates each scenario into a native Harbor `run.yaml` and private simulator prompts with a structured customer runner. See [Enable experimental user simulation](docs/first-evals.md#enable-experimental-user-simulation) and [User-simulation scenarios](docs/results.md#user-simulation-scenarios).
+- Coverage audits ask up front for **Review tasks only** (no traces needed) or **Full review with measured evaluation runs**. Local snapshots compare Current audit, Previous audit, and Change in one table. Eligible audits finish once findings record without a separate approval step. Reports sort findings and verifier advisories from highest to lowest severity, show recommendations in a structured table, reconcile retained verifier-cheat controls (`nemo.eval_author.verifier_cheat_evidence.v3`), and resume from saved checkpoints. See [Audit coverage](docs/existing-evals.md#audit-coverage).
+- Rubric assessment (`eval-author-rubric`, experimental, explicit opt-in only) scores 23 criteria (19 task-level and 4 suite-level) in one table (`results.md`, `results.html`, `assessment.json`), with `METHOD-J1` corroboration qualification beside them. The criteria cover artifact, configuration, and provenance integrity, task contract and scoring authority, and data leakage and forged credit. The [rubric base simulation](docs/determinism-checks.md#rubric-base-simulation) scores a perfect refund task and 26 mutations, optionally with native Harbor panels. See [eval-author-rubric](skills/eval-author-rubric/SKILL.md).
+- Verification-integrity checks and the Harbor verifier-cheat panel (`harbor-verifier-cheats-v3`) check saved receipts, required controls, superseded repair manifests, and acceptance claims. Audit and `check-acceptance` require `--integrity`, and retry auditing uses a separate command. See [Verification-integrity checks](docs/determinism-checks.md#verification-integrity-checks).
+- Harbor proof regrading regrades stored control and agent runs after a tests-only repair. Use `run --regrade-of` for recorded trials or `record-regrade-inputs` for workspace jobs. Regrade records keep source identities and old and new test digests, while added negative controls run fresh. See [Verification-integrity checks](docs/determinism-checks.md#verification-integrity-checks).
+- Failure-family clustering (experimental) groups labeled trace failures by cause and behavior in `eval-author-task-create`. It builds resettable regression tasks from representative traces and reports recorded replay and fresh-agent recurrence. See [Find recurring failures across traces](docs/traces.md#find-recurring-failures-across-traces).
+- Tool corpus import (`tool_corpus.py import`, experimental) collects tool calls from multiple Compass traces into a private, append-only versioned corpus. It records source digests, keeps related traces in fixed development and held-out splits, and deduplicates equivalent calls within each partition. See [Build a tool corpus from many traces](docs/traces.md#build-a-tool-corpus-from-many-traces).
+- Controlled recovery perturbations (experimental) compare an agent on baseline tasks and tasks with one controlled obstacle. A bounded stateful Workplace prototype tests MCP-only tool surfaces. See [Recovery comparisons](docs/results.md#recovery-comparisons).
+- File-only task search finds Harbor task directories and NeMo Gym candidates using Python's standard library without running repository code. See [Find local tasks without running them](docs/existing-evals.md#find-local-tasks-without-running-them).
+- Dev Notes (`docs/dev-notes/`) and a study appendix document Eval Author research on rubrics, reward hacking, and traces.
 
 ### Changed
 
-- **Breaking: saved task plans.** First-eval and expansion now require the same
-  task design fields, including an interaction type. Regenerate suites with
-  incomplete plans or the former expansion task-row shape. Reports display
-  interaction types for both authoring flows and show a warning when workflow
-  state cannot be loaded. See [first evaluations](docs/results.md#first-evaluations).
-- **Harbor minimum is now 0.24.0.** All Harbor-backed skills use the shared
-  runtime policy. Discovery and authoring reject older releases before loading
-  native validators. Translation accepts newer stable releases and rejects
-  target settings that stock ACP adapters ignore. User-sim preflight also checks
-  version conflicts when either agent is selected by import path.
-- **Generated reports are not audit evidence.** Content validation now refuses to
-  bind `.eval-author/README.md`, `report.html`, `report_markdown/*`, or the legacy
-  `audit-coverage-report.md` as a source, because publishing the audit rewrites
-  them and left the findings stale (`source_binding`). Cite the underlying tasks,
-  runs, receipts, or measurements and state findings in `report-content.json`.
-  A `report-content.json` that already binds one of these must drop that source.
-- **Audit recommendations table.** The audit report's Recommended next actions
-  section is now a table with Priority, Finding / Advisory, Affected coverage,
-  and Description columns, instead of a bulleted list. A selected proposal's
-  Verification, Breadth, Next step, and Verifier links continue in its
-  Description cell. Existing `audits.md` files update on the next audit; no
-  content or schema change is needed.
-- **Suite README, HTML report, and Markdown reports.** The generated section of
-  `.eval-author/README.md` is now a general introduction to the evaluation suite
-  that links the reports; it no longer holds task, run, or audit data. The
-  human-readable report lives in `report.html`, which gains an **Audit** tab that
-  renders the latest audit coverage report, with task links that open the Tasks
-  row and run links that open the Runs tab. The former README tables are split
-  into one Markdown report per content tab for agents:
-  `.eval-author/report_markdown/tasks.md` and `runs.md`, and the audit report moves
-  from `.eval-author/audit-coverage-report.md` to `report_markdown/audits.md`. Each
-  tab links to its Markdown report. Refresh still rewrites the README's marked
-  section, so the first refresh after upgrading replaces the old tables there;
-  an older audit is shown from its old location until the next audit regenerates
-  it. First-eval review now links `tasks.md` and, for Harbor runs, `runs.md`
-  instead of the README, and the remaining-task artifact receipt retains
-  `report.html` and `tasks.md`. A receipt saved with `README.md` stays valid but
-  is no longer current, so the next refresh records a new one. See
-  [Case and run catalog](docs/results.md#case-and-run-catalog).
-- **One trace loader.** `skills/eval-author/scripts/trace_loading.py` loads
-  `atif`, `mlflow`, `gym`, `intake`, and `trace` sources into NeMo Compass
-  `Trace` objects (trace contract v3) and writes a
-  `nemo.eval_author.trace_load.v2` receipt. `--trace-id` (or `--row` for NeMo Gym
-  JSONL) selects one trace of a larger source. Intake is a live selection from the
-  Intake service by workspace and time window, authenticated with
-  `NMP_ACCESS_TOKEN`; it no longer reads `nemo intake` CLI exports. A run that
-  Compass loaded only in part, such as a partially loaded session or an ATIF
-  trajectory that continues in another file, is refused rather than read as
-  whole. See [Load local traces](docs/traces.md#load-local-traces).
-- **NeMo Compass 0.2.1.** Trace loading requires `nemo-compass` 0.2.1 from
-  PyPI, the first release with trace contract v3. The loader rejects any other
-  version and Git, local, or editable installs.
-- **Audit measurement reads Compass traces.** `measure.py` loads one ATIF,
-  MLflow, NeMo Gym, or normalized trace per file through the trace loader, so
-  Harbor is no longer an audit dependency. Coverage files and reports are now
-  `nemo.eval_author.audit_coverage.v2` and
-  `nemo.eval_author.audit_coverage_report.v2` with `trace_format:
-  nemo-compass-trace` and `source_kind`, and tool-call evidence cites trace and
-  span IDs.
-- **NeMo Gym closure evidence** binds the selected rollout through the
-  `trace_load.v2` receipt and its normalized trace instead of a conversion
-  receipt. See
-  [Native NeMo Gym evidence](skills/eval-author-task-create/references/gym-evidence.md).
-- **Breaking: trace workspaces read Compass Traces.** `prepare --source <file>
-  --source-kind {atif,mlflow,gym,trace} [--row N] [--trace-id ID]` loads one
-  trace through the trace loader and writes `private/canonical.trace.json` and a
-  scrubbed `safe/trace.json` that still validates as a Compass `Trace`. Load Intake with
-  `trace_loading.py` first, then prepare its `traces.normalized.jsonl` with
-  `--source-kind trace`. The safe copy omits media and model token ids, drops
-  source attributes and pseudonymizes identifiers consistently. Tool calls whose
-  arguments, results or definitions hold a redacted or pseudonymized value are
-  not offered for exact replay. Candidates, construction, tool-call
-  fixtures and the evidence audit cite safe-trace turn and span ids instead of
-  ATIF step ids: `evidence_turns`, provenance `trace_turn`, `cutoff_turn_id`,
-  and `{span_id, call_id}` call evidence. See
-  [trace sources](skills/eval-author-inspect-trace/references/sources.md).
-  Schema changes:
+- **Breaking:** Ethos skills moved out of the bundled `skills/` directory into three skills (`ethos-orchestrate`, `ethos-explore`, and `ethos-write`) installed from the `nvidia/skills` catalog. Eval Author now installs 10 active skills instead of 11, and all workflows require uppercase `ETHOS.md`. See [Prerequisites](README.md#prerequisites).
+- **Breaking:** Harbor minimum version is now 0.24.0. All Harbor-backed skills share one runtime policy and reject older releases before native validators load. User-sim translation rejects target settings that stock ACP adapters ignore, and preflight checks version conflicts for agents selected by import path. See [Runtime prerequisites](skills/eval-author/references/runtime-prerequisites.md).
+- **Breaking:** Trace loading runs through one loader (`skills/eval-author/scripts/trace_loading.py`) backed by `nemo-compass` 0.2.1 from PyPI (trace contract v3, Python 3.12 and 3.13). It loads `atif`, `mlflow`, `gym`, `intake`, and `trace` sources and writes `nemo.eval_author.trace_load.v2` receipts. The loader rejects other Compass versions, Git or editable installs, and partially loaded runs. Intake queries the Intake service by workspace and time window with `NMP_ACCESS_TOKEN` instead of reading `nemo intake` CLI exports. See [Load local traces](docs/traces.md#load-local-traces).
+- **Breaking:** Audit coverage measurement (`measure.py`) reads ATIF, MLflow, NeMo Gym, and normalized traces through the Compass trace loader, so Harbor is no longer an audit dependency. Coverage files and reports use `nemo.eval_author.audit_coverage.v2` and `nemo.eval_author.audit_coverage_report.v2` with `trace_format: nemo-compass-trace` and `source_kind`. Tool-call evidence cites trace and span IDs.
+- **Breaking:** Trace workspaces read Compass `Trace` objects instead of ATIF through `prepare --source <file> --source-kind {atif,mlflow,gym,trace} [--row N] [--trace-id ID]`, which writes `private/canonical.trace.json` and a scrubbed `safe/trace.json`. The safe copy omits media and token IDs, drops source attributes, and pseudonymizes identifiers consistently, and exact replay skips tool calls with redacted or pseudonymized values. Candidates, construction, tool-call fixtures, and evidence audits cite safe-trace turn and span IDs (`evidence_turns`, `trace_turn`, `cutoff_turn_id`, and `{span_id, call_id}`). Load Intake with `trace_loading.py` first, then prepare `traces.normalized.jsonl` with `--source-kind trace`. See [trace sources](skills/eval-author-inspect-trace/references/sources.md).
 
   | Artifact | Old | New |
   | --- | --- | --- |
@@ -160,12 +47,26 @@ preview: workflows, skills, and saved artifacts may change between releases.
   | MCP scenario, schema overrides, evidence audit | v1 | v2 |
   | construction | v2 | v3 |
 
-  Run-input v3, validation v7, tool-access decisions v1 and publication review
-  v1 are unchanged.
-- **Breaking: verifier-cheat evidence v3.** The hidden-case read control also
-  reads a file the agent's user must be able to read, and passes only when that
-  read succeeds. Evidence uses `nemo.eval_author.verifier_cheat_evidence.v3` and
-  `harbor-verifier-cheats-v3`; don't combine it with v2 counts.
+  Run-input v3, validation v7, tool-access decisions v1, and publication review v1 stay unchanged.
+- **Breaking:** Saved task plans require the same design fields across first-eval and expansion, with an `interaction_type` on every task. Regenerate suites with incomplete plans or the former expansion task-row format. Reports show interaction types for both flows and warn when workflow state fails to load. See [First evaluations](docs/results.md#first-evaluations).
+- Generated `.eval-author/README.md` sections hold a short suite introduction and report links instead of task, run, and audit tables. Tables move to `.eval-author/report.html` and `.eval-author/report_markdown/` (`tasks.md`, `runs.md`, and `audits.md`), and the next refresh updates existing suites. See [Case and run catalog](docs/results.md#case-and-run-catalog).
+- Audit content validation rejects `.eval-author/README.md`, `report.html`, `report_markdown/*`, and legacy `audit-coverage-report.md` as bound evidence (`source_binding`) because publishing an audit rewrites them. Cite underlying tasks, runs, receipts, or measurements in `report-content.json` and drop existing report bindings.
+- NeMo Gym closure evidence binds selected rollouts through `trace_load.v2` receipts and normalized traces instead of conversion receipts. See [Native NeMo Gym evidence](skills/eval-author-task-create/references/gym-evidence.md).
+- Documentation, prompts, reports, and validation errors use **Verifier** consistently instead of alternating between grader and verifier. Report readers still accept legacy `Grader summary` and `Grading summary` headings.
+- Discover and Audit warn when tasks are not in Harbor or NeMo Gym format. Repository references point to `NVIDIA-NeMo/eval-author`, and [CONTRIBUTING.md](CONTRIBUTING.md) welcomes external code contributions.
+
+### Removed
+
+- **Breaking:** Bundled `skills/ethos` skill. Install `ethos-orchestrate`, `ethos-explore`, and `ethos-write` from `nvidia/skills`.
+- **Breaking:** ATIF converter skills (`gym-to-atif` and `mlflow-to-atif`), their `nemo.eval_author.gym_to_atif.v1` receipts, `--emit-atif`, and the NeMo Gym `ng-trajectory` CI route. ATIF is now an input format only.
+- **Breaking:** Live MLflow tracking server queries. Export traces locally and load the complete export.
+- **Breaking:** v1 audit coverage inputs in `report.py`. Re-measure existing traces to produce `nemo.eval_author.audit_coverage.v2` files.
+- **Breaking:** Legacy trace workspace paths: `record-validation --allow-aggregate-only` (every proof job needs per-check rows), summary v2/v3, run-input v1/v2/v3 and validation v6 workspaces, `private/workspace.json`, `construction.v1` and `construction.v2`, and historical trace construction imports. Trace workspaces refuse older formats, so run `prepare` in a new task directory. A native first-eval or task-create `construction.v2` contract becomes v3 after you change its schema ID and prepare task evidence again. See [importing existing artifacts](skills/eval-author/references/construction-plan.md#import-existing-artifacts-without-rewriting-evidence).
+- Retired `eval-author-adapt` skill directory.
+
+### Security
+
+- Locked dependency updates fix `CVE-2026-40217` (`litellm`), `CVE-2026-126360` (`opentelemetry`), `CVE-2026-0994` (`protobuf`), `CVE-2026-104874` (`multidict`), and `CVE-2026-101918` and `CVE-2026-102275` (`pyjwt`), and raise trust-store floors (`certifi>=2026.10.19` for `GHSA-6q48-6c7w-9gw2`).
 
 ## 0.1.0
 
