@@ -468,12 +468,82 @@ def _load_sim_modules(eval_author: Path) -> tuple[ModuleType, ModuleType, Module
     return sim_run, rubric_table, rubric_scoring
 
 
+def build_agent_run_data(
+    agent_table_dir: Path,
+    agent_label: str,
+    agent_case: str,
+    agent_probe: Path | None,
+    sim_mutation: dict[str, Any],
+    rubric_table: ModuleType,
+    method_definitions: Any,
+    rubric_ids: list[str],
+    method_ids: list[str],
+) -> dict[str, Any]:
+    assessment_path = agent_table_dir / "assessment.json"
+    assessment = json.loads(assessment_path.read_text(encoding="utf-8"))
+    report = assessment["report"]
+    agent_rows = {row["id"]: row for row in rubric_table.rows(report) + rubric_table.rows(report, method_definitions())}
+    sim_by_id = {c["id"]: c for c in sim_mutation["criteria"]}
+
+    criteria: list[dict[str, Any]] = []
+    for cid in rubric_ids + method_ids:
+        a_row = agent_rows[cid]
+        s_row = sim_by_id[cid]
+        criteria.append(
+            {
+                "id": cid,
+                "title": a_row["title"],
+                "level": a_row["level"],
+                "is_method": cid in method_ids,
+                "sim_score": s_row["mut_score"],
+                "agent_score": a_row["score"],
+                "strength": a_row["strength"],
+                "evidence": a_row["evidence"],
+                "reason": a_row["reason"],
+            }
+        )
+
+    rubric_only = [c for c in criteria if not c["is_method"]]
+    scored_count = sum(1 for c in rubric_only if c["agent_score"] is not None)
+    unassessed_count = len(rubric_only) - scored_count
+    zero_count = sum(1 for c in rubric_only if c["agent_score"] == 0)
+    agent_total = sum(c["agent_score"] or 0 for c in rubric_only)
+
+    probe_data: dict[str, str] | None = None
+    if agent_probe is not None:
+        parsed_probe = json.loads(agent_probe.read_text(encoding="utf-8"))
+        probe_data = {
+            "name": agent_probe.name,
+            "content": json.dumps(parsed_probe, indent=2, sort_keys=True),
+        }
+
+    return {
+        "label": agent_label,
+        "case": agent_case,
+        "scope": report.get("scope", "recorded-evidence-assessment"),
+        "total": agent_total,
+        "max_total": 3 * len(rubric_ids),
+        "sim_total": sim_mutation["mut_total"],
+        "scored_count": scored_count,
+        "unassessed_count": unassessed_count,
+        "zero_count": zero_count,
+        "method_score": agent_rows["METHOD-J1"]["score"],
+        "sim_method_score": sim_mutation["mut_method_score"],
+        "probe": probe_data,
+        "criteria": criteria,
+    }
+
+
 def build_demo_data(
     eval_author: Path,
     run_dir: Path,
     mutations: list[str],
     elapsed_sec: float,
     dashboard_url: str | None,
+    agent_table_dir: Path | None = None,
+    agent_label: str = "Blind agent run",
+    agent_case: str | None = None,
+    agent_probe: Path | None = None,
 ) -> dict[str, Any]:
     sim_run, rubric_table, rubric_scoring = _load_sim_modules(eval_author)
     canonical_definitions = rubric_scoring.canonical_definitions
@@ -616,6 +686,22 @@ def build_demo_data(
 
     refund_rules = build_refund_rules(base_files["environment/contract.json"])
 
+    agent_run: dict[str, Any] | None = None
+    if agent_table_dir is not None:
+        target_case = agent_case or mutations[0]
+        sim_match = next(m for m in mutation_entries if m["id"] == target_case)
+        agent_run = build_agent_run_data(
+            agent_table_dir=agent_table_dir,
+            agent_label=agent_label,
+            agent_case=target_case,
+            agent_probe=agent_probe,
+            sim_mutation=sim_match,
+            rubric_table=rubric_table,
+            method_definitions=method_definitions,
+            rubric_ids=rubric_ids,
+            method_ids=method_ids,
+        )
+
     return {
         "eval_author_rev": run_git_rev(eval_author),
         "elapsed_sec": round(elapsed_sec, 1),
@@ -635,6 +721,7 @@ def build_demo_data(
             "premises_note": base_premises.get("*", ""),
         },
         "mutations": mutation_entries,
+        "agent_run": agent_run,
     }
 
 
@@ -1017,6 +1104,7 @@ details summary {
       <a href="#step-b">B. Base task</a>
       <a href="#step-c">C. Mutated task</a>
       <a href="#step-d">D. Rubric scores</a>
+      <a href="#step-e" id="nav-step-e" style="display: none;">E. Agent run</a>
     </nav>
     <div class="mut-bar" id="mut-picker-wrap">
       <label for="mut-select">Mutation:</label>
@@ -1140,6 +1228,26 @@ details summary {
       <div class="cmd-box" id="repro-cmd"></div>
     </details>
   </section>
+
+  <section id="step-e" class="card" style="display: none;">
+    <div class="step-head">
+      <div>
+        <span class="step-tag">Step E</span>
+        <h2 id="agent-title">Blind agent run</h2>
+      </div>
+      <div class="btn-row" style="margin: 0;">
+        <button class="filter-btn active" id="btn-agent-scored" type="button">Scored and METHOD-J1</button>
+        <button class="filter-btn" id="btn-agent-all" type="button">All 23 checks and METHOD-J1</button>
+      </div>
+    </div>
+    <p class="lead">
+      A live agent inspected the mutated task blind with no simulated premises. It caught the core verifier bug,
+      ran its own local socket probe, and left uncollected checks Unassessed (U).
+    </p>
+    <div class="metrics" id="agent-metrics"></div>
+    <div id="agent-table-wrap"></div>
+    <div id="agent-probe-slot"></div>
+  </section>
 </main>
 
 <footer class="footer">
@@ -1153,6 +1261,7 @@ const DATA = __DEMO_DATA__;
 let activeMutIdx = 0;
 let activeBaseTab = "rules";
 let showAllCriteria = false;
+let showAllAgentCriteria = false;
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1421,6 +1530,82 @@ function renderActiveMutation() {
   `;
 }
 
+function renderAgentSection() {
+  const a = DATA.agent_run;
+  if (!a) return;
+
+  document.getElementById("nav-step-e").style.display = "inline-block";
+  document.getElementById("step-e").style.display = "block";
+  document.getElementById("agent-title").textContent = `Blind agent run: ${a.label} (${a.case})`;
+
+  document.getElementById("agent-metrics").innerHTML = `
+    <div class="metric warn">
+      <span class="label">Agent score (E2)</span>
+      <span class="val">${a.total} / ${a.max_total}</span>
+      <span class="sub">${a.scored_count} scored, ${a.unassessed_count} Unassessed (U)</span>
+    </div>
+    <div class="metric bad">
+      <span class="label">Defects at 0 / 3</span>
+      <span class="val">${a.zero_count} checks</span>
+      <span class="sub">Found blind from task and controls</span>
+    </div>
+    <div class="metric">
+      <span class="label">Simulation score (E1)</span>
+      <span class="val">${a.sim_total} / ${a.max_total}</span>
+      <span class="sub">All 23 scored with simulated premises</span>
+    </div>
+    <div class="metric warn">
+      <span class="label">METHOD-J1</span>
+      <span class="val">${fmtScore(a.method_score)} / 3</span>
+      <span class="sub">Recorded evidence, outside total</span>
+    </div>
+  `;
+
+  const btnScored = document.getElementById("btn-agent-scored");
+  const btnAll = document.getElementById("btn-agent-all");
+  const scoredRows = a.criteria.filter(c => c.agent_score !== null || c.is_method);
+  btnScored.textContent = `Scored and METHOD-J1 (${scoredRows.length})`;
+  btnScored.classList.toggle("active", !showAllAgentCriteria);
+  btnAll.classList.toggle("active", showAllAgentCriteria);
+
+  const visible = showAllAgentCriteria ? a.criteria : scoredRows;
+  document.getElementById("agent-table-wrap").innerHTML = `
+    <div class="table-wrap"><table>
+      <thead>
+        <tr>
+          <th style="width: 28%;">Check</th>
+          <th style="width: 13%;">Simulation (E1)</th>
+          <th style="width: 13%;">Agent (E2)</th>
+          <th style="width: 10%;">Evidence</th>
+          <th>Agent reason</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${visible.map(c => `
+          <tr class="${c.is_method ? "method-row" : c.agent_score === 0 ? "changed-row" : ""}">
+            <td>
+              <span class="crit-title">${esc(c.title)}</span>
+              <span class="mono">${esc(c.id)} (${esc(c.level)})</span>
+            </td>
+            <td>${scorePill(c.sim_score)}</td>
+            <td>${scorePill(c.agent_score)}</td>
+            <td><span class="mono">${c.strength ? `${esc(c.strength)}<br/>` : ""}${esc(c.evidence)}</span></td>
+            <td>${esc(c.reason)}</td>
+          </tr>
+        `).join("")}
+      </tbody>
+    </table></div>
+  `;
+
+  const probeSlot = document.getElementById("agent-probe-slot");
+  probeSlot.innerHTML = a.probe
+    ? `<details>
+         <summary>Agent socket probe output (${esc(a.probe.name)})</summary>
+         <pre class="code" style="margin-top: 8px;">${esc(a.probe.content)}</pre>
+       </details>`
+    : "";
+}
+
 function init() {
   document.getElementById("elapsed-sec").textContent = DATA.elapsed_sec;
   document.getElementById("repro-cmd").textContent = DATA.run_command;
@@ -1450,6 +1635,14 @@ function init() {
     showAllCriteria = true;
     renderActiveMutation();
   });
+  document.getElementById("btn-agent-scored").addEventListener("click", () => {
+    showAllAgentCriteria = false;
+    renderAgentSection();
+  });
+  document.getElementById("btn-agent-all").addEventListener("click", () => {
+    showAllAgentCriteria = true;
+    renderAgentSection();
+  });
 
   // Active step highlighting on scroll and click
   const navLinks = [...document.querySelectorAll(".step-nav a")];
@@ -1465,25 +1658,29 @@ function init() {
         if (e.isIntersecting) setActiveNav(e.target.id);
       }
     }, { rootMargin: "-20% 0px -65% 0px" });
-    ["step-a", "step-b", "step-c", "step-d"].forEach(id => {
+    ["step-a", "step-b", "step-c", "step-d", "step-e"].forEach(id => {
       const el = document.getElementById(id);
       if (el) obs.observe(el);
     });
   }
 
-  // Keyboard shortcuts 1-4 for fast live navigation
+  // Keyboard shortcuts 1-5 for fast live navigation
   window.addEventListener("keydown", e => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.target && ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
-    const map = { "1": "step-a", "2": "step-b", "3": "step-c", "4": "step-d" };
+    const map = { "1": "step-a", "2": "step-b", "3": "step-c", "4": "step-d", "5": "step-e" };
     if (map[e.key]) {
-      setActiveNav(map[e.key]);
-      document.getElementById(map[e.key])?.scrollIntoView({ behavior: "smooth" });
+      const target = document.getElementById(map[e.key]);
+      if (target && getComputedStyle(target).display !== "none") {
+        setActiveNav(map[e.key]);
+        target.scrollIntoView({ behavior: "smooth" });
+      }
     }
   });
 
   renderBaseSection();
   renderActiveMutation();
+  renderAgentSection();
 }
 
 init();
@@ -1542,6 +1739,70 @@ def validate_mutations(eval_author: Path, mutations: list[str]) -> list[str]:
     return mutations
 
 
+def validate_agent_inputs(
+    agent_table: Path | None,
+    agent_case: str | None,
+    agent_probe: Path | None,
+    mutations: list[str],
+    out_dir: Path,
+    eval_author: Path,
+) -> tuple[Path | None, str | None, Path | None]:
+    if agent_table is None:
+        if agent_probe is not None:
+            raise ValueError("--agent-probe requires --agent-table")
+        if agent_case is not None:
+            raise ValueError("--agent-case requires --agent-table")
+        return None, None, None
+
+    if ".." in agent_table.parts:
+        raise ValueError("--agent-table must not contain '..'")
+    expanded_table = agent_table.expanduser()
+    if expanded_table.is_symlink():
+        raise ValueError(f"--agent-table must not be a symlink: {expanded_table}")
+    resolved_table = expanded_table.resolve()
+    if resolved_table.is_relative_to(out_dir):
+        raise ValueError("--agent-table must be outside --output")
+    assessment_file = resolved_table / "assessment.json"
+    if not resolved_table.is_dir() or not assessment_file.is_file():
+        raise ValueError(
+            f"--agent-table must be a rubric_table.py output directory with assessment.json: {resolved_table}"
+        )
+    try:
+        parsed = json.loads(assessment_file.read_text(encoding="utf-8"))
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("report"), dict):
+            raise ValueError("invalid assessment.json")
+        _, rubric_table, rubric_scoring = _load_sim_modules(eval_author)
+        rubric_table.rows(parsed["report"])
+        rubric_table.rows(parsed["report"], rubric_scoring.method_definitions())
+    except (OSError, json.JSONDecodeError, ValueError, KeyError) as exc:
+        raise ValueError(f"invalid --agent-table assessment.json: {exc}") from exc
+
+    resolved_case = agent_case or mutations[0]
+    if resolved_case not in mutations:
+        raise ValueError(
+            f"--agent-case '{resolved_case}' must be one of the selected mutations: {', '.join(mutations)}"
+        )
+
+    resolved_probe: Path | None = None
+    if agent_probe is not None:
+        if ".." in agent_probe.parts:
+            raise ValueError("--agent-probe must not contain '..'")
+        expanded_probe = agent_probe.expanduser()
+        if expanded_probe.is_symlink():
+            raise ValueError(f"--agent-probe must not be a symlink: {expanded_probe}")
+        resolved_probe = expanded_probe.resolve()
+        if resolved_probe.is_relative_to(out_dir):
+            raise ValueError("--agent-probe must be outside --output")
+        if not resolved_probe.is_file():
+            raise ValueError(f"--agent-probe file not found: {resolved_probe}")
+        try:
+            json.loads(resolved_probe.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"invalid --agent-probe JSON: {exc}") from exc
+
+    return resolved_table, resolved_case, resolved_probe
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -1568,6 +1829,28 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional link to the full Eval Author rubric dashboard (?view=rubric).",
     )
     parser.add_argument(
+        "--agent-table",
+        type=Path,
+        default=None,
+        help="Optional rubric_table.py output directory for a recorded blind agent run (adds Step E).",
+    )
+    parser.add_argument(
+        "--agent-label",
+        default="Blind agent run",
+        help="Display label for Step E when --agent-table is supplied.",
+    )
+    parser.add_argument(
+        "--agent-case",
+        default=None,
+        help="Mutation ID that the agent assessed (defaults to the first selected mutation).",
+    )
+    parser.add_argument(
+        "--agent-probe",
+        type=Path,
+        default=None,
+        help="Optional JSON probe file written by the agent (shown under Step E).",
+    )
+    parser.add_argument(
         "--overwrite",
         action="store_true",
         help="Replace an existing output directory.",
@@ -1587,6 +1870,9 @@ def main(argv: list[str] | None = None) -> int:
         out_dir = validate_output_path(args.output, eval_author)
         dashboard_url = validate_dashboard_url(args.dashboard_url) if args.dashboard_url is not None else None
         validate_mutations(eval_author, mutations)
+        agent_table, agent_case, agent_probe = validate_agent_inputs(
+            args.agent_table, args.agent_case, args.agent_probe, mutations, out_dir, eval_author
+        )
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -1617,7 +1903,17 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(proc.stderr)
         return proc.returncode
 
-    data = build_demo_data(eval_author, run_dir, mutations, elapsed, dashboard_url)
+    data = build_demo_data(
+        eval_author,
+        run_dir,
+        mutations,
+        elapsed,
+        dashboard_url,
+        agent_table_dir=agent_table,
+        agent_label=args.agent_label,
+        agent_case=agent_case,
+        agent_probe=agent_probe,
+    )
     demo_html = out_dir / "demo.html"
     demo_html.write_text(render_html(data), encoding="utf-8")
 

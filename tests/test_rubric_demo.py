@@ -153,3 +153,65 @@ def test_demo_builds_single_page_html_including_missing_contract(tmp_path: Path)
     assert by_id["missing-contract"]["control_diff"]["error"] is True
     assert by_id["missing-contract"]["control_diff"]["verdict_flips"] == 0
     assert by_id["missing-contract"]["unassessed_count"] == 3
+    assert payload["agent_run"] is None
+
+
+def test_demo_attaches_optional_agent_run_as_step_e(tmp_path: Path) -> None:
+    # First generate a real rubric_table.py assessment directory via demo's simulation run.
+    seed_dir = tmp_path / "seed"
+    assert demo.main(["--output", str(seed_dir), "--mutation", "completion-only"]) == 0
+    agent_table_dir = seed_dir / "simulation-run/completion-only/table"
+    probe_file = tmp_path / "probe.json"
+    probe_file.write_text(json.dumps({"observations": [{"probe": "call", "ok": True}]}), encoding="utf-8")
+
+    out_dir = tmp_path / "with-agent"
+    rc = demo.main(
+        [
+            "--output",
+            str(out_dir),
+            "--mutation",
+            "completion-only",
+            "--agent-table",
+            str(agent_table_dir),
+            "--agent-label",
+            "gpt-5.6-luna (blind run)",
+            "--agent-case",
+            "completion-only",
+            "--agent-probe",
+            str(probe_file),
+        ]
+    )
+    assert rc == 0
+
+    content = (out_dir / "demo.html").read_text(encoding="utf-8")
+    assert all(ord(ch) < 128 for ch in content)
+    assert 'id="step-e"' in content
+    payload = _extract_embedded_data(content)
+    agent = payload["agent_run"]
+    assert agent is not None
+    assert agent["label"] == "gpt-5.6-luna (blind run)"
+    assert agent["case"] == "completion-only"
+    assert agent["total"] == 46
+    assert agent["probe"]["name"] == "probe.json"
+    assert '"probe": "call"' in agent["probe"]["content"]
+
+
+def test_invalid_agent_inputs_do_not_delete_existing_output(tmp_path: Path) -> None:
+    existing = tmp_path / "keep-me"
+    existing.mkdir()
+    sentinel = existing / "sentinel.txt"
+    sentinel.write_text("preserve", encoding="utf-8")
+
+    bad_table = tmp_path / "empty-table"
+    bad_table.mkdir()
+    (bad_table / "assessment.json").write_text('{"report": {}}', encoding="utf-8")
+
+    for bad_args in (
+        ["--output", str(existing), "--overwrite", "--agent-table", str(bad_table)],
+        ["--output", str(existing), "--overwrite", "--agent-case", "completion-only"],
+        ["--output", str(existing), "--overwrite", "--agent-table", str(existing)],
+    ):
+        with pytest.raises(SystemExit) as excinfo:
+            demo.main(bad_args)
+        assert excinfo.value.code != 0
+        assert sentinel.read_text(encoding="utf-8") == "preserve"

@@ -52,7 +52,7 @@ To generate a single-page HTML walkthrough covering the overview, base refund ru
 uv run --locked python -B tools/rubric_base_simulation/demo.py --output "$HOME/rubric-runs/demo" --open
 ```
 
-Pass `--mutation <id>` one or more times to select specific mutations. Omit `--mutation` to include the four default contrasts (`completion-only`, `approval-after-effect`, `unpinned-image`, and `undisclosed-self-corroboration`).
+Pass `--mutation <id>` one or more times to select specific mutations. Omit `--mutation` to include the four default contrasts (`completion-only`, `approval-after-effect`, `unpinned-image`, and `undisclosed-self-corroboration`). Pass `--agent-table <dir>` (with optional `--agent-label`, `--agent-case`, and `--agent-probe`) to append Step E comparing a recorded `rubric_table.py` agent run against the simulated scores.
 
 ## Verification-integrity checks
 
