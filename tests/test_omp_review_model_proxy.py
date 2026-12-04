@@ -248,7 +248,7 @@ def test_omp_closing_a_stream_is_not_reported_as_an_upstream_error(start):
         handler.wfile.write(b'data: {"type": "message_start", "message": {}}\n\n')
         handler.wfile.flush()
         closed.wait(5)
-        for _ in range(50):
+        for _ping in range(50):
             handler.wfile.write(b'data: {"type": "ping"}\n\n')
             handler.wfile.flush()
             time.sleep(0.01)
