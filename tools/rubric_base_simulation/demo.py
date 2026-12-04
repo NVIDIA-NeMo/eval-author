@@ -1608,7 +1608,7 @@ function renderAgentSection() {
       <span class="sub">Found blind from task and controls</span>
     </div>
     <div class="metric">
-      <span class="label">Simulation score (E1)</span>
+      <span class="label">${esc(a.case)} sim (E1)</span>
       <span class="val">${a.sim_total} / ${a.max_total}</span>
       <span class="sub">All 23 scored with simulated premises</span>
     </div>
@@ -1632,7 +1632,7 @@ function renderAgentSection() {
       <thead>
         <tr>
           <th style="width: 28%;">Check</th>
-          <th style="width: 13%;">Simulation (E1)</th>
+          <th style="width: 15%;">${esc(a.case)} sim (E1)</th>
           <th style="width: 13%;">Agent (E2)</th>
           <th style="width: 10%;">Evidence</th>
           <th>Agent reason</th>
