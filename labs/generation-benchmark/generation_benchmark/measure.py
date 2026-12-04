@@ -50,6 +50,17 @@ JOB_NAME = "run-0001"
 # Per trial, the files stage 4 reads. Harbor writes the verifier reward as reward.txt or reward.json.
 JOB_RECEIPT_TRIAL_FILES = ("result.json", "agent/trajectory.json", "verifier/reward.txt", "verifier/reward.json")
 _UNRUN_OUTCOMES: tuple[Stage4Outcome, ...] = ("oracle_failed", "nop_no_reward", "agent_error", "agent_no_trace")
+SANDBOX_UNSAFE_RULES = frozenset(
+    {
+        "invalid_directory",
+        "non_ordinary_entry",
+        "compose_file",
+        "invalid_task_toml",
+        "template",
+        "mcp_servers",
+        "docker_image",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -94,11 +105,17 @@ def _agent_configs(lc: LoadedCase) -> dict[Stage4Agent, AgentConfig]:
     }
 
 
-def _load_harbor_tasks(tasks_root: Path, task_ids: list[str]) -> tuple[dict[str, HarborTask], dict[str, str]]:
-    """Split *task_ids* into tasks Harbor loads and the load error for each one it cannot start a trial on."""
+def _load_harbor_tasks(
+    tasks_root: Path, task_ids: list[str], rules: dict[str, list[str]]
+) -> tuple[dict[str, HarborTask], dict[str, str]]:
+    """Split *task_ids* into safe tasks Harbor loads and the error for each task that must not or cannot run."""
     loaded: dict[str, HarborTask] = {}
     errors: dict[str, str] = {}
     for task_id in task_ids:
+        unsafe = [rule for rule in rules.get(task_id, ()) if rule in SANDBOX_UNSAFE_RULES]
+        if unsafe:
+            errors[task_id] = f"refused to run unsafe bundle on host: {', '.join(unsafe)}"
+            continue
         try:
             loaded[task_id] = HarborTask(tasks_root / task_id)
         except (OSError, ValueError) as exc:
@@ -415,7 +432,7 @@ def _reuse_measured(
     results = Stage4Results.model_validate(read_json(results_path))
 
     rules = _structural_rules(paths, subset, existing.generated_tasks)
-    harbor_tasks, load_errors = _load_harbor_tasks(paths.tasks_root, _measured_ids(rules))
+    harbor_tasks, load_errors = _load_harbor_tasks(paths.tasks_root, _measured_ids(rules), rules)
     rows = _collect_rows(lc=inputs.lc, case_dir=inputs.case_dir, paths=paths, harbor_tasks=harbor_tasks, rules=rules)
     if rows != results.execution_results or sorted(load_errors) != sorted(results.harbor_load_errors):
         raise _changed(case_id, results_path)
@@ -450,7 +467,7 @@ def _run_measured(
 ) -> Stage4SubsetReceipt:
     lc = inputs.lc
     case_id = lc.definition.case_id
-    harbor_tasks, load_errors = _load_harbor_tasks(paths.tasks_root, _measured_ids(rules))
+    harbor_tasks, load_errors = _load_harbor_tasks(paths.tasks_root, _measured_ids(rules), rules)
 
     configs = _agent_configs(lc)
     job_receipts: dict[Stage4Agent, dict[str, str]] = {}

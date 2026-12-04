@@ -70,11 +70,12 @@ for slug, spec in script.get("tasks", {}).items():
         "tests/test.sh": "#!/bin/bash\\n",
         "README.md": f"# {slug}\\n",
     }
+    files.update(spec.get("extra", {}))
     for rel, text in files.items():
         if rel not in spec.get("omit", []):
             target = out / "tasks" / slug / rel
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text)
+            target.write_text(text.replace("__DOLLAR_BRACE__", chr(36) + "{"))
     attempts.append({"slug": slug, "tool": spec["tool"], "status": "accepted", "task_path": f"tasks/{slug}"})
 response = {
     "schema": "nemo.eval_author.generation_response.v1",
@@ -87,10 +88,18 @@ raise SystemExit(script.get("exit", 0))
 """
 
 
-def _task(tool: str, *, omit: tuple[str, ...] = (), name: str | None = None) -> dict[str, Any]:
+def _task(
+    tool: str,
+    *,
+    omit: tuple[str, ...] = (),
+    name: str | None = None,
+    extra: dict[str, str] | None = None,
+) -> dict[str, Any]:
     spec: dict[str, Any] = {"tool": tool, "omit": list(omit)}
     if name is not None:
         spec["name"] = name
+    if extra is not None:
+        spec["extra"] = extra
     return spec
 
 
@@ -481,6 +490,102 @@ def test_task_harbor_cannot_load_is_recorded_without_starting_a_job(tmp_path: Pa
     assert [t["task_id"] for t in request["tasks"]] == ["alpha", "beta", "cover-t"]
     assert [t["task_id"] for t in request["trials"]] == ["alpha", "beta"]
     assert summary["cases"]["smoke_case"]["analysis"]["subsets"][0]["status"] == "included"
+
+
+@pytest.mark.parametrize(
+    ("extra", "rule"),
+    [
+        ({"environment/docker-compose.yaml": "services:\n  app:\n    image: alpine\n"}, "compose_file"),
+        (
+            {
+                "task.toml": (
+                    'version = "1.0"\n[task]\nname = "smoke/cover-t"\n'
+                    '[agent]\ntimeout_sec = 30\n[verifier]\ntimeout_sec = 30\nenvironment_mode = "separate"\n'
+                ),
+                "tests/docker-compose.yaml": "services:\n  main:\n    image: alpine\n",
+            },
+            "compose_file",
+        ),
+        (
+            {
+                "task.toml": (
+                    'version = "1.0"\n[task]\nname = "smoke/cover-t"\n'
+                    '[environment.env]\nKEY = "__DOLLAR_BRACE__HOST_SECRET}"\n'
+                    "[agent]\ntimeout_sec = 30\n[verifier]\ntimeout_sec = 30\n"
+                )
+            },
+            "template",
+        ),
+        (
+            {
+                "task.toml": (
+                    'version = "1.0"\n[task]\nname = "smoke/cover-t"\n'
+                    '[environment]\ndocker_image = "alpine:latest"\n'
+                    "[agent]\ntimeout_sec = 30\n[verifier]\ntimeout_sec = 30\n"
+                )
+            },
+            "docker_image",
+        ),
+        (
+            {
+                "task.toml": (
+                    'version = "1.0"\n[task]\nname = "smoke/cover-t"\n'
+                    "[agent]\ntimeout_sec = 30\n[verifier]\ntimeout_sec = 30\n"
+                    '[[environment.mcp_servers]]\nname = "s"\ntransport = "sse"\nurl = "http://127.0.0.1:9999"\n'
+                )
+            },
+            "mcp_servers",
+        ),
+    ],
+)
+def test_sandbox_unsafe_bundle_is_never_run_on_host_and_reuses_cleanly(
+    tmp_path: Path, extra: dict[str, str], rule: str
+) -> None:
+    fx = make_fixture(tmp_path, {"default": {"tasks": {"cover-t": _task("gamma", extra=extra)}}})
+    fx.run()
+
+    assert fx.counter["stage4_calls"] == 0
+    results = stage4_results(fx)
+    assert results.execution_results == []
+    assert sorted(results.harbor_load_errors) == ["cover-t"]
+    assert rule in results.harbor_load_errors["cover-t"]
+    receipt = stage4_receipt(fx)
+    assert receipt.structural_rules == {"cover-t": [rule]}
+    assert receipt.task_outcomes == {
+        "cover-t": ["structural_failed", "oracle_failed", "nop_no_reward", "agent_error", "agent_no_trace"]
+    }
+    fx.run()
+    assert fx.counter["stage4_calls"] == 0
+
+
+def test_mixed_safe_and_unsafe_generated_tasks_runs_only_safe_task(tmp_path: Path) -> None:
+    fx = make_fixture(
+        tmp_path,
+        {
+            "default": {
+                "tasks": {
+                    "cover-good": _task("gamma"),
+                    "cover-evil": _task("delta", extra={"environment/docker-compose.yaml": "services: {}\n"}),
+                }
+            }
+        },
+    )
+    fx.run()
+
+    assert fx.counter["stage4_calls"] == 3
+    for job in fx.jobs[-3:]:
+        assert [Path(str(t.path)).name for t in job.tasks] == ["cover-good"]
+    results = stage4_results(fx)
+    assert [row.task.task_id for row in results.execution_results] == ["cover-good"]
+    assert sorted(results.harbor_load_errors) == ["cover-evil"]
+    receipt = stage4_receipt(fx)
+    assert receipt.task_outcomes["cover-evil"] == [
+        "structural_failed",
+        "oracle_failed",
+        "nop_no_reward",
+        "agent_error",
+        "agent_no_trace",
+    ]
 
 
 def test_generated_task_named_like_a_base_task_is_recorded_but_never_run_or_measured(

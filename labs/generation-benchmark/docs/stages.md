@@ -111,10 +111,10 @@ A metric command that exits zero and writes a null score records `M(B)` as `unav
    - The directory name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`.
    - The directory name equals the last `/`-separated component of `[task].name`.
    - The directory name is not a task id in `Bᵢ`. The recorded rule is `id_collision`. A colliding directory stays in `Gᵢ` as generator output, but steps 2 and 4 do not run or measure it, so task ids stay unique.
-   - The bundle has no compose file in `environment/`, no `${…}` template in `[environment].env`, `[verifier]`, `[solution]`, or any `[[steps]]` entry of `task.toml`, no `mcp_servers`, and no prebuilt `docker_image` (including in a verifier environment). A `${…}` in a shell script or other bundle file is not a failure.
+   - The bundle has no compose file in `environment/`, `tests/`, or `steps/<step>/tests/`, no `${…}` template in `[environment].env`, `[verifier]`, `[solution]`, or any `[[steps]]` entry of `task.toml`, no `mcp_servers`, and no prebuilt `docker_image` (including in a verifier environment). A `${…}` in a shell script or other bundle file is not a failure.
 
    `check_task_directory(path, task_ids)` in `generation_benchmark/validation.py` returns the failing rules by name, so a generator author can run it on a task directory.
-2. Run three host Harbor jobs on the `Gᵢ` directories not recorded `id_collision`. Harbor cannot start a trial on a directory it cannot load, such as one without `task.toml`. That directory gets no trial. It records `oracle_failed`, `nop_no_reward`, `agent_error`, and `agent_no_trace`. `A` writes `agents/agent/`, `oracle` writes `agents/oracle/`, and `nop` writes `agents/nop/`, under `execution-gen/<subset-dir>/execution/`.
+2. Run three host Harbor jobs on the `Gᵢ` directories not recorded `id_collision`. Harbor cannot start a trial on a directory it cannot load, such as one without `task.toml`, and stage 4 refuses to run a directory that breaks a bundle-safety rule (compose file, `task.toml` template, `mcp_servers`, prebuilt `docker_image`, or non-ordinary entry) on the host. That directory gets no trial. It records `oracle_failed`, `nop_no_reward`, `agent_error`, and `agent_no_trace`. `A` writes `agents/agent/`, `oracle` writes `agents/oracle/`, and `nop` writes `agents/nop/`, under `execution-gen/<subset-dir>/execution/`.
 3. Record each task's outcomes. A failed check stays in `Gᵢ`.
 
    | Recorded outcome | When |
