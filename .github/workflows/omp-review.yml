@@ -105,7 +105,7 @@ jobs:
           OMP_REVIEW_MINUTES: "60"
           OMP_REVIEW_RUNTIME: runsc
           TMPDIR: ${{ runner.temp }}/omp-scratch
-        run: bash trusted/tools/omp-review/run.sh --repo "$GITHUB_WORKSPACE/pr" --context "$RUNNER_TEMP/omp-review/context" --out "$RUNNER_TEMP/omp-scratch/out" --status "$RUNNER_TEMP/omp-review/status.json"
+        run: bash trusted/tools/omp-review/run.sh --repo "$GITHUB_WORKSPACE/pr" --context "$RUNNER_TEMP/omp-review/context" --out "$RUNNER_TEMP/omp-scratch/out" --status "$RUNNER_TEMP/omp-review/status.json" --logs "$RUNNER_TEMP/omp-review/logs"
       # Runs even if run.sh was killed before its own cleanup: stop every sandbox container (the model proxy holds
       # the key), then pass on review.json only if it is a small regular file. upload-artifact follows symlinks.
       # status.json is written by run.sh on the host, outside the sandbox.
@@ -127,6 +127,15 @@ jobs:
             ${{ runner.temp }}/omp-review/upload/review.json
             ${{ runner.temp }}/omp-review/upload/status.json
           retention-days: 1
+          if-no-files-found: ignore
+      # Diagnostics for maintainers: sidecar logs and an archive of regular files from the sandbox, packed by run.sh.
+      # The post job never downloads this artifact.
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: omp-review-logs
+          path: ${{ runner.temp }}/omp-review/logs
+          retention-days: 14
           if-no-files-found: ignore
 
   # The post job removes the omp-review label, but it skips cancelled reviews; remove it here so a re-run only

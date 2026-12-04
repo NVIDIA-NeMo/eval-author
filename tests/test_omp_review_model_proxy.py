@@ -7,6 +7,7 @@ import http.client
 import json
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -201,29 +202,71 @@ def test_incomplete_stream_is_charged_its_reservation(start):
     assert snapshot["spent_usd"] == 8 and snapshot["upstream_failures"] == {"incomplete_stream": 1}
 
 
-def status_reply(status: int) -> Callable[[BaseHTTPRequestHandler, dict[str, Any]], None]:
+def status_reply(status: int, message: str = "") -> Callable[[BaseHTTPRequestHandler, dict[str, Any]], None]:
     def respond(handler: BaseHTTPRequestHandler, _: dict[str, Any]) -> None:
-        handler.send_error(status)
+        handler.send_error(status, message or None)
 
     return respond
 
 
 @pytest.mark.parametrize(
-    ("respond", "status", "failure"),
+    ("respond", "status", "failure", "detail"),
     [
-        (status_reply(429), 429, "429"),
+        (status_reply(429, "Rate limit exceeded"), 429, "429", "Rate limit exceeded"),
         (sse_reply([{"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}]), 200,
-         "overloaded_error"),
-        (sse_reply([{"type": "error", "error": {"type": "Bad Type!"}}]), 200, "stream_error"),
+         "overloaded_error", '"message": "Overloaded"'),
+        (sse_reply([{"type": "error", "error": {"type": "Bad Type!"}}]), 200, "stream_error", "Bad Type!"),
     ],
     ids=["http-status", "stream-error", "unnamed-stream-error"],
 )  # fmt: skip
-def test_counts_failed_upstream_calls_by_cause(start, respond, status: int, failure: str):
+def test_records_failed_upstream_calls_with_cause_and_detail(start, respond, status: int, failure: str, detail: str):
     server, _ = start(respond)
 
     assert call(server)[0] == status
     assert call(server)[0] == status
-    assert server.meter.snapshot()["upstream_failures"] == {failure: 2}
+    snapshot = server.meter.snapshot()
+    assert snapshot["upstream_failures"] == {failure: 2}
+    assert snapshot["first_upstream_error"]["cause"] == failure and detail in snapshot["first_upstream_error"]["detail"]
+
+
+def test_redacts_the_key_from_recorded_and_logged_errors(start, capsys):
+    server, _ = start(status_reply(401, "invalid key sk-real"))
+
+    assert call(server)[0] == 401
+    detail = server.meter.snapshot()["last_upstream_error"]["detail"]
+    assert "invalid key [redacted]" in detail
+    assert "sk-real" not in detail + capsys.readouterr().err
+
+
+def test_omp_closing_a_stream_is_not_reported_as_an_upstream_error(start):
+    closed = threading.Event()
+
+    def respond(handler: BaseHTTPRequestHandler, _: dict[str, Any]) -> None:
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.end_headers()
+        handler.wfile.write(b'data: {"type": "message_start", "message": {}}\n\n')
+        handler.wfile.flush()
+        closed.wait(5)
+        for _ in range(50):
+            handler.wfile.write(b'data: {"type": "ping"}\n\n')
+            handler.wfile.flush()
+            time.sleep(0.01)
+
+    server, _ = start(respond)
+    connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+    connection.request("POST", "/v1/messages", body=json.dumps({"model": MODEL, "max_tokens": 8, "messages": []}))
+    response = connection.getresponse()
+    response.readline()
+    response.close()
+    closed.set()
+    deadline = time.monotonic() + 5
+    while server.meter.snapshot()["requests"] < 1 and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+    snapshot = server.meter.snapshot()
+    assert snapshot["upstream_failures"] == {"client_closed": 1}
+    assert snapshot["first_upstream_error"] is None and snapshot["last_upstream_error"] is None
 
 
 def test_concurrent_calls_wait_instead_of_jointly_overshooting(start):
@@ -250,4 +293,4 @@ def test_concurrent_calls_wait_instead_of_jointly_overshooting(start):
         thread.join(10)
 
     assert results == [200, 200] and peak[0] == 1 and len(upstream.requests) == 2
-    assert server.meter.snapshot()["spent_usd"] == 4
+    assert server.meter.snapshot()["spent_usd"] == 4 and server.meter.snapshot()["peak_in_flight"] == 1

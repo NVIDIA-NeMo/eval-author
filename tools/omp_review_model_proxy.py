@@ -70,6 +70,11 @@ USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", 
 CACHE_SPLIT_FIELDS = ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
 # Upstream error types recorded by name; anything else is recorded as "stream_error".
 ERROR_TYPE = re.compile(r"[a-z_]{1,64}")
+# Upstream text kept per failed call: in the proxy log, and in the run status the failure review shows.
+MAX_DETAIL = 2000
+STATUS_DETAIL = 300
+# Logged for every call so a failure can be traced in Inference Hub and the provider behind it.
+REQUEST_ID_HEADERS = {"request-id", "x-request-id", "x-litellm-call-id", "x-amzn-requestid"}
 
 
 @dataclass(frozen=True)
@@ -136,6 +141,7 @@ class Usage:
         self.tokens: dict[str, int] = {}
         self.complete = False
         self.error: str | None = None
+        self.error_event = ""
 
     def merge(self, usage: Any, *, final: bool) -> None:
         if not isinstance(usage, dict):
@@ -167,14 +173,7 @@ class Usage:
             error = event.get("error")
             kind = error.get("type") if isinstance(error, dict) else None
             self.error = kind if isinstance(kind, str) and ERROR_TYPE.fullmatch(kind) else "stream_error"
-
-    def failure(self, status: int) -> str | None:
-        """Why a relayed call failed: no upstream response, an HTTP error status, a stream error, or a cut stream."""
-        if not status:
-            return "connection"
-        if status != 200:
-            return str(status)
-        return self.error or (None if self.complete else "incomplete_stream")
+            self.error_event = line[5:].strip().decode(errors="replace")[:MAX_DETAIL]
 
     def feed_body(self, body: bytes) -> None:
         try:
@@ -198,6 +197,16 @@ class Usage:
         )
 
 
+@dataclass(frozen=True)
+class Outcome:
+    """What one relayed call cost and, when it failed, why."""
+
+    cost: float
+    hub_key_spend: float | None = None
+    failure: str | None = None
+    detail: str = ""
+
+
 class Meter:
     """Run budget: spent (settled) plus reserved (in flight) never exceeds the budget at admission."""
 
@@ -207,8 +216,12 @@ class Meter:
         self.reserved = 0.0
         self.requests = 0
         self.refused = 0
+        self.in_flight = 0
+        self.peak_in_flight = 0
         self.hub_key_spend: list[float] = []
         self.upstream_failures: dict[str, int] = {}
+        self.first_error: dict[str, str] | None = None
+        self.last_error: dict[str, str] | None = None
         self._condition = threading.Condition()
 
     def admit(self, amount: float, wait_seconds: float) -> bool:
@@ -220,6 +233,8 @@ class Meter:
                     return False
                 if self.spent + self.reserved + amount <= self.budget:
                     self.reserved += amount
+                    self.in_flight += 1
+                    self.peak_in_flight = max(self.peak_in_flight, self.in_flight)
                     return True
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -227,15 +242,21 @@ class Meter:
                     return False
                 self._condition.wait(remaining)
 
-    def settle(self, reservation: float, cost: float, hub_key_spend: float | None, failure: str | None) -> None:
+    def settle(self, reservation: float, outcome: Outcome) -> None:
         with self._condition:
             self.reserved -= reservation
-            self.spent += cost
+            self.in_flight -= 1
+            self.spent += outcome.cost
             self.requests += 1
-            if hub_key_spend is not None:
-                self.hub_key_spend.append(hub_key_spend)
-            if failure is not None:
-                self.upstream_failures[failure] = self.upstream_failures.get(failure, 0) + 1
+            if outcome.hub_key_spend is not None:
+                self.hub_key_spend.append(outcome.hub_key_spend)
+            if outcome.failure is not None:
+                self.upstream_failures[outcome.failure] = self.upstream_failures.get(outcome.failure, 0) + 1
+            # omp closing a call is a consequence, not a cause, so it never becomes the reported error.
+            if outcome.failure not in {None, "client_closed"}:
+                error = {"cause": outcome.failure, "detail": outcome.detail[:STATUS_DETAIL]}
+                self.first_error = self.first_error or error
+                self.last_error = error
             self._condition.notify_all()
 
     def snapshot(self) -> dict[str, Any]:
@@ -251,7 +272,10 @@ class Meter:
                 "requests": self.requests,
                 "refused": self.refused,
                 "hub_key_spend_delta_usd": round(hub_delta, 6) if hub_delta > 0 else None,
+                "peak_in_flight": self.peak_in_flight,
                 "upstream_failures": dict(sorted(self.upstream_failures.items())),
+                "first_upstream_error": self.first_error,
+                "last_upstream_error": self.last_error,
             }
 
 
@@ -299,14 +323,14 @@ class Handler(BaseHTTPRequestHandler):
             self._error(402, "billing_error", f"the omp review budget of ${config.budget_usd:.2f} is spent")
             return
         try:
-            cost, hub_key_spend, failure = self._forward(body, query, reservation)
-        except BaseException:
-            self.server.meter.settle(reservation, reservation, None, "proxy_error")
+            outcome = self._forward(body, query, reservation)
+        except BaseException as error:
+            self.server.meter.settle(reservation, Outcome(reservation, None, "proxy_error", repr(error)))
             raise
-        self.server.meter.settle(reservation, cost, hub_key_spend, failure)
+        self.server.meter.settle(reservation, outcome)
 
-    def _forward(self, body: bytes, query: str, reservation: float) -> tuple[float, float | None, str | None]:
-        """Relay one call; return its metered cost (a 200 with incomplete usage costs the reservation) and failure."""
+    def _forward(self, body: bytes, query: str, reservation: float) -> Outcome:
+        """Relay one call and log it; a 200 with incomplete usage costs the reservation."""
         config = self.server.config
         connection: http.client.HTTPConnection
         if config.upstream_https:
@@ -327,29 +351,28 @@ class Handler(BaseHTTPRequestHandler):
             "Content-Length": str(len(body)),
         }
         usage = Usage()
-        status = 0
-        hub_key_spend = None
+        status, detail, client_closed, hub_key_spend = 0, "", False, None
+        upstream_headers: list[tuple[str, str]] = []
+        started = time.monotonic()
         try:
             connection.request("POST", MESSAGES_PATH + (f"?{query}" if query else ""), body=body, headers=headers)
             response = connection.getresponse()
             status = response.status
+            upstream_headers = response.getheaders()
             hub_key_spend = _number(response.getheader("x-litellm-key-spend"))
-            self.send_response(status, response.reason)
-            for name, value in response.getheaders():
-                if name.lower() not in SKIPPED_RESPONSE_HEADERS:
-                    self.send_header(name, value)
-            self.send_header("Connection", "close")
-            self.end_headers()
-            if "text/event-stream" in (response.getheader("Content-Type") or ""):
-                while line := response.readline():
-                    usage.feed_event(line)
-                    self.wfile.write(line)
-                    self.wfile.flush()
-            else:
+            client_closed = not self._send_head(status, response.reason, upstream_headers)
+            streaming = "text/event-stream" in (response.getheader("Content-Type") or "")
+            while streaming and not client_closed and (line := response.readline()):
+                usage.feed_event(line)
+                client_closed = not self._send(line)
+            if not streaming:
                 data = response.read()
                 usage.feed_body(data)
-                self.wfile.write(data)
+                if status != 200:
+                    detail = data[:MAX_DETAIL].decode(errors="replace")
+                client_closed = not self._send(data) or client_closed
         except (OSError, http.client.HTTPException) as error:
+            detail = f"{type(error).__name__}: {error}"
             if not status:
                 self._error(502, "api_error", f"model upstream failed ({type(error).__name__})")
         finally:
@@ -357,9 +380,59 @@ class Handler(BaseHTTPRequestHandler):
         cost = usage.cost(config.prices)
         if status == 200 and not usage.complete:
             cost = max(cost, reservation)
-        failure = usage.failure(status)
-        self.log_message("%s %d %s cost $%.4f tokens %s", MESSAGES_PATH, status, failure, cost, usage.tokens)
-        return cost, hub_key_spend, failure
+        failure: str | None = None
+        if not status:
+            failure = "connection"
+        elif status != 200:
+            failure = str(status)
+        elif usage.error:
+            failure, detail = usage.error, usage.error_event
+        elif usage.complete:
+            detail = ""
+        elif client_closed:
+            failure = "client_closed"
+        else:
+            failure, detail = "incomplete_stream", detail or "the stream ended before message_delta"
+        detail = detail.replace(config.key, "[redacted]")
+        ids = {name: value for name, value in upstream_headers if name.lower() in REQUEST_ID_HEADERS}
+        fields = [
+            f"status={status}",
+            f"failure={failure}",
+            f"seconds={time.monotonic() - started:.1f}",
+            f"in_flight={self.server.meter.in_flight}",
+            f"request_bytes={len(body)}",
+            f"cost=${cost:.4f}",
+            f"tokens={json.dumps(usage.tokens)}",
+            f"ids={json.dumps(ids)}",
+        ]
+        if failure:
+            kept = {name: value for name, value in upstream_headers if name.lower() != "set-cookie"}
+            fields.append(f"detail={json.dumps(detail)}")
+            fields.append(f"headers={json.dumps(kept).replace(config.key, '[redacted]')}")
+        self.log_message("%s %s", MESSAGES_PATH, " ".join(fields))
+        return Outcome(cost, hub_key_spend, failure, detail)
+
+    def _send_head(self, status: int, reason: str, headers: list[tuple[str, str]]) -> bool:
+        """Relay the upstream status line and headers; False when omp has closed the call."""
+        self.send_response(status, reason)
+        for name, value in headers:
+            if name.lower() not in SKIPPED_RESPONSE_HEADERS:
+                self.send_header(name, value)
+        self.send_header("Connection", "close")
+        try:
+            self.end_headers()
+        except OSError:
+            return False
+        return True
+
+    def _send(self, data: bytes) -> bool:
+        """Relay body bytes; False when omp has closed the call."""
+        try:
+            self.wfile.write(data)
+            self.wfile.flush()
+        except OSError:
+            return False
+        return True
 
     def _json(self, status: int, payload: dict[str, Any]) -> None:
         data = json.dumps(payload).encode()

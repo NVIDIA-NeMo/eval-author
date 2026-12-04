@@ -212,13 +212,27 @@ def test_failure_review_reports_sandbox_status(tmp_path: Path):
     status = {"phase": "review", "exit_code": 1, "seconds": 2843, "timed_out": True}
     path = tmp_path / "status.json"
     failures = {"429": 12, "overloaded_error": 3}
-    path.write_text(json.dumps(dict(status, spent_usd=15.02, budget_usd=15, refused=3, upstream_failures=failures)))
+    errors = {
+        "first_upstream_error": {"cause": "429", "detail": "Rate limit\nexceeded `@user`"},
+        "last_upstream_error": {"cause": "overloaded_error", "detail": ""},
+    }
+    path.write_text(
+        json.dumps(
+            dict(status, spent_usd=15.02, budget_usd=15, refused=3, upstream_failures=failures, peak_in_flight=9)
+            | errors
+        )
+    )
     body = post.failure_request("review.json is missing", HEAD, "https://run", post.load_status(path))["body"]
     assert "sandbox phase review · exit 1 · 47 min · time limit reached" in body
     assert "model spend $15.02 of $15.00 · 3 model calls refused at the budget" in body
-    assert "failed model calls: 429 ×12, overloaded_error ×3" in body
+    assert "failed model calls: 429 ×12, overloaded_error ×3 · at most 9 model calls in flight" in body
+    # Upstream text sits in one code span: a backtick or newline in it cannot end the span early.
+    assert "first model error 429 `Rate limit exceeded  @user` · last model error overloaded_error\n" in body
 
-    path.write_text(json.dumps(dict(status, upstream_failures={"@user": 1})))
+    for invalid in ({"@user": 1}, {"429": 0}):
+        path.write_text(json.dumps(dict(status, upstream_failures=invalid)))
+        assert post.load_status(path) is None
+    path.write_text(json.dumps(dict(status, last_upstream_error={"cause": "429", "detail": "x" * 301})))
     assert post.load_status(path) is None
 
     path.write_text(json.dumps(dict(status, phase="elsewhere")))
