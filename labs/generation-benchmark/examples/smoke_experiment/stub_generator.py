@@ -12,21 +12,41 @@ does not write `baseline-report.json`.
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import signal
 import time
 from pathlib import Path
-
-from generation_benchmark.models import GenerationAttempt, GenerationRequest, GenerationResponse, write_model
-from metric_benchmark.io import read_json
+from typing import Any
 
 STUB_TASKS = Path(__file__).resolve().parent / "stub_tasks"
 MODES = ("normal", "timeout", "timeout_no_response", "error", "ignore_sigterm", "modify_input", "no_response")
 SIGTERM_MARKER = "logs/sigterm-received"
+_RESPONSE_SCHEMA = "nemo.eval_author.generation_response.v1"
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write_response(
+    output_dir: Path,
+    *,
+    attempts: list[dict[str, Any]] | None = None,
+    unattempted: list[str] | None = None,
+    error: str | None = None,
+) -> None:
+    payload = {
+        "schema": _RESPONSE_SCHEMA,
+        "attempts": attempts or [],
+        "unattempted": unattempted or [],
+        "error": error,
+    }
+    (output_dir / "response.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
 def _uncovered(metric_output_dir: Path) -> list[str]:
-    report = read_json(metric_output_dir / "audit-coverage-report.json")
+    report = _read_json(metric_output_dir / "audit-coverage-report.json")
     if not isinstance(report, dict) or not isinstance(report.get("uncovered"), list):
         raise ValueError(f"gap report in {metric_output_dir} has no uncovered list")
     return [str(name) for name in report["uncovered"]]
@@ -45,8 +65,12 @@ def _ignore_sigterm_forever(output_dir: Path) -> None:
 
 
 def run(request_path: Path, workspace_dir: Path, output_dir: Path) -> None:
-    request = GenerationRequest.model_validate(read_json(request_path))
-    mode = request.settings.get("mode") or "normal"
+    request = _read_json(request_path)
+    if not isinstance(request, dict):
+        raise ValueError(f"invalid request in {request_path}")
+    settings = request.get("settings") or {}
+    workspace = request.get("workspace") or {}
+    mode = settings.get("mode") or "normal"
     if mode not in MODES:
         raise ValueError(f"unknown stub mode {mode!r}; expected one of {', '.join(MODES)}")
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -56,29 +80,31 @@ def run(request_path: Path, workspace_dir: Path, output_dir: Path) -> None:
     if mode == "no_response":
         return
     if mode == "error":
-        write_model(output_dir / "response.json", GenerationResponse(error="simulated stub error"))
+        _write_response(output_dir, error="simulated stub error")
         raise SystemExit(2)
     if mode == "modify_input":
-        ethos = workspace_dir / request.workspace.ethos
+        ethos = workspace_dir / workspace.get("ethos", "ETHOS.md")
         ethos.write_text(ethos.read_text(encoding="utf-8") + "\nmodified by stub\n", encoding="utf-8")
 
-    uncovered = _uncovered(workspace_dir / request.workspace.metric_output)
-    budget = uncovered[: request.max_gaps] if request.max_gaps is not None else uncovered
-    attempts: list[GenerationAttempt] = []
+    uncovered = _uncovered(workspace_dir / workspace.get("metric_output", "metric-output"))
+    max_gaps = request.get("max_gaps")
+    budget = uncovered[:max_gaps] if max_gaps is not None else uncovered
+    attempts: list[dict[str, Any]] = []
     if budget:
         tool = budget[0]
         slug = f"cover-{tool}"
         source = STUB_TASKS / slug
         if source.is_dir():
             shutil.copytree(source, output_dir / "tasks" / slug)
-            attempts.append(GenerationAttempt(slug=slug, tool=tool, status="accepted", task_path=f"tasks/{slug}"))
+            attempts.append({"slug": slug, "tool": tool, "status": "accepted", "task_path": f"tasks/{slug}"})
         else:
-            attempts.append(GenerationAttempt(slug=slug, tool=tool, status="failed", reason="no prepared stub task"))
+            attempts.append({"slug": slug, "tool": tool, "status": "failed", "reason": "no prepared stub task"})
 
-    attempted = {attempt.tool for attempt in attempts}
-    write_model(
-        output_dir / "response.json",
-        GenerationResponse(attempts=attempts, unattempted=[name for name in uncovered if name not in attempted]),
+    attempted = {attempt["tool"] for attempt in attempts}
+    _write_response(
+        output_dir,
+        attempts=attempts,
+        unattempted=[name for name in uncovered if name not in attempted],
     )
     if mode == "timeout":
         time.sleep(3600)
