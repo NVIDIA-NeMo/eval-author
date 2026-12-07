@@ -13,7 +13,6 @@ library so the host sidecar imports the same archive helpers.
 
 from __future__ import annotations
 
-import base64
 import io
 import json
 import os
@@ -52,13 +51,16 @@ def _tarinfo(name: str, kind: bytes, mode: int, size: int = 0) -> tarfile.TarInf
     return info
 
 
-def pack_tree(root: Path, arcname: str | None = None) -> bytes:
+def pack_tree(root: Path, arcname: str | None = None, *, extra_files: dict[str, bytes] | None = None) -> bytes:
     """Return a deterministic tar of *root*, including dotfiles; reject anything but files and directories.
 
     With *arcname*, members live under that top directory; otherwise at the archive root.
+    *extra_files* appends top-level regular-file members with raw bytes.
     """
     if root.is_symlink() or not root.is_dir():
         raise ValueError(f"archive root must be an ordinary directory: {root}")
+    if arcname is not None and extra_files and arcname in extra_files:
+        raise ValueError(f"extra archive member collides with top directory: {arcname!r}")
     entries: list[tuple[str, Path]] = []
     for current, dirnames, filenames in os.walk(root, followlinks=False):
         for name in [*dirnames, *filenames]:
@@ -80,6 +82,9 @@ def pack_tree(root: Path, arcname: str | None = None) -> bytes:
                 tar.addfile(_tarinfo(name, tarfile.REGTYPE, info.st_mode, len(data)), io.BytesIO(data))
             else:
                 raise ValueError(f"archive must contain only ordinary files and directories: {rel}")
+        if extra_files:
+            for name, data in sorted(extra_files.items()):
+                tar.addfile(_tarinfo(name, tarfile.REGTYPE, 0o600, len(data)), io.BytesIO(data))
     return buffer.getvalue()
 
 
@@ -99,11 +104,19 @@ def _fsync(path: Path) -> None:
         os.close(fd)
 
 
-def extract_tar(data: bytes, dest: Path, *, top: str | None = None, durable: bool = False) -> None:
+def extract_tar(
+    data: bytes,
+    dest: Path,
+    *,
+    top: str | None = None,
+    durable: bool = False,
+    capture: frozenset[str] = frozenset(),
+) -> dict[str, bytes]:
     """Extract regular files and directories under *dest*; reject traversal, links, and special members.
 
-    With *top*, every member must be that directory or lie under it. With *durable*,
-    files and directories are fsynced before returning.
+    With *top*, every extracted member must be that directory or lie under it. Top-level regular-file
+    members named in *capture* are returned as raw bytes instead of being written to *dest*. With
+    *durable*, files and directories are fsynced before returning.
     """
     if len(data) > MAX_ARCHIVE_BYTES:
         raise ValueError("archive exceeds the size limit")
@@ -111,10 +124,24 @@ def extract_tar(data: bytes, dest: Path, *, top: str | None = None, durable: boo
     if dest.is_symlink():
         raise ValueError(f"archive destination must not be a symlink: {dest}")
     written: list[Path] = []
+    captured: dict[str, bytes] = {}
     total = 0
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
         for member in tar:
             parts = _member_parts(member.name)
+            if len(parts) == 1 and parts[0] in capture:
+                if not member.isreg():
+                    raise ValueError(f"archive member {parts[0]!r} must be a regular file")
+                if parts[0] in captured:
+                    raise ValueError(f"duplicate archive member: {parts[0]!r}")
+                total += member.size
+                if total > MAX_ARCHIVE_BYTES:
+                    raise ValueError("archive exceeds the size limit")
+                source = tar.extractfile(member)
+                if source is None:
+                    raise ValueError(f"unreadable archive member: {member.name!r}")
+                captured[parts[0]] = source.read()
+                continue
             if top is not None and parts[0] != top:
                 raise ValueError(f"archive member outside {top}/: {member.name!r}")
             target = dest.joinpath(*parts)
@@ -147,6 +174,7 @@ def extract_tar(data: bytes, dest: Path, *, top: str | None = None, durable: boo
     if durable:
         for directory in sorted({path if path.is_dir() else path.parent for path in written} | {dest}):
             _fsync(directory)
+    return captured
 
 
 LOCAL_COMMANDS = frozenset(
@@ -171,6 +199,7 @@ SUBMISSIONS = {("trial", "start"): "trial", ("run",): "job"}
 # stays standard-library only, so it cannot import generation_controls, which imports Harbor.
 SCRIPT_CONTROL_AGENT = "generation_controls:ScriptControl"
 CONTROL_SCRIPT_RELPATH = "private/incorrect.sh"
+CONTROL_SCRIPT_MEMBER = ".control_script"
 VALUE_FLAGS = {
     "-p": "path",
     "--path": "path",
@@ -207,6 +236,10 @@ class ShimError(Exception):
     """A command the shim refuses; reported on stderr with exit code 2."""
 
 
+class _HelpRequested(Exception):
+    """Raised when a submission command requests help in flag position with no disallowed flags."""
+
+
 def find_harbor_version() -> str | None:
     try:
         return version("harbor")
@@ -220,18 +253,29 @@ def exec_real_harbor(args: list[str]) -> int:
 
 
 def _is_passthrough(args: list[str]) -> bool:
-    if not args or args == ["version"] or args[0] in INFO_ARGS or "--help" in args or "-h" in args:
+    if not args or args == ["version"] or args[0] in INFO_ARGS:
         return True
     return tuple(args[:1]) in LOCAL_COMMANDS or tuple(args[:2]) in LOCAL_COMMANDS
+
+
+def _is_help_only(args: list[str]) -> bool:
+    """True when *args* asks for command help without passing any other flags."""
+    flags = [arg for arg in args if arg.startswith("-")]
+    return bool(flags) and all(flag in ("-h", "--help") for flag in flags)
 
 
 def parse_submission(args: list[str], kind: str) -> dict[str, str]:
     """Parse `harbor trial start` / `harbor run` options, rejecting every flag outside the allowlist."""
     command = "trial start" if kind == "trial" else "run"
     values: dict[str, str] = {}
+    saw_help = False
     index = 0
     while index < len(args):
         arg = args[index]
+        if arg in ("-h", "--help"):
+            saw_help = True
+            index += 1
+            continue
         if not arg.startswith("-"):
             raise ShimError(f"unexpected argument {arg!r} for harbor {command}")
         flag, has_inline, inline = arg.partition("=")
@@ -256,6 +300,8 @@ def parse_submission(args: list[str], kind: str) -> dict[str, str]:
             raise ShimError(f"{flag} may be given only once")
         values[field] = value
         index += 1
+    if saw_help:
+        raise _HelpRequested
     for field, flag in (("path", "-p/--path"), ("agent", "-a/--agent")):
         if field not in values:
             raise ShimError(f"harbor {command} through the sidecar requires {flag}")
@@ -294,12 +340,18 @@ class SidecarClient:
         return status, json.loads(payload)
 
 
-def _control_script(task_dir: Path) -> str:
-    """The wrong-answer script under the task's `private/` directory, base64-encoded for the JSON metadata header."""
-    script = task_dir / CONTROL_SCRIPT_RELPATH
-    if script.is_symlink() or not script.is_file() or script.stat().st_size == 0:
-        raise ShimError(f"{SCRIPT_CONTROL_AGENT} needs a nonempty regular file at {script}")
-    return base64.b64encode(script.read_bytes()).decode("ascii")
+def _control_script(task_dir: Path) -> bytes:
+    """Return the wrong-answer script bytes from flat `<task>/private/incorrect.sh` or workspace `<dir>/private/incorrect.sh`."""
+    candidates = [task_dir / CONTROL_SCRIPT_RELPATH]
+    if task_dir.name == "task":
+        candidates.append(task_dir.parent / CONTROL_SCRIPT_RELPATH)
+    for script in candidates:
+        if script.parent.is_symlink() or script.is_symlink() or script.exists():
+            if script.parent.is_symlink() or script.is_symlink() or not script.is_file() or script.stat().st_size == 0:
+                raise ShimError(f"{SCRIPT_CONTROL_AGENT} needs a nonempty regular file at {script}")
+            return script.read_bytes()
+    locations = " or ".join(str(path) for path in candidates)
+    raise ShimError(f"{SCRIPT_CONTROL_AGENT} needs a nonempty regular file at {locations}")
 
 
 def _already_unpacked(data: bytes, dest: Path) -> bool:
@@ -346,10 +398,11 @@ def submit(options: dict[str, str], kind: str) -> int:
     }
     if "model" in options:
         metadata["model"] = options["model"]
+    extra_files: dict[str, bytes] | None = None
     if options["agent"] == SCRIPT_CONTROL_AGENT:
-        metadata["control_script"] = _control_script(task_dir)
+        extra_files = {CONTROL_SCRIPT_MEMBER: _control_script(task_dir)}
     try:
-        archive = pack_tree(task_dir, task_dir.name)
+        archive = pack_tree(task_dir, task_dir.name, extra_files=extra_files)
     except (OSError, ValueError) as exc:
         raise ShimError(str(exc)) from exc
 
@@ -365,12 +418,23 @@ def submit(options: dict[str, str], kind: str) -> int:
         if state.get("status") in ("completed", "failed"):
             break
         time.sleep(POLL_SECONDS)
-    _, artifacts = client.request("GET", f"/jobs/{name}/artifacts")
+    artifacts: bytes | None = None
+    try:
+        _, artifacts = client.request("GET", f"/jobs/{name}/artifacts")
+    except ShimError as exc:
+        if (
+            state["status"] != "completed"
+            and isinstance(exc.__cause__, urllib.error.HTTPError)
+            and exc.__cause__.code == 404
+        ):
+            artifacts = None
+        else:
+            raise
     # A 200 means an earlier shim already submitted this job; an unpack it did not finish is redone.
-    if not (status == 200 and _already_unpacked(artifacts, target)):
+    if artifacts is not None and not (status == 200 and _already_unpacked(artifacts, target)):
         try:
             extract_tar(artifacts, target, durable=True)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, tarfile.TarError) as exc:
             raise ShimError(f"cannot unpack sidecar artifacts into {target}: {exc}") from exc
     exit_code = state.get("exit_code")
     print(f"harbor shim: {kind} {run_name} {state['status']} (exit {exit_code}) in {target}", file=sys.stderr)
@@ -389,11 +453,17 @@ def main(argv: list[str] | None = None) -> int:
             raise ShimError(f"tested with Harbor {HARBOR_VERSION}, but the installed Harbor is {found or 'missing'}")
         if _is_passthrough(args):
             return exec_real_harbor(args)
-        if args[0] in BLOCKED_COMMANDS:
-            raise ShimError(BLOCKED_COMMANDS[args[0]])
         for prefix, kind in SUBMISSIONS.items():
             if tuple(args[: len(prefix)]) == prefix:
-                return submit(parse_submission(args[len(prefix) :], kind), kind)
+                try:
+                    options = parse_submission(args[len(prefix) :], kind)
+                except _HelpRequested:
+                    return exec_real_harbor(args)
+                return submit(options, kind)
+        if _is_help_only(args):
+            return exec_real_harbor(args)
+        if args[0] in BLOCKED_COMMANDS:
+            raise ShimError(BLOCKED_COMMANDS[args[0]])
         command = " ".join(args[:2])
         raise ShimError(
             f"`harbor {command}` needs Docker or a Harbor server, which this container does not have. "
