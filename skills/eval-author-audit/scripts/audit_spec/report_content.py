@@ -184,6 +184,7 @@ class Content:
     tasks: dict[str, dict] = field(default_factory=dict)
     spec: dict = field(default_factory=dict)
     aggregate: dict | None = None
+    code_provenance: dict | None = None
     controls: list[dict] = field(default_factory=list)
     evidence: list[dict] = field(default_factory=list)
     warnings: list[dict] = field(default_factory=list)
@@ -266,7 +267,7 @@ def _sources(model: Content) -> list[dict]:
             else:
                 raw = read_bytes(source)
                 actual = sha(raw)
-                if row["kind"] in {"receipt", "manifest", "measurement", "run"}:
+                if row["kind"] in {"receipt", "manifest", "measurement", "code_provenance", "run"}:
                     model.values[row["id"]] = decode(raw)
             if actual != row["sha256"]:
                 raise ValueError("Saved source bytes changed. Review the change and update its digest")
@@ -302,6 +303,10 @@ def _sources(model: Content) -> list[dict]:
         if measurement is not None:
             _kind(model, measurement, "measurement")
             _measurement(model, measurement)
+        code_provenance = model.data["inputs"].get("code_provenance")
+        if code_provenance is not None:
+            _kind(model, code_provenance, "code_provenance")
+            _code_provenance(model, code_provenance)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         errors.append(issue("content.inputs", "source_binding", str(exc)))
     return errors
@@ -352,6 +357,51 @@ def agent_measurement_inputs(model: Content) -> list[dict]:
         return []
     # The aggregate's agent bucket also folds in unlabeled inputs.
     return [row for row in report["input_reports"] if row["subject"].get("evidence_class") == "agent_under_test"]
+
+
+def _code_provenance(model: Content, identifier: str):
+    report = model.values[identifier]
+    path = model.source(identifier)
+    module = load_module("audit_content_code_provenance", Path(__file__).with_name("code_provenance.py"))
+    module._validate_report(report)
+    binding = report["binding"]
+    artifacts = binding.get("artifacts", {})
+    report_parent = path.parent
+
+    def check_repo_local(original: str) -> Path:
+        resolved = module._resolve_mapped_artifact(
+            original, base=report_parent, artifacts=artifacts, label="bound provenance artifact"
+        )
+        if not resolved.is_relative_to(model.repo):
+            raise ValueError("Code provenance artifacts must stay inside the repository")
+        return local(model.repo, resolved.relative_to(model.repo).as_posix())
+
+    for mapped_key in artifacts:
+        check_repo_local(mapped_key)
+    for entry in binding["sources"] + report["sources"]:
+        check_repo_local(entry["path"])
+    for entry in binding["traces"]:
+        check_repo_local(entry["path"])
+    for entry in report["traces"]:
+        check_repo_local(entry["subject"]["trace"])
+    if "coverage_report" in binding:
+        check_repo_local(binding["coverage_report"]["path"])
+    if "coverage_report" in report:
+        resolved_cov = check_repo_local(report["coverage_report"]["path"])
+        if model.aggregate is None:
+            raise ValueError("Code provenance report binds a coverage report, so inputs.measurement must select it")
+        if resolved_cov != model.source(model.data["inputs"]["measurement"]):
+            raise ValueError("Code provenance report references a different coverage measurement report")
+    module.verify_existing(path)
+    model.code_provenance = report
+    if report.get("warnings"):
+        model.warnings.append(
+            issue(
+                "content.inputs.code_provenance",
+                "code_provenance_warning",
+                "Review the provenance probe's warnings",
+            )
+        )
 
 
 def trace_path(model: Content, entry: dict) -> Path:

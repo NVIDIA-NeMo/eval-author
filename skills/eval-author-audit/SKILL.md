@@ -458,7 +458,9 @@ Aggregate JSON shape, `coverage_by_evidence_class`, headline fields, and
 `uncovered_items` reasons are defined in
 [`scripts/audit_spec/README.md`](scripts/audit_spec/README.md). Hand labeled
 gaps to [`eval-author-task-create`](../eval-author-task-create/SKILL.md) using
-`coverage_by_evidence_class.agent_under_test` when present.
+`coverage_by_evidence_class.agent_under_test` when present. To report how much
+trace-authored tool-call code matches the agent's skills or prompt alongside
+coverage, run the optional [code provenance probe](references/code-provenance.md).
 
 ## Audit coverage report
 
@@ -511,6 +513,7 @@ ATIF, MLflow, NeMo Gym, or normalized trace input loaded through NeMo Compass, v
 |---|---|
 | `scripts/audit_spec/generate.py` | Create, reconcile, replace, or preview `.eval-author/audit.md` from `ETHOS.md` and reviewed item proposals |
 | `scripts/audit_spec/measure.py` | Measure one ATIF/MLflow/NeMo Gym/normalized trace or Harbor trial directory against `audit.md` and write coverage/details files for each selected method |
+| `scripts/audit_spec/code_provenance.py` | Compare trace-authored tool-call code against declared agent skills or prompts as descriptive evidence alongside coverage |
 | `scripts/audit_spec/report.py` | Aggregate per-trace `coverage.json` files into one coverage report with uncovered audit items |
 | `scripts/audit_spec/report_content.py` | Validate authored report content and source bindings |
 | `scripts/audit_spec/render_report.py` | Render the generated, read-only Markdown audit |

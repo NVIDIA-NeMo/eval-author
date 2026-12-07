@@ -106,6 +106,18 @@
             }
           ],
           "x-authored": false
+        },
+        "code_provenance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_id",
+              "x-authored": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-authored": false
         }
       },
       "x-authored": false
@@ -277,6 +289,7 @@
             "audit",
             "ethos",
             "measurement",
+            "code_provenance",
             "task",
             "run",
             "receipt",

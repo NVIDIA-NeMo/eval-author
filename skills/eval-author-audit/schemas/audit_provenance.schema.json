@@ -1,0 +1,573 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developer.nvidia.com/nemo/eval-author/audit_provenance.schema.json",
+  "title": "NeMo Eval Author trace code provenance report",
+  "description": "Descriptive evidence comparing non-trivial code lines in trace tool-call arguments against declared agent sources such as skills and prompts. Carries no pass/fail verdict.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "config",
+    "sources",
+    "warnings",
+    "summary",
+    "traces",
+    "binding"
+  ],
+  "properties": {
+    "schema": {
+      "description": "Version marker for the trace code provenance report format.",
+      "const": "nemo.eval_author.audit_provenance.v1"
+    },
+    "config": {
+      "$ref": "#/$defs/config"
+    },
+    "coverage_report": {
+      "$ref": "#/$defs/boundFile"
+    },
+    "sources": {
+      "description": "Declared agent source files scanned for line provenance.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/sourceFile"
+      }
+    },
+    "warnings": {
+      "description": "Non-fatal conditions observed while scanning declared sources.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/warning"
+      }
+    },
+    "summary": {
+      "$ref": "#/$defs/aggregateSummary"
+    },
+    "traces": {
+      "description": "Per-trace code provenance measurements in input order.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/traceProvenance"
+      }
+    },
+    "binding": {
+      "$ref": "#/$defs/binding"
+    }
+  },
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "share": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "positiveShare": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "arg_keys",
+        "tools",
+        "min_line_chars"
+      ],
+      "properties": {
+        "arg_keys": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "tools": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/nonEmptyString"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "min_line_chars": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "boundFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "sourceFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "path",
+        "sha256",
+        "total_lines",
+        "non_trivial_lines"
+      ],
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "path": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "total_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "non_trivial_lines": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "warning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "path",
+        "message"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "skipped_binary_source",
+            "skipped_oversized_source",
+            "skipped_unreadable_source",
+            "source_file_limit_reached"
+          ]
+        },
+        "path": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "message": {
+          "$ref": "#/$defs/nonEmptyString"
+        }
+      }
+    },
+    "evidenceClass": {
+      "type": "string",
+      "enum": [
+        "agent_under_test",
+        "reference_solution",
+        "nop",
+        "control"
+      ]
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trace",
+        "trace_format",
+        "source_kind",
+        "task_id",
+        "run_id"
+      ],
+      "properties": {
+        "trace": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "trace_format": {
+          "const": "nemo-compass-trace"
+        },
+        "source_kind": {
+          "enum": [
+            "atif",
+            "mlflow",
+            "gym",
+            "trace"
+          ]
+        },
+        "task_id": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "run_id": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "evidence_class": {
+          "$ref": "#/$defs/evidenceClass"
+        }
+      }
+    },
+    "aggregateSourceMatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "matched_lines",
+        "matched_line_share",
+        "traces_matched"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "matched_lines": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "matched_line_share": {
+          "$ref": "#/$defs/positiveShare"
+        },
+        "traces_matched": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "traceSourceMatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "matched_lines",
+        "matched_line_share"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "matched_lines": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "matched_line_share": {
+          "$ref": "#/$defs/positiveShare"
+        }
+      }
+    },
+    "argumentSourceMatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "matched_lines",
+        "matched_line_share",
+        "source_line_numbers"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "matched_lines": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "matched_line_share": {
+          "$ref": "#/$defs/positiveShare"
+        },
+        "source_line_numbers": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "aggregateSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trace_count",
+        "traces_with_code",
+        "tool_calls_scanned",
+        "code_arguments_scanned",
+        "total_lines",
+        "trivial_lines",
+        "non_trivial_lines",
+        "matched_lines",
+        "original_lines",
+        "copied_line_share",
+        "longest_matched_block_lines",
+        "by_source"
+      ],
+      "properties": {
+        "trace_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "traces_with_code": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tool_calls_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "code_arguments_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "trivial_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "non_trivial_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matched_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "original_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "copied_line_share": {
+          "$ref": "#/$defs/share"
+        },
+        "longest_matched_block_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "by_source": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/aggregateSourceMatch"
+          }
+        }
+      }
+    },
+    "traceSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool_calls_scanned",
+        "code_arguments_scanned",
+        "total_lines",
+        "trivial_lines",
+        "non_trivial_lines",
+        "matched_lines",
+        "original_lines",
+        "copied_line_share",
+        "longest_matched_block_lines",
+        "by_source"
+      ],
+      "properties": {
+        "tool_calls_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "code_arguments_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "trivial_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "non_trivial_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matched_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "original_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "copied_line_share": {
+          "$ref": "#/$defs/share"
+        },
+        "longest_matched_block_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "by_source": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/traceSourceMatch"
+          }
+        }
+      }
+    },
+    "argumentProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool",
+        "span_id",
+        "arg_path",
+        "total_lines",
+        "trivial_lines",
+        "non_trivial_lines",
+        "matched_lines",
+        "original_lines",
+        "copied_line_share",
+        "longest_matched_block_lines",
+        "matched_sources"
+      ],
+      "properties": {
+        "tool": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "span_id": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "tool_call_id": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "trace_id": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "arg_path": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "total_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "trivial_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "non_trivial_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matched_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "original_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "copied_line_share": {
+          "$ref": "#/$defs/share"
+        },
+        "longest_matched_block_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matched_sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/argumentSourceMatch"
+          }
+        }
+      }
+    },
+    "traceProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject",
+        "trace_sha256",
+        "summary",
+        "arguments"
+      ],
+      "properties": {
+        "subject": {
+          "$ref": "#/$defs/subject"
+        },
+        "trace_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "summary": {
+          "$ref": "#/$defs/traceSummary"
+        },
+        "arguments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/argumentProvenance"
+          }
+        }
+      }
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sources",
+        "traces"
+      ],
+      "properties": {
+        "artifacts": {
+          "description": "Original artifact locations mapped to paths relative to this provenance report.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "coverage_report": {
+          "$ref": "#/$defs/boundFile"
+        },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/boundFile"
+          }
+        },
+        "traces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/boundFile"
+          }
+        }
+      }
+    }
+  }
+}
