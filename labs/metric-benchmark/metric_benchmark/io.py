@@ -9,7 +9,7 @@ import json
 import os
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -56,17 +56,24 @@ def digest_file(path: Path) -> str:
         return "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def file_manifest(root: Path) -> dict[str, str]:
-    """Hash ordinary files only; reject symlinks and special entries."""
+def _regular_files(root: Path) -> Iterator[Path]:
     if root.is_symlink() or not root.is_dir():
         raise ValueError("evidence root must be an ordinary directory")
-    result = {}
     for path in sorted(root.rglob("*")):
         if path.is_symlink() or not (path.is_file() or path.is_dir()):
             raise ValueError("evidence must contain only ordinary files and directories")
         if path.is_file():
-            result[path.relative_to(root).as_posix()] = digest_file(path)
-    return result
+            yield path
+
+
+def check_file_tree(root: Path) -> None:
+    for _ in _regular_files(root):
+        pass
+
+
+def file_manifest(root: Path) -> dict[str, str]:
+    """Hash ordinary files only; reject symlinks and special entries."""
+    return {path.relative_to(root).as_posix(): digest_file(path) for path in _regular_files(root)}
 
 
 def input_digest(path: Path) -> str:

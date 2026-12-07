@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,13 @@ from harbor.models.trial.result import TrialResult
 from metric_benchmark.config import ScoringPolicy, load_cases
 from metric_benchmark.io import read_json, write_json
 from metric_benchmark.models import RawResults
-from metric_benchmark.validation import agent_config, task_checksum, validate_experiment_results, validate_results
+from metric_benchmark.validation import (
+    agent_config,
+    task_checksum,
+    validate_experiment_results,
+    validate_results,
+    validate_source_results,
+)
 from test_metric_benchmark_config import FIXTURE, LAB, case_definition, prepared_benchmark, write_case, write_definition
 
 RESULT_FIXTURE = FIXTURE.parent / "metric_benchmark_results"
@@ -150,7 +157,8 @@ def test_contract_and_cli_parity(tmp_path, case_id):
 @pytest.mark.parametrize(
     "change", ["missing", "score", "task", "checksum", "agent", "unfinished", "symlink", "repetition"]
 )
-def test_inconsistent_matrix_or_evidence_rejected(tmp_path, change):
+@pytest.mark.parametrize("validate", [validate_results, validate_source_results])
+def test_inconsistent_matrix_or_evidence_rejected(tmp_path, change, validate):
     loaded, case, raw, root, _ = result_example(tmp_path)
     native_path = root / raw.execution_results[0].native_results_path / "result.json"
     native = json.loads(native_path.read_text())
@@ -172,7 +180,7 @@ def test_inconsistent_matrix_or_evidence_rejected(tmp_path, change):
         raw.execution_results.append(raw.execution_results[0].model_copy(deep=True))
     native_path.write_text(json.dumps(native))
     with pytest.raises(ValueError):
-        validate_results(raw, case, root, loaded.case(case.case_id).root)
+        validate(raw, case, root, loaded.case(case.case_id).root)
 
 
 @pytest.mark.parametrize("empty_metrics", [False, True])
@@ -319,3 +327,43 @@ def test_invalid_experiment_index_rejected_without_report(tmp_path, change):
     )
     assert completed.returncode != 0
     assert not output.exists()
+
+
+def test_source_validation_skips_unused_manifest_but_report_hashes_all_files(tmp_path, monkeypatch):
+    from metric_benchmark import io
+
+    loaded, case, raw, root, _ = result_example(tmp_path)
+    extra = root / "retained-trace.txt"
+    extra.write_text("retained evidence")
+    original = io.digest_file
+    hashed = []
+
+    def record(path):
+        hashed.append(path)
+        return original(path)
+
+    monkeypatch.setattr(io, "digest_file", record)
+    assert validate_source_results(raw, case, root, loaded.case(case.case_id).root) is None
+    assert not any(path.is_relative_to(root) for path in hashed)
+    report = validate_results(raw, case, root, loaded.case(case.case_id).root)
+    assert extra in hashed
+    assert report["files"][extra.name] == original(extra)
+    assert "results.json" not in report["files"]
+    extra.write_text("changed evidence")
+    changed = validate_results(raw, case, root, loaded.case(case.case_id).root)
+    assert changed["files"][extra.name] != report["files"][extra.name]
+
+
+@pytest.mark.parametrize("kind", ["directory-link", "dangling-link", "fifo"])
+@pytest.mark.parametrize("validate", [validate_results, validate_source_results])
+def test_validation_rejects_unreferenced_special_entries(tmp_path, kind, validate):
+    loaded, case, raw, root, _ = result_example(tmp_path)
+    extra = root / "extra"
+    if kind == "fifo":
+        if not hasattr(os, "mkfifo"):
+            pytest.skip("FIFO creation unavailable")
+        os.mkfifo(extra)
+    else:
+        extra.symlink_to(tmp_path if kind == "directory-link" else tmp_path / "missing")
+    with pytest.raises(ValueError, match="ordinary"):
+        validate(raw, case, root, loaded.case(case.case_id).root)
