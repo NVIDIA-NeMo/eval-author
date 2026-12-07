@@ -9,7 +9,7 @@
 # Shutdown path (large; simulate): fizz -x --max_runs 500 --preinit-hook "STOP_ENABLED = True" <this file>
 # Old behavior (each fails an invariant; put the flag before the file name):
 #   --preinit-hook "RESERVE_NAME = False"
-#   --preinit-hook "STOP_ENABLED = True\nDRAIN_SUBMITS_ON_STOP = False"
+#   --preinit-hook "STOP_ENABLED = True; DRAIN_SUBMITS_ON_STOP = False"
 deadlock_detection: false
 liveness: "false"
 options:

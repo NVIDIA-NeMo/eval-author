@@ -128,7 +128,7 @@ The lock records the digest of each agent input and each task. `agent.yml` and `
 
 Paths under `generation` resolve from the directory that contains `generation-experiment.yml`. The loader rejects `${` in that file.
 
-`generation.settings` is a freeform mapping copied onto the request. The command interprets it and may use it to start sidecars. The orchestrator treats every mapping under `settings` that has a `path` key as a file reference and pins it. A changed file changes the identity of the `generation` block and reruns generation. The reference generator reads `settings.image_id`, `settings.prompt`, and `settings.operator_answers`, and its launcher and entrypoint check the Eval Author image label and the journey authorizations. `sign-generation` does not check either. The reference generator's settings are in [reference generator implementation](reference-generator-implementation.md#settings).
+`generation.settings` is a freeform mapping copied onto the request. The command interprets it and may use it to start sidecars. The orchestrator treats every mapping under `settings` that has a `path` key as a file reference and pins it. A changed file changes the identity of the `generation` block and reruns generation. The reference generator reads `settings.image_id`, `settings.prompt`, and `settings.operator_answers`. During signing, `sign-generation` validates the `operator_answers` file schema and runs `generation.digest` (which in the reference generator checks the image and its Eval Author label); the launcher rechecks the image and the entrypoint checks that the journey authorizations match. The reference generator's settings are in [reference generator implementation](reference-generator-implementation.md#settings).
 
 ## Metric
 
@@ -140,7 +140,7 @@ The score is part of the contract. A higher score is better: `Rᵢ` and the nega
 
 ## Lock file
 
-`labs/generation-benchmark/tools/sign-generation <name>.yml [--resign | --check]` writes `<name>.lock.json` beside the experiment file. The tool edits no other file. When `generation.settings` names `operator_answers`, the tool validates that file. The tool does not inspect Docker images. A generator that uses an image checks it in the command it declares as `generation.digest`, which runs during signing. The reference implementation does this in [its digest command](reference-generator-implementation.md#generator).
+`labs/generation-benchmark/tools/sign-generation <name>.yml [--resign | --check]` writes `<name>.lock.json` beside the experiment file. The tool edits no other file. When `generation.settings` names `operator_answers`, the tool validates that file. The tool does not inspect Docker images. A generator that uses an image checks it in the command it declares as `generation.digest`, which runs during signing. The reference implementation does this in [its digest command](reference-generator-implementation.md#image).
 
 A pin fixes the expected contents of a prepared input, or of the code that produces tasks or scores. A stage reuses its output only while its pins match, and two runs with the same pins read the same inputs. A pin does not authenticate a publisher.
 
