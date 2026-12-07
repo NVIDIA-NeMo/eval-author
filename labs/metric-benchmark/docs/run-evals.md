@@ -266,7 +266,8 @@ uv run --locked python labs/metric-benchmark/reference_results.py \
 
 The command validates the source, copies only the execution manifest and case
 indexes, writes pinned evidence references, validates the view, then publishes
-it with `validation.json`. The output must be new and outside the source.
+it. The output must be new and outside the source. Save any later validation
+reports outside the result directories.
 Successive views can reference earlier views without copying trace trees.
 Use the new directory as `--results-root` for validation, scoring and coverage.
 Keep analysis outputs outside retained source directories: adding or changing

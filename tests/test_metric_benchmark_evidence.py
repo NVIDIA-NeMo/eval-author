@@ -181,7 +181,6 @@ def test_native_reference_command_preserves_scores_and_payloads(tmp_path: Path) 
             SOURCE_FILE,
             "execution.json",
             "results.json",
-            "validation.json",
         ]
         assert read_json(output / "results.json") == read_json(source / "results.json")
         assert (

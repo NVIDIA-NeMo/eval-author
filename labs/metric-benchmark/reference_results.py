@@ -39,8 +39,7 @@ def reference_results(loaded: LoadedCases, source: Path, output: Path) -> None:
             target.parent.mkdir(parents=True, exist_ok=True)
             reference_source(target.parent, index.parent)
             shutil.copyfile(index, target)
-        report = validate_experiment_results(loaded, staged)
-        write_json(staged / "validation.json", report)
+        validate_experiment_results(loaded, staged)
         if output.exists() or output.is_symlink():
             raise ValueError("reference output appeared during preparation")
         staged.rename(output)
