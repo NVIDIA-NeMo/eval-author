@@ -17,8 +17,13 @@ from harbor.models.job.config import JobConfig
 from metric_benchmark.io import digest_bytes, digest_file, json_bytes, read_json
 
 from generation_benchmark.analysis import ANALYSIS_FILE, analyze_case
-from generation_benchmark.digests import directory_manifest, implementation_digest, implementation_info
-from generation_benchmark.measure import measure
+from generation_benchmark.digests import (
+    atomic_write_bytes,
+    directory_manifest,
+    implementation_digest,
+    implementation_info,
+)
+from generation_benchmark.measure import JOB_RECEIPT_TRIAL_FILES, measure
 from generation_benchmark.models import (
     GenerationInputs,
     ImplementationRecord,
@@ -32,11 +37,11 @@ from generation_benchmark.models import (
     Stage1Results,
     SubsetsStageReceipt,
     Task,
+    resolve_evidence,
 )
 from generation_benchmark.scoring import case_settings_digests, run_or_reuse_metric_score, stage1_metric_trials
 from generation_benchmark.signing import ComputedLock, check_experiment, verify_lock_entries
 from generation_benchmark.staging import (
-    atomic_write_bytes,
     generate,
     generation_lock_keys,
     subset_dir_names,
@@ -69,6 +74,30 @@ def _dir_manifest_excluding(directory: Path, excluded_names: set[str]) -> dict[s
     return {rel: sha for rel, sha in full.items() if rel not in excluded_names}
 
 
+def _stage1_job_files_manifest(job_dir: Path) -> dict[str, str]:
+    """Hash only the Harbor job and per-trial files that stages read (symlink-safe)."""
+    if job_dir.is_symlink() or not job_dir.is_dir():
+        raise ValueError(f"execution job directory must be an ordinary directory: {job_dir}")
+    manifest: dict[str, str] = {}
+    try:
+        job_result = resolve_evidence(job_dir, "result.json")
+    except FileNotFoundError:
+        job_result = None
+    if job_result is not None and job_result.is_file():
+        manifest["result.json"] = digest_file(job_result)
+    for result_path in sorted(job_dir.glob("*/result.json")):
+        trial_name = result_path.parent.name
+        for rel_file in JOB_RECEIPT_TRIAL_FILES:
+            rel = f"{trial_name}/{rel_file}"
+            try:
+                resolved = resolve_evidence(job_dir, rel)
+            except FileNotFoundError:
+                continue
+            if resolved.is_file():
+                manifest[rel] = digest_file(resolved)
+    return manifest
+
+
 def _remove_paths(targets: list[Path]) -> str:
     for target in targets:
         if target.is_symlink() or target.is_file():
@@ -81,7 +110,9 @@ def _remove_paths(targets: list[Path]) -> str:
 def _invalidate_case_stages(case_dir: Path, case_id: str, stage: str) -> None:
     if stage == "setup":
         targets = [case_dir / "metric-setup"]
-        warning_tail = "setup, baseline, subsets, generate, measure, and analysis will rerun"
+        warning_tail = (
+            "setup will rerun; downstream metric, generation, and analysis stages rerun if their inputs change"
+        )
     elif stage == "baseline":
         targets = [case_dir / "execution", case_dir / "metric-full"]
         warning_tail = "baseline, subsets, generate, measure, and analysis will rerun"
@@ -291,6 +322,7 @@ def _run_stage1_execution(
         "agent_digest_sha256": (
             verified[f"cases[{case_id}].agent.digest"].sha256 if lc.agent.digest is not None else None
         ),
+        "tasks_manifest_sha256": verified[f"cases[{case_id}].tasks"].sha256,
         "tasks_sha256": {t.task_id: verified[f"cases[{case_id}].tasks.{t.task_id}"].sha256 for t in sorted_tasks},
     }
     job_request_bytes = json_bytes(job_request_payload)
@@ -313,7 +345,10 @@ def _run_stage1_execution(
                 f"case {case_id}, path {execution_dir}: incomplete published execution directory; "
                 "use --invalidate-stage baseline"
             )
-        current_job_files = directory_manifest(job_dir)
+        try:
+            current_job_files: dict[str, str] | None = _stage1_job_files_manifest(job_dir)
+        except ValueError:
+            current_job_files = None
         saved_job_files = job_receipt.get("files")
         if (
             current_job_files != saved_job_files
@@ -361,7 +396,7 @@ def _run_stage1_execution(
     job_receipt_payload = {
         "configuration_sha256": job_request_sha256,
         "native_request_sha256": digest_file(native_req_path),
-        "files": directory_manifest(job_dir),
+        "files": _stage1_job_files_manifest(job_dir),
     }
     atomic_write_bytes(job_receipt_path, json_bytes(job_receipt_payload))
     atomic_write_bytes(
@@ -409,14 +444,6 @@ def _run_stage2_subsets(
 
     if stage_receipt_path.is_file():
         prev_stage = SubsetsStageReceipt.model_validate(read_json(stage_receipt_path))
-        for subset_id, rec_sha in prev_stage.subset_receipts.items():
-            sub_dir = subset_dirs.get(subset_id)
-            sub_receipt_path = sub_dir / "receipt.json" if sub_dir is not None else None
-            if sub_receipt_path is None or not sub_receipt_path.is_file() or digest_file(sub_receipt_path) != rec_sha:
-                raise ValueError(
-                    f"case {case_id}, path {subsets_dir}: published metric-subsets directory changed; "
-                    "use --invalidate-stage subsets"
-                )
         stage_pins_match = (
             prev_stage.case_id == case_id
             and prev_stage.subsets_lock_sha256 == subsets_lock_sha256
@@ -428,12 +455,24 @@ def _run_stage2_subsets(
             and set(prev_stage.subset_receipts.keys()) == set(subset_dirs.keys())
         )
         if stage_pins_match:
+            for subset_id, rec_sha in prev_stage.subset_receipts.items():
+                sub_receipt_path = subset_dirs[subset_id] / "receipt.json"
+                if (
+                    sub_receipt_path.is_symlink()
+                    or not sub_receipt_path.is_file()
+                    or digest_file(sub_receipt_path) != rec_sha
+                ):
+                    raise ValueError(
+                        f"case {case_id}, path {subsets_dir}: published metric-subsets directory changed; "
+                        "use --invalidate-stage subsets"
+                    )
             # Verify each subset directory individually (also checks output_files tamper) and reuse.
             reused: dict[str, MetricCommandReceipt] = {}
+            reused_digests: dict[str, str] = {}
             row_by_id = {r.task.task_id: r for r in results.execution_results}
             for subset in sorted_subsets:
                 sub_rows = [row_by_id[tid] for tid in subset.task_ids]
-                receipt, _ = run_or_reuse_metric_score(
+                receipt, rec_sha = run_or_reuse_metric_score(
                     loaded=loaded,
                     computed=computed,
                     verified=verified,
@@ -449,6 +488,19 @@ def _run_stage2_subsets(
                     kill_grace_seconds=kill_grace_seconds,
                 )
                 reused[subset.eval_subset_id] = receipt
+                reused_digests[subset.eval_subset_id] = rec_sha
+            if reused_digests != prev_stage.subset_receipts:
+                updated_stage = SubsetsStageReceipt(
+                    case_id=case_id,
+                    subsets_lock_sha256=subsets_lock_sha256,
+                    execution_receipt_sha256=execution_receipt_sha256,
+                    metric_block_sha256=verified["metric"].sha256,
+                    metric_digest=computed.score_digest_sha256,
+                    metric_setup_sha256=metric_setup_sha256,
+                    settings_sha256=settings_sha,
+                    subset_receipts=reused_digests,
+                )
+                atomic_write_bytes(stage_receipt_path, json_bytes(updated_stage.to_payload()))
             return reused
         shutil.rmtree(subsets_dir)
 

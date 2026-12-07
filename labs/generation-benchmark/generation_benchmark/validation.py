@@ -15,6 +15,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import tomllib
 import warnings
 from collections.abc import Iterable
@@ -53,6 +54,7 @@ from generation_benchmark.models import DirectoryModel, ScoreOutput
 output_type = sys.argv[1]
 directory = Path(sys.argv[2])
 require_score = sys.argv[3] == "1"
+result_path = Path(sys.argv[4])
 
 module_name, class_name = output_type.split(":", 1)
 module = importlib.import_module(module_name)
@@ -70,7 +72,7 @@ payload = {
     "module_file": str(Path(inspect.getfile(cls)).resolve()),
     "score": instance.score.model_dump(mode="python", warnings="error") if issubclass(cls, ScoreOutput) else None,
 }
-print(json.dumps(payload))
+result_path.write_text(json.dumps(payload), encoding="utf-8")
 """
 
 _RESOLVE_OUTPUT_SCRIPT = """
@@ -84,6 +86,7 @@ from generation_benchmark.models import DirectoryModel, ScoreOutput
 
 output_type = sys.argv[1]
 require_score = sys.argv[2] == "1"
+result_path = Path(sys.argv[3])
 
 module_name, class_name = output_type.split(":", 1)
 module = importlib.import_module(module_name)
@@ -93,7 +96,10 @@ if not (isinstance(cls, type) and issubclass(cls, DirectoryModel)):
 if require_score and not issubclass(cls, ScoreOutput):
     raise TypeError(f"{output_type} must be a ScoreOutput subclass")
 
-print(json.dumps({"module_file": str(Path(inspect.getfile(cls)).resolve())}))
+result_path.write_text(
+    json.dumps({"module_file": str(Path(inspect.getfile(cls)).resolve())}),
+    encoding="utf-8",
+)
 """
 
 
@@ -275,21 +281,35 @@ def resolve_output_type_module(
 ) -> Path:
     """Verify *output_spec* resolves in its declared Python and return its module file path."""
     cwd = extra_pythonpath[0] if extra_pythonpath else Path.cwd()
-    try:
-        returncode, timed_out, stdout, stderr = run_command_subprocess(
-            [output_spec.python, "-c", _RESOLVE_OUTPUT_SCRIPT, output_spec.type, "1" if require_score_output else "0"],
-            cwd=cwd,
-            timeout_seconds=timeout_seconds,
-            extra_pythonpath=extra_pythonpath,
-        )
-    except OSError as exc:
-        raise ValueError(f"cannot run output python {output_spec.python} for {output_spec.type}: {exc}") from exc
-    if timed_out:
-        raise ValueError(f"resolving output type {output_spec.type} timed out after {timeout_seconds}s")
-    if returncode != 0:
-        detail = stderr.decode("utf-8", errors="replace").strip() or f"exited {returncode}"
-        raise ValueError(f"invalid output type {output_spec.type}: {detail}")
-    payload = json.loads(stdout.decode("utf-8"))
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        result_path = Path(tmp_dir) / "result.json"
+        try:
+            returncode, timed_out, _, stderr = run_command_subprocess(
+                [
+                    output_spec.python,
+                    "-c",
+                    _RESOLVE_OUTPUT_SCRIPT,
+                    output_spec.type,
+                    "1" if require_score_output else "0",
+                    str(result_path),
+                ],
+                cwd=cwd,
+                timeout_seconds=timeout_seconds,
+                extra_pythonpath=extra_pythonpath,
+            )
+        except OSError as exc:
+            raise ValueError(f"cannot run output python {output_spec.python} for {output_spec.type}: {exc}") from exc
+        if timed_out:
+            raise ValueError(f"resolving output type {output_spec.type} timed out after {timeout_seconds}s")
+        if returncode != 0:
+            detail = stderr.decode("utf-8", errors="replace").strip() or f"exited {returncode}"
+            raise ValueError(f"invalid output type {output_spec.type}: {detail}")
+        try:
+            payload = json.loads(result_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"invalid validator output for {output_spec.type}: {exc}") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("module_file"), str):
+        raise ValueError(f"invalid validator output for {output_spec.type}: missing module_file")
     module_file = Path(payload["module_file"])
     if not module_file.is_file():
         raise ValueError(f"output type {output_spec.type} module file does not exist: {module_file}")
@@ -312,36 +332,41 @@ def validate_directory_output(
         raise ValueError(_format_context(case_id, subset_id, directory, "output directory is missing or not a dir"))
     python_exe = output_spec.python if output_spec is not None else sys.executable
     output_type = output_spec.type if output_spec is not None else "generation_benchmark.models:ScoreOutput"
-    try:
-        returncode, timed_out, stdout, stderr = run_command_subprocess(
-            [
-                python_exe,
-                "-c",
-                _VALIDATE_OUTPUT_SCRIPT,
-                output_type,
-                str(directory),
-                "1" if require_score_output else "0",
-            ],
-            cwd=directory,
-            timeout_seconds=timeout_seconds,
-            extra_pythonpath=extra_pythonpath,
-            kill_grace_seconds=kill_grace_seconds,
-        )
-    except OSError as exc:
-        raise ValueError(_format_context(case_id, subset_id, directory, f"cannot run {python_exe}: {exc}")) from exc
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        result_path = Path(tmp_dir) / "result.json"
+        try:
+            returncode, timed_out, _, stderr = run_command_subprocess(
+                [
+                    python_exe,
+                    "-c",
+                    _VALIDATE_OUTPUT_SCRIPT,
+                    output_type,
+                    str(directory),
+                    "1" if require_score_output else "0",
+                    str(result_path),
+                ],
+                cwd=directory,
+                timeout_seconds=timeout_seconds,
+                extra_pythonpath=extra_pythonpath,
+                kill_grace_seconds=kill_grace_seconds,
+            )
+        except OSError as exc:
+            raise ValueError(_format_context(case_id, subset_id, directory, f"cannot run {python_exe}: {exc}")) from exc
 
-    if timed_out:
-        raise ValueError(
-            _format_context(case_id, subset_id, directory, f"output load timed out after {timeout_seconds}s")
-        )
-    if returncode != 0:
-        detail = stderr.decode("utf-8", errors="replace").strip() or f"validator exited {returncode}"
-        raise ValueError(_format_context(case_id, subset_id, directory, detail))
+        if timed_out:
+            raise ValueError(
+                _format_context(case_id, subset_id, directory, f"output load timed out after {timeout_seconds}s")
+            )
+        if returncode != 0:
+            detail = stderr.decode("utf-8", errors="replace").strip() or f"validator exited {returncode}"
+            raise ValueError(_format_context(case_id, subset_id, directory, detail))
 
-    try:
-        payload = json.loads(stdout.decode("utf-8"))
-    except json.JSONDecodeError as exc:
-        raise ValueError(_format_context(case_id, subset_id, directory, f"invalid validator output: {exc}")) from exc
+        try:
+            payload = json.loads(result_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(
+                _format_context(case_id, subset_id, directory, f"invalid validator output: {exc}")
+            ) from exc
     if not isinstance(payload, dict):
         raise ValueError(_format_context(case_id, subset_id, directory, "validator returned non-object payload"))
     if payload.get("score") is not None:

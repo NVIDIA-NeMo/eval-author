@@ -8,16 +8,15 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
-import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from metric_benchmark.io import digest_file, json_bytes, read_json
 
+from generation_benchmark.digests import atomic_write_bytes
 from generation_benchmark.models import DirectoryModel, Score, ScoreOutput, ScoreRequest, SetupRequest
 
 SETUP_STATE_SCHEMA = "nemo.eval_author.reference_metric_setup_state.v1"
@@ -105,19 +104,6 @@ class ToolCallsScoreOutput(ScoreOutput):
         if not isinstance(payload, dict) or payload.get("schema") != REPORT_SCHEMA:
             raise ValueError(f"unexpected audit-coverage-report.json schema in {directory}")
         return cls(score=base.score, coverage_report=payload)
-
-
-def _atomic_write_bytes(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        temporary = Path(stream.name)
-        try:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-            os.replace(temporary, path)
-        finally:
-            temporary.unlink(missing_ok=True)
 
 
 def _resolve_items_path(settings: dict[str, Any]) -> Path:
@@ -216,7 +202,7 @@ def run_setup(*, request_path: Path, output_dir: Path, argv: list[str]) -> ToolC
         "items_sha256": items_sha,
         "argv": argv,
     }
-    _atomic_write_bytes(state_path, json_bytes(state_payload))
+    atomic_write_bytes(state_path, json_bytes(state_payload))
     return loaded_output
 
 
@@ -290,7 +276,7 @@ def run_score(*, request_path: Path, workspace_dir: Path | None, output_dir: Pat
 
     if measured_count == 0:
         score = Score(value=None, missing_score_reason="no_measured_trials")
-        _atomic_write_bytes(output_dir / "score.json", json_bytes(score.model_dump(mode="json")))
+        atomic_write_bytes(output_dir / "score.json", json_bytes(score.model_dump(mode="json")))
         raise ValueError("no measured trials with agent/trajectory.json found")
 
     report_path = output_dir / "audit-coverage-report.json"
@@ -315,7 +301,7 @@ def run_score(*, request_path: Path, workspace_dir: Path | None, output_dir: Pat
         if item_count > 0
         else Score(value=None, missing_score_reason="empty_audit")
     )
-    _atomic_write_bytes(output_dir / "score.json", json_bytes(score.model_dump(mode="json")))
+    atomic_write_bytes(output_dir / "score.json", json_bytes(score.model_dump(mode="json")))
     return ToolCallsScoreOutput.load(output_dir)
 
 
