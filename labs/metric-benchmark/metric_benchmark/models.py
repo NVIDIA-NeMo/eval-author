@@ -66,6 +66,12 @@ def relative_path(value: str) -> str:
 
 def resolve_evidence(root: Path, value: str) -> Path:
     """Resolve an existing evidence path without allowing escape through symlinks."""
+    from metric_benchmark.evidence import resolve_reference
+
+    return resolve_reference(root, value)
+
+
+def resolve_local_evidence(root: Path, value: str) -> Path:
     relative_path(value)
     base = root.resolve(strict=True)
     path = base / value

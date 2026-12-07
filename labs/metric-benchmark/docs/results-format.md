@@ -290,3 +290,29 @@ native fields with default values are omitted. Recorded `/mock/metric-benchmark/
 paths illustrate the producer's original location; validation does not open them.
 See the separate [example validation output](validation-report.md#example-validation-output)
 for the report produced by checking these results.
+
+## Referenced native evidence
+
+A derived case directory may contain `.evidence-source.json` with an absolute,
+canonical `root` and the source directory's `sha256` (the ordinary-file manifest
+digest). Local files take precedence; missing paths resolve through the pinned
+source. `_source/` explicitly selects the predecessor, including its original
+`results.json`. That name is reserved when a source reference is present.
+References may form a chain; validation rejects changed or missing sources,
+cycles, symlinks, special files, and paths that escape the declared roots.
+Native observations cannot alias the same resolved trial directory.
+
+The source directories must remain at their recorded paths and unchanged.
+The derived directory is not a standalone archive. Keep the full dependency
+chain, including files not directly read by an analysis. The local validation
+report's `files` includes the source-reference file; its digest transitively
+binds the retained source trees. Validation, score loading and coverage check
+those source digests. This saves copies on disk, not hashing work. Coverage
+workspaces still follow their existing staging policy.
+
+Use `reference_results.py` as described in [run-evals.md](run-evals.md#retain-evidence-without-copying-traces)
+to create a view from completed native results. The command keeps observations,
+run IDs, rewards and missingness unchanged. It does not assemble replacements,
+classify failed trials, or schedule retries. A future repair assembler can use
+`reference_source` to retain prior evidence and write only new local artifacts;
+it still needs its own selection and provenance validation.

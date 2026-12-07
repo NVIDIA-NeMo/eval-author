@@ -223,5 +223,8 @@ def load_score_inputs(
     if manifest.cases_sha256 != loaded.inputs.identity:
         raise ValueError("execution case definitions differ from supplied cases")
     index, raw = read_case_index(results_root, manifest, case_id)
+    from metric_benchmark.evidence import validate_evidence_sources
+
+    validate_evidence_sources(index.parent)
     subsets = loaded.load_subsets(case_id)
     return loaded, prepared, raw, subsets, selection_for_results(case, raw, loaded.settings.scoring), index.parent
