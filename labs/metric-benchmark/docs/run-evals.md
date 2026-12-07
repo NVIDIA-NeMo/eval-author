@@ -251,3 +251,31 @@ can produce the same [results contract](results-format.md).
 The optional `METRIC_BENCHMARK_DOCKER_TEST=1` execution test runs nine local
 Oracle/NOP trials and checks CLI-to-library resume. It requires Docker and the
 `python:3.12-slim` image; it does not call a model or a benchmark service.
+
+## Retain evidence without copying traces
+
+Create a small reference-backed view of a completed native Harbor result set
+(including OpenSandbox execution) with:
+
+```bash
+uv run --locked python labs/metric-benchmark/reference_results.py \
+  --cases /absolute/path/prepared/cases.yml \
+  --source /absolute/path/completed-results \
+  --output /absolute/path/referenced-results
+```
+
+The command validates the source, copies only the execution manifest and case
+indexes, writes pinned evidence references, validates the view, then publishes
+it. The output must be new and outside the source. Save any later validation
+reports outside the result directories.
+Successive views can reference earlier views without copying trace trees.
+Use the new directory as `--results-root` for validation, scoring and coverage.
+Keep analysis outputs outside retained source directories: adding or changing
+files there invalidates their pins.
+
+This command leaves the original data unchanged and does not reclaim disk space
+from existing duplicate trees. It adds no Scaled Evals or Helix dependency and
+launches no trials. It creates a storage view, not a repaired cohort; selecting
+and merging replacement observations remains a separate operation. See the
+[retention contract](results-format.md#referenced-native-evidence) before moving
+or deleting any predecessor directory.

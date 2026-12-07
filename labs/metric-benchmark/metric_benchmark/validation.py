@@ -18,6 +18,7 @@ from metric_benchmark.config import (
     ScoringPolicy,
     file_manifest,
 )
+from metric_benchmark.evidence import evidence_exists, validate_evidence_sources
 from metric_benchmark.io import read_json
 from metric_benchmark.models import ExecutionManifest, RawResults, Score, resolve_evidence, unique
 
@@ -119,6 +120,7 @@ def validate_results(
     This validates structural consistency, not whether a mutation actually changed
     behavior, the verifier is correct, or a model judgment is scientifically sound.
     """
+    validate_evidence_sources(root)
     # Revalidate callers' mutable model instances as well as file inputs.
     raw = RawResults.model_validate(raw.model_dump())
     validate_matrix_run_ids(case, raw)
@@ -151,13 +153,13 @@ def validate_results(
                     or not row.unavailable_evidence.get("native_results")
                 ):
                     raise ValueError("missing execution needs unavailable score and evidence reason")
-                if (root / row.native_results_path).exists():
+                if evidence_exists(root, row.native_results_path):
                     raise ValueError("missing execution unexpectedly has native evidence")
             else:
-                if row.native_results_path in paths:
-                    raise ValueError("native trial evidence reused by multiple observations")
-                paths.add(row.native_results_path)
                 native = resolve_evidence(root, row.native_results_path)
+                if native in paths:
+                    raise ValueError("native trial evidence reused by multiple observations")
+                paths.add(native)
                 if row.native_results_format != "directory" or not native.is_dir():
                     raise ValueError("native validation currently requires a Harbor trial directory")
                 trial = TrialResult.model_validate(read_json(resolve_evidence(native, "result.json")))
