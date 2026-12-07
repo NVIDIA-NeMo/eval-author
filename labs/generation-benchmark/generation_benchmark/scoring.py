@@ -5,14 +5,15 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from metric_benchmark.io import digest_bytes, digest_file, json_bytes, read_json
 
-from generation_benchmark.digests import directory_manifest
+from generation_benchmark.digests import directory_manifest, is_skipped_path
 from generation_benchmark.models import (
     LoadedCase,
     LoadedExperiment,
@@ -40,6 +41,33 @@ class MetricTrial:
     status: str
     source: Path
     trial_path: str
+    skip_non_regular: bool = False
+
+
+def _copy_tree_skipping_non_regular(src: Path, dst: Path) -> None:
+    """Copy *src* to *dst*, skipping skipped names, symlinks, and non-regular entries."""
+    if src.is_symlink() or not src.is_dir():
+        raise ValueError(f"trial directory must be a real directory: {src}")
+    src = src.resolve()
+    dst.mkdir(parents=True, exist_ok=True)
+    for root, dirs, files in os.walk(src, followlinks=False):
+        root_path = Path(root)
+        rel_root = PurePosixPath(root_path.relative_to(src).as_posix())
+        pruned: list[str] = []
+        for dirname in sorted(dirs):
+            rel = rel_root / dirname
+            full_dir = root_path / dirname
+            if is_skipped_path(rel.parts) or full_dir.is_symlink():
+                continue
+            (dst / rel).mkdir(parents=True, exist_ok=True)
+            pruned.append(dirname)
+        dirs[:] = pruned
+        for filename in sorted(files):
+            rel = rel_root / filename
+            full_file = root_path / filename
+            if is_skipped_path(rel.parts) or full_file.is_symlink() or not full_file.is_file():
+                continue
+            shutil.copy2(full_file, dst / rel)
 
 
 def stage1_metric_trials(rows: list[Stage1ExecutionRow], execution_dir: Path) -> list[MetricTrial]:
@@ -150,7 +178,11 @@ def run_or_reuse_metric_score(
     workspace_dir = inv_dir / "workspace"
     workspace_dir.mkdir(parents=True, exist_ok=True)
     for trial in sorted_trials:
-        copy_tree_filtered(trial.source, inv_dir / trial.trial_path)
+        dst = inv_dir / trial.trial_path
+        if trial.skip_non_regular:
+            _copy_tree_skipping_non_regular(trial.source, dst)
+        else:
+            copy_tree_filtered(trial.source, dst)
     output_dir.mkdir(parents=True, exist_ok=True)
     atomic_write_bytes(inv_dir / "request.json", req_bytes)
 
