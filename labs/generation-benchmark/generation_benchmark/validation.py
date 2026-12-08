@@ -404,7 +404,7 @@ def validate_generation_output(
         response_path = resolve_evidence(output_dir, "response.json")
     except FileNotFoundError:
         raise ValueError(_format_context(case_id, subset_id, response_file, "missing response.json")) from None
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         raise ValueError(_format_context(case_id, subset_id, response_file, str(exc))) from exc
     if not response_path.is_file():
         raise ValueError(_format_context(case_id, subset_id, response_file, "response.json is not a regular file"))
@@ -428,7 +428,7 @@ def validate_generation_output(
             raise ValueError(
                 _format_context(case_id, subset_id, output_dir / value, f"{label} names a missing path {value!r}")
             ) from None
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             raise ValueError(
                 _format_context(case_id, subset_id, output_dir / value, f"{label} {value!r}: {exc}")
             ) from exc

@@ -38,6 +38,27 @@ from generation_benchmark.validation import (
 )
 
 _STDERR_TAIL_BYTES = 4000
+_EXPECTED_PENDING_ENTRIES = frozenset({"request.json", "workspace", "output"})
+
+
+def _remove_entry(path: Path) -> None:
+    if path.is_symlink() or not path.is_dir():
+        path.unlink(missing_ok=True)
+    else:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _invocation_dir_modified(pending: Path, request_bytes: bytes) -> bool:
+    entries = {entry.name for entry in pending.iterdir()}
+    if entries != _EXPECTED_PENDING_ENTRIES:
+        return True
+    request_path = pending / "request.json"
+    if request_path.is_symlink() or not request_path.is_file():
+        return True
+    try:
+        return request_path.read_bytes() != request_bytes
+    except OSError:
+        return True
 
 
 def atomic_write_bytes(path: Path, data: bytes) -> None:
@@ -381,6 +402,7 @@ def _run_subset(
             subset=subset,
             case_dir=case_dir,
             pending=pending,
+            published=published,
             sub=sub,
             metric_output_dir=metric_output_dir,
             trial_dirs=trial_dirs,
@@ -404,6 +426,7 @@ def _stage_and_run(
     subset: Subset,
     case_dir: Path,
     pending: Path,
+    published: Path,
     sub: MetricCommandReceipt,
     metric_output_dir: Path,
     trial_dirs: dict[str, Path],
@@ -417,9 +440,16 @@ def _stage_and_run(
     sid = subset.eval_subset_id
     extra_pp = [loaded.experiment_dir]
 
+    def _published_reason(reason: str) -> str:
+        normalized = reason.replace(str(pending), str(published))
+        resolved_pending = str(pending.resolve())
+        if resolved_pending != str(pending):
+            normalized = normalized.replace(resolved_pending, str(published.parent.resolve() / published.name))
+        return normalized
+
     def unavailable(reason: str, **extra: object) -> Stage3GenerationReceipt:
         return Stage3GenerationReceipt.model_validate(
-            {**base, **extra, "status": "unavailable", "unavailable_reason": reason}
+            {**base, **extra, "status": "unavailable", "unavailable_reason": _published_reason(reason)}
         )
 
     atomic_write_bytes(pending / "request.json", request_bytes)
@@ -435,7 +465,7 @@ def _stage_and_run(
             work_root=case_dir.parent.parent,
         )
     except (OSError, ValueError) as exc:
-        return unavailable(f"case {cid}, subset {sid}, path {workspace_dir}: staging failed: {exc}")
+        return unavailable(f"case {cid}, subset {sid}, path {published / 'workspace'}: staging failed: {exc}")
 
     try:
         current_metric_files = directory_manifest(metric_output_dir)
@@ -478,8 +508,15 @@ def _stage_and_run(
         "attempt_summary": failure_summary,
     }
 
-    if result.workspace_modified:
-        shutil.rmtree(output_dir, ignore_errors=True)
+    if result.workspace_modified or _invocation_dir_modified(pending, request_bytes):
+        _remove_entry(output_dir)
+        for entry in list(pending.iterdir()):
+            if entry.name not in {"request.json", "workspace"}:
+                _remove_entry(entry)
+        request_path = pending / "request.json"
+        if request_path.is_symlink() or request_path.is_dir():
+            _remove_entry(request_path)
+        atomic_write_bytes(request_path, request_bytes)
         return unavailable("workspace_modified", **run_fields)
     if not result.succeeded and not result.timed_out and result.returncode is None:
         shutil.rmtree(output_dir, ignore_errors=True)

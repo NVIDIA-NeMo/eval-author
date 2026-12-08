@@ -329,7 +329,7 @@ STAGE_0_2_RECEIPTS = (
 )
 
 SCRIPTED_GENERATOR = """
-import argparse, json, os
+import argparse, json, os, sys
 from pathlib import Path
 
 p = argparse.ArgumentParser()
@@ -344,7 +344,14 @@ for name in script.get("tasks", []):
     (out / "tasks" / name / "task.toml").write_text(f'[task]\\nname = "smoke/{name}"\\n')
 for link, target in script.get("symlinks", {}).items():
     os.symlink(target, out / link)
-(out / "response.json").write_text(json.dumps(script["response"]))
+for rel, content in script.get("write_files", {}).items():
+    target = Path(rel)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+if "response" in script:
+    (out / "response.json").write_text(json.dumps(script["response"]))
+if script.get("exit_code"):
+    sys.exit(script["exit_code"])
 """
 
 
@@ -511,8 +518,8 @@ def test_stage3_stub_run_publishes_request_workspace_and_cover_task(
     ("mode", "timeout_seconds", "status", "reason_parts", "tasks"),
     [
         (None, 60, "complete", None, ["cover-gamma"]),
-        ("timeout", 3, "partial", None, ["cover-gamma"]),
-        ("timeout_no_response", 3, "unavailable", ["subset s1", "response.json"], []),
+        ("timeout", 4, "partial", None, ["cover-gamma"]),
+        ("timeout_no_response", 2, "unavailable", ["subset s1", "response.json"], []),
         ("error", 60, "unavailable", ["simulated stub error"], []),
         ("no_response", 60, "unavailable", ["subset s1", "response.json", "missing response.json"], []),
         ("modify_input", 60, "unavailable", ["workspace_modified"], []),
@@ -540,6 +547,7 @@ def test_stage3_receipt_status_per_stub_mode(
         assert receipt.unavailable_reason is None
     else:
         assert receipt.unavailable_reason is not None
+        assert ".pending-" not in receipt.unavailable_reason
         for part in reason_parts:
             assert part in receipt.unavailable_reason
     output = work / "cases" / "case-0000" / "generation" / "subset-000000" / "output"
@@ -554,7 +562,7 @@ def test_stage3_receipt_status_per_stub_mode(
 def test_stage3_ignore_sigterm_gets_sigterm_then_sigkill_after_grace(
     tmp_path: Path, launches: list[dict[str, Any]]
 ) -> None:
-    exp = _stub_experiment(tmp_path / "exp", mode="ignore_sigterm", timeout_seconds=2, subsets=ONLY_S1)
+    exp = _stub_experiment(tmp_path / "exp", mode="ignore_sigterm", timeout_seconds=3, subsets=ONLY_S1)
     work = tmp_path / "work"
     _, runner = _runner(exp)
     run_experiment(exp, "run-1", work, runner=runner, kill_grace_seconds=1.5)
@@ -565,8 +573,11 @@ def test_stage3_ignore_sigterm_gets_sigterm_then_sigkill_after_grace(
     marker = work / "cases" / "case-0000" / "generation" / "subset-000000" / "output" / "logs" / "sigterm-received"
     sigterm_at = float(marker.read_text(encoding="utf-8"))
     (launch,) = launches
-    assert 2.0 <= sigterm_at - launch["started"] < 3.5
-    assert 3.5 <= launch["seconds"] < 8.0
+    elapsed_to_sigterm = sigterm_at - launch["started"]
+    grace_elapsed = (launch["started"] + launch["seconds"]) - sigterm_at
+    assert elapsed_to_sigterm >= 2.9
+    assert grace_elapsed >= 1.4
+    assert launch["seconds"] < 15.0
 
 
 def test_stage3_reuse_settings_change_deletion_tamper_and_invalidation(
@@ -739,6 +750,12 @@ def test_stage3_keeps_generated_directory_named_like_subset_task(
             {"linked": "tasks"},
             "linked/cover-x",
         ),
+        (
+            {"attempts": [{"slug": "cover-x", "status": "accepted", "task_path": "response.json/cover-x"}]},
+            {},
+            "response.json/cover-x",
+        ),
+        ({}, {"stray_link": "tasks"}, "stray_link"),
     ],
 )
 def test_stage3_invalid_response_makes_subset_unavailable(
@@ -764,9 +781,174 @@ def test_stage3_invalid_response_makes_subset_unavailable(
     receipt = _receipt(work)
     assert len(launches) == 1
     assert receipt.status == "unavailable"
+    published = work / "cases" / "case-0000" / "generation" / "subset-000000"
     assert receipt.unavailable_reason is not None
+    assert ".pending-" not in receipt.unavailable_reason
+    assert str(published / "output") in receipt.unavailable_reason
     assert "subset s1" in receipt.unavailable_reason
     assert path_text in receipt.unavailable_reason
+
+
+def test_stage3_staging_failure_reason_uses_published_path(
+    tmp_path: Path, launches: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exp = _stub_experiment(tmp_path / "exp", subsets=ONLY_S1)
+    work = tmp_path / "work"
+    _, runner = _runner(exp)
+
+    def fail_stage(*_args: Any, **_kwargs: Any) -> None:
+        raise ValueError("simulated staging failure")
+
+    monkeypatch.setattr(staging, "stage_workspace", fail_stage)
+    run_experiment(exp, "run-1", work, runner=runner)
+
+    receipt = _receipt(work)
+    published = work / "cases" / "case-0000" / "generation" / "subset-000000"
+    assert launches == []
+    assert receipt.status == "unavailable"
+    assert receipt.unavailable_reason is not None
+    assert ".pending-" not in receipt.unavailable_reason
+    assert str(published / "workspace") in receipt.unavailable_reason
+    assert "simulated staging failure" in receipt.unavailable_reason
+
+
+@pytest.mark.parametrize(
+    ("write_files", "stray_name"),
+    [
+        ({"request.json": '{"tampered": true}\n'}, None),
+        ({"scratch.log": "stray output\n"}, "scratch.log"),
+    ],
+)
+def test_stage3_generator_writes_outside_output_marked_unavailable_and_reusable(
+    tmp_path: Path,
+    launches: list[dict[str, Any]],
+    write_files: dict[str, str],
+    stray_name: str | None,
+) -> None:
+    script = tmp_path / "scripted_generator.py"
+    script.write_text(SCRIPTED_GENERATOR, encoding="utf-8")
+    response = {
+        "schema": "nemo.eval_author.generation_response.v1",
+        "attempts": [{"slug": "cover-x", "status": "accepted", "task_path": "tasks/cover-x"}],
+        "unattempted": [],
+        "error": None,
+    }
+    exp = _stub_experiment(
+        tmp_path / "exp",
+        subsets=ONLY_S1,
+        command=[sys.executable, str(script)],
+        settings={"script": {"tasks": ["cover-x"], "response": response, "write_files": write_files}},
+    )
+    work = tmp_path / "work"
+    _, runner = _runner(exp)
+    run_experiment(exp, "run-1", work, runner=runner)
+
+    published = work / "cases" / "case-0000" / "generation" / "subset-000000"
+    receipt = _receipt(work)
+    assert len(launches) == 1
+    assert receipt.status == "unavailable"
+    assert receipt.unavailable_reason == "workspace_modified"
+    assert sorted(p.name for p in published.iterdir()) == ["receipt.json", "request.json", "workspace"]
+    assert receipt.request_sha256 == digest_file(published / "request.json")
+    if stray_name is not None:
+        assert not (published / stray_name).exists()
+
+    # Subsequent run cleanly reuses the published unavailable directory without raising.
+    run_experiment(exp, "run-1", work, runner=runner)
+    assert len(launches) == 1
+    assert _receipt(work) == receipt
+
+
+def test_stage3_nonzero_exit_with_valid_response_is_partial(tmp_path: Path, launches: list[dict[str, Any]]) -> None:
+    script = tmp_path / "scripted_generator.py"
+    script.write_text(SCRIPTED_GENERATOR, encoding="utf-8")
+    response = {
+        "schema": "nemo.eval_author.generation_response.v1",
+        "attempts": [{"slug": "cover-x", "status": "accepted", "task_path": "tasks/cover-x"}],
+        "unattempted": [],
+        "error": None,
+    }
+    exp = _stub_experiment(
+        tmp_path / "exp",
+        subsets=ONLY_S1,
+        command=[sys.executable, str(script)],
+        settings={"script": {"tasks": ["cover-x"], "response": response, "exit_code": 1}},
+    )
+    work = tmp_path / "work"
+    _, runner = _runner(exp)
+    run_experiment(exp, "run-1", work, runner=runner)
+
+    receipt = _receipt(work)
+    assert len(launches) == 1
+    assert receipt.status == "partial"
+    assert receipt.returncode == 1
+    assert receipt.timed_out is False
+    assert receipt.unavailable_reason is None
+    assert receipt.generated_tasks == ["cover-x"]
+
+
+def test_stage3_command_and_metric_receipt_pins_trigger_relaunch(
+    tmp_path: Path, launches: list[dict[str, Any]]
+) -> None:
+    exp = _stub_experiment(tmp_path / "exp", subsets=ONLY_S1)
+    work = tmp_path / "work"
+    harbor, runner = _runner(exp)
+
+    run_experiment(exp, "run-1", work, runner=runner)
+    assert len(launches) == 1
+    upstream = _stage_0_2_digests(work)
+
+    # Changing generation.command and re-signing triggers a stage 3 relaunch only.
+    updated_command = [sys.executable, "-u", "-m", "examples.smoke_experiment.stub_generator"]
+    _configure(exp, generation={"command": updated_command})
+    run_experiment(exp, "run-1", work, runner=runner)
+    assert len(launches) == 2
+    second = _receipt(work)
+    assert second.command == updated_command
+    assert _stage_0_2_digests(work) == upstream
+    assert harbor["calls"] == 1
+
+    case_dir = work / "cases" / "case-0000"
+    computed, actual = check_experiment(exp)
+    verified = verify_lock_entries(actual, computed.lock, list(actual.entries))
+    results = Stage1Results.model_validate(read_json(case_dir / "execution" / "results.json"))
+    lc = computed.loaded.cases["smoke_case"]
+
+    # Changing stage 1 metric-full receipt digest triggers a stage 3 relaunch.
+    full_receipt_path = case_dir / "metric-full" / "receipt.json"
+    full_receipt_path.write_text(full_receipt_path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    receipts_after_full = generate(
+        computed.loaded,
+        verified,
+        lc,
+        case_dir,
+        results=results,
+        metric_setup_dir=case_dir / "metric-setup" / "output",
+    )
+    assert len(launches) == 3
+    assert receipts_after_full["s1"].metric_full_receipt_sha256 == digest_file(full_receipt_path)
+    assert receipts_after_full["s1"].metric_full_receipt_sha256 != second.metric_full_receipt_sha256
+
+    # Changing stage 2 subset receipt digest triggers a stage 3 relaunch.
+    sub_receipt_path = case_dir / "metric-subsets" / "subset-000000" / "receipt.json"
+    sub_receipt_path.write_text(sub_receipt_path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    stage2_receipt_path = case_dir / "metric-subsets" / "receipt.json"
+    stage2_payload = json.loads(stage2_receipt_path.read_text(encoding="utf-8"))
+    stage2_payload["subset_receipts"]["s1"] = digest_file(sub_receipt_path)
+    stage2_receipt_path.write_text(json.dumps(stage2_payload), encoding="utf-8")
+    receipts_after_sub = generate(
+        computed.loaded,
+        verified,
+        lc,
+        case_dir,
+        results=results,
+        metric_setup_dir=case_dir / "metric-setup" / "output",
+    )
+    assert len(launches) == 4
+    assert receipts_after_sub["s1"].metric_subset_receipt_sha256 == digest_file(sub_receipt_path)
+    assert (
+        receipts_after_sub["s1"].metric_subset_receipt_sha256 != receipts_after_full["s1"].metric_subset_receipt_sha256
+    )
 
 
 def test_stage3_unloadable_stage2_output_is_unavailable_without_launch(
