@@ -3,6 +3,9 @@
 
 import importlib
 import json
+import shlex
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -81,6 +84,21 @@ def test_keyless_staging_preserves_custom_environment_and_both_arms(preparation,
         assert preparation.preparation_identity(
             tasks[arm][0] / "environment", "linux/arm64", "a" * 64
         ) == preparation.preparation_identity(again[arm][0] / "environment", "linux/arm64", "a" * 64)
+
+
+def test_retail_tasks_supply_the_same_validator_in_both_arms(preparation, tmp_path):
+    pytest.importorskip("skillevaluator")
+    tasks = preparation.stage_preparation(ROOT / "skills/eval-author-user-sim", tmp_path / "tasks")
+    canonical = (ROOT / "skills/eval-author/scripts/user_sim.py").read_bytes()
+    for arm, paths in tasks.items():
+        retail = next(task for task in paths if task.name == "user-sim-author-retail-confirmation")
+        env = retail / "environment"
+        assert (env / "input/user_sim.py").read_bytes() == canonical
+        assert "PyYAML==6.0.3" in (env / "Dockerfile").read_text()
+        assert "/workspace/input/user_sim.py" in (retail / "instruction.md").read_text()
+        assert (env / "skills/eval-author-user-sim/SKILL.md").exists() is (arm == "with")
+        assert not list(env.rglob("retail-return.yaml"))
+        assert all(not (task / "environment/input/user_sim.py").exists() for task in paths if task != retail)
 
 
 @pytest.fixture
@@ -684,6 +702,87 @@ def test_original_custom_dockerfile_rejected_before_native_fallback(preparation,
     (native_skill / "evals/environment/Dockerfile").write_text(dockerfile)
     with pytest.raises(ValueError, match="Dockerfile|base image"):
         preparation.stage_preparation(native_skill, tmp_path / "invalid-stage")
+
+
+@pytest.mark.parametrize("valid", [True, False], ids=["publish", "reject"])
+def test_retail_validator_gates_manifest(preparation, binary_manifest, tmp_path, monkeypatch, valid):
+    task = tmp_path / "user-sim-author-retail-confirmation"
+    context = task / "environment"
+    inputs = context / "input"
+    inputs.mkdir(parents=True)
+    (inputs / "user_sim.py").write_bytes((ROOT / "skills/eval-author-user-sim/evals/files/user_sim.py").read_bytes())
+    (context / "Dockerfile").write_text("FROM python:3.12-slim\n")
+    (task / "task.toml").touch()
+    monkeypatch.setattr(preparation, "verify_contract", lambda: None)
+    monkeypatch.setattr(preparation, "stage_preparation", lambda *args: {"with": [task], "without": [task]})
+    monkeypatch.setattr(preparation, "docker_platform", lambda: "linux/arm64")
+    monkeypatch.setattr(
+        preparation,
+        "inspect_image",
+        lambda tag: dict(
+            Id="sha256:" + "a" * 64,
+            Os="linux",
+            Architecture="arm64",
+            Config=dict(Labels={preparation.IMAGE_LABEL: tag.split(":")[1]}),
+        ),
+    )
+
+    # Supply healthy system tools. The probe shell and the packaged validator run normally.
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    digest = preparation.load_manifest(binary_manifest)["sha256"]
+    packages = "\n".join(f"{k}={v}" for k, v in preparation.PACKAGE_VERSIONS.items())
+    for name, output in {
+        **dict.fromkeys(("curl", "bash", "stdbuf", "node", "npm"), ""),
+        "dpkg-query": packages,
+        "ea-binary": preparation.EXPECTED_VERSION,
+        "sha256sum": digest + "  /ea-binary",
+    }.items():
+        tool = tools / name
+        tool.write_text(f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(output)}\n")
+        tool.chmod(0o700)
+    python = tools / "python"
+    python.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+    python.chmod(0o700)
+    run = subprocess.run
+
+    def docker(argv, **kwargs):
+        if argv[1] == "build":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        assert argv[1] == "run"
+        # Map container paths into the temporary workspace without changing shell control flow.
+        command = (
+            argv[-1].replace("/workspace/input/", shlex.quote(str(inputs)) + "/").replace("/ea-binary", "ea-binary")
+        )
+        for arg in argv:
+            if arg.startswith("type=bind,"):
+                mount = dict(field.split("=", 1) for field in arg.split(",") if "=" in field)
+                if mount["dst"] == "/ea-control.yaml":
+                    assert Path(mount["src"]) == ROOT / "tests/fixtures/user-sim/retail-return.yaml"
+                    assert "readonly" in arg.split(",")
+                    control = tmp_path / "control.yaml"
+                    control.write_text(Path(mount["src"]).read_text() + ("" if valid else "\nunknown_field: true\n"))
+                    command = command.replace(mount["dst"], shlex.quote(str(control)))
+        return run(["/bin/sh", argv[-2], command], env={"PATH": str(tools)}, capture_output=True, text=True, timeout=10)
+
+    monkeypatch.setattr(preparation.subprocess, "run", docker)
+    output = tmp_path / "prepared"
+    diagnostic = tmp_path / "diagnostic.json"
+    manifest = output / "prepared-images.json"
+    if valid:
+        preparation.prepare_images(task, output, binary_manifest, workers=1)
+        assert manifest.is_file()
+    else:
+        with pytest.raises(preparation.PreparationError) as failure:
+            preparation.prepare_images(task, output, binary_manifest, workers=1, private_diagnostics=diagnostic)
+        assert failure.value.phase == "offline_probe"
+        record = json.loads(diagnostic.read_text())
+        assert record["exit_code"] == 2
+        assert json.loads(record["stderr"]) == {
+            "valid": False,
+            "error": "Scenario contains an unsupported top-level field",
+        }
+        assert not manifest.exists()
 
 
 def test_prepared_image_package_drift_fails_closed(preparation, monkeypatch):
