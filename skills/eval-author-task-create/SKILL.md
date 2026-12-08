@@ -195,7 +195,7 @@ recommendations keep their one-sentence `proposed_task`. Author these fields:
   concrete request and the fixture or failure trigger.
 - **Verification:** `details.verification`. The outcome to check, how a verifier
   distinguishes correct from incorrect behavior, and any unresolved trust boundary.
-  For failure cases, identify the trigger evidence and the expected response.
+  For failure cases, identify the trigger evidence and the expected response. If the task asks for both an action and an answer, plan the [omitted-answer and wrong-answer controls](../eval-author/references/task-validation.md#review-the-verifier-before-running).
 - **Breadth:** `details.breadth`. Distinct inputs, behavior variations, difficulty,
   positive and negative scenarios, exclusions, and cost assumptions. Label counts and
   tradeoffs provisional until agreed. Repeated runs are not new examples.
@@ -364,7 +364,7 @@ environment defect to fix, not a task result, and that proof stays in the kit's
 plan rather than among the task's receipts. The task's own controls never count
 as environment proof.
 
-Apply [Task validation and execution evidence](../eval-author/references/task-validation.md).
+Apply [Task validation and execution evidence](../eval-author/references/task-validation.md). If the user asks for both an action and an answer, include the omitted-answer control.
 Prepare the result contract and revision manifest before execution. Record each
 native control and each agent attempt as its own `scripts/task_evidence.py run`
 invocation, with fresh native results and receipts outside the task tree. Harbor
