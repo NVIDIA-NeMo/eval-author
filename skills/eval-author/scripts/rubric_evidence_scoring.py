@@ -480,7 +480,7 @@ for _ident, (_name, _roles) in ROBUSTNESS_POLICIES.items():
         scope=("same-task-revision", "other-revision"),
     )
 
-REFERENCES = Path(__file__).resolve().parents[1] / "references"
+REFERENCES = Path(__file__).resolve().parents[1] / "references" / "rubric"
 
 
 def canonical_definitions() -> dict[str, dict[str, Any]]:

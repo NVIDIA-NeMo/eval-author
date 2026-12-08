@@ -50,7 +50,7 @@ def producer_identity() -> dict[str, Any]:
             "rubric_refund_holdout_runtime.py",
         )
     ]
-    result["rules"] = collector.inventory(SCRIPTS.parent / "references")
+    result["rules"] = collector.inventory(SCRIPTS.parents[1] / "eval-author/references/rubric")
     result["freeze_sha256"] = FREEZE_SHA256
     return result
 

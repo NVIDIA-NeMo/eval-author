@@ -10,14 +10,13 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "skills/eval-author-rubric/scripts/rubric_evidence_scoring.py"
+SCRIPT = ROOT / "skills/eval-author/scripts/rubric_evidence_scoring.py"
 
 
 def module():
     sys.path.insert(0, str(ROOT))
     sys.path.insert(0, str(SCRIPT.parent))
-    sys.path.insert(0, str(ROOT / "skills/eval-author/scripts"))
-    return importlib.import_module("skills.eval-author-rubric.scripts.rubric_evidence_scoring")
+    return importlib.import_module("skills.eval-author.scripts.rubric_evidence_scoring")
 
 
 @pytest.mark.parametrize(
@@ -75,7 +74,7 @@ def test_all_rubric_definitions_preserve_canonical_anchors(tmp_path):
     definitions = scorer.canonical_definitions()
     assert len(definitions) == 23
     for name in ("artifact-configuration-provenance", "task-contract-authority", "leakage-and-credit"):
-        source = json.loads((SCRIPT.parents[1] / f"references/{name}.json").read_text())
+        source = json.loads((SCRIPT.parents[1] / f"references/rubric/{name}.json").read_text())
         for item in source["items"]:
             assert definitions[item["id"]] == item
     scored = set(definitions) | set(scorer.method_definitions())
@@ -243,7 +242,14 @@ def measure_cli(root: Path, selection: dict) -> dict:
     request = root / "selection.json"
     request.write_text(json.dumps(selection))
     result = subprocess.run(
-        [sys.executable, str(SCRIPT.with_name("measure.py")), "--root", str(root), "--selection", str(request)],
+        [
+            sys.executable,
+            str(ROOT / "skills/eval-author-rubric/scripts/measure.py"),
+            "--root",
+            str(root),
+            "--selection",
+            str(request),
+        ],
         capture_output=True,
         text=True,
         timeout=30,

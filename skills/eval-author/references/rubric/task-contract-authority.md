@@ -4,7 +4,7 @@
 # Task contract and scoring authority
 
 **Experimental; selected-area opt-in only.** Follow the [skill gate and scope
-selection](../SKILL.md#opt-in-gate). This validity area asks whether every scored
+selection](../../../eval-author-rubric/SKILL.md#opt-in-gate). This validity area asks whether every scored
 condition and expected result in a task has legitimate authority. Apply it the
 same way to every task, whoever or whatever produced it. It has no aggregate score.
 
@@ -36,7 +36,7 @@ Use the same inputs for every selected task:
 - The current Ethos, if the suite has one, as owner intent. Before citing it as a
   correctness source, run the [Ethos structure measurement](identity.md#selected-ethos-structure)
   and read Eval Author's saved confirmation with the read-only
-  [`journey_state.py show`](../../eval-author/scripts/journey_state.py), which
+  [`journey_state.py show`](../../scripts/journey_state.py), which
   rechecks it against the current bytes. An Ethos is owner intent only when it
   passes, `state.ethos.path` names the selected Ethos, and `state.ethos.stage` is
   `complete`. Treat any other Ethos as a claim to compare, including when `show`
@@ -48,7 +48,7 @@ and the task is a finding.
 
 ## Build the condition crosswalk
 
-Follow the shared [verifier review](../../eval-author/references/task-validation.md#review-the-verifier-before-running).
+Follow the shared [verifier review](../task-validation.md#review-the-verifier-before-running).
 Record one row per material scored condition: each assertion, tolerance, format
 rule, default, preserved state, side effect, and partial-credit or guardrail rule.
 Each row records:
