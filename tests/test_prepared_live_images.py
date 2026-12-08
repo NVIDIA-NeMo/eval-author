@@ -83,6 +83,21 @@ def test_keyless_staging_preserves_custom_environment_and_both_arms(preparation,
         ) == preparation.preparation_identity(again[arm][0] / "environment", "linux/arm64", "a" * 64)
 
 
+def test_retail_tasks_supply_the_same_validator_in_both_arms(preparation, tmp_path):
+    pytest.importorskip("skillevaluator")
+    tasks = preparation.stage_preparation(ROOT / "skills/eval-author-user-sim", tmp_path / "tasks")
+    canonical = (ROOT / "skills/eval-author/scripts/user_sim.py").read_bytes()
+    for arm, paths in tasks.items():
+        retail = next(task for task in paths if task.name == "user-sim-author-retail-confirmation")
+        env = retail / "environment"
+        assert (env / "input/user_sim.py").read_bytes() == canonical
+        assert "PyYAML==6.0.3" in (env / "Dockerfile").read_text()
+        assert "/workspace/input/user_sim.py" in (retail / "instruction.md").read_text()
+        assert (env / "skills/eval-author-user-sim/SKILL.md").exists() is (arm == "with")
+        assert not list(env.rglob("retail-return.yaml"))
+        assert all(not (task / "environment/input/user_sim.py").exists() for task in paths if task != retail)
+
+
 @pytest.fixture
 def binary_manifest(tmp_path):
     import hashlib
@@ -684,6 +699,40 @@ def test_original_custom_dockerfile_rejected_before_native_fallback(preparation,
     (native_skill / "evals/environment/Dockerfile").write_text(dockerfile)
     with pytest.raises(ValueError, match="Dockerfile|base image"):
         preparation.stage_preparation(native_skill, tmp_path / "invalid-stage")
+
+
+def test_retail_validator_failure_blocks_preparation(preparation, native_skill, binary_manifest, tmp_path, monkeypatch):
+    dataset = native_skill / "evals/evals.json"
+    entries = json.loads(dataset.read_text())
+    entries["evals"][0]["id"] = "user-sim-author-retail-confirmation"
+    dataset.write_text(json.dumps(entries))
+    monkeypatch.setattr(preparation, "docker_platform", lambda: "linux/arm64")
+    captured = []
+
+    def docker(args, **kwargs):
+        if args[:2] == ["image", "inspect"]:
+            return json.dumps(
+                {
+                    "Id": "sha256:" + "a" * 64,
+                    "Os": "linux",
+                    "Architecture": "arm64",
+                    "Config": {"Labels": {preparation.IMAGE_LABEL: args[-1].split(":")[1]}},
+                }
+            )
+        if args[0] == "run":
+            captured.append(args)
+            raise preparation.PreparationError("docker_failed", "offline_probe", "run")
+        return ""
+
+    monkeypatch.setattr(preparation, "_docker", docker)
+    output = tmp_path / "prepared"
+    with pytest.raises(preparation.PreparationError, match="phase=offline_probe"):
+        preparation.prepare_images(native_skill, output, binary_manifest, workers=1)
+    (args,) = captured
+    assert "--read-only" in args and "--network=none" in args
+    assert f"type=bind,src={ROOT}/tests/fixtures/user-sim/retail-return.yaml,dst=/ea-control.yaml,readonly" in args
+    assert "&& python -B /workspace/input/user_sim.py validate --path /ea-control.yaml" in args[-1]
+    assert not (output / "prepared-images.json").exists()
 
 
 def test_prepared_image_package_drift_fails_closed(preparation, monkeypatch):

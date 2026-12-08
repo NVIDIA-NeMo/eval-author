@@ -54,6 +54,12 @@ def run_cli(path: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
+def test_retail_eval_input_matches_the_shared_validator() -> None:
+    # Eval inputs must be regular files under evals/, not links to sibling skills.
+    packaged = ROOT / "skills/eval-author-user-sim/evals/files/user_sim.py"
+    assert packaged.read_bytes() == (SCRIPTS / "user_sim.py").read_bytes()
+
+
 def test_minimal_scenario_uses_neutral_defaults(helper: ModuleType) -> None:
     source = minimal()
     scenario = helper.validate_scenario(source)
