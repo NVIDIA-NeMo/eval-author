@@ -504,7 +504,7 @@ def _references(model: Content) -> list[dict]:
 
         for index, row in enumerate(data["tasks"]):
             check(
-                f"content.tasks[{index}].revision",
+                f"content.tasks[{index}].provenance_selection",
                 lambda row=row: model.provenance.update({row["id"]: assess_task(model, row)}),
             )
     for path, value in prose_fields(data, visible_only=True):

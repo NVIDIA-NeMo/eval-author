@@ -321,6 +321,10 @@
           "$ref": "#/$defs/digest",
           "x-authored": false
         },
+        "provenance_selection": {
+          "$ref": "#/$defs/source_id",
+          "description": "Optional selected document containing shared artifact, declared route inputs."
+        },
         "title": {
           "type": "string",
           "minLength": 1,
