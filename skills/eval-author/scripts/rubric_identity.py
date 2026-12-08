@@ -392,7 +392,7 @@ def _route_pointer(value, path):
     return value
 
 
-def resolve_route(root: Path, records: list, route: dict) -> dict:
+def resolve_route(root: Path, records: list, route: dict, *, include_declared_expectation: bool = False) -> dict:
     root = Path(root).resolve()
     diagnostics = []
     selected = set()
@@ -457,6 +457,8 @@ def resolve_route(root: Path, records: list, route: dict) -> dict:
     if not isinstance(scorer, str) or not scorer.strip():
         return {**finish([], [diagnostic("route.selection_missing", entry["id"], "unknown")]), **result}
     result["scorer"] = scorer
+    if include_declared_expectation and text(dispatch.get("expected_scorer")):
+        result["declared_expected_scorer"] = dispatch["expected_scorer"]
     if scorer != route["expected_scorer"]:
         diagnostics.append(diagnostic("route.scorer_mismatch", scorer))
     source = route.get("dependency_source")

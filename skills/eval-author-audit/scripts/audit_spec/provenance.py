@@ -84,7 +84,9 @@ def _access_observation(fact: str, rows: list[dict[str, Any]], sources: list[str
         action = "Restore reviewer access to the required revision and reassess."
     elif not complete or inaccessible:
         reason = "The material file inventory or its revisions could only be verified in part."
-        if not rows:
+        if inaccessible:
+            reason += " Unresolved files include " + ", ".join(inaccessible) + "."
+        elif not rows:
             reason = "The selected evidence does not establish a material file inventory."
         action = "Identify the remaining required files and select revision-bound sources."
     else:
@@ -152,8 +154,10 @@ def _task_inventory(model: Content, task: dict[str, Any], selection: dict[str, A
     extras = {
         row["id"]: row
         for row in entries
-        if row["role"] == "task_artifact" and row["path"] not in {item["id"] for item in required}
+        if row["role"] == "task_artifact" and row["path"] not in {path, *(item["id"] for item in required)}
     }
+    if not required and extras:
+        required.append(_access_fact(path, None, "unresolved"))
     for row in _selected_access_rows(model.repo, entries, set(extras)) if extras else ():
         row["id"] = extras[row["id"]]["path"]
         required.append(row)
@@ -170,10 +174,15 @@ def _task_inventory(model: Content, task: dict[str, Any], selection: dict[str, A
 def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[dict[str, Any]]:
     steps = config.get("steps")
     if steps is None or steps == []:
-        return [
-            _observe_access(root, f"{task}/instruction.md"),
-            *_native_entries(root, task),
-        ]
+        instruction = _observe_access(root, f"{task}/instruction.md")
+        instructions = [instruction]
+        if instruction["access"] == "missing":
+            parameterization = [
+                _observe_access(root, f"{task}/{name}") for name in ("tasks.jsonl", "instruction.template.md")
+            ]
+            if all(row["access"] != "missing" for row in parameterization):
+                instructions = parameterization
+        return [*instructions, *_native_entries(root, task)]
     names = [step.get("name") for step in steps if isinstance(step, dict)] if isinstance(steps, list) else []
     if (
         not names
@@ -196,11 +205,19 @@ def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[di
 
 
 def _native_entries(root: Path, task: str, *, shared_task: str | None = None) -> list[dict[str, Any]]:
-    paths = [f"{task}/tests/test.sh", f"{task}/tests/verifier.py"]
-    if shared_task:
-        paths.append(f"{shared_task}/tests/test.sh")
-    inspected = [row for path in paths if (row := _observe_access(root, path))["access"] != "missing"]
-    return inspected or [_access_fact(paths[0], None, "unresolved")]
+    inspected = []
+    for directory in (task, shared_task):
+        if directory is None:
+            continue
+        shell = _observe_access(root, f"{directory}/tests/test.sh")
+        if shell["access"] == "missing":
+            shell = _observe_access(root, f"{directory}/tests/test.bat")
+        if shell["access"] != "missing":
+            inspected.append(shell)
+    extension = _observe_access(root, f"{task}/tests/verifier.py")
+    if extension["access"] != "missing":
+        inspected.append(extension)
+    return inspected or [_access_fact(f"{task}/tests/test.sh or tests/test.bat", None, "unresolved")]
 
 
 def _scope_selection(model: Content, task: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
@@ -244,7 +261,7 @@ def _scope_selection(model: Content, task: dict[str, Any]) -> tuple[dict[str, An
         if any(relative.is_relative_to(other) for other in other_tasks):
             raise ValueError("Provenance evidence belongs to a different selected task")
         if path in protected:
-            raise ValueError("Retained provenance evidence must belong to this task")
+            raise ValueError("Retained runs and controls are outside artifact and route selection")
         if path in selected:
             return
         if not unavailable and not relative.is_relative_to(task_path):
@@ -278,6 +295,13 @@ def _scope_selection(model: Content, task: dict[str, Any]) -> tuple[dict[str, An
             or entry["path"] == task_path.as_posix()
         ):
             raise ValueError("Declared grading entry point must belong to this task")
+        dependency = route.get("dependency_source")
+        if isinstance(dependency, dict) and text(dependency.get("artifact_id")):
+            graph = by_id.get(dependency["artifact_id"])
+            if graph is not None and (
+                not PurePosixPath(graph["path"]).is_relative_to(task_path) or graph["path"] == source_path
+            ):
+                raise ValueError("Declared grading dependency graph must belong to the approved task files")
     return selection, source_path
 
 
@@ -296,7 +320,7 @@ def _route_observations(
     if request is None:
         paths = {row["id"] for row in inventory["rows"] if row["access"] == "accessible"}
         task_path = sources[0]
-        entries = paths & {f"{task_path}/tests/test.sh", f"{task_path}/tests/verifier.py"}
+        entries = paths & {f"{task_path}/tests/{name}" for name in ("test.sh", "test.bat", "verifier.py")}
         if len(entries) == 1 and f"{task_path}/task.toml" in paths:
             entry = entries.pop()
             grading["rows"].append(
@@ -308,13 +332,15 @@ def _route_observations(
 
     records = [row for row in selection["artifacts"] if row["path"] != sources[0]]
     by_id = {row["id"]: row for row in records}
-    result = resolve_route(model.repo, records, request)
+    result = resolve_route(model.repo, records, request, include_declared_expectation=True)
     if any(row["code"] in {"route.invalid", "route.entrypoint_missing"} for row in result["diagnostics"]):
         return grading, dependencies
     scorer = result["scorer"]
     entry = by_id[request["entrypoint"]]
     entry_path = entry["path"]
     mismatched = any(row["code"] == "route.scorer_mismatch" for row in result["diagnostics"])
+    wrong_confirmed = mismatched and result.get("declared_expected_scorer") == request["expected_scorer"]
+    route_complete = result["status"] == "pass" and result["bound_dependency"]
     if scorer is not None:
         grading["sources"] = [*sources, entry_path]
         scorer_record = by_id.get(scorer)
@@ -328,20 +354,26 @@ def _route_observations(
         grading["rows"].append(
             {
                 "id": entry["id"],
-                "declared_scorer": request["expected_scorer"],
+                "declared_scorer": request["expected_scorer"] if wrong_confirmed else scorer,
                 "selected_scorer": scorer,
                 "configuration": entry["digest"],
-                "branch": "resolved" if scorer_bound else "ambiguous",
+                "branch": "resolved" if scorer_bound and route_complete else "ambiguous",
             }
         )
-        if mismatched:
+        if wrong_confirmed:
             grading["reason"] = (
                 f"The declared selector resolves to {scorer}, but the expected verifier is {request['expected_scorer']}."
             )
             grading["next_action"] = "Correct the selector or update the expected verifier using its authority."
-        elif scorer_bound:
+        elif mismatched:
+            grading["reason"] = f"The declared selector names {scorer}. The expected verifier is unconfirmed."
+            grading["next_action"] = "Select retained dispatch evidence that establishes the expected verifier."
+        elif scorer_bound and route_complete:
             grading["reason"] = f"The declared selector resolves to {scorer} at the inspected configuration revision."
             grading["next_action"] = "Retain an independent reconstruction of the selector and configuration."
+        elif scorer_bound:
+            grading["reason"] = f"The declared selector names {scorer}. Its dependency closure is unresolved."
+            grading["next_action"] = "Bind the material dependency graph to the approved task files."
         else:
             grading["reason"] = (
                 f"The declared selector names {scorer}. The selected sources cannot verify its identity."

@@ -1010,10 +1010,15 @@ def refresh(model: content.Content, *, convert_legacy: str | None = None, discar
                     [
                         {
                             **content.issue(
-                                "content." + field,
+                                "report.provenance" if field == "provenance" else "content." + field,
                                 "generated_output_modified",
-                                "Edit report-content.json at this field and preserve the generated output. "
-                                "To discard the edits instead, rerun with --discard-edits " + content.sha(previous),
+                                (
+                                    "Artifact provenance is generated from the selected evidence. "
+                                    if field == "provenance"
+                                    else "Edit report-content.json at this field and preserve the generated output. "
+                                )
+                                + "To discard the edits, rerun with --discard-edits "
+                                + content.sha(previous),
                             ),
                             "diff": "\n".join(diff),
                         }
