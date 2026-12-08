@@ -291,28 +291,34 @@ paths illustrate the producer's original location; validation does not open them
 See the separate [example validation output](validation-report.md#example-validation-output)
 for the report produced by checking these results.
 
-## Referenced native evidence
+## Native attempts and selections
 
-A derived case directory may contain `.evidence-source.json` with an absolute,
-canonical `root` and the source directory's `sha256` (the ordinary-file manifest
-digest). Local files take precedence; missing paths resolve through the pinned
-source. `_source/` explicitly selects the predecessor, including its original
-`results.json`. That name is reserved when a source reference is present.
-References may form a chain; validation rejects changed or missing sources,
-cycles, symlinks, special files, and paths that escape the declared roots.
-Native observations cannot alias the same resolved trial directory.
+A repair cohort adds two files beside each case's `results.json`:
 
-The source directories must remain at their recorded paths and unchanged.
-The derived directory is not a standalone archive. Keep the full dependency
-chain, including files not directly read by an analysis. The local validation
-report's `files` includes the source-reference file; its digest transitively
-binds the retained source trees. Validation, score loading and coverage check
-those source digests. This saves copies on disk, not hashing work. Coverage
-workspaces still follow their existing staging policy.
+- `.attempt-store.json`: canonical absolute `root` of an append-only record store.
+- `selection.json`: a flat list of attempt digests, evidence-backed invalidations,
+  and the selected digest (or null) for each evaluation ID.
 
-Use `reference_results.py` as described in [run-evals.md](run-evals.md#retain-evidence-without-copying-traces)
-to create a view from completed native results. The command keeps observations,
-run IDs, rewards and missingness unchanged. It does not assemble replacements,
-classify failed trials, or schedule retries. A future repair assembler can use
-`reference_source` to retain prior evidence and write only new local artifacts;
-it still needs its own selection and provenance validation.
+Each store file is named `<sha256 hex>.json`. It binds the case, campaign, original
+observation, numbered execution, native directory path and digest, and execution
+settings digest. `results.json` projects one row per observation. Its native path
+`attempts/<sha256 hex>` resolves directly through the record to retained native
+evidence. A missing attempt has no native directory. Unselected attempts remain
+in the selection history and are validated alongside selected attempts.
+
+The selection always chooses the earliest admissible attempt, not the best
+reward. Explicit invalidations retain a reason and pinned supporting evidence.
+Validation rejects changed evidence or records, duplicate native trial IDs,
+noncontiguous attempt numbers, inconsistent identities/settings, and altered
+selection or results indexes. Evidence and store paths must be canonical; native
+file manifests reject symlinks and special files.
+
+Retain the store, every referenced native trial directory, and invalidation
+evidence at their recorded paths. Earlier **selection directories** can be
+deleted without affecting later cohorts; original directories containing native
+payloads cannot. No predecessor chain is needed. This is a local reference
+format, not a portable standalone archive, and it does not reclaim existing
+copies. Validation still hashes retained payloads; coverage workspace staging
+retains its existing behavior.
+
+See [repair commands](run-evals.md#repair-observations-without-copying-traces).

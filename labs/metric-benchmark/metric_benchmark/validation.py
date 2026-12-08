@@ -18,7 +18,7 @@ from metric_benchmark.config import (
     ScoringPolicy,
     file_manifest,
 )
-from metric_benchmark.evidence import evidence_exists, validate_evidence_sources
+from metric_benchmark.evidence import evidence_exists, validation_results
 from metric_benchmark.io import read_json
 from metric_benchmark.models import ExecutionManifest, RawResults, Score, resolve_evidence, unique
 
@@ -120,7 +120,7 @@ def validate_results(
     This validates structural consistency, not whether a mutation actually changed
     behavior, the verifier is correct, or a model judgment is scientifically sound.
     """
-    validate_evidence_sources(root)
+    raw = validation_results(root, raw, case.case_id)
     # Revalidate callers' mutable model instances as well as file inputs.
     raw = RawResults.model_validate(raw.model_dump())
     validate_matrix_run_ids(case, raw)

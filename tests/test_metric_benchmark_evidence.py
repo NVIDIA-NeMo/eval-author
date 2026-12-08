@@ -1,229 +1,215 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-from pathlib import Path
+import shutil
+from uuid import uuid4
 
 import pytest
-from metric_benchmark.evidence import (
-    SOURCE_FILE,
-    SOURCE_MOUNT,
-    evidence_exists,
-    reference_source,
-    validate_evidence_sources,
-)
-from metric_benchmark.io import read_json, write_json
-from metric_benchmark.models import resolve_evidence
+from harbor.models.trial.result import TrialResult
+from metric_benchmark.evidence import Evidence, load_selection, verified_attempts
+from metric_benchmark.io import input_digest, read_json, write_json
+from metric_benchmark.models import ExecutionManifest, RawResults, resolve_evidence
+from metric_benchmark.validation import native_measurements, validate_experiment_results
+from repair_results import Addition, Rejection, RepairPlan, repair_results
+from test_metric_benchmark_validation import result_example
 
 
-def test_reference_chain_preserves_history_without_copying_payloads(tmp_path: Path) -> None:
-    source = tmp_path / "source"
-    (source / "native/trial").mkdir(parents=True)
-    payload = source / "native/trial/trace.json"
-    payload.write_bytes(b"x" * 65536)
-    write_json(source / "results.json", {"round": 0})
-    previous = source
-    for ordinal in range(1, 4):
-        current = tmp_path / f"round-{ordinal}"
-        current.mkdir()
-        reference_source(current, previous)
-        write_json(current / "results.json", {"round": ordinal})
-        validate_evidence_sources(current)
-        assert resolve_evidence(current, "native/trial") == payload.parent
-        assert resolve_evidence(current, "native/trial/trace.json") == payload
-        assert read_json(resolve_evidence(current, f"{SOURCE_MOUNT}/results.json")) == {"round": ordinal - 1}
-        assert read_json(resolve_evidence(current, "results.json")) == {"round": ordinal}
-        assert sorted(p.name for p in current.iterdir()) == [SOURCE_FILE, "results.json"]
-        assert sum(p.stat().st_size for p in current.iterdir()) < 1024
-        previous = current
-    assert payload.read_bytes() == b"x" * 65536
-    payload.write_bytes(b"changed")
-    with pytest.raises(ValueError, match="source digest differs"):
-        validate_evidence_sources(previous)
-
-
-@pytest.mark.parametrize("mutation", ["changed", "added", "deleted", "missing_root", "symlink"])
-def test_source_integrity_is_required(tmp_path: Path, mutation: str) -> None:
-    source = tmp_path / "source"
-    source.mkdir()
-    payload = source / "trace.json"
-    payload.write_text("original")
-    current = tmp_path / "current"
-    current.mkdir()
-    reference_source(current, source)
-    if mutation == "changed":
-        payload.write_text("different")
-    elif mutation == "added":
-        (source / "extra").write_text("extra")
-    elif mutation == "deleted":
-        payload.unlink()
-    elif mutation == "missing_root":
-        source.rename(tmp_path / "moved")
-    else:
-        payload.unlink()
-        payload.symlink_to(tmp_path / "elsewhere")
-    with pytest.raises((ValueError, FileNotFoundError)):
-        validate_evidence_sources(current)
-
-
-def test_reference_rejects_cycles_and_unsafe_paths(tmp_path: Path) -> None:
-    source = tmp_path / "source"
-    source.mkdir()
-    current = tmp_path / "current"
-    current.mkdir()
-    reference_source(current, source)
-    for value in ("../outside", "/absolute", "a/../../outside"):
-        with pytest.raises(ValueError, match="relative"):
-            resolve_evidence(current, value)
-    write_json(source / SOURCE_FILE, {"root": str(current), "sha256": "sha256:" + "a" * 64})
-    with pytest.raises(ValueError, match="cyclic"):
-        resolve_evidence(current, "absent")
-    # Digest failure also rejects cyclic dependency graphs before recursion.
-    with pytest.raises(ValueError):
-        validate_evidence_sources(current)
-
-
-def test_missing_evidence_and_local_symlinks_do_not_fall_back(tmp_path: Path) -> None:
-    source = tmp_path / "source"
-    source.mkdir()
-    (source / "trace.json").write_text("original")
-    current = tmp_path / "current"
-    current.mkdir()
-    reference_source(current, source)
-    assert evidence_exists(current, "trace.json")
-    assert not evidence_exists(current, "absent")
-    (current / "trace.json").symlink_to(tmp_path / "missing")
-    with pytest.raises(ValueError, match="symlinks"):
-        resolve_evidence(current, "trace.json")
-
-
-def test_reference_validation_preserves_native_outcomes(tmp_path: Path) -> None:
-    from metric_benchmark.validation import validate_results
-    from test_metric_benchmark_validation import result_example
-
-    loaded, case, raw, source, _ = result_example(tmp_path / "fixture")
-    root = tmp_path / "derived"
-    root.mkdir()
-    reference_source(root, source)
+def campaign(tmp_path):
+    loaded, case, raw, root, _ = result_example(tmp_path)
+    row = raw.execution_results[0]
+    path = root / row.native_results_path / "result.json"
+    trial = TrialResult.model_validate(read_json(path))
+    trial.verifier_result = None
+    path.unlink()
+    write_json(path, trial)
+    row.status, row.metrics = native_measurements(trial)
+    (root / "results.json").unlink()
     write_json(root / "results.json", raw)
-    original = validate_results(raw, case, source, loaded.case(case.case_id).root)
-    derived = validate_results(raw, case, root, loaded.case(case.case_id).root)
-    assert {k: v for k, v in original.items() if k != "files"} == {k: v for k, v in derived.items() if k != "files"}
-    assert set(derived["files"]) == {SOURCE_FILE}
-    assert not list(root.glob("agents/*"))
-    raw.execution_results[1].native_results_path = f"{SOURCE_MOUNT}/{raw.execution_results[0].native_results_path}"
-    with pytest.raises(ValueError, match="reused by multiple observations"):
-        validate_results(raw, case, root, loaded.case(case.case_id).root)
-
-
-def test_coverage_resolves_referenced_baseline_and_rejects_changed_source(tmp_path: Path) -> None:
-    from metric_benchmark.coverage import invoke_coverage
-    from test_metric_benchmark_coverage import coverage_example
-
-    raw, subsets, selection, config, description, source, work = coverage_example(tmp_path)
-    root = tmp_path / "derived"
-    root.mkdir()
-    reference_source(root, source)
-    scores = invoke_coverage(raw, subsets, selection, config, description, root, work).scores
-    assert [score.value for score in scores.values()] == [0.5, 0.5, 0.0]
-    trace = resolve_evidence(root, raw.execution_results[0].native_results_path + "/trace.json")
-    trace.write_text('{"visited": []}')
-    with pytest.raises(ValueError, match="source digest differs"):
-        invoke_coverage(raw, subsets, selection, config, description, root, work)
-
-
-def test_native_reference_command_preserves_scores_and_payloads(tmp_path: Path) -> None:
-    import subprocess
-    import sys
-
-    from metric_benchmark.io import file_manifest
-    from metric_benchmark.models import ExecutionManifest
-    from metric_benchmark.validation import validate_experiment_results
-    from test_metric_benchmark_validation import LAB, result_example
-
-    loaded, case, raw, source, definition = result_example(tmp_path / "fixture")
     write_json(
-        source / "execution.json",
+        root / "execution.json",
         ExecutionManifest(
-            run_id=raw.run_id,
             cases_sha256=loaded.identity,
             execution_sha256="sha256:" + "0" * 64,
+            run_id=raw.run_id,
             cases={case.case_id: "results.json"},
         ),
     )
-    before = file_manifest(source)
+    cohort = tmp_path / "cohort-1"
+    repair_results(loaded, root, cohort, store=tmp_path / "store")
+    return loaded, case, raw, root, cohort
+
+
+def replacement(tmp_path, root, row, reward, *, drift=False):
+    native = tmp_path / str(uuid4())
+    native.mkdir()
+    trial = TrialResult.model_validate(read_json(root / row.native_results_path / "result.json"))
+    trial.id = uuid4()
+    trial.trial_name = native.name
+    trial.config.trial_name = native.name
+    trial.trial_uri = native.as_uri()
+    trial.config.trials_dir = native.parent
+    if reward is not None:
+        from harbor.models.verifier.result import VerifierResult
+
+        trial.verifier_result = VerifierResult(rewards={"reward": reward})
+    if drift:
+        trial.config.timeout_multiplier = 2.0
+    write_json(native / "result.json", trial)
+    return native
+
+
+def add(case, row, native):
+    return Addition(case_id=case.case_id, evaluation_id=row.evaluation.evaluation_id, native_path=str(native))
+
+
+def test_repair_keeps_attempts_and_valid_zero_without_predecessor(tmp_path):
+    loaded, case, raw, root, first = campaign(tmp_path)
+    row = raw.execution_results[0]
+    failed = replacement(tmp_path, root, row, None)
+    zero = replacement(tmp_path, root, row, 0.0)
+    second = tmp_path / "cohort-2"
+    repair_results(loaded, first, second, plan=RepairPlan(additions=[add(case, row, failed), add(case, row, zero)]))
+    checked = verified_attempts(second)
+    assert checked is not None
+    selection, attempts = checked
+    selected_id = selection.selected[row.evaluation.evaluation_id]
+    assert selected_id is not None
+    chosen = attempts[selected_id]
+    assert chosen.observation.evaluation.execution == 3
+    assert chosen.observation.metrics["reward"].value == 0.0
+    assert len(attempts) == len(raw.execution_results) + 2
+    shutil.rmtree(first)
+    validate_experiment_results(loaded, second)
+    third = tmp_path / "cohort-3"
+    passing = replacement(tmp_path, root, row, 1.0)
+    repair_results(loaded, second, third, plan=RepairPlan(additions=[add(case, row, passing)]))
+    checked = verified_attempts(third)
+    assert checked is not None
+    current, _ = checked
+    assert current.selected == selection.selected
+    result = RawResults.model_validate(read_json(third / "results.json"))
+    selected = next(r for r in result.execution_results if r.evaluation.evaluation_id == row.evaluation.evaluation_id)
+    assert resolve_evidence(third, selected.native_results_path) == zero
+    assert {p.name for p in third.iterdir()} == {
+        "execution.json",
+        "results.json",
+        "selection.json",
+        ".attempt-store.json",
+    }
+    proof = tmp_path / "diagnosis.txt"
+    proof.write_text("Verifier prerequisite was absent; observation is invalid.")
+    fourth = tmp_path / "cohort-4"
+    repair_results(
+        loaded,
+        third,
+        fourth,
+        plan=RepairPlan(
+            invalidations=[
+                Rejection(
+                    case_id=case.case_id,
+                    attempt_id=selected_id,
+                    reason="verifier prerequisite missing",
+                    evidence=Evidence(path=str(proof), sha256=input_digest(proof)),
+                )
+            ]
+        ),
+    )
+    checked = verified_attempts(fourth)
+    assert checked is not None
+    final, history = checked
+    final_id = final.selected[row.evaluation.evaluation_id]
+    assert final_id is not None
+    assert history[final_id].observation.evaluation.execution == 4
+    shutil.rmtree(second)
+    shutil.rmtree(third)
+    validate_experiment_results(loaded, fourth)
     from metric_benchmark.scoring import compute_mutant_scores, load_score_inputs
-    from reference_results import reference_results
 
-    def scores(root: Path):
-        _, _, results, subsets, selection, _ = load_score_inputs(
-            definition.parent / "cases.yml", definition.parent / "analysis.yml", case.case_id, root
-        )
-        return compute_mutant_scores(results, subsets, selection)
-
-    expected_scores = scores(source)
-    previous = source
-    for number in range(3):
-        output = tmp_path / f"view-{number}"
-        subprocess.run(
-            [
-                sys.executable,
-                str(LAB / "reference_results.py"),
-                "--cases",
-                str(definition.parent / "cases.yml"),
-                "--source",
-                str(previous),
-                "--output",
-                str(output),
-            ],
-            check=True,
-        )
-        assert sorted(p.name for p in output.iterdir()) == [
-            SOURCE_FILE,
-            "execution.json",
-            "results.json",
-        ]
-        assert read_json(output / "results.json") == read_json(source / "results.json")
-        assert (
-            resolve_evidence(output, raw.execution_results[0].native_results_path)
-            == source / raw.execution_results[0].native_results_path
-        )
-        report = validate_experiment_results(loaded, output)
-        assert report["cases"][case.case_id]["unavailable"] == []
-        assert file_manifest(source) == before
-        assert scores(output) == expected_scores
-        previous = output
-    with pytest.raises(ValueError, match="new directory"):
-        reference_results(loaded, source, previous)
-    with pytest.raises(ValueError, match="outside its source chain"):
-        reference_results(loaded, previous, source / "nested")
-    assert file_manifest(source) == before
-    native = source / raw.execution_results[0].native_results_path / "result.json"
-    native.write_text(native.read_text() + "\n")
-    with pytest.raises(ValueError, match="source digest differs"):
-        scores(previous)
-    with pytest.raises(ValueError, match="source digest differs"):
-        reference_results(loaded, previous, tmp_path / "invalid-view")
-    assert not (tmp_path / "invalid-view").exists()
+    _, _, selected_raw, subsets, scoring, _ = load_score_inputs(
+        tmp_path / "inputs" / "cases.yml", tmp_path / "inputs" / "analysis.yml", case.case_id, fourth
+    )
+    assert len(selected_raw.execution_results) == len(raw.execution_results)
+    compute_mutant_scores(selected_raw, subsets, scoring)
+    proof.write_text("changed")
+    with pytest.raises(ValueError, match="digest differs"):
+        validate_experiment_results(loaded, fourth)
 
 
-def test_reference_rejects_output_inside_source_and_reserved_mount(tmp_path: Path) -> None:
-    source = tmp_path / "source"
-    source.mkdir()
-    with pytest.raises(ValueError, match="outside its source"):
-        reference_source(source / "nested", source)
-    (source / SOURCE_MOUNT).mkdir()
-    current = tmp_path / "current"
-    current.mkdir()
-    with pytest.raises(ValueError, match="reserved"):
-        reference_source(current, source)
+@pytest.mark.parametrize("problem", ["settings", "duplicate", "task", "agent"])
+def test_rejects_invalid_replacements_without_publishing(tmp_path, problem):
+    loaded, case, raw, root, first = campaign(tmp_path)
+    row = raw.execution_results[0]
+    native = replacement(tmp_path, root, row, 0.0, drift=problem == "settings")
+    path = native / "result.json"
+    trial = TrialResult.model_validate(read_json(path))
+    if problem == "duplicate":
+        trial.id = TrialResult.model_validate(read_json(root / row.native_results_path / "result.json")).id
+    elif problem == "task":
+        trial.task_checksum = "incorrect"
+    elif problem == "agent":
+        trial.config.agent.model_name = "different/model"
+    path.unlink()
+    write_json(path, trial)
+    output = tmp_path / "rejected"
+    with pytest.raises(ValueError):
+        repair_results(loaded, first, output, plan=RepairPlan(additions=[add(case, row, native)]))
+    assert not output.exists()
+    validate_experiment_results(loaded, first)
 
 
-def test_reference_rejects_output_inside_any_predecessor(tmp_path: Path) -> None:
-    source = tmp_path / "source"
-    source.mkdir()
-    previous = tmp_path / "previous"
-    previous.mkdir()
-    reference_source(previous, source)
-    with pytest.raises(ValueError, match="outside its source chain"):
-        reference_source(source / "nested", previous)
-    assert list(source.iterdir()) == []
+def test_tampering_is_detected(tmp_path):
+    loaded, _, raw, root, cohort = campaign(tmp_path)
+    native = root / raw.execution_results[0].native_results_path
+    (native / "new-file.txt").write_text("modified evidence")
+    with pytest.raises(ValueError, match="digest differs"):
+        validate_experiment_results(loaded, cohort)
+
+
+def test_selection_cannot_choose_later_reward(tmp_path):
+    loaded, case, raw, root, first = campaign(tmp_path)
+    row = raw.execution_results[1]
+    second = tmp_path / "cohort-2"
+    native = replacement(tmp_path, root, row, 0.0)
+    repair_results(loaded, first, second, plan=RepairPlan(additions=[add(case, row, native)]))
+    stored = load_selection(second)
+    assert stored is not None
+    _, selection = stored
+    selection.selected[row.evaluation.evaluation_id] = selection.attempts[-1]
+    (second / "selection.json").unlink()
+    write_json(second / "selection.json", selection)
+    with pytest.raises(ValueError, match="earliest admissible"):
+        validate_experiment_results(loaded, second)
+
+
+def test_cli_publishes_repair_and_rejects_removed_selection(tmp_path):
+    import subprocess
+    import sys
+
+    from test_metric_benchmark_validation import LAB
+
+    loaded, case, raw, root, first = campaign(tmp_path)
+    native = replacement(tmp_path, root, raw.execution_results[0], 0.0)
+    plan = tmp_path / "plan.json"
+    write_json(plan, RepairPlan(additions=[add(case, raw.execution_results[0], native)]))
+    second = tmp_path / "cli-repaired"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(LAB / "repair_results.py"),
+            "--cases",
+            str(tmp_path / "inputs" / "cases.yml"),
+            "--source",
+            str(first),
+            "--plan",
+            str(plan),
+            "--output",
+            str(second),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    validate_experiment_results(loaded, second)
+    (second / "selection.json").unlink()
+    with pytest.raises(ValueError, match="requires a selection"):
+        validate_experiment_results(loaded, second)
