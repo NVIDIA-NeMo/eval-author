@@ -16,7 +16,7 @@ from harbor.models.trial.result import TrialResult
 from metric_benchmark.config import Case, LoadedCase, LoadedExecution, file_manifest
 from metric_benchmark.io import digest_bytes, digest_file, json_bytes, read_json, write_json
 from metric_benchmark.models import Execution, ExecutionManifest, RawResults, Text, resolve_evidence
-from metric_benchmark.validation import agent_config, native_measurements, validate_results
+from metric_benchmark.validation import agent_config, native_measurements, validate_source_results
 
 
 def execution_identity(loaded: LoadedExecution) -> str:
@@ -239,7 +239,7 @@ def execute_benchmark(
                 )
             )
         raw = RawResults(run_id=run_id, task_inventory=case.task_inventory.tasks, execution_results=rows)
-        validate_results(raw, case, root, loaded_case.root, allow_unsigned=loaded.inputs.allow_unsigned)
+        validate_source_results(raw, case, root, loaded_case.root, allow_unsigned=loaded.inputs.allow_unsigned)
         write_json(root / "results.json", raw)
         indexes[case.case_id] = (root / "results.json").relative_to(output).as_posix()
     result = ExecutionManifest(

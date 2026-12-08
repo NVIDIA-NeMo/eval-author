@@ -18,7 +18,7 @@ from metric_benchmark.config import (
     ScoringPolicy,
     file_manifest,
 )
-from metric_benchmark.io import read_json
+from metric_benchmark.io import check_file_tree, read_json
 from metric_benchmark.models import ExecutionManifest, RawResults, Score, resolve_evidence, unique
 
 
@@ -119,6 +119,24 @@ def validate_results(
     This validates structural consistency, not whether a mutation actually changed
     behavior, the verifier is correct, or a model judgment is scientifically sound.
     """
+    summary = _validate_result_summary(raw, case, root, input_root, allow_unsigned=allow_unsigned)
+    manifest = file_manifest(root)
+    # The index is hashed separately and may be published after validation.
+    manifest.pop("results.json", None)
+    return {**summary, "files": manifest}
+
+
+def validate_source_results(
+    raw: RawResults, case: Case, root: Path, input_root: Path, *, allow_unsigned: bool = False
+) -> None:
+    """Validate native results without constructing a discarded file-manifest report."""
+    _validate_result_summary(raw, case, root, input_root, allow_unsigned=allow_unsigned)
+    check_file_tree(root)
+
+
+def _validate_result_summary(
+    raw: RawResults, case: Case, root: Path, input_root: Path, *, allow_unsigned: bool
+) -> dict:
     # Revalidate callers' mutable model instances as well as file inputs.
     raw = RawResults.model_validate(raw.model_dump())
     validate_matrix_run_ids(case, raw)
@@ -203,17 +221,12 @@ def validate_results(
     for rows in groups.values():
         if len({r.evaluation.evaluation_id for r in rows}) != 1:
             raise ValueError("ambiguous evaluations for agent/task repetition")
-    manifest = file_manifest(root)
-    # Derived reports are outside this root. The index is hashed separately by
-    # consumers, so it may be published after validation by an execution backend.
-    manifest.pop("results.json", None)
     return {
         "case_id": case.case_id,
         "run_id": raw.run_id,
         "expected_pairs": len(expected),
         "observations": len(raw.execution_results),
         "unavailable": unavailable,
-        "files": manifest,
     }
 
 
