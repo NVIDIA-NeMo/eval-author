@@ -502,25 +502,20 @@ def value_digest(value: Any) -> str:
     ).hexdigest()
 
 
-def definitions_digest() -> str:
-    return value_digest(
-        {
-            "definitions": {**canonical_definitions(), **method_definitions()},
-            "sources": {
-                name: hashlib.sha256((REFERENCES / name).read_bytes()).hexdigest()
-                for name in (
-                    "artifact-configuration-provenance.json",
-                    "artifact-configuration-provenance.md",
-                    "task-contract-authority.json",
-                    "task-contract-authority.md",
-                    "leakage-and-credit.json",
-                    "leakage-and-credit.md",
-                    "method-qualification.json",
-                    "method-qualification.md",
-                )
-            },
-        }
+def definitions_digest(*, guidance: Path | None = None) -> str:
+    definitions = {**canonical_definitions(), **method_definitions()}
+    areas = (
+        "artifact-configuration-provenance",
+        "task-contract-authority",
+        "leakage-and-credit",
+        "method-qualification",
     )
+    sources = {f"{area}.json": hashlib.sha256((REFERENCES / f"{area}.json").read_bytes()).hexdigest() for area in areas}
+    if guidance is not None:
+        sources.update(
+            {f"{area}.md": hashlib.sha256((guidance / f"{area}.md").read_bytes()).hexdigest() for area in areas}
+        )
+    return value_digest({"definitions": definitions, "sources": sources})
 
 
 def _empty_rows() -> dict[str, dict[str, Any]]:
@@ -562,6 +557,10 @@ def _object(value: Any, keys: set[str]) -> dict[str, Any]:
 
 
 class UnavailableEvidenceError(ValueError):
+    pass
+
+
+class StaleTaskEvidenceError(UnavailableEvidenceError):
     pass
 
 
@@ -632,10 +631,13 @@ class EvidenceReader:
                 raise UnavailableEvidenceError("evidence changed during assessment")
 
 
+MAX_FACT_ROWS = 256
+
+
 def _validate_fact(value: Any, policy: FactPolicy) -> None:
     if value is None:
         return
-    if not isinstance(value, list) or not value or len(value) > 256:
+    if not isinstance(value, list) or not value or len(value) > MAX_FACT_ROWS:
         raise ValueError("fact must be a nonempty bounded row inventory or null")
     ids = set()
     for row in value:
@@ -1039,6 +1041,7 @@ def assess_evidence(
     selection: dict[str, Any],
     *,
     task_tree: tuple[Path, str] | None = None,
+    guidance: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
     rows = _empty_rows()
     if "criterion_evidence" not in selection:
@@ -1055,7 +1058,9 @@ def assess_evidence(
             "items",
         },
     )
-    if packet["schema"] != "rubric-criterion-evidence-v1" or packet["definitions_digest"] != definitions_digest():
+    if packet["schema"] != "rubric-criterion-evidence-v1" or packet["definitions_digest"] != definitions_digest(
+        guidance=guidance
+    ):
         raise ValueError("unsupported or stale criterion definitions")
     scope = packet["assessment_scope"]
     if scope not in ("recorded-evidence-assessment", "synthetic-scoring-demonstration"):
@@ -1070,9 +1075,13 @@ def assess_evidence(
             scope != "recorded-evidence-assessment"
             or task.get("path") != path.relative_to(reader.root).as_posix()
             or task.get("access") != "available"
-            or subject["digest"] != revision
         ):
-            raise ValueError("criterion evidence must bind the selected native task revision")
+            raise ValueError("criterion evidence must bind the selected native task")
+        recorded_revision = subject["digest"]
+        if not isinstance(recorded_revision, str) or not re.fullmatch(r"[a-f0-9]{64}", recorded_revision):
+            raise ValueError("criterion evidence has an invalid native task revision")
+        if recorded_revision != revision:
+            raise StaleTaskEvidenceError("criterion evidence belongs to an earlier native task revision")
     if task["digest"] != subject["digest"] or task.get("role") != "task":
         raise ValueError("task subject mismatch")
     if not isinstance(packet["items"], list) or not packet["items"] or len(packet["items"]) > len(FACT_POLICIES):

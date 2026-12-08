@@ -132,6 +132,10 @@ def test_new_task_revision_keeps_earlier_failure_historical(native_report):
     published = renderer.refresh(current)
     assert "suite_report_error" not in published
     assert "available lineage is incomplete" in current.provenance["T1"][-1]["reason"]
+    grading, dependencies, freshness = current.provenance["T1"][1:]
+    assert grading["sources"] == dependencies["sources"] == ["tasks/example"]
+    assert any(path.startswith("measurements/") for path in freshness["sources"])
+
     assert renderer.refresh(content.load(current.path, root))["written"] is False
     receipt = panel.records / "early-exit-failed.json"
     original = receipt.read_bytes()
@@ -280,7 +284,10 @@ def test_private_control_requirements_are_linked_instead_of_copied(native_report
     assert "reward files written by the agent must not replace evidence" in report
 
 
-def test_provenance_invalidates_material_authority_without_rewriting_retained_bindings(native_report):
+@pytest.mark.parametrize("extra_authorities", [0, 30])
+def test_provenance_invalidates_material_authority_without_rewriting_retained_bindings(
+    native_report, extra_authorities
+):
     from test_audit_provenance import _bind_source, _bind_task, _record, _save_selection
 
     content, renderer, root, data, panel, _ = native_report
@@ -321,6 +328,13 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
         _record(content, root, baseline.sources[data["inputs"]["ethos"]]["path"], "ethos", "ethos"),
         _record(content, root, authority, "authority", "authority"),
     ]
+    for index in range(extra_authorities):
+        path = f"authority-{index}.json"
+        (root / path).write_text("{}")
+        _bind_source(content, root, data, path, f"S{200 + index}")
+        material.append(_record(content, root, path, f"authority-{index}", "authority"))
+    if extra_authorities:
+        assert len(receipts) * len(material) > 256
     retained = {
         row["id"]: {
             "evidence": {"id": row["id"], "digest": row["digest"]},

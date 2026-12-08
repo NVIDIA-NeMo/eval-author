@@ -10,29 +10,31 @@ criterion definitions](../../eval-author/references/rubric/artifact-configuratio
 and scorer. The Markdown and HTML reports show each task's four rows after the
 Task catalog. A task review can complete with no selected runs or fresh controls.
 
-The initial inventory checks the selected native task's configuration,
-instructions, and verifier entry point. A readable entry point can establish
-partial grading-path identification. Dynamic selection, incomplete references,
-and unavailable retained evidence stay explicit. A failed search cannot establish
-a required file is missing, and declared selection does not show which verifier
-executed. An ordinary Audit never launches controls to fill these gaps.
+The inventory checks the selected native task's configuration, instructions
+or parameterization inputs, and verifier entry point. A readable entry point
+can identify part of the grading path. Dynamic selection and incomplete
+references remain unresolved. An ordinary Audit reads existing sources without
+launching controls.
 
-## Reuse selected route and retained evidence
+## Reuse selected route and dependencies
 
-Where the approved sources establish additional facts, use the existing
-[artifact identity, declared route, and freshness inputs](../../eval-author/references/rubric/identity.md).
-In the report content, `tasks[].provenance_selection` may name a selected
-`document` source containing `artifacts` and, when supported, `route`,
-`freshness`, or `criterion_evidence`. The report reads the document as a
-selection. It accepts file references inside the selected task or to exact
-sources already bound in the report. An explicitly unavailable external
-artifact may be recorded without opening it. Select the actual task-local
-dispatch configuration, corroboration, and material authority sources before
-referencing them. Use role `task_artifact` for additional required task files
-with selected references establishing their role and access outcome. Never
-compose a dispatch or dependency graph as proof of its own correctness. Use retained freshness bindings only for the exact selected
-task/run or validated receipt.
+The report's optional `tasks[].provenance_selection` field names a bound
+document containing `artifacts` and optional `route`, `freshness`, or
+`criterion_evidence` inputs. Use the existing
+[identity and route records](../../eval-author/scripts/rubric_identity.py).
+Select the dispatch and any separate dependency graph from the approved task
+files. Full route credit requires a passing route and a graph bound to those
+sources. A wrong-scorer finding requires the retained dispatch to establish the
+expected scorer. A declaration identifies the route without attesting which
+verifier ran.
 
+The selection accepts task files and exact bound Audit, Ethos, and document
+sources. Select retained runs or controls only for their bound task and run
+or validated receipt. Use [the shared freshness contract](../../eval-author/scripts/rubric_freshness.py)
+for their revision bindings. Record unavailable
+external artifacts without opening them. Use role `task_artifact` for
+additional required task files, with references establishing their role and
+access outcome.
 For criterion packets, the Audit subject record names the selected task directory
 with its native revision in `digest`. The packet and its fact sources retain
 that same subject digest. Bind corroboration to exact selected records of the
