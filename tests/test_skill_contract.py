@@ -1202,7 +1202,17 @@ def test_task_validation_covers_instructions_preservation_and_names() -> None:
     ):
         assert required in review, f"Task validation no longer states {required!r}"
     task_create = (_TASK_CREATE_DIR / "SKILL.md").read_text(encoding="utf-8")
-    assert "omitted-answer control" in task_create, "eval-author-task-create must reference the omitted-answer control"
+    step_1 = task_create.split("## Step 1: propose dataset improvements", 1)[1].split("\n## Step 2:", 1)[0]
+    step_5 = task_create.split("## Step 5: prove task correctness with native controls", 1)[1].split("\n## Step 6:", 1)[
+        0
+    ]
+    assert "omitted-answer and wrong-answer controls" in step_1, (
+        "Step 1 must route action-and-answer proposals to the new controls"
+    )
+    assert "Apply [Task validation and execution evidence](../eval-author/references/task-validation.md)." in step_5, (
+        "Step 5 must keep the whole-file link to task-validation.md"
+    )
+    assert "omitted-answer control" in step_5, "Step 5 must reference the omitted-answer control"
 
 
 @pytest.mark.parametrize("skill_dir", _SUB_FLOW_DIRS, ids=lambda path: path.name)
