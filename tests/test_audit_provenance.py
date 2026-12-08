@@ -118,6 +118,7 @@ def test_ordinary_task_review_publishes_four_assessments_and_resumes(task_review
         ("ambiguous", (None, None)),
         ("wrong", (0, None)),
         ("caller-mismatch", (1, None)),
+        ("retained-mismatch", (1, None)),
         ("unbound", (1, None)),
         ("missing", (1, 0)),
         ("denied", (1, 0)),
@@ -138,7 +139,7 @@ def test_audit_scores_declared_routes_using_approved_inputs(task_review, monkeyp
     dispatch = {"selector": "undocumented" if variant == "ambiguous" else "main", "routes": {"main": "verifier"}}
     if variant != "unbound":
         dispatch["dependencies"] = graph
-    if variant == "wrong":
+    if variant in {"wrong", "retained-mismatch"}:
         dispatch["expected_scorer"] = "other"
     (task / "dispatch.json").write_text(json.dumps(dispatch))
     _bind_task(content, root, data)

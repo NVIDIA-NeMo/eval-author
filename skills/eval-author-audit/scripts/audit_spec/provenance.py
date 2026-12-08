@@ -382,8 +382,10 @@ def _route_observations(
     entry = by_id[request["entrypoint"]]
     entry_path = entry["path"]
     mismatched = any(row["code"] == "route.scorer_mismatch" for row in result["diagnostics"])
-    wrong_confirmed = mismatched and result.get("declared_expected_scorer") == request["expected_scorer"]
-    route_complete = result["status"] == "pass" and result["bound_dependency"]
+    retained_expectation = result.get("declared_expected_scorer")
+    expectation_conflicts = retained_expectation is not None and retained_expectation != request["expected_scorer"]
+    wrong_confirmed = mismatched and retained_expectation == request["expected_scorer"]
+    route_complete = result["status"] == "pass" and result["bound_dependency"] and not expectation_conflicts
     if scorer is not None:
         grading["sources"] = [*sources, entry_path]
         scorer_record = by_id.get(scorer)
@@ -408,6 +410,9 @@ def _route_observations(
                 f"The declared selector resolves to {scorer}, but the expected verifier is {request['expected_scorer']}."
             )
             grading["next_action"] = "Correct the selector or update the expected verifier using its authority."
+        elif expectation_conflicts:
+            grading["reason"] = "The selected verifier expectation disagrees with the retained dispatch."
+            grading["next_action"] = "Reconcile the verifier expectation with the retained dispatch."
         elif mismatched:
             grading["reason"] = f"The declared selector names {scorer}. The expected verifier is unconfirmed."
             grading["next_action"] = "Select retained dispatch evidence that establishes the expected verifier."
@@ -425,10 +430,10 @@ def _route_observations(
 
     proof = result["dependency_source"]
     component_ids = set(result["selected"]) - {scorer}
-    material = {entry["id"], *result["selected"]} if result["bound_dependency"] else set()
+    material = {entry["id"], *result["selected"]} if route_complete else set()
     if proof is not None and material:
         material.add(proof["artifact_id"])
-    if proof is None or mismatched:
+    if proof is None or mismatched or expectation_conflicts:
         return grading, dependencies, material
 
     rows = _selected_access_rows(model.repo, records, component_ids)
