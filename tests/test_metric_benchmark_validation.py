@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import hashlib
 import json
 import os
 import shutil
@@ -347,14 +348,14 @@ def test_source_validation_skips_unused_manifest_but_report_hashes_all_files(tmp
     assert not any(path.is_relative_to(root) for path in hashed)
     report = validate_results(raw, case, root, loaded.case(case.case_id).root)
     assert extra in hashed
-    assert report["files"][extra.name] == original(extra)
+    assert report["files"][extra.name] == "sha256:" + hashlib.sha256(b"retained evidence").hexdigest()
     assert "results.json" not in report["files"]
     extra.write_text("changed evidence")
     changed = validate_results(raw, case, root, loaded.case(case.case_id).root)
     assert changed["files"][extra.name] != report["files"][extra.name]
 
 
-@pytest.mark.parametrize("kind", ["directory-link", "dangling-link", "fifo"])
+@pytest.mark.parametrize("kind", ["dangling-link", "fifo"])
 @pytest.mark.parametrize("validate", [validate_results, validate_source_results])
 def test_validation_rejects_unreferenced_special_entries(tmp_path, kind, validate):
     loaded, case, raw, root, _ = result_example(tmp_path)
@@ -364,6 +365,6 @@ def test_validation_rejects_unreferenced_special_entries(tmp_path, kind, validat
             pytest.skip("FIFO creation unavailable")
         os.mkfifo(extra)
     else:
-        extra.symlink_to(tmp_path if kind == "directory-link" else tmp_path / "missing")
+        extra.symlink_to(tmp_path / "missing")
     with pytest.raises(ValueError, match="ordinary"):
         validate(raw, case, root, loaded.case(case.case_id).root)

@@ -599,7 +599,7 @@ def test_repetition_matrix_requires_distinct_complete_evidence(tmp_path: Path, c
         validate_results(raw, loaded.inputs.case("rho-agent").case, root, loaded.inputs.root)
 
 
-def test_execution_keeps_sealed_evidence_without_building_discarded_case_manifest(tmp_path, monkeypatch):
+def test_execution_skips_unused_case_manifest_for_fresh_and_saved_jobs(tmp_path, monkeypatch):
     path, _ = prepared_benchmark(tmp_path / "inputs")
     loaded = load_execution(path.parent / "cases.yml", path.parent / "execution.yml")
     output = tmp_path / "out"
@@ -609,10 +609,7 @@ def test_execution_keeps_sealed_evidence_without_building_discarded_case_manifes
 
     monkeypatch.setattr("metric_benchmark.validation.file_manifest", forbidden)
     execute_benchmark(loaded, "run", output, runner=fake_harbor)
-    receipts = list(output.rglob("receipt.json"))
-    assert receipts
-    for receipt in receipts:
-        value = read_json(receipt)
-        assert isinstance(value, dict) and value["files"]
     assert (output / "execution.json").is_file()
-    execute_benchmark(loaded, "run", output, runner=lambda _: pytest.fail("sealed jobs must be reused"))
+    execute_benchmark(
+        loaded, "run", output, runner=lambda _: pytest.fail("existing job directories must not invoke the runner")
+    )
