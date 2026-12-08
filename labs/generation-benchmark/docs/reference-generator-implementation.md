@@ -199,9 +199,9 @@ starts fresh.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `POST /jobs` | One task bundle tar plus `{name, agent, model?, client_task_path, client_trials_dir, control_script?}`. `control_script` is the bytes of the wrong-answer script, sent only with `generation_controls:ScriptControl`. A `config` field is rejected. Returns when the job is queued |
+| `POST /jobs` | One task bundle tar plus `X-Harbor-Job` JSON `{name, kind?, agent, model?, client_task_path, client_trials_dir}`. `kind` is `trial` (default) or `job`. For `generation_controls:ScriptControl`, the tar body also carries a top-level `.control_script` regular-file member with the wrong-answer script bytes. A `config` or `control_script` JSON field is rejected. Returns when the job is queued |
 | `GET /jobs/{name}` | Status and exit code |
-| `GET /jobs/{name}/artifacts` | The trial directory, with agent environment values removed |
+| `GET /jobs/{name}/artifacts` | The trial directory, with agent environment values and kwargs removed and secrets/host paths redacted |
 
 `POST /jobs` is idempotent on the token and `name` when the bundle digest
 matches. The same name and the same digest return the existing job. A
@@ -215,12 +215,15 @@ job request does not include a Harbor version.
 **Agents.** `agent` must be `A`'s `agent_bundle_id`, `oracle`, `nop`, or
 `generation_controls:ScriptControl`. That class is code in this
 implementation, imported on the host. The container writes the wrong answer as
-a nonempty regular script at `<task-dir>/private/incorrect.sh`, where `<task-dir>` is the
-Harbor task directory the job runs. The shim reads that file and sends its bytes as the job's
-`control_script`. The bundle keeps `private/`, so its checksum matches the task that
-`task_evidence.py` prepared. The sidecar never runs anything from `private/`.
-The sidecar rejects `control_script` with any other agent, and it rejects a ScriptControl
-job without one or with an empty one.
+a nonempty regular script at `<task-dir>/private/incorrect.sh` (flat mode) or
+`<task-dir>/../private/incorrect.sh` (workspace mode, when `<task-dir>` is named
+`task` and `<task-dir>/private/incorrect.sh` is absent). The shim reads that
+file and appends its raw bytes to the `POST /jobs` tar body as a top-level
+`.control_script` regular-file member outside `<task-dir>/`. The bundle keeps
+its original files and checksum unchanged, and the sidecar never runs anything
+from `private/`. The sidecar rejects `.control_script` with any other agent,
+rejects non-regular or duplicate `.control_script` members, and rejects a
+ScriptControl job without one or with an empty one.
 Inside the disposable trial container (the same environment where `solve.sh`
 runs), `ScriptControl` uploads the script to `/tmp/incorrect.sh`,
 runs `bash /tmp/incorrect.sh`, and captures output to `/logs/agent/script-control.txt`.
@@ -261,9 +264,11 @@ rewriting is optional.
   already created, including `agent/` for an agent run.
 - Every edit finishes before the shim exits. Task-create hashes `result.json`
   and `trajectory.json` at that moment.
-- Scrubbing does not change `id`, `task_checksum`, `exception_info`,
-  `verifier_result`, `config.agent.name`, or `config.agent.import_path`.
-  Agent environment values are removed.
+- Scrubbing strips `env` and `kwargs` under `agent`, `agents`, and `user_agent`
+  in JSON artifacts and redacts secret values and host paths across all regular
+  files (including non-UTF-8 and binary files), while preserving `config.job_id`,
+  `verifier_environment_mode`, `started_at`, `finished_at`, `agent_info`,
+  `step_results`, and other non-secret trial metadata in `result.json`.
 
 Harbor runs with the agent's own environment and nothing else from the sidecar
 process. The bundle tar's top directory is the basename of the task path the
@@ -280,7 +285,7 @@ Harbor is a different version.
 
 | Command | Behavior |
 | --- | --- |
-| `harbor trial start -p <task> -a <agent> --trial-name <n> --trials-dir <d>` | Tar the task under its basename, `POST /jobs` as a trial named `<n>`, block until it finishes, unpack the artifacts into `<d>/<n>/`, and exit with Harbor's code. For `-a generation_controls:ScriptControl`, also send `<task>/private/incorrect.sh` as `control_script` |
+| `harbor trial start -p <task> -a <agent> --trial-name <n> --trials-dir <d>` | Tar the task under its basename, `POST /jobs` as a trial named `<n>`, block until it finishes, unpack the artifacts into `<d>/<n>/`, and exit with Harbor's code. For `-a generation_controls:ScriptControl`, also append `<task>/private/incorrect.sh` (or `<task>/../private/incorrect.sh` when `<task>` is named `task` in workspace mode) as the top-level `.control_script` tar member |
 | `harbor run -p <task> -a <agent> --jobs-dir <d> --job-name <n>` | The same, as a job, unpacked into `<d>/<n>/` |
 | `harbor task init` and other subcommands that need no Docker | Pass through to `/opt/harbor-real/bin/harbor` |
 | `harbor view` and any other subcommand that needs Docker or a server | Exit non-zero with a message that names the sidecar |

@@ -607,9 +607,10 @@ def _inspect_task_toml(path: Path) -> tuple[dict[str, Any] | None, list[_BundleF
 
 def _is_compose_directory(parts: tuple[str, ...]) -> bool:
     """True for directories Harbor can load as an environment_dir (main, verifier, or step verifier)."""
-    if len(parts) == 2 and parts[0] in ("environment", "tests"):
+    folded = tuple(part.casefold() for part in parts)
+    if len(folded) == 2 and folded[0] in ("environment", "tests"):
         return True
-    return len(parts) == 4 and parts[0] == "steps" and parts[2] == "tests"
+    return len(folded) == 4 and folded[0] == "steps" and folded[2] == "tests"
 
 
 def _inspect_bundle(

@@ -10,8 +10,6 @@ job at a time with Harbor 0.24.0.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hmac
 import json
 import os
@@ -23,10 +21,11 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.metadata import version
@@ -44,12 +43,19 @@ from harbor.models.trial.config import AgentConfig, TaskConfig, TrialConfig
 from harbor.utils.env import get_required_host_vars, resolve_env_vars
 from metric_benchmark.io import digest_bytes, json_bytes
 
-from generator.harbor_shim import HARBOR_VERSION, MAX_ARCHIVE_BYTES, METADATA_HEADER, NAME_RE, extract_tar, pack_tree
+from generator.harbor_shim import (
+    CONTROL_SCRIPT_MEMBER,
+    HARBOR_VERSION,
+    MAX_ARCHIVE_BYTES,
+    METADATA_HEADER,
+    NAME_RE,
+    extract_tar,
+    pack_tree,
+)
 
 BUILTIN_AGENTS = ("oracle", "nop")
-JOB_FIELDS = frozenset({"name", "kind", "agent", "model", "client_task_path", "client_trials_dir", "control_script"})
+JOB_FIELDS = frozenset({"name", "kind", "agent", "model", "client_task_path", "client_trials_dir"})
 REQUIRED_JOB_FIELDS = frozenset({"name", "agent", "client_task_path", "client_trials_dir"})
-RESULT_KEYS = ("id", "task_checksum", "exception_info", "verifier_result")
 FINISHED = frozenset({"completed", "failed"})
 CANCEL_GRACE_SECONDS = 10
 # Shorter values (e.g. "1", "true") would corrupt unrelated text when redacted.
@@ -162,13 +168,18 @@ class HarborCliRunner:
                     self._process = None
 
     def cancel(self) -> None:
-        """Refuse to start a later run, then stop the running child: SIGTERM, and SIGKILL after the grace period."""
+        """Refuse to start a later run, then stop the running child: SIGINT to Harbor, and SIGKILL the group after the grace period."""
         with self._lock:
             self._cancelled = True
             process = self._process
         if process is None or process.poll() is not None:
             return
-        _signal_group(process, signal.SIGTERM)
+        try:
+            # Harbor 0.24.0 `trial start` handles SIGINT (KeyboardInterrupt), not SIGTERM;
+            # signaling only the Harbor PID lets its finally block finish `docker compose down`.
+            process.send_signal(signal.SIGINT)
+        except ProcessLookupError:
+            return
         try:
             process.wait(timeout=CANCEL_GRACE_SECONDS)
         except subprocess.TimeoutExpired:
@@ -179,7 +190,10 @@ def _signal_group(process: subprocess.Popen[bytes], sig: signal.Signals) -> None
     try:
         os.killpg(process.pid, sig)
     except (ProcessLookupError, PermissionError):
-        process.send_signal(sig)
+        try:
+            process.send_signal(sig)
+        except ProcessLookupError:
+            pass
 
 
 def default_bind_host(system: str | None = None, docker: str = "docker") -> str:
@@ -214,16 +228,15 @@ def bundle_digest(root: Path) -> str:
 
 
 def scrub_result(result: dict[str, Any]) -> dict[str, Any]:
-    """Keep only the trial identity, health, and reward fields task-create and measurement read."""
-    config = result.get("config") or {}
-    if not isinstance(config, dict):
+    """Validate result.json's config mapping and strip agent env and kwargs while keeping trial metadata."""
+    config = result.get("config")
+    if config is not None and not isinstance(config, dict):
         raise ValueError("result.json config must be a mapping")
-    agent = config.get("agent") or {}
-    if not isinstance(agent, dict):
-        raise ValueError("result.json config.agent must be a mapping")
-    scrubbed = {key: result.get(key) for key in RESULT_KEYS}
-    scrubbed["config"] = {"agent": {"name": agent.get("name"), "import_path": agent.get("import_path")}}
-    return scrubbed
+    if isinstance(config, dict):
+        agent = config.get("agent")
+        if agent is not None and not isinstance(agent, dict):
+            raise ValueError("result.json config.agent must be a mapping")
+    return _strip_agent_settings(result)
 
 
 def _strip_agent_settings(value: Any, *, under_agent: bool = False) -> Any:
@@ -239,54 +252,68 @@ def _strip_agent_settings(value: Any, *, under_agent: bool = False) -> Any:
     return value
 
 
+class Redactor:
+    """Rewrites host paths, then replaces each secret value, in text or raw bytes."""
+
+    def __init__(
+        self,
+        secret_values: Iterable[str],
+        path_replacements: Iterable[tuple[str, str]] = (),
+    ) -> None:
+        replacements = sorted(
+            ((src, dst) for src, dst in path_replacements if src),
+            key=lambda item: len(item[0]),
+            reverse=True,
+        )
+        secrets_by_length = sorted({v for v in secret_values if len(v) >= MIN_REDACTED_LENGTH}, key=len, reverse=True)
+        self._text_pairs = [*replacements, *((secret, "[REDACTED]") for secret in secrets_by_length)]
+        self._byte_pairs = [(src.encode("utf-8"), dst.encode("utf-8")) for src, dst in self._text_pairs]
+
+    def __call__(self, text: str) -> str:
+        for src, dst in self._text_pairs:
+            text = text.replace(src, dst)
+        return text
+
+    def redact_bytes(self, data: bytes) -> bytes:
+        for src, dst in self._byte_pairs:
+            data = data.replace(src, dst)
+        return data
+
+
 def redactor(
     secret_values: Iterable[str],
     path_replacements: Iterable[tuple[str, str]] = (),
-) -> Callable[[str], str]:
-    """Return a function that rewrites host paths, then replaces each secret value, in a text."""
-    secrets_by_length = sorted({v for v in secret_values if len(v) >= MIN_REDACTED_LENGTH}, key=len, reverse=True)
-    replacements = sorted(
-        ((src, dst) for src, dst in path_replacements if src),
-        key=lambda item: len(item[0]),
-        reverse=True,
-    )
-
-    def redact(text: str) -> str:
-        for src, dst in replacements:
-            text = text.replace(src, dst)
-        for secret in secrets_by_length:
-            text = text.replace(secret, "[REDACTED]")
-        return text
-
-    return redact
+) -> Redactor:
+    """Return a redactor that rewrites host paths, then replaces each secret value."""
+    return Redactor(secret_values, path_replacements)
 
 
-def scrub_artifacts(root: Path, redact: Callable[[str], str]) -> None:
-    """Remove agent environment values and kwargs from a Harbor trial or job directory in place, then redact its text."""
+def scrub_artifacts(root: Path, redact: Redactor) -> None:
+    """Remove agent environment values and kwargs from a Harbor trial or job directory in place, then redact bytes."""
     for path in sorted(root.rglob("*")):
         if path.is_symlink() or not path.is_file():
             continue
         data = path.read_bytes()
-        if b"\0" in data:
-            continue
-        try:
-            text = data.decode("utf-8")
-        except UnicodeDecodeError:
-            continue
-        if path.suffix == ".json":
+        scrubbed = data
+        if path.suffix == ".json" and b"\0" not in data:
             try:
-                payload = json.loads(text)
-            except ValueError:
-                payload = None
-            if isinstance(payload, dict):
-                if path.name == "result.json" and "task_checksum" in payload:
-                    payload = scrub_result(payload)
-                else:
-                    payload = _strip_agent_settings(payload)
-                text = json.dumps(payload, indent=4) + "\n"
-        text = redact(text)
-        if text.encode("utf-8") != data:
-            path.write_text(text, encoding="utf-8")
+                text = data.decode("utf-8")
+            except UnicodeDecodeError:
+                text = None
+            if text is not None:
+                try:
+                    payload = json.loads(text)
+                except ValueError:
+                    payload = None
+                if isinstance(payload, dict):
+                    if path.name == "result.json" and "task_checksum" in payload:
+                        payload = scrub_result(payload)
+                    else:
+                        payload = _strip_agent_settings(payload)
+                    scrubbed = (json.dumps(payload, indent=4) + "\n").encode("utf-8")
+        scrubbed = redact.redact_bytes(scrubbed)
+        if scrubbed != data:
+            path.write_bytes(scrubbed)
 
 
 @dataclass(frozen=True)
@@ -366,7 +393,7 @@ def parse_job_metadata(metadata: object) -> JobSpec:
     if model is not None and (not isinstance(model, str) or not model.strip()):
         raise JobRejected(400, "job model must be nonempty text")
     task_dirname = PurePosixPath(metadata["client_task_path"]).name
-    if task_dirname in ("", ".", "..") or "\\" in task_dirname or "\0" in task_dirname:
+    if task_dirname in ("", ".", "..", CONTROL_SCRIPT_MEMBER) or "\\" in task_dirname or "\0" in task_dirname:
         raise JobRejected(400, "client_task_path must end in a task directory name")
     return JobSpec(
         name=name,
@@ -376,22 +403,17 @@ def parse_job_metadata(metadata: object) -> JobSpec:
         client_task_path=metadata["client_task_path"],
         client_trials_dir=metadata["client_trials_dir"],
         task_dirname=task_dirname,
-        control_script=_control_script(metadata.get("control_script"), metadata["agent"]),
     )
 
 
-def _control_script(encoded: object, agent: str) -> bytes | None:
-    """Decode the wrong-answer script that only a ScriptControl job carries."""
+def _validate_control_script(script: bytes | None, agent: str) -> bytes | None:
+    """Validate the wrong-answer script that only a ScriptControl job carries."""
     if agent != SCRIPT_CONTROL_IMPORT_PATH:
-        if encoded is not None:
-            raise JobRejected(400, f"control_script is only for {SCRIPT_CONTROL_IMPORT_PATH}")
+        if script is not None:
+            raise JobRejected(400, f"{CONTROL_SCRIPT_MEMBER} is only for {SCRIPT_CONTROL_IMPORT_PATH}")
         return None
-    if not isinstance(encoded, str) or not encoded:
-        raise JobRejected(400, f"{SCRIPT_CONTROL_IMPORT_PATH} needs a nonempty control_script")
-    try:
-        script = base64.b64decode(encoded, validate=True)
-    except (binascii.Error, ValueError) as exc:
-        raise JobRejected(400, f"control_script must be base64: {exc}") from exc
+    if not script:
+        raise JobRejected(400, f"{SCRIPT_CONTROL_IMPORT_PATH} needs a nonempty {CONTROL_SCRIPT_MEMBER} member")
     return script
 
 
@@ -549,9 +571,16 @@ class HarborSidecar:
             workdir = Path(tempfile.mkdtemp(prefix="job-", dir=work_root))
             bundle_root = workdir / "bundle"
             try:
-                extract_tar(archive, bundle_root, top=spec.task_dirname)
-            except (OSError, ValueError, EOFError) as exc:
+                captured = extract_tar(
+                    archive,
+                    bundle_root,
+                    top=spec.task_dirname,
+                    capture=frozenset({CONTROL_SCRIPT_MEMBER}),
+                )
+            except (OSError, ValueError, EOFError, tarfile.TarError) as exc:
                 raise JobRejected(400, f"invalid task bundle: {exc}") from exc
+            control_script = _validate_control_script(captured.get(CONTROL_SCRIPT_MEMBER), spec.agent)
+            spec = replace(spec, control_script=control_script)
             task_dir = bundle_root / spec.task_dirname
             if not task_dir.is_dir():
                 raise JobRejected(400, f"task bundle has no {spec.task_dirname}/ directory")

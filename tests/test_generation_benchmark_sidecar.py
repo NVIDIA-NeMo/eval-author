@@ -4,12 +4,13 @@
 from __future__ import annotations
 
 import asyncio
-import base64
+import io
 import json
 import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import threading
 import urllib.error
 import urllib.request
@@ -22,7 +23,7 @@ from generation_benchmark.models import GenerationAgent, read_yaml
 from generation_benchmark.validation import check_bundle, resolve_harbor_agent_config, task_checksum
 from generation_controls import LOG_NAME, SCRIPT_CONTROL_IMPORT_PATH, ScriptControl
 from generator import sidecar as sidecar_module
-from generator.harbor_shim import METADATA_HEADER, extract_tar, pack_tree
+from generator.harbor_shim import CONTROL_SCRIPT_MEMBER, METADATA_HEADER, extract_tar, pack_tree
 from generator.sidecar import (
     HarborCliRunner,
     HarborRun,
@@ -58,11 +59,9 @@ def make_task(root: Path, name: str = "alpha") -> Path:
 CONTROL_SCRIPT = b"mkdir -p /app && printf wrong > /app/answer\n"
 
 
-def control_fields(agent: str) -> dict[str, str]:
-    """The `control_script` field that a ScriptControl job carries and no other job does."""
-    if agent != SCRIPT_CONTROL_IMPORT_PATH:
-        return {}
-    return {"control_script": base64.b64encode(CONTROL_SCRIPT).decode("ascii")}
+def control_script_for(agent: str) -> bytes | None:
+    """The wrong-answer script that a ScriptControl job carries and no other job does."""
+    return CONTROL_SCRIPT if agent == SCRIPT_CONTROL_IMPORT_PATH else None
 
 
 class FakeHarbor:
@@ -92,6 +91,7 @@ class FakeHarbor:
         (trial / "agent").mkdir(parents=True)
         agent = run.agent_config.model_dump(mode="json")
         agent["env"] = {"API_KEY": SECRET}
+        agent["kwargs"] = {"secret_kwarg": SECRET}
         result = {
             "id": f"uuid-{run.name}",
             "task_name": "smoke/alpha",
@@ -104,8 +104,11 @@ class FakeHarbor:
             "agent_info": {"name": agent.get("name"), "version": "1"},
             "agent_result": {"metadata": {"env": SECRET}},
             "verifier_result": {"rewards": {"reward": 1.0}},
+            "verifier_environment_mode": "shared",
             "exception_info": None,
             "started_at": "2026-01-01T00:00:00",
+            "finished_at": "2026-01-01T00:01:00",
+            "step_results": [],
         }
         (trial / "result.json").write_text(json.dumps(result), encoding="utf-8")
         (trial / "config.json").write_text(json.dumps({"agent": agent}), encoding="utf-8")
@@ -148,13 +151,29 @@ def metadata_for(task: Path, name: str, agent: str = "oracle", **extra: Any) -> 
     }
 
 
+def submit_bundle(
+    sidecar: HarborSidecar,
+    task: Path,
+    name: str,
+    agent: str = "oracle",
+    control_script: bytes | None = None,
+    metadata_extra: dict[str, Any] | None = None,
+) -> tuple[int, dict[str, Any]]:
+    extra_files = None if control_script is None else {CONTROL_SCRIPT_MEMBER: control_script}
+    status, body = call(
+        sidecar,
+        "POST",
+        "/jobs",
+        body=pack_tree(task, task.name, extra_files=extra_files),
+        metadata=metadata_for(task, name, agent, **(metadata_extra or {})),
+    )
+    return status, json.loads(body)
+
+
 def submit(
     sidecar: HarborSidecar, task: Path, name: str, agent: str = "oracle", **extra: Any
 ) -> tuple[int, dict[str, Any]]:
-    status, body = call(
-        sidecar, "POST", "/jobs", body=pack_tree(task, task.name), metadata=metadata_for(task, name, agent, **extra)
-    )
-    return status, json.loads(body)
+    return submit_bundle(sidecar, task, name, agent, metadata_extra=extra)
 
 
 def wait_finished(sidecar: HarborSidecar, name: str) -> dict[str, Any]:
@@ -415,7 +434,10 @@ def test_model_or_config_that_differs_from_agent_yml_is_rejected(make_sidecar, t
         assert status == 400, body
     for builtin in ("oracle", "nop", SCRIPT_CONTROL_IMPORT_PATH):
         name = f"{builtin.split(':')[0]}-model"
-        assert submit(sidecar, task, name, agent=builtin, model="openai/gpt-x", **control_fields(builtin))[0] == 400
+        assert (
+            submit_bundle(sidecar, task, name, builtin, control_script_for(builtin), {"model": "openai/gpt-x"})[0]
+            == 400
+        )
     assert runner.runs == []
     status, body = submit(sidecar, task, "own-ok", agent=own, config={"agent": {"import_path": import_path}})
     assert status == 400 and "not supported" in body["error"]
@@ -481,13 +503,24 @@ def _assert_rejected(task: Path, match: str, token: str | None = None) -> None:
         "environment/Docker-Compose.override.yml",
         "environment/COMPOSE.YML",
         "environment/compose.yaml",
+        "Environment/docker-compose.yaml",
         "tests/docker-compose.yaml",
         "tests/compose.yaml",
+        "Tests/docker-compose.yaml",
         "steps/s1/tests/docker-compose.yaml",
+        "steps/s1/Tests/docker-compose.yaml",
+        "Steps/s1/Tests/docker-compose.yaml",
     ],
 )
 def test_check_bundle_rejects_a_docker_compose_file(tmp_path: Path, relative: str) -> None:
     task = _bundle(tmp_path)
+    first = Path(relative).parts[0]
+    existing = task / first.lower()
+    if first != first.lower() and existing.exists():
+        # Rename via a temp name so case-insensitive macOS filesystems store the mixed-case directory entry.
+        temp = task / f".rename-{first.lower()}"
+        existing.rename(temp)
+        temp.rename(task / first)
     target = task / relative
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("services: {}\n", encoding="utf-8")
@@ -611,17 +644,56 @@ def test_returned_result_keeps_identity_fields_and_no_agent_environment(
     out = tmp_path / "client-trial"
     extract_tar(archive, out)
     result = json.loads((out / "result.json").read_text(encoding="utf-8"))
-    assert set(result) == {"id", "task_checksum", "exception_info", "verifier_result", "config"}
-    assert result["config"] == {
-        "agent": {"name": None, "import_path": "examples.smoke_experiment.agents.smoke_case.smoke_agent:SmokeAgent"}
-    }
+    assert result["config"]["job_id"] == "job-1"
+    assert result["config"]["task"]["path"] == str(task)
+    assert result["config"]["agent"]["name"] is None
+    assert (
+        result["config"]["agent"]["import_path"] == "examples.smoke_experiment.agents.smoke_case.smoke_agent:SmokeAgent"
+    )
+    assert "env" not in result["config"]["agent"]
+    assert "kwargs" not in result["config"]["agent"]
+    assert result["verifier_environment_mode"] == "shared"
+    assert result["started_at"] == "2026-01-01T00:00:00"
+    assert result["finished_at"] == "2026-01-01T00:01:00"
+    assert result["agent_info"] == {"name": None, "version": "1"}
+    assert result["step_results"] == []
     assert result["verifier_result"] == {"rewards": {"reward": 1.0}}
     assert result["exception_info"] is None and result["id"] == "uuid-agent-1"
     for path in out.rglob("*"):
         if path.is_file():
             text = path.read_text(encoding="utf-8")
             assert SECRET not in text and "SIDECAR_TEST_API_KEY" not in text, path
-    assert "env" not in json.loads((out / "config.json").read_text(encoding="utf-8"))["agent"]
+    config_agent = json.loads((out / "config.json").read_text(encoding="utf-8"))["agent"]
+    assert "env" not in config_agent and "kwargs" not in config_agent
+
+
+class BinaryArtifactHarbor(FakeHarbor):
+    """Writes non-UTF-8 and NUL-byte artifact files containing a secret and a host path."""
+
+    def __call__(self, run: HarborRun) -> int:
+        exit_code = super().__call__(run)
+        trial = run.output_dir / run.name
+        (trial / "latin1.log").write_bytes(b"OPENAI_API_KEY=" + SECRET.encode() + b"\ncaf\xe9")
+        (trial / "binary.dat").write_bytes(b"key=" + SECRET.encode() + b"\x00" + str(run.task_dir).encode())
+        return exit_code
+
+
+def test_scrub_artifacts_redacts_secrets_and_paths_in_non_utf8_and_nul_files(
+    make_sidecar, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SIDECAR_TEST_API_KEY", SECRET)
+    _agent, config = smoke_agent()
+    config = config.model_copy(update={"env": {"API_KEY": "${SIDECAR_TEST_API_KEY}"}})
+    sidecar = make_sidecar(BinaryArtifactHarbor(), agent_config=config)
+    task = make_task(tmp_path)
+    assert submit(sidecar, task, "bin-1", agent="smoke-agent")[0] == 202
+    assert wait_finished(sidecar, "bin-1")["status"] == "completed"
+    status, archive = call(sidecar, "GET", "/jobs/bin-1/artifacts")
+    assert status == 200
+    out = tmp_path / "client-bin"
+    extract_tar(archive, out)
+    assert (out / "latin1.log").read_bytes() == b"OPENAI_API_KEY=[REDACTED]\ncaf\xe9"
+    assert (out / "binary.dat").read_bytes() == b"key=[REDACTED]\x00" + str(task).encode()
 
 
 def test_harbor_runs_without_unrelated_host_secrets(make_sidecar, tmp_path: Path, monkeypatch) -> None:
@@ -640,7 +712,7 @@ def test_each_allowed_agent_gets_its_own_harbor_agent_config(make_sidecar, tmp_p
     sidecar = make_sidecar(runner)
     task = make_task(tmp_path)
     for name, agent in (("o", "oracle"), ("n", "nop"), ("s", SCRIPT_CONTROL_IMPORT_PATH), ("a", "smoke-agent")):
-        assert submit(sidecar, task, name, agent=agent, **control_fields(agent))[0] == 202
+        assert submit_bundle(sidecar, task, name, agent, control_script_for(agent))[0] == 202
         wait_finished(sidecar, name)
     oracle, nop, script, own = (run.agent_config for run in runner.runs)
     assert (oracle.name, oracle.import_path, oracle.kwargs) == ("oracle", None, {})
@@ -781,10 +853,10 @@ def test_stop_fails_the_queued_jobs_instead_of_running_them(make_sidecar, tmp_pa
         assert "stopped before the job ran" in state["error"]
 
 
-def test_cancel_kills_a_harbor_child_that_ignores_sigterm(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cancel_kills_a_harbor_child_that_ignores_sigint(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sidecar_module, "CANCEL_GRACE_SECONDS", 0.2)
     code = (
-        "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); time.sleep(60)"
+        "import signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); print('ready', flush=True); time.sleep(60)"
     )
     child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, start_new_session=True)
     try:
@@ -793,6 +865,33 @@ def test_cancel_kills_a_harbor_child_that_ignores_sigterm(monkeypatch: pytest.Mo
         runner._process = child
         runner.cancel()
         assert child.wait(timeout=5) == -signal.SIGKILL
+    finally:
+        child.kill()
+
+
+def test_cancel_sends_sigint_so_asyncio_child_runs_finally_cleanup(tmp_path: Path) -> None:
+    marker = tmp_path / "cleaned.txt"
+    code = (
+        "import asyncio, pathlib, sys\n"
+        "async def main():\n"
+        "    try:\n"
+        "        print('ready', flush=True)\n"
+        "        await asyncio.sleep(60)\n"
+        "    finally:\n"
+        f"        pathlib.Path({str(marker)!r}).write_text('cleaned', encoding='utf-8')\n"
+        "try:\n"
+        "    asyncio.run(main())\n"
+        "except KeyboardInterrupt:\n"
+        "    sys.exit(130)\n"
+    )
+    child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, start_new_session=True)
+    try:
+        assert child.stdout is not None and child.stdout.readline() == b"ready\n"
+        runner = HarborCliRunner()
+        runner._process = child
+        runner.cancel()
+        assert child.wait(timeout=5) == 130
+        assert marker.read_text(encoding="utf-8") == "cleaned"
     finally:
         child.kill()
 
@@ -876,18 +975,77 @@ def test_script_control_requires_a_nonempty_regular_script(tmp_path: Path) -> No
         ScriptControl(logs_dir=tmp_path / "logs", script_path=str(tmp_path / "absent.sh"))
 
 
-def test_script_control_jobs_must_carry_a_nonempty_base64_control_script(make_sidecar, tmp_path: Path) -> None:
+def test_script_control_jobs_must_carry_a_nonempty_control_script_member(make_sidecar, tmp_path: Path) -> None:
     runner = FakeHarbor()
     sidecar = make_sidecar(runner)
     task = make_task(tmp_path)
-    rejected = [
-        ({}, "needs a nonempty control_script"),
-        ({"control_script": ""}, "needs a nonempty control_script"),
-        ({"control_script": "!!not base64!!"}, "must be base64"),
-    ]
-    for index, (extra, message) in enumerate(rejected):
-        status, body = submit(sidecar, task, f"script-{index}", agent=SCRIPT_CONTROL_IMPORT_PATH, **extra)
-        assert status == 400 and message in body["error"], body
-    status, body = submit(sidecar, task, "oracle-script", agent="oracle", **control_fields(SCRIPT_CONTROL_IMPORT_PATH))
-    assert status == 400 and "only for" in body["error"]
+    status, body = submit_bundle(sidecar, task, "missing-script", SCRIPT_CONTROL_IMPORT_PATH)
+    assert status == 400 and "needs a nonempty" in body["error"], body
+    status, body = submit_bundle(sidecar, task, "empty-script", SCRIPT_CONTROL_IMPORT_PATH, b"")
+    assert status == 400 and "needs a nonempty" in body["error"], body
+    status, body = submit_bundle(sidecar, task, "oracle-script", "oracle", CONTROL_SCRIPT)
+    assert status == 400 and "only for" in body["error"], body
+    status, raw = call(
+        sidecar,
+        "POST",
+        "/jobs",
+        body=pack_tree(task, task.name),
+        metadata=metadata_for(task, "json-field", SCRIPT_CONTROL_IMPORT_PATH, control_script="YWJj"),
+    )
+    assert status == 400 and "control_script" in json.loads(raw)["error"]
+
+    # Reject non-regular and duplicate .control_script tar members.
+    base_tar = pack_tree(task, task.name)
+    for name, extra_members, match in (
+        ("dir-script", [(tarfile.DIRTYPE, b"")], "regular file"),
+        ("dup-script", [(tarfile.REGTYPE, CONTROL_SCRIPT), (tarfile.REGTYPE, CONTROL_SCRIPT)], "duplicate"),
+    ):
+        buf = io.BytesIO()
+        with (
+            tarfile.open(fileobj=io.BytesIO(base_tar), mode="r:") as src,
+            tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as dst,
+        ):
+            for member in src:
+                dst.addfile(member, src.extractfile(member) if member.isreg() else None)
+            for kind, payload in extra_members:
+                info = tarfile.TarInfo(CONTROL_SCRIPT_MEMBER)
+                info.type = kind
+                info.size = len(payload)
+                dst.addfile(info, io.BytesIO(payload) if kind == tarfile.REGTYPE else None)
+        status, raw = call(
+            sidecar,
+            "POST",
+            "/jobs",
+            body=buf.getvalue(),
+            metadata=metadata_for(task, name, SCRIPT_CONTROL_IMPORT_PATH),
+        )
+        assert status == 400 and match in json.loads(raw)["error"]
     assert runner.runs == []
+
+
+def test_large_control_script_succeeds_over_http_and_covers_idempotency(make_sidecar, tmp_path: Path) -> None:
+    runner = FakeHarbor()
+    sidecar = make_sidecar(runner)
+    task = make_task(tmp_path)
+    large_script = b"#!/bin/sh\n" + b"#" * 70_000 + b"\n"
+    status, accepted = submit_bundle(sidecar, task, "big-script", SCRIPT_CONTROL_IMPORT_PATH, large_script)
+    assert status == 202, accepted
+    assert wait_finished(sidecar, "big-script")["status"] == "completed"
+    assert Path(runner.runs[0].agent_config.kwargs["script_path"]).read_bytes() == large_script
+    # Idempotent resubmission with same script returns 200; changed script conflicts with 409.
+    assert submit_bundle(sidecar, task, "big-script", SCRIPT_CONTROL_IMPORT_PATH, large_script)[0] == 200
+    assert submit_bundle(sidecar, task, "big-script", SCRIPT_CONTROL_IMPORT_PATH, large_script + b"x")[0] == 409
+    assert len(runner.runs) == 1
+
+
+def test_corrupt_bundle_tar_returns_http_400(make_sidecar, tmp_path: Path) -> None:
+    sidecar = make_sidecar(FakeHarbor())
+    task = make_task(tmp_path)
+    status, raw = call(
+        sidecar,
+        "POST",
+        "/jobs",
+        body=b"not a tar" * 100,
+        metadata=metadata_for(task, "corrupt"),
+    )
+    assert status == 400 and "invalid task bundle" in json.loads(raw)["error"]
