@@ -1196,8 +1196,13 @@ def test_task_validation_covers_instructions_preservation_and_names() -> None:
         "tamper control",
         "rename it",
         "doing nothing must earn no completion credit",
+        "omits only the answer",
+        "tool result does not count as an answer",
+        "gives the wrong information",
     ):
         assert required in review, f"Task validation no longer states {required!r}"
+    task_create = (_TASK_CREATE_DIR / "SKILL.md").read_text(encoding="utf-8")
+    assert "omitted-answer control" in task_create, "eval-author-task-create must reference the omitted-answer control"
 
 
 @pytest.mark.parametrize("skill_dir", _SUB_FLOW_DIRS, ids=lambda path: path.name)

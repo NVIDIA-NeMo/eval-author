@@ -364,7 +364,7 @@ environment defect to fix, not a task result, and that proof stays in the kit's
 plan rather than among the task's receipts. The task's own controls never count
 as environment proof.
 
-Apply [Task validation and execution evidence](../eval-author/references/task-validation.md).
+Run the [task validation controls](../eval-author/references/task-validation.md#review-the-verifier-before-running). If the user asks for both an action and an answer, include the omitted-answer control.
 Prepare the result contract and revision manifest before execution. Record each
 native control and each agent attempt as its own `scripts/task_evidence.py run`
 invocation, with fresh native results and receipts outside the task tree. Harbor

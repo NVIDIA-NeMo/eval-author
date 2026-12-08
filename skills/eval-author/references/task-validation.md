@@ -60,6 +60,13 @@ Declare a small set of controls appropriate to the task:
 - **Reference:** a known-correct response or interaction satisfies the checks.
 - **Incorrect:** a realistic wrong result reaches grading and receives the
   expected rejection. A broken environment or unreadable result is not rejection.
+  If the user asks for both an external action and an answer, run a control that omits only the answer.
+  Complete the action and leave the final state correct. A tool result does not count as an answer to the user.
+  The answer check must fail. Keep any partial credit the task allows for the action.
+
+  With the same final state, test a reply that gives the wrong information.
+  If the request allows paraphrases, also test a correct answer in different words.
+  Do not turn the user's reason for asking into another task.
 - **Alternative:** a materially different valid solution passes where the public
   contract permits one. Otherwise record a concrete non-applicability reason.
 - **Side effect:** check the requested state change and relevant preservation
@@ -73,8 +80,8 @@ Declare a small set of controls appropriate to the task:
   by an edit to one preserved value must fail.
 
 The empty/NOP control is separate from the realistic incorrect-answer control.
-Do not use NOP for both: the incorrect control must attempt a plausible wrong
-answer or action and reach grading. Harbor's built-in control agents
+Do not use NOP for both. The incorrect control must reach grading with a
+plausible but wrong or incomplete result. Harbor's built-in control agents
 are `nop` and `oracle`; run any other control as a custom agent
 (`-a <module:Class>`) whose source lives in the task tree. The recorder adds no
 shell, so set its import path with `env PYTHONPATH=<dir> harbor ...`. Do not swap
