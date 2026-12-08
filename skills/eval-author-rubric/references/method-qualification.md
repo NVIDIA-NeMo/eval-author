@@ -7,7 +7,7 @@ METHOD-J1 scores the corroboration behind the rubric, not the task. A score of 3
 any criterion rests on corroborating controls run by a different actor. METHOD-J1
 asks whether those actors and methods are what the evidence says they are.
 
-[Canonical definition](method-qualification.json)
+[Canonical definition](../../eval-author/references/rubric/method-qualification.json)
 
 METHOD-J1 is reported beside the 23 criteria and is not part of their total. A low
 METHOD-J1 does not lower any criterion score. It tells the reader how much weight

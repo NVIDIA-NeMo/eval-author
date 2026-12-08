@@ -77,7 +77,9 @@ def _access_observation(fact: str, rows: list[dict[str, Any]], sources: list[str
         action = "Restore reviewer access to the required revision and reassess."
     elif not complete or inaccessible:
         reason = "The material file inventory or its revisions could only be verified in part."
-        if not rows:
+        if inaccessible:
+            reason += " Unresolved files include " + ", ".join(inaccessible) + "."
+        elif not rows:
             reason = "The selected evidence does not establish a material file inventory."
         action = "Identify the remaining required files and select revision-bound sources."
     else:
@@ -115,10 +117,15 @@ def _task_inventory(model: Content, task: dict[str, Any]) -> Observation:
 def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[dict[str, Any]]:
     steps = config.get("steps")
     if steps is None or steps == []:
-        return [
-            _observe_access(root, f"{task}/instruction.md"),
-            *_native_entries(root, task),
-        ]
+        instruction = _observe_access(root, f"{task}/instruction.md")
+        instructions = [instruction]
+        if instruction["access"] == "missing":
+            parameterization = [
+                _observe_access(root, f"{task}/{name}") for name in ("tasks.jsonl", "instruction.template.md")
+            ]
+            if all(row["access"] != "missing" for row in parameterization):
+                instructions = parameterization
+        return [*instructions, *_native_entries(root, task)]
     names = [step.get("name") for step in steps if isinstance(step, dict)] if isinstance(steps, list) else []
     if (
         not names
@@ -141,11 +148,19 @@ def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[di
 
 
 def _native_entries(root: Path, task: str, *, shared_task: str | None = None) -> list[dict[str, Any]]:
-    paths = [f"{task}/tests/test.sh", f"{task}/tests/verifier.py"]
-    if shared_task:
-        paths.append(f"{shared_task}/tests/test.sh")
-    inspected = [row for path in paths if (row := _observe_access(root, path))["access"] != "missing"]
-    return inspected or [_access_fact(paths[0], None, "unresolved")]
+    inspected = []
+    for directory in (task, shared_task):
+        if directory is None:
+            continue
+        shell = _observe_access(root, f"{directory}/tests/test.sh")
+        if shell["access"] == "missing":
+            shell = _observe_access(root, f"{directory}/tests/test.bat")
+        if shell["access"] != "missing":
+            inspected.append(shell)
+    extension = _observe_access(root, f"{task}/tests/verifier.py")
+    if extension["access"] != "missing":
+        inspected.append(extension)
+    return inspected or [_access_fact(f"{task}/tests/test.sh or tests/test.bat", None, "unresolved")]
 
 
 def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:

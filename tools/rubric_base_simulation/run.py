@@ -34,6 +34,7 @@ ROOT = TOOLS.parent
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(ROOT / "skills/eval-author/scripts"))
 sys.path.insert(0, str(ROOT / "skills/eval-author-rubric/scripts"))
+from measure import RUBRIC_GUIDANCE  # noqa: E402
 from native import FREEZE, native_facts  # noqa: E402
 from rubric_authority import check_authority  # noqa: E402
 from rubric_evidence_scoring import (  # noqa: E402
@@ -991,7 +992,7 @@ def build(case_dir: Path, facts: dict[str, dict[str, Any]], o: dict[str, Any]) -
         {
             "schema": "rubric-fact-source-v1",
             "subject": subject,
-            "definitions_digest": definitions_digest(),
+            "definitions_digest": definitions_digest(guidance=RUBRIC_GUIDANCE),
             "provenance": {
                 "kind": "synthetic",
                 "actor_id": "refund-base-simulation",
@@ -1025,7 +1026,7 @@ def build(case_dir: Path, facts: dict[str, dict[str, Any]], o: dict[str, Any]) -
         {
             "schema": "rubric-criterion-evidence-v1",
             "subject": subject,
-            "definitions_digest": definitions_digest(),
+            "definitions_digest": definitions_digest(guidance=RUBRIC_GUIDANCE),
             "assessment_scope": "synthetic-scoring-demonstration",
             "items": items,
         },

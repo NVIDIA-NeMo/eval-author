@@ -8,8 +8,6 @@ from test_audit_report_content import audit_report as audit_report
 from test_audit_report_content import example_data, load, save
 
 ACCESS = "provenance.task-artifact-access"
-ROUTE = "provenance.grading-path"
-DEPENDENCIES = "provenance.grading-dependency-access"
 
 
 def _assessment(model):
@@ -67,6 +65,45 @@ def test_ordinary_task_review_publishes_provenance_and_resumes(task_review):
     resumed = content.load(model.path, root)
     assert resumed.provenance == model.provenance
     assert renderer.refresh(resumed)["written"] is False
+
+
+@pytest.mark.parametrize("entry", ["parameterized-gym", "windows", "windows-shared-step"])
+def test_supported_native_task_files_are_inventoried(task_review, entry):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    if entry == "parameterized-gym":
+        (task / "instruction.md").unlink()
+        (task / "instruction.template.md").write_text("Read the task input.")
+        (task / "tasks.jsonl").write_text('{"task_id": "sample"}\n')
+        expected = ("instruction.template.md", "tasks.jsonl")
+    else:
+        (task / "tests/test.sh").unlink()
+        (task / "tests/test.bat").write_text("@echo off\n")
+        expected = ("tests/test.bat",)
+        if entry == "windows-shared-step":
+            (task / "task.toml").write_text('[[steps]]\nname = "start"\n')
+            step = task / "steps/start"
+            step.mkdir(parents=True)
+            (step / "instruction.md").write_text("Run the step.")
+    _bind_task(content, root, data)
+    row = _assessment(load(fixture, data))[ACCESS]
+    assert row["score"] == 2, row["reason"]
+    assert all(any(path.endswith(name) for path in row["sources"]) for name in expected)
+
+
+def test_edited_derived_provenance_points_to_evidence(task_review):
+    fixture, _, _ = task_review
+    content, renderer, root = fixture
+    model = load(fixture)
+    published = renderer.refresh(model)
+    report = root / published["report"]
+    report.write_text(report.read_text().replace("The required files were readable", "I edited this row"))
+    with pytest.raises(content.ContentError) as exc:
+        renderer.refresh(model)
+    issue = next(row for row in exc.value.errors if row["field"] == "report.provenance")
+    assert issue["rule"] == "generated_output_modified"
+    assert "selected evidence" in issue["fix"]
+    assert "--discard-edits" in issue["fix"]
 
 
 def test_missing_required_instruction_and_multistep_inventory(task_review):

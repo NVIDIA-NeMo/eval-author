@@ -6,9 +6,8 @@
 Audit assesses task artifact access for each selected task.
 The Markdown and HTML reports show the assessments after the Task catalog.
 
-The initial inventory checks the selected native task's configuration,
-instructions, and verifier entry point. A readable entry point can establish
-partial grading-path identification. Dynamic selection, incomplete references,
-and unavailable retained evidence stay explicit. A failed search cannot establish
-a required file is missing, and declared selection does not show which verifier
-executed. An ordinary Audit never launches controls to fill these gaps.
+The inventory checks the selected native task's configuration, instructions
+or parameterization inputs, and verifier entry point. Files that cannot be
+identified or inspected remain visible as evidence gaps. A failed search
+cannot establish that a required file is missing. The inventory reads existing
+sources without launching controls.
