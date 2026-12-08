@@ -44,6 +44,8 @@ measured audit, or reuse historical run findings as current evidence.
 - Leave hand-authored legacy reports readable until the user requests conversion. On conversion, author validated content from the reviewed facts and preserve stable IDs, decisions, and links. Pass the old Markdown's SHA-256 with `--convert-legacy <digest>` only for that explicit conversion. The renderer retains its original bytes outside the generated report.
 - Leave task READMEs, authored suite README content outside its generated markers, and the suite report generator unchanged. Never write `report.html` or the generated README section by hand.
 
+Automatic [artifact provenance assessment](provenance.md) uses the selected task and evidence sources when validating and rendering this report.
+
 ## Inspect verifier behavior and retained controls
 
 - If a selected evaluation is neither a Harbor task nor a NeMo Gym environment, warn the user before inspecting it, following the shared [task format guidance](../../eval-author/references/task-format.md): the audit continues, but Eval Author can't check that evaluation for data leakage or isolate its hidden material. Record its verifier review as `evidence_limit` that names the unsupported format.
