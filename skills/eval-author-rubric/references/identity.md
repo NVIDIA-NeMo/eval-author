@@ -3,7 +3,7 @@
 
 # Artifact, configuration, and provenance measurement contract
 
-These shared validity measurements check explicit local selections.
+These experimental P1 / validity measurements check explicit local selections.
 They do not discover artifacts or prove semantic completeness, mock fidelity,
 runtime success, acceptable configuration differences, or general anti-cheat
 quality. Criterion IDs and scoring belong to
@@ -12,7 +12,7 @@ not to these shared implementation capabilities.
 
 ## Measurement contract
 
-The standalone rubric's read-only consumer uses these inputs after opt-in:
+Run the bundled read-only consumer only after the rubric's opt-in gate:
 
 ```bash
 python <skills>/eval-author-rubric/scripts/measure.py \
@@ -22,7 +22,7 @@ python <skills>/eval-author-rubric/scripts/measure.py \
 The selection is a disposable projection of existing records, not a new evidence
 ledger. Reuse workflow-selected paths and the existing `{path, digest}` references
 from journey/task evidence. Do not rediscover a task for each item. The shared
-producer is [rubric_identity.py](../../scripts/rubric_identity.py).
+producer is [rubric_identity.py](../../eval-author/scripts/rubric_identity.py).
 It uses the existing task-evidence digest and strict JSON reader. Native receipt
 verification remains with the owning workflow; a local hash is not a native receipt.
 
@@ -77,7 +77,7 @@ pass. Do not turn content identity into an ownership or confidentiality claim.
 
 Select a retained packet with `criterion_evidence: {"artifact_id": "packet"}`.
 The packet and its cited sources must appear in `artifacts` with their exact
-digests. The [packet contract](../../scripts/rubric_evidence_scoring.py) defines
+digests. The [packet contract](../../eval-author/scripts/rubric_evidence_scoring.py) defines
 criterion-specific inventories, JSON-pointer bindings and provenance fields.
 Unsupported IDs, malformed facts, changed sources and contradictory records fail
 closed. Select each criterion explicitly.
@@ -94,7 +94,7 @@ permissions or prove native execution.
 `ethos` is `{"artifact_id": <id>}` naming one selected artifact with role `ethos`.
 Pass `--ethos-validator <ethos-write-skill-dir>/scripts/validate_ethos.py`, with the
 skill directory located as the
-[shared prerequisites](../shared-prerequisites.md) describe.
+[shared prerequisites](../../eval-author/references/shared-prerequisites.md) describe.
 A relative path resolves from the current directory, not from `--root`. Never
 substitute a copy or another schema. The measurement reads the document
 through the shared reader, records its digest and the validator file's digest, and
@@ -116,7 +116,7 @@ record keeps its task-relative path and digest.
 
 A directory without `task.toml`, or without both `instruction.md` and declared
 `[[steps]]`, is `layout.not_harbor` (unknown): give the
-[format warning](../task-format.md) instead of
+[format warning](../../eval-author/references/task-format.md) instead of
 labeling it by hand. Symlinks are never followed and stay `unresolved`. A
 directory that can't be listed is `layout.directory_unreadable` (unknown), never
 an empty directory. A Dockerfile or Compose file under `environment/` that names
@@ -336,14 +336,14 @@ artifact/pointer form, `configuration_artifact_id`, and `observations` mapping
 each observed artifact ID to its `run`, `task`, and `configuration_digest`
 pointers. Matching those selected records is an assertion binding, not native
 execution attestation. Preserve `native_attestation: false` and `acceptable: null`.
-See [the configuration producer](../../scripts/rubric_configuration.py)
+See [the configuration producer](../../eval-author/scripts/rubric_configuration.py)
 for the accepted reason pairs and resource bounds. Descriptor-relative no-follow
 file access requires POSIX; unsupported platforms cannot claim measured access.
 
 ## Identity and reference relationships
 
 Check explicit task/run/trace IDs, tool-call/result references, and dependency links
-with [the shared relationship checker](../../scripts/rubric_links.py).
+with [the shared relationship checker](../../eval-author/scripts/rubric_links.py).
 Supply `nodes` (`id`, `role`) and `links` (`source`, `target`, `relation`). Parent
 links point child to parent: run to task, trace to run, tool_call to trace, and
 result to both run and tool_call. Qualify native step/call IDs by their trace and
@@ -355,7 +355,7 @@ validation is not trace completeness, native execution proof, or causal attribut
 
 For retained native records, select `native` with explicit `receipt_ids`,
 `manifest_ids`, `result_ids`, and `trace_ids` arrays of existing artifact IDs.
-[The native projection](../../scripts/rubric_native.py) consumes
+[The native projection](../../eval-author/scripts/rubric_native.py) consumes
 task-evidence receipts/manifests, Harbor results and ATIF-v1.7 references through
 the existing control validator. It hashes qualified references, retains negative
 control evidence, and does not export prompts, arguments or tool outputs. It
@@ -432,7 +432,7 @@ Do not prescribe a checkpoint as a proven remedy from these measurements.
 ## Selected reconstruction provenance
 
 The optional `reconstruction` array selects existing candidate artifacts and retained
-Compass Trace turns. Use [rubric_reconstruction.py](../../scripts/rubric_reconstruction.py)
+Compass Trace turns. Use [rubric_reconstruction.py](../../eval-author/scripts/rubric_reconstruction.py)
 through `measure.py`; its callable is `project_reconstruction(root, artifacts, selection)`.
 No reconstruction, scorer, model, or task code runs. This measurement does not
 change canonical criterion IDs, check IDs, scores, or preflight decisions.
@@ -466,7 +466,7 @@ Its `candidate` must equal
 The comparison preserves JSON types, list order, and every candidate field.
 The candidate document cannot override the summary's reserved `path` field.
 This follows the owning producer's
-[`_finalize` and `_check` bindings](../../scripts/eval_author_shared/trace_workspace.py).
+[`_finalize` and `_check` bindings](../../eval-author/scripts/eval_author_shared/trace_workspace.py).
 The helper does not validate candidate semantics, privacy review, or environment readiness.
 A prepared summary without an embedded candidate cannot establish this binding.
 Artifact paths in the candidate are relative to its directory. The source pointer must be `/source`.

@@ -4,19 +4,19 @@
 # Task contract and scoring authority
 
 **Experimental; selected-area opt-in only.** Follow the [skill gate and scope
-selection](../../../eval-author-rubric/SKILL.md#opt-in-gate). This validity area asks whether every scored
+selection](../SKILL.md#opt-in-gate). This validity area asks whether every scored
 condition and expected result in a task has legitimate authority. Apply it the
 same way to every task, whoever or whatever produced it. It has no aggregate score.
 
 ## Canonical definitions
 
-The [canonical subset](task-contract-authority.json) is the single source
+The [canonical subset](../../eval-author/references/rubric/task-contract-authority.json) is the single source
 for the three criterion IDs, original questions, measurements, nine checks, score
 anchors, evidence requirements, and boundaries. Criterion IDs name this area.
 Each check ID adds its method. The source rubric's IDs stay in each entry's `source`
 and `source_id` fields. Look up entries by ID, never by position. Read each
 selected entry in full before assessment. Rubric-wide `policies` and the `result_template` row
-format are defined once in [the provenance subset](artifact-configuration-provenance.json);
+format are defined once in [the provenance subset](../../eval-author/references/rubric/artifact-configuration-provenance.json);
 apply them here unchanged. Apply the result-row, check-accounting, assessment-state,
 defect-precedence, and evidence-strength rules in
 [assessment and evidence](artifact-configuration-provenance.md#assessment-and-evidence);
@@ -36,7 +36,7 @@ Use the same inputs for every selected task:
 - The current Ethos, if the suite has one, as owner intent. Before citing it as a
   correctness source, run the [Ethos structure measurement](identity.md#selected-ethos-structure)
   and read Eval Author's saved confirmation with the read-only
-  [`journey_state.py show`](../../scripts/journey_state.py), which
+  [`journey_state.py show`](../../eval-author/scripts/journey_state.py), which
   rechecks it against the current bytes. An Ethos is owner intent only when it
   passes, `state.ethos.path` names the selected Ethos, and `state.ethos.stage` is
   `complete`. Treat any other Ethos as a claim to compare, including when `show`
@@ -48,7 +48,7 @@ and the task is a finding.
 
 ## Build the condition crosswalk
 
-Follow the shared [verifier review](../task-validation.md#review-the-verifier-before-running).
+Follow the shared [verifier review](../../eval-author/references/task-validation.md#review-the-verifier-before-running).
 Record one row per material scored condition: each assertion, tolerance, format
 rule, default, preserved state, side effect, and partial-credit or guardrail rule.
 Each row records:
@@ -108,7 +108,7 @@ A citation that resolves to a selected artifact with role `scorer` fails as impl
 ## task-contract.clear-contract — Clear task contract
 
 Canonical definition: the `task-contract.clear-contract` entry in
-[task-contract-authority.json](task-contract-authority.json).
+[task-contract-authority.json](../../eval-author/references/rubric/task-contract-authority.json).
 
 **Methods and evidence:** Extract the goal, allowed actions, outputs, constraints,
 and assumptions from solver-visible material and compare each stated condition
@@ -125,7 +125,7 @@ does not establish clarity.
 ## task-contract.discoverable-requirements — Discoverable grading requirements
 
 Canonical definition: the `task-contract.discoverable-requirements` entry in
-[task-contract-authority.json](task-contract-authority.json).
+[task-contract-authority.json](../../eval-author/references/rubric/task-contract-authority.json).
 
 **Methods and evidence:** Map every material scored condition to a span the
 solver can read or reach, then count coverage and broken references against the
@@ -140,7 +140,7 @@ defect even when other rows are supported.
 ## task-contract.scoring-authority — Correctness and scoring authority
 
 Canonical definition: the `task-contract.scoring-authority` entry in
-[task-contract-authority.json](task-contract-authority.json).
+[task-contract-authority.json](../../eval-author/references/rubric/task-contract-authority.json).
 
 **Methods and evidence:** Record a correctness source for each expected result and
 each partial-credit, guardrail, entity-linkage, and protected-state rule.

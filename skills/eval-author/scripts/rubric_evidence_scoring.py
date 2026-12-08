@@ -502,25 +502,20 @@ def value_digest(value: Any) -> str:
     ).hexdigest()
 
 
-def definitions_digest() -> str:
-    return value_digest(
-        {
-            "definitions": {**canonical_definitions(), **method_definitions()},
-            "sources": {
-                name: hashlib.sha256((REFERENCES / name).read_bytes()).hexdigest()
-                for name in (
-                    "artifact-configuration-provenance.json",
-                    "artifact-configuration-provenance.md",
-                    "task-contract-authority.json",
-                    "task-contract-authority.md",
-                    "leakage-and-credit.json",
-                    "leakage-and-credit.md",
-                    "method-qualification.json",
-                    "method-qualification.md",
-                )
-            },
-        }
+def definitions_digest(*, guidance: Path | None = None) -> str:
+    definitions = {**canonical_definitions(), **method_definitions()}
+    areas = (
+        "artifact-configuration-provenance",
+        "task-contract-authority",
+        "leakage-and-credit",
+        "method-qualification",
     )
+    sources = {f"{area}.json": hashlib.sha256((REFERENCES / f"{area}.json").read_bytes()).hexdigest() for area in areas}
+    if guidance is not None:
+        sources.update(
+            {f"{area}.md": hashlib.sha256((guidance / f"{area}.md").read_bytes()).hexdigest() for area in areas}
+        )
+    return value_digest({"definitions": definitions, "sources": sources})
 
 
 def _empty_rows() -> dict[str, dict[str, Any]]:
@@ -978,7 +973,9 @@ def _derive(ident: str, facts: dict[str, Any]) -> int | None:
     return None
 
 
-def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def assess_evidence(
+    root: Path, selection: dict[str, Any], *, guidance: Path | None = None
+) -> dict[str, dict[str, Any]]:
     rows = _empty_rows()
     if "criterion_evidence" not in selection:
         return rows
@@ -994,7 +991,9 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
             "items",
         },
     )
-    if packet["schema"] != "rubric-criterion-evidence-v1" or packet["definitions_digest"] != definitions_digest():
+    if packet["schema"] != "rubric-criterion-evidence-v1" or packet["definitions_digest"] != definitions_digest(
+        guidance=guidance
+    ):
         raise ValueError("unsupported or stale criterion definitions")
     scope = packet["assessment_scope"]
     if scope not in ("recorded-evidence-assessment", "synthetic-scoring-demonstration"):
