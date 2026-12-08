@@ -59,11 +59,19 @@ def digest_file(path: Path) -> str:
 def _regular_files(root: Path) -> Iterator[Path]:
     if root.is_symlink() or not root.is_dir():
         raise ValueError("evidence root must be an ordinary directory")
-    for path in sorted(root.rglob("*")):
-        if path.is_symlink() or not (path.is_file() or path.is_dir()):
-            raise ValueError("evidence must contain only ordinary files and directories")
-        if path.is_file():
-            yield path
+    pending = [root]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                if entry.is_symlink():
+                    raise ValueError("evidence must contain only ordinary files and directories")
+                if entry.is_file(follow_symlinks=False):
+                    yield path
+                elif entry.is_dir(follow_symlinks=False):
+                    pending.append(path)
+                else:
+                    raise ValueError("evidence must contain only ordinary files and directories")
 
 
 def check_file_tree(root: Path) -> None:
@@ -73,7 +81,8 @@ def check_file_tree(root: Path) -> None:
 
 def file_manifest(root: Path) -> dict[str, str]:
     """Hash ordinary files only; reject symlinks and special entries."""
-    return {path.relative_to(root).as_posix(): digest_file(path) for path in _regular_files(root)}
+    result = {path.relative_to(root).as_posix(): digest_file(path) for path in _regular_files(root)}
+    return dict(sorted(result.items(), key=lambda item: Path(item[0])))
 
 
 def input_digest(path: Path) -> str:
