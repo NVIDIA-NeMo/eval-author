@@ -19,6 +19,7 @@ from generation_benchmark.models import (
     SubsetAnalysis,
     load_experiment,
 )
+from generation_benchmark.signing import sign_experiment
 from metric_benchmark.io import digest_file, json_bytes, read_json
 from pydantic import ValidationError
 from test_generation_benchmark_pipeline import FakeTrialOverrides
@@ -521,3 +522,49 @@ def test_negative_gap_reason_from_stage_3_is_the_stage_5_missing_reason(
     assert row.status == "unavailable"
     assert row.missing_reason == "negative_gap"
     assert row.r is None
+
+
+def test_build_case_analysis_marks_negative_gap_unavailable_and_excludes_from_median(
+    multi: tuple[Fixture, dict[str, Any]], tmp_path: Path
+) -> None:
+    fx, _ = multi
+    work = copied_work_root(fx, tmp_path)
+    subset_receipt = work / "cases" / "case-0000" / "metric-subsets" / "subset-000000" / "receipt.json"
+    edit_json(subset_receipt, lambda r: r["score"].__setitem__("value", 1.5))
+    analysis = build_smoke_case(load_experiment(fx.exp), work)
+    row = {s.eval_subset_id: s for s in analysis.subsets}["s1"]
+    assert row.status == "unavailable"
+    assert row.missing_reason == "negative_gap"
+    assert row.r is None
+    assert analysis.defined_r_count == 4
+
+
+def test_r_above_one_is_included_in_case_median_r(tmp_path: Path) -> None:
+    subsets: list[dict[str, object]] = [
+        {"eval_subset_id": "s1", "task_ids": ["alpha"]},
+        {"eval_subset_id": "s2", "task_ids": ["alpha", "beta"]},
+    ]
+    script = {
+        "s1": {
+            "tasks": {
+                "s1-beta": _task("beta"),
+                "s1-gamma": _task("gamma"),
+                "s1-delta": _task("delta"),
+            }
+        },
+        "s2": {"tasks": {"s2-gamma": _task("gamma")}},
+    }
+    fx = make_fixture(tmp_path, script, subsets=subsets)
+    delta_instruction = load_experiment(fx.exp).cases["smoke_case"].task_paths["delta"] / "instruction.md"
+    delta_instruction.write_text("TOOL: alpha\n", encoding="utf-8")
+    sign_experiment(fx.exp, resign=True)
+
+    summary = fx.run()
+    analysis = case_analysis(summary)
+    by_id = subsets_by_id(summary)
+    assert analysis["m_full"] == pytest.approx(0.75)
+    assert by_id["s1"]["m_after"] == pytest.approx(1.0)
+    assert by_id["s1"]["r"] == pytest.approx(1.5)
+    assert by_id["s2"]["r"] == pytest.approx(1.0)
+    assert analysis["defined_r_count"] == 2
+    assert analysis["median_r"] == pytest.approx(1.25)
