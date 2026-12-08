@@ -49,7 +49,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, TypedDict
 
-from eval_author_shared.task_evidence import loads
+from eval_author_shared.task_evidence import loads, task_digest
 from rubric_identity import MAX_FILES, MAX_TOTAL_BYTES, SelectedAccess, read_selected
 from rubric_identity import text as _text
 
@@ -561,6 +561,10 @@ def _object(value: Any, keys: set[str]) -> dict[str, Any]:
     return value
 
 
+class UnavailableEvidenceError(ValueError):
+    pass
+
+
 class EvidenceReader:
     def __init__(self, root: Path, selection: dict[str, Any]):
         self.root = root.absolute()
@@ -588,10 +592,10 @@ class EvidenceReader:
                 or not isinstance(digest, str)
                 or not re.fullmatch(r"[0-9a-f]{64}", digest)
             ):
-                raise ValueError("unavailable or invalid evidence identity")
+                raise UnavailableEvidenceError("unavailable or invalid evidence identity")
             data, reason = read_selected(self.root, record.get("path"))
             if reason or data is None or hashlib.sha256(data).hexdigest() != digest:
-                raise ValueError("missing, changed or unsafe evidence source")
+                raise UnavailableEvidenceError("missing, changed or unsafe evidence source")
             self.raw[ident] = data
             if sum(map(len, self.raw.values())) > MAX_TOTAL_BYTES:
                 raise ValueError("evidence budget exceeded")
@@ -622,10 +626,10 @@ class EvidenceReader:
     def revalidate(self) -> None:
         for ident, original in self.raw.items():
             if self.access.reason(self.records[ident]["path"]):
-                raise ValueError("unavailable evidence source")
+                raise UnavailableEvidenceError("unavailable evidence source")
             current, reason = read_selected(self.root, self.records[ident]["path"])
             if reason or current != original:
-                raise ValueError("evidence changed during assessment")
+                raise UnavailableEvidenceError("evidence changed during assessment")
 
 
 def _validate_fact(value: Any, policy: FactPolicy) -> None:
@@ -1030,7 +1034,12 @@ def score_criterion(ident: str, facts: dict[str, Any], *, simulated: bool = Fals
     return candidate, strength
 
 
-def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def assess_evidence(
+    root: Path,
+    selection: dict[str, Any],
+    *,
+    task_tree: tuple[Path, str] | None = None,
+) -> dict[str, dict[str, Any]]:
     rows = _empty_rows()
     if "criterion_evidence" not in selection:
         return rows
@@ -1052,8 +1061,18 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
     if scope not in ("recorded-evidence-assessment", "synthetic-scoring-demonstration"):
         raise ValueError("invalid assessment scope")
     subject = _object(packet["subject"], {"artifact_id", "digest"})
-    reader.document(subject["artifact_id"])
-    task = reader.records[subject["artifact_id"]]
+    task = reader.records.get(subject["artifact_id"], {})
+    if task_tree is None:
+        reader.document(subject["artifact_id"])
+    else:
+        path, revision = task_tree
+        if (
+            scope != "recorded-evidence-assessment"
+            or task.get("path") != path.relative_to(reader.root).as_posix()
+            or task.get("access") != "available"
+            or subject["digest"] != revision
+        ):
+            raise ValueError("criterion evidence must bind the selected native task revision")
     if task["digest"] != subject["digest"] or task.get("role") != "task":
         raise ValueError("task subject mismatch")
     if not isinstance(packet["items"], list) or not packet["items"] or len(packet["items"]) > len(FACT_POLICIES):
@@ -1180,4 +1199,6 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
                 evidence_refs=row["evidence_refs"],
             )
     reader.revalidate()
+    if task_tree is not None and task_digest(task_tree[0]) != task_tree[1]:
+        raise ValueError("task changed during assessment")
     return rows

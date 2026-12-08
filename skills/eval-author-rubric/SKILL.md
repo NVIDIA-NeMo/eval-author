@@ -39,7 +39,7 @@ metadata:
 **Experimental.** Label the assessment and its table as experimental. Read
 `eval-author` for the shared evidence standard.
 
-Ordinary Audit owns automatic assessment of integrated provenance
+Ordinary Audit owns automatic assessment of the four integrated provenance
 criteria. This workflow uses the
 same shared scorer and definitions for its standalone assessment.
 

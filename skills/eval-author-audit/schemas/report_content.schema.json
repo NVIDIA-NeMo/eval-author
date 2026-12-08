@@ -323,7 +323,7 @@
         },
         "provenance_selection": {
           "$ref": "#/$defs/source_id",
-          "description": "Optional selected document containing shared artifact, declared route inputs."
+          "description": "Optional selected document containing shared artifact, declared route, and freshness inputs."
         },
         "title": {
           "type": "string",

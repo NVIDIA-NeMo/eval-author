@@ -3,7 +3,7 @@
 
 # Artifact, configuration, and provenance
 
-The [Audit provenance workflow](../../../eval-author-audit/references/provenance.md) assesses integrated criteria automatically. The [standalone rubric](../../../eval-author-rubric/SKILL.md#opt-in-gate) uses this same catalog for explicitly selected assessments.
+The [Audit provenance workflow](../../../eval-author-audit/references/provenance.md) assesses four criteria automatically. The [standalone rubric](../../../eval-author-rubric/SKILL.md#opt-in-gate) uses this same catalog for explicitly selected assessments.
 
 ## Canonical definitions
 
