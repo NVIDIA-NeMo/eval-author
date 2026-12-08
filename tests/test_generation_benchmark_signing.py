@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -344,3 +345,17 @@ def test_output_module_resolution_and_stage_verify_subset(tmp_path: Path) -> Non
     with pytest.raises(ValueError, match="ScoreOutput"):
         sign_experiment(exp, resign=True)
     assert lock_path_for(exp).read_bytes() == lock_before
+
+
+def test_resign_preserves_lockfile_mode(tmp_path: Path) -> None:
+    exp = write_sample_experiment(tmp_path / "exp", with_setup=False)
+    lock_path = sign_experiment(exp)
+    assert stat.S_IMODE(lock_path.stat().st_mode) == 0o644
+
+    lock_path.chmod(0o640)
+    sign_experiment(exp, resign=True)
+    assert stat.S_IMODE(lock_path.stat().st_mode) == 0o640
+
+    lock_path.chmod(0o644)
+    sign_experiment(exp, resign=True)
+    assert stat.S_IMODE(lock_path.stat().st_mode) == 0o644

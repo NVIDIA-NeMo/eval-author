@@ -324,15 +324,16 @@ def test_stages_0_to_2_receipts_reuse_generation_settings_and_setup_change(tmp_p
     assert full_rec.metric_setup_sha256 is not None
 
     # A second run into the same work root skips every stage and runs zero Harbor jobs
+    setup_receipt_mtime = (case_dir / "metric-setup" / "receipt.json").stat().st_mtime_ns
     setup_mtime = (case_dir / "metric-setup" / "output" / ".eval-author" / "audit.md").stat().st_mtime_ns
     full_mtime = (case_dir / "metric-full" / "output" / "score.json").stat().st_mtime_ns
     sub1_mtime = (case_dir / "metric-subsets" / "subset-000000" / "output" / "score.json").stat().st_mtime_ns
     run_experiment(exp, "run-1", work, runner=runner)
     assert counter["calls"] == 1
+    assert (case_dir / "metric-setup" / "receipt.json").stat().st_mtime_ns == setup_receipt_mtime
     assert (case_dir / "metric-setup" / "output" / ".eval-author" / "audit.md").stat().st_mtime_ns == setup_mtime
     assert (case_dir / "metric-full" / "output" / "score.json").stat().st_mtime_ns == full_mtime
     assert (case_dir / "metric-subsets" / "subset-000000" / "output" / "score.json").stat().st_mtime_ns == sub1_mtime
-
     # Changing a file under generation.settings and resigning still matches stage 0-2 receipts
     (exp.parent / "gen_prompt.txt").write_text("prompt v2\n", encoding="utf-8")
     sign_experiment(exp, resign=True)
@@ -382,10 +383,14 @@ def test_invalidation_and_case_selection_and_tamper_checks(
 
     # --invalidate-stage subsets with --case c1 removes only case-0000/metric-subsets and warns
     c2_sub_mtime = (work / "cases" / "case-0001" / "metric-subsets" / "receipt.json").stat().st_mtime_ns
+    c1_sub_sentinel = work / "cases" / "case-0000" / "metric-subsets" / "sentinel.txt"
+    c1_sub_sentinel.write_text("before\n", encoding="utf-8")
     run_experiment(exp, "run-1", work, invalidate_stages=["subsets"], case_filter="c1", runner=runner)
     captured = capsys.readouterr().err
     assert "subsets, generate, measure, and analysis will rerun" in captured
     assert counter["calls"] == 2
+    assert not c1_sub_sentinel.exists()
+    assert (work / "cases" / "case-0000" / "metric-subsets" / "receipt.json").is_file()
     assert (work / "cases" / "case-0001" / "metric-subsets" / "receipt.json").stat().st_mtime_ns == c2_sub_mtime
 
     # --invalidate-stage baseline with --case c1 removes execution & metric-full and warns
@@ -395,13 +400,16 @@ def test_invalidation_and_case_selection_and_tamper_checks(
     assert counter["calls"] == 3
 
     # --invalidate-stage setup with --case c1 removes metric-setup and warns
+    c1_setup_sentinel = work / "cases" / "case-0000" / "metric-setup" / "sentinel.txt"
+    c1_setup_sentinel.write_text("before\n", encoding="utf-8")
     run_experiment(exp, "run-1", work, invalidate_stages=["setup"], case_filter="c1", runner=runner)
     captured = capsys.readouterr().err
-    assert "setup, baseline, subsets, generate, measure, and analysis will rerun" in captured
     assert (
-        counter["calls"] == 3
-    )  # execution still valid if baseline wasn't invalidated, while metric-full/subsets rerun!
-
+        "setup will rerun; downstream metric, generation, and analysis stages rerun if their inputs change" in captured
+    )
+    assert not c1_setup_sentinel.exists()
+    assert (work / "cases" / "case-0000" / "metric-setup" / "receipt.json").is_file()
+    assert counter["calls"] == 3
     # Verify CLI --help mentions deleting directories by hand
     help_proc = subprocess.run([sys.executable, str(RUN_CLI), "--help"], capture_output=True, text=True, check=True)
     assert "deleting those directories by hand" in help_proc.stdout
@@ -411,6 +419,129 @@ def test_invalidation_and_case_selection_and_tamper_checks(
     audit_file.write_text(audit_file.read_text(encoding="utf-8") + "\n<!-- tampered -->\n", encoding="utf-8")
     with pytest.raises(ValueError, match="metric-setup"):
         run_experiment(exp, "run-1", work, case_filter="c1", runner=runner)
+
+
+def test_stage2_reruns_when_subset_set_changes(tmp_path: Path) -> None:
+    exp = _write_pipeline_experiment(tmp_path / "exp")
+    work = tmp_path / "work"
+    counter = {"calls": 0}
+    runner = _make_fake_runner(counter=counter, loaded_exp_path=exp)
+
+    res1 = run_experiment(exp, "run-1", work, runner=runner)
+    assert sorted(res1["cases"]["smoke_case"]["subsets"].keys()) == ["s1", "s2"]
+    assert counter["calls"] == 1
+
+    # Add a subset `s0` that sorts before `s1` and shifts subset directory indices
+    subsets_path = exp.parent / "tasks" / "smoke_case" / "subsets.json"
+    sub_data = json.loads(subsets_path.read_text(encoding="utf-8"))
+    sub_data["eval_subsets"].append({"eval_subset_id": "s0", "task_ids": ["delta"]})
+    subsets_path.write_text(json.dumps(sub_data), encoding="utf-8")
+    sign_experiment(exp, resign=True)
+
+    res2 = run_experiment(exp, "run-1", work, runner=runner)
+    assert sorted(res2["cases"]["smoke_case"]["subsets"].keys()) == ["s0", "s1", "s2"]
+    assert res2["cases"]["smoke_case"]["subsets"]["s0"]["score"]["value"] == pytest.approx(0.25)
+    assert counter["calls"] == 1
+
+    # Remove `s1` and re-sign; stage 2 reruns cleanly instead of raising tamper
+    sub_data["eval_subsets"] = [s for s in sub_data["eval_subsets"] if s["eval_subset_id"] != "s1"]
+    subsets_path.write_text(json.dumps(sub_data), encoding="utf-8")
+    sign_experiment(exp, resign=True)
+
+    res3 = run_experiment(exp, "run-1", work, runner=runner)
+    assert sorted(res3["cases"]["smoke_case"]["subsets"].keys()) == ["s0", "s2"]
+    assert counter["calls"] == 1
+
+
+def test_stage2_rewrites_receipt_after_work_root_move(tmp_path: Path) -> None:
+    exp = _write_pipeline_experiment(tmp_path / "exp")
+    work = tmp_path / "work"
+    counter = {"calls": 0}
+    runner = _make_fake_runner(counter=counter, loaded_exp_path=exp)
+
+    run_experiment(exp, "run-1", work, runner=runner)
+    assert counter["calls"] == 1
+
+    moved_work = tmp_path / "work_moved"
+    shutil.move(str(work), str(moved_work))
+
+    # First run against moved work root rescores subsets (metric_setup_dir path changed) and updates stage receipt
+    run_experiment(exp, "run-1", moved_work, runner=runner)
+    # Second run against moved work root succeeds with zero tamper errors
+    run_experiment(exp, "run-1", moved_work, runner=runner)
+    assert counter["calls"] == 1
+
+
+def test_stage1_reruns_when_tasks_yml_metadata_changes(tmp_path: Path) -> None:
+    exp = _write_pipeline_experiment(tmp_path / "exp")
+    work = tmp_path / "work"
+    counter = {"calls": 0}
+    runner = _make_fake_runner(counter=counter, loaded_exp_path=exp)
+
+    run_experiment(exp, "run-1", work, runner=runner)
+    assert counter["calls"] == 1
+
+    tasks_path = exp.parent / "tasks" / "smoke_case" / "tasks.yml"
+    tasks_data = yaml.safe_load(tasks_path.read_text(encoding="utf-8"))
+    tasks_data["tasks"][0]["revision"] = 2
+    tasks_path.write_text(yaml.safe_dump(tasks_data, sort_keys=False), encoding="utf-8")
+    sign_experiment(exp, resign=True)
+
+    run_experiment(exp, "run-1", work, runner=runner)
+    assert counter["calls"] == 2
+
+
+def test_stage1_job_receipt_hashes_only_read_trial_files_and_detects_tamper(tmp_path: Path) -> None:
+    exp = _write_pipeline_experiment(tmp_path / "exp")
+    work = tmp_path / "work"
+    counter = {"calls": 0}
+    runner = _make_fake_runner(counter=counter, loaded_exp_path=exp)
+
+    run_experiment(exp, "run-1", work, runner=runner)
+    assert counter["calls"] == 1
+
+    case_dir = work / "cases" / "case-0000"
+    job_dir = case_dir / "execution" / "agents" / "agent" / "run-0001"
+    trial_dir = job_dir / "alpha__fake01"
+
+    # Adding/modifying non-read log files does not invalidate or tamper stage 1
+    (job_dir / "job.log").write_text("job log line\n", encoding="utf-8")
+    (trial_dir / "trial.log").write_text("trial log v1\n", encoding="utf-8")
+    run_experiment(exp, "run-1", work, runner=runner)
+    assert counter["calls"] == 1
+    (trial_dir / "trial.log").write_text("trial log v2\n", encoding="utf-8")
+    run_experiment(exp, "run-1", work, runner=runner)
+    assert counter["calls"] == 1
+
+    # Modifying a read trial file (result.json) raises tamper
+    result_path = trial_dir / "result.json"
+    orig_result = result_path.read_bytes()
+    result_path.write_bytes(orig_result + b"\n")
+    with pytest.raises(ValueError, match="published execution directory changed"):
+        run_experiment(exp, "run-1", work, runner=runner)
+    result_path.write_bytes(orig_result)
+
+    # Modifying a read trial file (agent/trajectory.json) raises tamper
+    traj_path = trial_dir / "agent" / "trajectory.json"
+    orig_traj = traj_path.read_bytes()
+    traj_path.write_bytes(orig_traj + b"\n")
+    with pytest.raises(ValueError, match="published execution directory changed"):
+        run_experiment(exp, "run-1", work, runner=runner)
+    traj_path.write_bytes(orig_traj)
+
+    # Tampering with metric-full output_files raises tamper
+    full_score = case_dir / "metric-full" / "output" / "score.json"
+    orig_full = full_score.read_bytes()
+    full_score.write_bytes(orig_full + b"\n")
+    with pytest.raises(ValueError, match="metric-full"):
+        run_experiment(exp, "run-1", work, runner=runner)
+    full_score.write_bytes(orig_full)
+
+    # Tampering with metric-subsets output_files raises tamper
+    sub_score = case_dir / "metric-subsets" / "subset-000000" / "output" / "score.json"
+    sub_score.write_bytes(sub_score.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="metric-subsets"):
+        run_experiment(exp, "run-1", work, runner=runner)
 
 
 def test_stage0_and_stage1_failure_and_stage2_unavailable_and_no_setup(tmp_path: Path) -> None:

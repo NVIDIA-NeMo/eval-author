@@ -25,12 +25,15 @@ from generation_benchmark.models import (
     ScoreOutput,
     Stage1ExecutionRow,
     Stage1Results,
+    TaskSourceEntry,
     execution_identity_form,
+    extract_settings_refs,
     field_is_identity,
     load_experiment,
 )
 from generation_benchmark.validation import (
     invoke_workspace_command,
+    resolve_output_type_module,
     task_checksum,
     validate_directory_output,
     validate_stage0_setup,
@@ -517,3 +520,74 @@ def test_stage1_completion_check_accepts_succeeded_with_trajectory_and_rejects_n
     (run_dir / "beta__trial/agent/trajectory.json").unlink()
     with pytest.raises(ValueError, match="beta"):
         validate_stage1_execution(exec_root, loaded_case)
+
+
+@pytest.mark.parametrize("excludes", [[".venv/"], [".venv/**"], [".venv"]])
+def test_glob_digest_excludes_before_rejecting_symlinks(tmp_path: Path, excludes: list[str]) -> None:
+    root = tmp_path / "proj"
+    (root / ".venv" / "bin").mkdir(parents=True)
+    (root / "keep.py").write_text("x = 1\n", encoding="utf-8")
+    target = tmp_path / "external_bin"
+    target.write_text("#!/bin/sh\n", encoding="utf-8")
+    (root / ".venv" / "bin" / "python").symlink_to(target)
+
+    digest = glob_digest(["**"], excludes, root)
+    assert digest.startswith("sha256:")
+
+    # An unexcluded symlink still raises ValueError
+    (root / "bad_link.py").symlink_to(target)
+    with pytest.raises(ValueError, match="symlink"):
+        glob_digest(["**"], excludes, root)
+
+
+def test_validator_ignores_stdout_noise_from_user_output_module(tmp_path: Path) -> None:
+    mod_dir = tmp_path / "noisy_pkg"
+    mod_dir.mkdir()
+    mod_file = mod_dir / "noisy_outputs.py"
+    mod_file.write_text(
+        "from pathlib import Path\n"
+        "from generation_benchmark.models import ScoreOutput\n\n"
+        "print('import-time stdout noise')\n\n"
+        "class NoisyScoreOutput(ScoreOutput):\n"
+        "    @classmethod\n"
+        "    def load(cls, directory: Path) -> 'NoisyScoreOutput':\n"
+        "        print('load-time stdout noise')\n"
+        "        return cls(score=ScoreOutput.load(directory).score)\n",
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / "score.json").write_text('{"value": 0.5}\n', encoding="utf-8")
+
+    spec = OutputSpec(python=sys.executable, type="noisy_outputs:NoisyScoreOutput")
+    resolved = resolve_output_type_module(spec, require_score_output=True, extra_pythonpath=[mod_dir])
+    assert resolved == mod_file.resolve()
+
+    validated = validate_directory_output(
+        spec,
+        out_dir,
+        case_id="smoke_case",
+        require_score_output=True,
+        extra_pythonpath=[mod_dir],
+    )
+    assert validated["score"].value == 0.5
+
+
+@pytest.mark.parametrize("bad_id", ["../../../escape", "a/b", ".", "..", "-leading-dash", "has space"])
+def test_task_id_must_be_safe_path_component(bad_id: str) -> None:
+    with pytest.raises(ValueError, match="task_id"):
+        TaskSourceEntry(task_id=bad_id, revision=1, path="tasks/foo")
+
+
+def test_colliding_dotted_settings_keys_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="colliding"):
+        extract_settings_refs({"a.b": {"path": "x.txt"}, "a": {"b": {"path": "y.txt"}}})
+
+    exp = write_sample_experiment(tmp_path / "exp", with_setup=False)
+    (exp.parent / "x.txt").write_text("x\n", encoding="utf-8")
+    (exp.parent / "y.txt").write_text("y\n", encoding="utf-8")
+    raw = yaml.safe_load(exp.read_text(encoding="utf-8"))
+    raw["generation"]["settings"] = {"a.b": {"path": "x.txt"}, "a": {"b": {"path": "y.txt"}}}
+    exp.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="colliding"):
+        load_experiment(exp)

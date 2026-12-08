@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
+import tempfile
 from importlib.metadata import version
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -41,6 +43,22 @@ def pythonpath_env(extra_dirs: list[Path] | None = None, base_env: dict[str, str
             entries.append(text)
     env["PYTHONPATH"] = os.pathsep.join(entries)
     return env
+
+
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Write *data* to *path* via temp file + fsync + replace, preserving an existing file's mode."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() and not path.is_symlink() else 0o644
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.chmod(temporary, mode)
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 def iter_tree_files(root: Path, *, exclude_top_level: set[str] | None = None) -> list[tuple[str, Path]]:
@@ -139,15 +157,19 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
 
 
 def _is_excluded(rel_posix: str, excludes: list[str]) -> bool:
-    name = PurePosixPath(rel_posix).name
+    parts = PurePosixPath(rel_posix).parts
     for pattern in excludes:
         norm = pattern.strip()
         if not norm:
             continue
         if norm.endswith("/"):
-            norm = norm + "**"
+            prefix = norm.rstrip("/")
+            if _glob_to_regex(prefix).match(rel_posix) or _glob_to_regex(f"{prefix}/**").match(rel_posix):
+                return True
+            continue
         if "/" not in _strip_dot_slash(norm):
-            if _glob_to_regex(norm).match(name) or _glob_to_regex(norm).match(rel_posix):
+            regex = _glob_to_regex(norm)
+            if any(regex.match(part) for part in parts) or regex.match(rel_posix):
                 return True
         else:
             if _glob_to_regex(norm).match(rel_posix):
@@ -188,10 +210,14 @@ def glob_digest(patterns: list[str], excludes: list[str], root: Path) -> str:
     for pattern in patterns:
         expanded = _expand_glob_pattern(pattern)
         pattern_hits = 0
+        excluded_hits = 0
         for candidate in sorted(base.glob(expanded)):
             norm_candidate = Path(os.path.normpath(candidate))
             rel = _relative_from_base(norm_candidate, base)
             if is_skipped_path(PurePosixPath(rel).parts):
+                continue
+            if _is_excluded(rel, excludes):
+                excluded_hits += 1
                 continue
             if _has_symlink_component(norm_candidate, base):
                 raise ValueError(f"glob matched symlink: {norm_candidate}")
@@ -199,13 +225,12 @@ def glob_digest(patterns: list[str], excludes: list[str], root: Path) -> str:
                 continue
             pattern_hits += 1
             matched[rel] = norm_candidate
-        if pattern_hits == 0:
+        if pattern_hits == 0 and excluded_hits == 0:
             raise ValueError(f"glob pattern matched no files under {base}: {pattern}")
 
-    filtered = {rel: file_path for rel, file_path in matched.items() if not _is_excluded(rel, excludes)}
-    if not filtered:
+    if not matched:
         raise ValueError("glob digest matched no files after excludes")
-    manifest = {rel: digest_file(file_path) for rel, file_path in sorted(filtered.items())}
+    manifest = {rel: digest_file(file_path) for rel, file_path in sorted(matched.items())}
     return digest_bytes(json_bytes(manifest))
 
 
