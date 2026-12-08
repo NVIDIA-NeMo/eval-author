@@ -14,6 +14,16 @@ SECTIONS = (
 )
 EVAL_AUTHOR_URL = "https://github.com/NVIDIA-NeMo/eval-author"
 SUBHEADINGS = {"advisory": "ADVISORY"}
+PROVENANCE_HEADING = "Artifact provenance"
+PROVENANCE_SCOPE = (
+    "Audit assesses four artifact provenance criteria for each selected task. "
+    "Other rubric criteria are pending integration."
+)
+PROVENANCE_STRENGTH = {
+    None: "Unavailable",
+    "E2": "E2 · Recorded",
+    "E3": "E3 · Independently corroborated",
+}
 ACTIONS = {
     "new_task": "Add a task",
     "revise_task": "Revise a task",
@@ -38,6 +48,7 @@ FOLLOW_THROUGH_NOTE = "Follow-through does not update audit measurements. Change
 KIND_NAMES = {"capability": "capability", "tool": "tool", "failure_case": "failure case"}
 TABLES = {
     "tasks": ("Task", "Behavior", "Capabilities and tools", "Findings"),
+    "provenance": ("Criterion", "Score", "Evidence strength", "Evidence and next action"),
     "coverage": ("Functionality", "Intended check and required evidence", "Tasks", "Run evidence"),
     "recommendations": ("Priority", "Finding / Advisory", "Affected coverage", "Description"),
     "history": ("", "Current audit", "Previous audit", "Change"),

@@ -212,6 +212,9 @@ evidence.
 See [audit results](results.md#coverage-audits) for report editing, saved artifacts,
 and coverage limits.
 
+Both Audit approaches automatically assess
+[artifact provenance](results.md#artifact-provenance) for selected tasks.
+
 ### Check explicitly selected retained controls
 
 For an existing Markdown audit report, the read-only verifier evidence checker
@@ -224,7 +227,7 @@ python <skills>/eval-author/scripts/audit_verifier_evidence.py \
 ```
 
 The selection has `artifacts` and `route` fields that follow the
-[shared identity and declared-route contract](../skills/eval-author-rubric/references/identity.md).
+[shared identity and declared-route contract](../skills/eval-author/references/rubric/identity.md).
 Select receipts with role `receipt`, manifests with role `manifest`, and every
 linked native result explicitly. Do not combine this mode with `--content`,
 `--evidence-dir`, or `--source-root`. Existing structured-content and directory
@@ -260,7 +263,7 @@ python <skills>/eval-author-audit/scripts/audit_spec/measure.py \
 ```
 
 Supply `--identity-root` and `--identity-selection` together. The
-selection uses the same [artifact and route contract](../skills/eval-author-rubric/references/identity.md)
+selection uses the same [artifact and route contract](../skills/eval-author/references/rubric/identity.md)
 as the retained-control checker. Include the measured trace with role `trace`.
 Its selected path and digest must match the trace actually measured. With
 `--trial-dir` instead of `--trace`, select that trial's `agent/trajectory.json`.

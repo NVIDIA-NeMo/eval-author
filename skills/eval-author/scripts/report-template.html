@@ -38,6 +38,7 @@ dialog{width:min(680px,94vw);max-height:85vh;border:1px solid #bccbbf;border-rad
 tr.highlight td{background:#f6fbe9;transition:background .6s}tr.highlight td:first-child{box-shadow:inset 3px 0 #76b900}
 #audit-body{padding:8px 28px 24px;font-size:14px}#audit-body h1{font-size:24px;margin:18px 0 8px}#audit-body h2{font-size:20px;margin:30px 0 10px;padding-top:6px;border-top:1px solid #e4e7df}#audit-body h3{font-size:16px;margin:22px 0 8px}#audit-body h4{font-size:15px;margin:18px 0 6px}
 #audit-body table{display:block;overflow-x:auto;font-size:13px;margin:10px 0}#audit-body th,#audit-body td{padding:10px 12px;border:1px solid #e4e7df;min-width:120px}#audit-body code{font-family:ui-monospace,monospace;font-size:.92em;background:#f4f6f1;padding:1px 4px;border-radius:3px}
+#audit-body .audit-provenance-task{border-top:1px solid #e4e7df;padding:8px 0}#audit-body .audit-provenance-task summary{font-weight:650;cursor:pointer}
 #audit-body h1:target,#audit-body h2:target,#audit-body h3:target,#audit-body h4:target{background:#f6fbe9}
 @media(max-width:1100px){header{flex-wrap:wrap}nav{width:100%;flex-wrap:wrap;gap:12px}}@media(max-width:650px){header,main{padding:18px}h1{font-size:26px}.section-header{align-items:stretch;flex-direction:column}#search{width:100%}}
 @media print{nav,#search,#settings,dialog{display:none!important}[role=tabpanel]{display:block!important}body{background:white}}
@@ -294,6 +295,25 @@ function drawAudit(){
   if(audit.edited)notices.append(element('p','The audit Markdown was edited after it was generated. This tab shows the edited file; ask Eval Author to regenerate it from the audit content.','notice'));
   if(!audit.generated)notices.append(element('p','This audit report was written by hand rather than generated, so its links and coverage tables may not follow the current format.','notice'));
   byId('audit-body').replaceChildren(...safeNodes(new DOMParser().parseFromString(audit.html,'text/html').body.childNodes));
+  if(audit.generated)groupArtifactProvenance(byId('audit-body'));
+}
+function groupArtifactProvenance(body){
+  const heading=body.querySelector('h2#audit-artifact-provenance');
+  if(!heading)return;
+  let open=true;
+  for(let node=heading.nextElementSibling;node&&node.tagName!=='H2';){
+    const table=node.nextElementSibling;
+    if(node.tagName!=='H3'||table?.tagName!=='TABLE'){node=table;continue;}
+    const next=table.nextElementSibling;
+    const group=element('details',undefined,'audit-provenance-task');
+    const summary=element('summary',node.textContent);
+    group.id=node.id;
+    group.open=open;
+    open=false;
+    node.replaceWith(group);
+    group.append(summary,table);
+    node=next;
+  }
 }
 // The audit HTML comes from Markdown rendered with raw HTML disabled; still import only plain document markup.
 const auditTags=new Set(['P','H1','H2','H3','H4','H5','H6','UL','OL','LI','A','STRONG','EM','CODE','PRE','BLOCKQUOTE','TABLE','THEAD','TBODY','TR','TH','TD','BR','HR','S']);

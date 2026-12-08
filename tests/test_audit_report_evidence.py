@@ -128,7 +128,16 @@ def test_failed_assertion_with_zero_aggregate_reward_is_a_finding(native_report)
 
 def test_new_task_revision_keeps_earlier_failure_historical(native_report):
     content, renderer, root, data, panel, _ = native_report
+    current = content.load(Path("report-content.json"), root)
+    published = renderer.refresh(current)
+    assert "suite_report_error" not in published
+    assert "available lineage is incomplete" in current.provenance["T1"][-1]["reason"]
+    assert renderer.refresh(content.load(current.path, root))["written"] is False
+    receipt = panel.records / "early-exit-failed.json"
+    original = receipt.read_bytes()
     (panel.task / "verify.py").write_text("A revised synthetic verifier.\n")
+    with pytest.raises(content.ContentError, match="Saved source bytes changed"):
+        content.load(current.path, root)
     for source in data["sources"]:
         if source["kind"] == "task":
             source["sha256"] = panel.evidence.task_digest(panel.task)
@@ -137,7 +146,14 @@ def test_new_task_revision_keeps_earlier_failure_historical(native_report):
     data["tasks"][0]["revision"] = panel.evidence.task_digest(panel.task)
     save(root, data)
     model = content.load(Path("report-content.json"), root)
-    report = renderer.render(model)[0].decode()
+    updated = renderer.refresh(model)
+    assert "suite_report_error" not in updated
+    report = (root / updated["report"]).read_text()
+    html = (root / ".eval-author/report.html").read_text()
+    assert updated["written"] is True
+    assert "Earlier evidence was excluded after its material sources changed." in report
+    assert "Earlier evidence was excluded after its material sources changed." in html
+    assert receipt.read_bytes() == original
     assert "historical" in report
     assert "### ADVISORY" in report
     assert "historical, unresolved" in report
@@ -262,3 +278,90 @@ def test_private_control_requirements_are_linked_instead_of_copied(native_report
     report = renderer.render(content.load(Path("report-content.json"), root))[0].decode()
     assert private_text not in report
     assert "reward files written by the agent must not replace evidence" in report
+
+
+def test_provenance_invalidates_material_authority_without_rewriting_retained_bindings(native_report):
+    from test_audit_provenance import _bind_source, _bind_task, _record, _save_selection
+
+    content, renderer, root, data, panel, _ = native_report
+    directory = panel.task.relative_to(root).as_posix()
+    authority = "grading-authority.json"
+    bindings = "retained-bindings.json"
+    (root / authority).write_text('{"reference":"approved rule"}')
+    dispatch = f"{directory}/dispatch.json"
+    graph = {"verifier": []}
+    (root / dispatch).write_text(
+        json.dumps({"selector": "main", "routes": {"main": "verifier"}, "dependencies": graph})
+    )
+    _bind_task(content, root, data)
+
+    # Set up receipts produced from the fixture's initial revision before auditing it.
+    manifest = json.loads(panel.manifest.read_text())
+    manifest["task_sha256"] = data["tasks"][0]["revision"]
+    panel.manifest.write_text(json.dumps(manifest))
+    for source in data["sources"]:
+        path = root / source["path"]
+        if source["kind"] == "receipt":
+            receipt = json.loads(path.read_text())
+            receipt["manifest_sha256"] = panel.evidence.digest(panel.manifest)
+            path.write_text(json.dumps(receipt))
+        if source["kind"] in {"receipt", "manifest"}:
+            source["sha256"] = panel.evidence.digest(path)
+    save(root, data)
+    baseline = content.load(Path("report-content.json"), root)
+    receipts = [
+        _record(content, root, row["path"], f"receipt-{index}", "receipt")
+        for index, row in enumerate(baseline.controls)
+        if row.get("result") and row["classification"] in {"passed", "failed_control", "false_rejection"}
+    ]
+    assert receipts
+    material = [
+        _record(content, root, dispatch, "dispatch", "config"),
+        _record(content, root, f"{directory}/verify.py", "verifier", "scorer"),
+        _record(content, root, baseline.sources[data["inputs"]["ethos"]]["path"], "ethos", "ethos"),
+        _record(content, root, authority, "authority", "authority"),
+    ]
+    retained = {
+        row["id"]: {
+            "evidence": {"id": row["id"], "digest": row["digest"]},
+            "dependencies": [
+                {key: record[key] for key in ("id", "digest", "revision")} | {"impact": "material"}
+                for record in material
+            ],
+        }
+        for row in receipts
+    }
+    (root / bindings).write_text(json.dumps(retained))
+    _bind_source(content, root, data, authority, "S97")
+    _bind_source(content, root, data, bindings, "S98")
+    selection = {
+        "artifacts": [*material, *receipts, _record(content, root, bindings, "bindings", "evidence")],
+        "route": {"entrypoint": "dispatch", "expected_scorer": "verifier", "dependencies": graph},
+        "freshness": [
+            {"id": row["id"], "kind": "bindings", "source": "bindings", "pointer": "/" + row["id"]} for row in receipts
+        ],
+    }
+    _save_selection(content, root, data, selection)
+    current = content.load(Path("report-content.json"), root)
+    assert current.provenance["T1"][-1]["score"] == 2
+    assert "match their bound" in current.provenance["T1"][-1]["reason"]
+    assert renderer.refresh(current)["written"]
+    assert not renderer.refresh(content.load(current.path, root))["written"]
+
+    old_bindings = (root / bindings).read_bytes()
+    (root / authority).write_text('{"reference":"revised rule"}')
+    with pytest.raises(content.ContentError, match="Saved source bytes changed"):
+        content.load(current.path, root)
+    new_authority = _record(content, root, authority, "authority", "authority")
+    next(record for record in material if record["id"] == "authority").update(new_authority)
+    for source in data["sources"]:
+        if source["id"] == "S97":
+            source["sha256"] = new_authority["digest"]
+    data["sources"] = [row for row in data["sources"] if row["id"] != "S99"]
+    _save_selection(content, root, data, selection)
+    updated = content.load(current.path, root)
+    assert updated.provenance["T1"][-1]["score"] == 2
+    assert "Earlier evidence was excluded" in updated.provenance["T1"][-1]["reason"]
+    assert renderer.refresh(updated)["written"]
+    assert "Earlier evidence was excluded" in (root / ".eval-author/report.html").read_text()
+    assert (root / bindings).read_bytes() == old_bindings

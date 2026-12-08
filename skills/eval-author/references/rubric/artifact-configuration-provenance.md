@@ -3,12 +3,7 @@
 
 # Artifact, configuration, and provenance
 
-**Experimental; selected-area opt-in only.** Follow the [skill gate and scope
-selection](../SKILL.md#opt-in-gate). This area belongs to validity, not a separate
-pillar. Retained-credit checks and identity-aware coverage are separate consumers,
-not prerequisites for this assessment. Integration tests must show that these
-consumers use the shared validated identities. A passing local rubric demo does
-not establish that integration.
+The [Audit provenance workflow](../../../eval-author-audit/references/provenance.md) assesses four criteria automatically. The [standalone rubric](../../../eval-author-rubric/SKILL.md#opt-in-gate) uses this same catalog for explicitly selected assessments.
 
 ## Canonical definitions
 

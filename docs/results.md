@@ -384,6 +384,19 @@ better coverage. If task files change, earlier audit measurements need review
 before they can describe the changed tasks. Eval Author retains the original
 findings and explains that limit; it does not automatically repeat the audit.
 
+### Artifact provenance
+
+After the Task catalog, each selected task has four assessments covering artifact
+access, grading-path identification, grading dependency access, and evidence
+revision consistency. Each row shows the score or **Unassessed**, evidence
+strength, supporting sources, and the next action. Expand a task in the HTML
+report to see its evidence.
+
+A zero records a confirmed defect under the criterion's rules. Unassessed means
+the selected evidence cannot establish a score. A row can link to earlier
+evidence and say why it was invalidated. Both Audit approaches run these
+assessments independently of coverage measurement.
+
 ### Identity-aware coverage results
 
 When measurement uses the paired

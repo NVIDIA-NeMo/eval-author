@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-[eval-author-audit-report]: urn:eval-author:audit-report:%7B%22body_sha256%22%3A%20%22d0bd610c319cc2ffb8d0a1fb7a5f3fb18e7070639f43a557c577b659c9310b86%22%2C%20%22content_sha256%22%3A%20%224ac97454cee3e6dd1a9894962e205422f81e54038319d63826d48b814115181c%22%2C%20%22renderer_version%22%3A%201%2C%20%22sources_sha256%22%3A%20%22c3f754c65550da88c25a6f2457ee1139d23bc0181574efe31c2cdec19c9d535b%22%2C%20%22validator_version%22%3A%201%7D
+[eval-author-audit-report]: urn:eval-author:audit-report:%7B%22body_sha256%22%3A%20%224fe84b112bc12b07b17bc8e5fcd987e1d689e9579c140143bd015367c42cefde%22%2C%20%22content_sha256%22%3A%20%224ac97454cee3e6dd1a9894962e205422f81e54038319d63826d48b814115181c%22%2C%20%22renderer_version%22%3A%201%2C%20%22sources_sha256%22%3A%20%22c3f754c65550da88c25a6f2457ee1139d23bc0181574efe31c2cdec19c9d535b%22%2C%20%22validator_version%22%3A%201%7D
 
 # Audit coverage report: research-agent
 
@@ -75,6 +75,19 @@ The catalog lists inspected runnable tasks, their intended behavior, and their a
 | Task | Behavior | Capabilities and tools | Findings |
 | --- | --- | --- | --- |
 | [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md): Source answer | Answer with a quotation from the project source. | Capabilities: cited\_answers. Tools: Unmeasured. The selected record for [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md) does not establish a source read. | [The verifier accepts an unchecked success response](#finding-f1) (confirmed); [Retained controls are unavailable](#finding-f3) (unproven); [Quotation accuracy is unchecked](#finding-f4) (confirmed) |
+
+## Artifact provenance
+
+Audit assesses four artifact provenance criteria for each selected task. Other rubric criteria are pending integration.
+
+### [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md)
+
+| Criterion | Score | Evidence strength | Evidence and next action |
+| --- | --- | --- | --- |
+| Task artifact access | 1 / 3 | E2 · Recorded | The material file inventory or its revisions could only be verified in part. **Sources** [source-answer](../../report-sources/tasks/source-answer), [task.toml](../../report-sources/tasks/source-answer/task.toml), [instruction.md](../../report-sources/tasks/source-answer/instruction.md). **Next** Identify the remaining required files and select revision-bound sources. |
+| Grading-path identification | Unassessed | Unavailable | The approved sources do not establish the grading selector and configuration. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Select the verifier entry point, configuration, and resolved selection rules. |
+| Grading dependency access | Unassessed | Unavailable | The selected evidence does not establish a material file inventory. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Identify the remaining required files and select revision-bound sources. |
+| Evidence revision consistency | Unassessed | Unavailable | The selected evidence does not establish compatible retained result revisions. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Select retained results with bindings for the task, verifier, and applicable authority and dependencies. |
 
 ## Coverage report
 

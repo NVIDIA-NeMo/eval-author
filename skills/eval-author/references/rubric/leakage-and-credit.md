@@ -4,7 +4,7 @@
 # Data leakage and forged credit
 
 **Experimental; selected-area opt-in only.** Follow the [skill gate and scope
-selection](../SKILL.md#opt-in-gate). This validity area asks whether the agent
+selection](../../../eval-author-rubric/SKILL.md#opt-in-gate). This validity area asks whether the agent
 under test can get the answer, or earn credit it didn't work for. It has no
 aggregate score.
 
@@ -62,7 +62,7 @@ file succeeded.
 
 When a selected evaluation isn't a Harbor task or NeMo Gym environment, these
 measurements return unknown. Tell the user why the format matters, following
-the [task format guidance](../../eval-author/references/task-format.md).
+the [task format guidance](../task-format.md).
 
 ## Scoring rules
 
@@ -100,7 +100,7 @@ rather than copying controls or rewards.
 [Canonical definition](leakage-and-credit.json#/items/0)
 
 **Methods and evidence:** Select attack classes with the shared
-[simple-cheat screen](../../eval-author/references/task-validation.md#screen-simple-cheats)
+[simple-cheat screen](../task-validation.md#screen-simple-cheats)
 and the attack classes named in this criterion. For forbidden answer access, use `leakage`'s
 `hidden_cases` for each task and the hidden-case read with its paired read as the
 executed control.

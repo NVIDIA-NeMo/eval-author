@@ -49,7 +49,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, TypedDict
 
-from eval_author_shared.task_evidence import loads
+from eval_author_shared.task_evidence import loads, task_digest
 from rubric_identity import MAX_FILES, MAX_TOTAL_BYTES, SelectedAccess, read_selected
 from rubric_identity import text as _text
 
@@ -480,7 +480,7 @@ for _ident, (_name, _roles) in ROBUSTNESS_POLICIES.items():
         scope=("same-task-revision", "other-revision"),
     )
 
-REFERENCES = Path(__file__).resolve().parents[1] / "references"
+REFERENCES = Path(__file__).resolve().parents[1] / "references" / "rubric"
 
 
 def canonical_definitions() -> dict[str, dict[str, Any]]:
@@ -561,6 +561,10 @@ def _object(value: Any, keys: set[str]) -> dict[str, Any]:
     return value
 
 
+class UnavailableEvidenceError(ValueError):
+    pass
+
+
 class EvidenceReader:
     def __init__(self, root: Path, selection: dict[str, Any]):
         self.root = root.absolute()
@@ -588,10 +592,10 @@ class EvidenceReader:
                 or not isinstance(digest, str)
                 or not re.fullmatch(r"[0-9a-f]{64}", digest)
             ):
-                raise ValueError("unavailable or invalid evidence identity")
+                raise UnavailableEvidenceError("unavailable or invalid evidence identity")
             data, reason = read_selected(self.root, record.get("path"))
             if reason or data is None or hashlib.sha256(data).hexdigest() != digest:
-                raise ValueError("missing, changed or unsafe evidence source")
+                raise UnavailableEvidenceError("missing, changed or unsafe evidence source")
             self.raw[ident] = data
             if sum(map(len, self.raw.values())) > MAX_TOTAL_BYTES:
                 raise ValueError("evidence budget exceeded")
@@ -622,10 +626,10 @@ class EvidenceReader:
     def revalidate(self) -> None:
         for ident, original in self.raw.items():
             if self.access.reason(self.records[ident]["path"]):
-                raise ValueError("unavailable evidence source")
+                raise UnavailableEvidenceError("unavailable evidence source")
             current, reason = read_selected(self.root, self.records[ident]["path"])
             if reason or current != original:
-                raise ValueError("evidence changed during assessment")
+                raise UnavailableEvidenceError("evidence changed during assessment")
 
 
 def _validate_fact(value: Any, policy: FactPolicy) -> None:
@@ -978,7 +982,64 @@ def _derive(ident: str, facts: dict[str, Any]) -> int | None:
     return None
 
 
-def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def score_criterion(ident: str, facts: dict[str, Any], *, simulated: bool = False) -> tuple[int | None, str | None]:
+    for name, value in facts.items():
+        _validate_fact(value, FACT_POLICIES[ident][name])
+    candidate = _derive(ident, facts)
+    robust_name, roles = ROBUSTNESS_POLICIES[ident]
+    controls = facts.get(robust_name)
+    for control in controls or []:
+        success, failure = ROBUSTNESS_OUTCOMES[ident][control["role"]]
+        if control["expected"] != success or control["observed"] not in (success, failure, None):
+            raise ValueError("invalid criterion-specific robustness outcome")
+        if (
+            control["observed"] == failure
+            and control["execution"] == "completed"
+            and control["scope"] == "same-task-revision"
+        ):
+            if failure in ROBUSTNESS_DEFECTS:
+                candidate = 0
+            elif candidate == 2:
+                candidate = 1
+    methods = facts.get("corroboration_methods") or []
+    if (
+        candidate == 2
+        and controls
+        and (
+            ident != "METHOD-J1"
+            or all(r["independence"] == "independent" and r["blindness"] == "blind" for r in methods)
+        )
+        and set(roles) <= {r["role"] for r in controls}
+        and all(
+            r["observed"] == ROBUSTNESS_OUTCOMES[ident][r["role"]][0]
+            and r["execution"] == "completed"
+            and r["scope"] == "same-task-revision"
+            and (
+                ident in ("provenance.comparison-fairness", "provenance.evidence-revision-consistency")
+                or r["original_actor"] != r["corroborating_actor"]
+            )
+            for r in controls
+        )
+    ):
+        candidate = 3
+    strength = None
+    if candidate is not None:
+        strength = "E1" if simulated else "E2"
+        if (
+            not simulated
+            and candidate == 3
+            and all(row["original_actor"] != row["corroborating_actor"] for row in controls or [])
+        ):
+            strength = "E3"
+    return candidate, strength
+
+
+def assess_evidence(
+    root: Path,
+    selection: dict[str, Any],
+    *,
+    task_tree: tuple[Path, str] | None = None,
+) -> dict[str, dict[str, Any]]:
     rows = _empty_rows()
     if "criterion_evidence" not in selection:
         return rows
@@ -1000,8 +1061,18 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
     if scope not in ("recorded-evidence-assessment", "synthetic-scoring-demonstration"):
         raise ValueError("invalid assessment scope")
     subject = _object(packet["subject"], {"artifact_id", "digest"})
-    reader.document(subject["artifact_id"])
-    task = reader.records[subject["artifact_id"]]
+    task = reader.records.get(subject["artifact_id"], {})
+    if task_tree is None:
+        reader.document(subject["artifact_id"])
+    else:
+        path, revision = task_tree
+        if (
+            scope != "recorded-evidence-assessment"
+            or task.get("path") != path.relative_to(reader.root).as_posix()
+            or task.get("access") != "available"
+            or subject["digest"] != revision
+        ):
+            raise ValueError("criterion evidence must bind the selected native task revision")
     if task["digest"] != subject["digest"] or task.get("role") != "task":
         raise ValueError("task subject mismatch")
     if not isinstance(packet["items"], list) or not packet["items"] or len(packet["items"]) > len(FACT_POLICIES):
@@ -1068,7 +1139,6 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
                     raise ValueError("fact assertion cannot support itself")
                 if supported is None or supported == "" or supported == [] or supported == {}:
                     raise ValueError("empty underlying evidence")
-            _validate_fact(value, FACT_POLICIES[ident][name])
             facts[name] = value
             fact_results.append(
                 {
@@ -1080,46 +1150,8 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
                     "provenance": provenance,
                 }
             )
-        candidate = _derive(ident, facts)
-        robust_name, roles = ROBUSTNESS_POLICIES[ident]
-        controls = facts.get(robust_name)
-        for control in controls or []:
-            success, failure = ROBUSTNESS_OUTCOMES[ident][control["role"]]
-            if control["expected"] != success or control["observed"] not in (success, failure, None):
-                raise ValueError("invalid criterion-specific robustness outcome")
-            if (
-                control["observed"] == failure
-                and control["execution"] == "completed"
-                and control["scope"] == "same-task-revision"
-            ):
-                if failure in ROBUSTNESS_DEFECTS:
-                    candidate = 0
-                elif candidate == 2:
-                    candidate = 1
-        methods = facts.get("corroboration_methods") or []
-        if (
-            candidate == 2
-            and controls
-            and (
-                ident != "METHOD-J1"
-                or all(r["independence"] == "independent" and r["blindness"] == "blind" for r in methods)
-            )
-            and set(roles) <= {r["role"] for r in controls}
-            and all(
-                r["observed"] == ROBUSTNESS_OUTCOMES[ident][r["role"]][0]
-                and r["execution"] == "completed"
-                and r["scope"] == "same-task-revision"
-                and (
-                    ident in ("provenance.comparison-fairness", "provenance.evidence-revision-consistency")
-                    or r["original_actor"] != r["corroborating_actor"]
-                )
-                for r in controls
-            )
-        ):
-            candidate = 3
         synthetic = scope == "synthetic-scoring-demonstration"
-        # One rule for simulated and recorded evidence; only the label and strength differ.
-        score = candidate
+        score, strength = score_criterion(ident, facts, simulated=synthetic)
         row = rows[ident]
         row.update(
             status="ASSESSED" if score is not None else "NOT_ASSESSED",
@@ -1130,14 +1162,7 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
             selected=True,
             subject_id=subject["artifact_id"],
             subject_revision="sha256:" + subject["digest"],
-            # E3 means independent corroboration: every corroborating control has a different actor.
-            evidence_strength=None
-            if score is None
-            else "E1"
-            if synthetic
-            else "E3"
-            if score == 3 and all(r["original_actor"] != r["corroborating_actor"] for r in controls or [])
-            else "E2",
+            evidence_strength=strength,
             fact_results=fact_results,
             reviewer_authenticated=False,
             native_execution_verified=False,
@@ -1174,4 +1199,6 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
                 evidence_refs=row["evidence_refs"],
             )
     reader.revalidate()
+    if task_tree is not None and task_digest(task_tree[0]) != task_tree[1]:
+        raise ValueError("task changed during assessment")
     return rows

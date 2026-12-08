@@ -771,6 +771,23 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
             ]
         )
     add(table("tasks", task_rows) if task_rows else [layout.COPY["no_tasks"], ""], "tasks")
+    if model.provenance:
+        add(["## " + layout.PROVENANCE_HEADING, "", layout.PROVENANCE_SCOPE, ""], "provenance")
+        for task_id, assessments in model.provenance.items():
+            add(["### " + task_link(model, task_id), ""], "provenance")
+            rows = []
+            for assessment in assessments:
+                score = assessment["score"]
+                refs = ", ".join(md_link(posixpath.basename(path), path_target(path)) for path in assessment["sources"])
+                rows.append(
+                    [
+                        cell(assessment["title"]),
+                        "Unassessed" if score is None else f"{score} / 3",
+                        layout.PROVENANCE_STRENGTH[assessment["strength"]],
+                        f"{cell(assessment['reason'])} **Sources** {refs}. **Next** {cell(assessment['next_action'])}",
+                    ]
+                )
+            add(table("provenance", rows), "provenance")
     section(5, "task_mappings")
     add([layout.COPY["coverage"], "", layout.COPY["coverage_evidence"], ""], "task_mappings")
     for kind, _ in layout.KINDS:
@@ -1005,7 +1022,7 @@ def refresh(model: content.Content, *, convert_legacy: str | None = None, discar
                 )
     if previous == rendered:
         current = content.load(model.path, model.repo)
-        if current.digest != model.digest:
+        if current.digest != model.digest or current.provenance != model.provenance:
             raise content.ContentError(
                 [content.issue("content", "concurrent_change", "Reload content before rendering")]
             )
@@ -1018,7 +1035,7 @@ def refresh(model: content.Content, *, convert_legacy: str | None = None, discar
         }
     # Revalidate input bytes immediately before publication, including source bindings.
     current = content.load(model.path, model.repo)
-    if current.digest != model.digest:
+    if current.digest != model.digest or current.provenance != model.provenance:
         raise content.ContentError([content.issue("content", "concurrent_change", "Reload content before rendering")])
     output.parent.mkdir(parents=True, exist_ok=True)
     if backup_kind:
