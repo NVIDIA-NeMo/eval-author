@@ -101,7 +101,8 @@ Simulated evidence has strength E1.
    do not call it independent or blind unless it is. That record is METHOD-J1's
    fact. Write one fact source (`rubric-fact-source-v1`) and one
    criterion evidence packet (`rubric-criterion-evidence-v1`) as described in the
-   `rubric_evidence_scoring.py` module docstring. Use scope
+   [packet contract](../eval-author/scripts/rubric_evidence_scoring.py). Pass
+   this skill's `references/` directory to `definitions_digest(guidance=...)`. Use scope
    `recorded-evidence-assessment` for real evidence.
 4. **Score.** Run
    `python scripts/rubric_table.py --root <evidence root> --selection <selection.json> --output <new directory>`.
