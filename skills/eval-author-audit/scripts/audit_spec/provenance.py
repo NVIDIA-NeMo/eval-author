@@ -476,8 +476,9 @@ def _revision_observation(
     freshness = selection.get("freshness", [])
     current_keys = set()
     if freshness:
-        records = [row for row in by_id.values() if row["path"] != model.sources[task["source"]]["path"]]
-        assessed = check_freshness(model.repo, records, freshness)
+        records = list(by_id.values())
+        task_path = model.sources[task["source"]]["path"]
+        assessed = check_freshness(model.repo, records, freshness, task_tree=(task_path, task["revision"]))
         for record in assessed["records"]:
             links = [line["id"] for line in record["lineage"]]
             source = by_id[record["id"]]["path"]
@@ -488,7 +489,8 @@ def _revision_observation(
             )
             native_bound = source in receipts and receipts[source]["task_revision"] == task["revision"]
             revision_bound = native_bound or any(
-                by_id[key]["role"] == "task" and by_id[key]["revision"] == task["revision"] for key in links
+                by_id[line["id"]]["path"] == task_path and line["new"]["digest"] == task["revision"]
+                for line in record["lineage"]
             )
             if source in receipts and not native_bound:
                 continue
@@ -587,12 +589,25 @@ def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
         external = {
             path for path in refs if path != selection_path and not PurePosixPath(path).is_relative_to(task_source)
         }
-        for fact in corroboration.get(ident, {}).get("fact_results", ()):
-            if fact["name"] == robustness and external <= {by_id[ref["artifact_id"]] for ref in fact["support"]}:
-                facts[robustness] = fact["value"]
-                refs.extend(by_id[ref["artifact_id"]] for ref in [fact["source"], *fact["support"]])
-        score, strength = score_criterion(ident, facts)
+        retained = {fact["name"]: fact for fact in corroboration.get(ident, {}).get("fact_results", ())}
         reason, action = observation["reason"], observation["next_action"]
+        review = retained.get(robustness)
+        if review is not None:
+            primary = retained.get(observation["fact"])
+            live_rows = {row["id"]: row for row in observation["rows"]}
+            recorded_rows = {row["id"]: row for row in (primary["value"] or [])} if primary else {}
+            if live_rows and recorded_rows == live_rows:
+                support = {by_id[ref["artifact_id"]] for ref in review["support"]}
+                if external <= support:
+                    facts[robustness] = review["value"]
+                    refs.extend([by_id[review["source"]["artifact_id"]], *sorted(support)])
+                    refs.append(by_id[primary["source"]["artifact_id"]])
+            else:
+                reason += " Retained corroboration did not establish the same observations."
+                refs.append(by_id[review["source"]["artifact_id"]])
+                if primary:
+                    refs.append(by_id[primary["source"]["artifact_id"]])
+        score, strength = score_criterion(ident, facts)
         if robustness in facts:
             if score is not None:
                 reason = f"{reason} {definitions[ident]['scoring'][str(score)]}"

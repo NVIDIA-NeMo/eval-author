@@ -284,9 +284,11 @@ def test_private_control_requirements_are_linked_instead_of_copied(native_report
     assert "reward files written by the agent must not replace evidence" in report
 
 
-@pytest.mark.parametrize("extra_authorities", [0, 30])
+@pytest.mark.parametrize(
+    ("extra_authorities", "result_binding"), [(0, None), (30, None), (0, "task-directory"), (0, "unrelated-file")]
+)
 def test_provenance_invalidates_material_authority_without_rewriting_retained_bindings(
-    native_report, extra_authorities
+    native_report, extra_authorities, result_binding
 ):
     from test_audit_provenance import _bind_source, _bind_task, _record, _save_selection
 
@@ -300,6 +302,8 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     (root / dispatch).write_text(
         json.dumps({"selector": "main", "routes": {"main": "verifier"}, "dependencies": graph})
     )
+    with (panel.task / "task.toml").open("a") as config:
+        config.write('\n[metadata]\ngrading_dispatch = "dispatch.json"\n')
     _bind_task(content, root, data)
 
     # Set up receipts produced from the fixture's initial revision before auditing it.
@@ -335,6 +339,23 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
         material.append(_record(content, root, path, f"authority-{index}", "authority"))
     if extra_authorities:
         assert len(receipts) * len(material) > 256
+    results = list(receipts)
+    if result_binding:
+        result = next(
+            row["result"] for row in baseline.controls if row.get("result") and row["classification"] == "passed"
+        )
+        results.append(_record(content, root, result, "result", "evidence"))
+        revision = data["tasks"][0]["revision"]
+        if result_binding == "task-directory":
+            subject = _record(content, root, dispatch, "subject", "task")
+            subject.update(path=directory, digest=revision, revision=revision, evidence=[])
+        else:
+            path = "unrelated.json"
+            (root / path).write_text('{"unrelated":true}')
+            _bind_source(content, root, data, path, "S96")
+            subject = _record(content, root, path, "subject", "task")
+            subject["revision"] = revision
+        material.append(subject)
     retained = {
         row["id"]: {
             "evidence": {"id": row["id"], "digest": row["digest"]},
@@ -343,20 +364,24 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
                 for record in material
             ],
         }
-        for row in receipts
+        for row in results
     }
     (root / bindings).write_text(json.dumps(retained))
     _bind_source(content, root, data, authority, "S97")
     _bind_source(content, root, data, bindings, "S98")
     selection = {
-        "artifacts": [*material, *receipts, _record(content, root, bindings, "bindings", "evidence")],
+        "artifacts": [*material, *results, _record(content, root, bindings, "bindings", "evidence")],
         "route": {"entrypoint": "dispatch", "expected_scorer": "verifier", "dependencies": graph},
         "freshness": [
-            {"id": row["id"], "kind": "bindings", "source": "bindings", "pointer": "/" + row["id"]} for row in receipts
+            {"id": row["id"], "kind": "bindings", "source": "bindings", "pointer": "/" + row["id"]} for row in results
         ],
     }
     _save_selection(content, root, data, selection)
     current = content.load(Path("report-content.json"), root)
+    if result_binding == "unrelated-file":
+        assert current.provenance["T1"][-1]["score"] == 1
+        assert "available lineage is incomplete" in current.provenance["T1"][-1]["reason"]
+        return
     assert current.provenance["T1"][-1]["score"] == 2
     assert "match their bound" in current.provenance["T1"][-1]["reason"]
     assert renderer.refresh(current)["written"]

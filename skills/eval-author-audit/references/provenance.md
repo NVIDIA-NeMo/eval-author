@@ -31,7 +31,8 @@ verifier ran.
 The selection accepts task files and exact bound Audit, Ethos, and document
 sources. Select retained runs or controls only for their bound task and run
 or validated receipt. Use [the shared freshness contract](../../eval-author/scripts/rubric_freshness.py)
-for their revision bindings. Record unavailable
+for their revision bindings. When the result lacks a validated native receipt,
+bind it to the selected task directory's tree digest. Record unavailable
 external artifacts without opening them. Use role `task_artifact` for
 additional required task files, with references establishing their role and
 access outcome.
@@ -39,8 +40,8 @@ For criterion packets, the Audit subject record names the selected task director
 with its native revision in `digest`. The packet and its fact sources retain
 that same subject digest. Bind corroboration to exact selected records of the
 required controls and actor identities. The validator derives the primary
-observations from selected sources and uses only the validated robustness facts
-from the packet. Reusing an observation or passing a structural validator does
+observations from selected sources. It applies validated robustness facts when
+the packet's primary observations agree with the current ones. Reusing an observation or passing a structural validator does
 not establish independent corroboration.
 
 Record sources and use the renderer's existing findings bindings. When a task,

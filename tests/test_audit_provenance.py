@@ -239,13 +239,34 @@ def test_audit_rejects_unselected_external_artifact_before_reading(task_review, 
         load(fixture)
 
 
-@pytest.mark.parametrize("same_actor", [False, True])
-@pytest.mark.parametrize("change", ["old-selection", "refreshed-selection", "support"])
-def test_audit_corroboration_requires_current_task_and_independent_actor(task_review, same_actor, change):
+@pytest.mark.parametrize(
+    ("same_actor", "change"),
+    [
+        (False, "old-selection"),
+        (False, "refreshed-selection"),
+        (False, "support"),
+        (True, "old-selection"),
+        (False, "conflict"),
+        (False, "missing-primary"),
+    ],
+)
+def test_audit_corroboration_requires_matching_current_facts(task_review, same_actor, change):
     fixture, data, task = task_review
     content, _, root = fixture
     scorer = importlib.import_module("rubric_evidence_scoring")
-    facts = {**facts_for(ACCESS, 2), **robustness_for(ACCESS)}
+    paths = [(task / name).relative_to(root).as_posix() for name in ("task.toml", "instruction.md", "tests/test.sh")]
+    inventory = [
+        {
+            "id": path,
+            "access": "accessible",
+            "revision": content.sha((root / path).read_bytes()),
+            "inspection_effect": "none",
+        }
+        for path in paths
+    ]
+    facts = {**robustness_for(ACCESS)}
+    if change != "missing-primary":
+        facts["task_artifacts"] = facts_for(ACCESS, 0)["task_artifacts"] if change == "conflict" else inventory
     if same_actor:
         for row in facts["inventory_reconstruction"]:
             row["corroborating_actor"] = row["original_actor"]
@@ -255,25 +276,33 @@ def test_audit_corroboration_requires_current_task_and_independent_actor(task_re
     subject.update(
         path=task.relative_to(root).as_posix(), digest=native_revision, revision=native_revision, evidence=[]
     )
-    add_artifact(root, selection, "review-support", {"requirements": ["output exact JSON"]})
+    add_artifact(root, selection, "review-support", {"inventory": inventory})
     rewrite(root, selection, "facts", lambda document: document["subject"].update(digest=native_revision))
 
     def rebind_packet(document):
         document["subject"]["digest"] = native_revision
         for fact in document["items"][0]["facts"].values():
-            fact["support"][0]["artifact_id"] = "review-support"
+            fact["support"][0] = {
+                "artifact_id": "review-support",
+                "pointer": "/inventory",
+                "digest": scorer.value_digest(inventory),
+            }
 
     rewrite(root, selection, "packet", rebind_packet)
     for index, record in enumerate(row for row in selection["artifacts"] if row is not subject):
         _bind_source(content, root, data, record["path"], f"S{50 + index}")
     _save_selection(content, root, data, selection)
     result = _assessment(load(fixture))[ACCESS]
+    if change in {"conflict", "missing-primary"}:
+        assert (result["score"], result["strength"]) == (2, "E2")
+        assert "did not establish the same observations" in result["reason"]
+        return
     assert (result["score"], result["strength"]) == ((2, "E2") if same_actor else (3, "E3"))
 
     original = (root / "packet.json").read_bytes()
     if change == "support":
         support = root / "review-support.json"
-        support.write_text('{"requirements":["updated"]}')
+        support.write_text('{"inventory":["updated"]}')
         next(row for row in data["sources"] if row["path"] == support.name)["sha256"] = content.sha(
             support.read_bytes()
         )
