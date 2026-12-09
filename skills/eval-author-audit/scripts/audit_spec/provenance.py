@@ -167,19 +167,16 @@ def _native_entries(
     os = _config_table(config, "environment").get("os", "linux")
     directories = [(directory, step_env), (task, verifier_env)] if step else [(task, verifier_env)]
     if mode == "separate":
-        if any(
-            env.get("docker_image")
-            or any(
+        for path, env in directories:
+            if env.get("docker_image") or any(
                 _observe_access(root, f"{path}/tests/{name}")["access"] != "missing"
                 for name in ("Dockerfile", "docker-compose.yaml")
-            )
-            for path, env in directories
-        ):
-            return [_access_fact(f"{directory}/tests (bundled verifier)", None, "unresolved")]
+            ):
+                return [_access_fact(f"{path}/tests (bundled verifier)", None, "unresolved")]
         override = step_env if "environment" in step_verifier else verifier_env
         os = override.get("os", os)
 
-    name = "test.bat" if os == "windows" else "test.sh"
+    name = "test.bat" if isinstance(os, str) and os.lower() == "windows" else "test.sh"
     inspected = [
         row for path, _ in directories if (row := _observe_access(root, f"{path}/tests/{name}"))["access"] != "missing"
     ]

@@ -74,10 +74,13 @@ def test_ordinary_task_review_publishes_provenance_and_resumes(task_review):
         "parameterized-gym-with-plain",
         "windows",
         "windows-with-shell",
+        "windows-mixed-case",
         "windows-shared-step",
         "default-linux",
         "windows-separate-verifier",
+        "windows-separate-verifier-uppercase",
         "bundled-verifier",
+        "bundled-verifier-shared-step",
     ],
 )
 def test_supported_native_task_files_are_inventoried(task_review, entry):
@@ -95,29 +98,38 @@ def test_supported_native_task_files_are_inventoried(task_review, entry):
         os_config = '[environment]\nos = "windows"\n'
         if entry == "default-linux":
             os_config = ""
-        elif entry == "windows-separate-verifier":
-            os_config = '[environment]\nos = "linux"\n[verifier.environment]\nos = "windows"\n'
+        elif entry == "windows-mixed-case":
+            os_config = '[environment]\nos = "Windows"\n'
+        elif entry.startswith("windows-separate-verifier"):
+            os = "WINDOWS" if entry.endswith("uppercase") else "windows"
+            os_config = f'[environment]\nos = "linux"\n[verifier.environment]\nos = "{os}"\n'
         elif entry == "bundled-verifier":
             os_config = '[verifier.environment]\ndocker_image = "verifier:latest"\n'
+        elif entry == "bundled-verifier-shared-step":
+            os_config = '[verifier]\nenvironment_mode = "separate"\n'
+            (task / "tests/Dockerfile").write_text("FROM scratch\n")
         (task / "task.toml").write_text(os_config)
-        if entry in {"windows-with-shell", "windows-separate-verifier", "bundled-verifier"}:
+        if entry != "windows" and entry != "default-linux" and entry != "windows-shared-step":
             incidental = "tests/test.sh"
         else:
             (task / "tests/test.sh").unlink()
         (task / "tests/test.bat").write_text("@echo off\n")
         expected = ("tests/test.bat",)
-        if entry == "windows-shared-step":
+        if entry.endswith("shared-step"):
             with (task / "task.toml").open("a") as config:
-                config.write('[[steps]]\nname = "start"\n')
-            step = task / "steps/start"
-            step.mkdir(parents=True)
-            (step / "instruction.md").write_text("Run the step.")
+                for name in ("start", "finish"):
+                    config.write(f'[[steps]]\nname = "{name}"\n')
+                    step = task / "steps" / name
+                    step.mkdir(parents=True)
+                    (step / "instruction.md").write_text("Run the step.")
     _bind_task(content, root, data)
     row = _assessment(load(fixture, data))[ACCESS]
-    if entry in {"default-linux", "bundled-verifier"}:
+    if entry == "default-linux" or entry.startswith("bundled-verifier"):
         assert row["score"] == 1
-        expected_gap = "tests/test.sh" if entry == "default-linux" else "tests (bundled verifier)"
-        assert expected_gap in row["reason"]
+        missing = "tests/test.sh" if entry == "default-linux" else "tests (bundled verifier)"
+        expected_gap = f"{task.relative_to(root).as_posix()}/{missing}"
+        assert row["reason"].count(expected_gap) == 1
+        assert "/steps/" not in row["reason"]
         assert not any(path.endswith(("tests/test.sh", "tests/test.bat")) for path in row["sources"])
     else:
         assert row["score"] == 2, row["reason"]
