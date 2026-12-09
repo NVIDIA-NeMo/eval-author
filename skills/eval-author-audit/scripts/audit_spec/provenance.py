@@ -565,27 +565,35 @@ def _revision_observation(
     if freshness:
         records = list(by_id.values())
         task_path = model.sources[task["source"]]["path"]
+        task_revision = task["revision"]
+        required = material | {
+            row["id"]
+            for row in records
+            if row["role"] in {"ethos", "authority"}
+            or (row["role"] == "task_artifact" and not PurePosixPath(row["path"]).is_relative_to(task_path))
+        }
+        selected_ethos = model.data["inputs"]["ethos"]
         assessed = check_freshness(model.repo, records, freshness, task_tree=(task_path, task["revision"]))
         for record in assessed["records"]:
-            links = [line["id"] for line in record["lineage"]]
             source = by_id[record["id"]]["path"]
-            required = material | {row["id"] for row in records if row["role"] in {"ethos", "authority"}}
-            selected_ethos = model.data["inputs"]["ethos"]
+            if source in current_keys:
+                continue
+            lineage = record["lineage"]
+            links = {line["id"] for line in lineage}
+            task_link = next((line for line in lineage if by_id[line["id"]]["path"] == task_path), None)
+            receipt = receipts.get(source)
+            if receipt is not None:
+                old_revision = task_link["old"]["digest"] if task_link is not None else task_revision
+                if not lineage or old_revision != receipt["task_revision"]:
+                    continue
+            revision_bound = (
+                task_link["new"]["digest"] == task_revision if task_link is not None else receipt is not None
+            )
             ethos_bound = selected_ethos is None or any(
                 by_id[key]["path"] == model.sources[selected_ethos]["path"] for key in links
             )
-            native_bound = source in receipts and receipts[source]["task_revision"] == task["revision"]
-            revision_bound = native_bound or any(
-                by_id[line["id"]]["path"] == task_path and line["new"]["digest"] == task["revision"]
-                for line in record["lineage"]
-            )
-            if source in receipts and not native_bound:
-                continue
-            complete = bool(material) and required <= set(links) and ethos_bound and revision_bound
+            complete = bool(material) and required <= links and ethos_bound and revision_bound
             observation["sources"].append(source)
-            lineage = record["lineage"]
-            if not lineage and source in receipts:
-                continue
             current_keys.add(source)
             changed = bool(record["changed_dependencies"])
             settled = (
@@ -608,7 +616,7 @@ def _revision_observation(
                     "lineage": source if settled else None,
                 }
             )
-            observation["sources"].extend(by_id[key]["path"] for key in links)
+            observation["sources"].extend(by_id[line["id"]]["path"] for line in lineage)
 
     for path, receipt in receipts.items():
         if path in current_keys:
@@ -667,7 +675,7 @@ def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
         except StaleTaskEvidenceError:
             revisions["reason"] += " Earlier corroboration was excluded because the task revision changed."
         except StaleDefinitionsEvidenceError:
-            revisions["reason"] += " Earlier corroboration was excluded because the rubric definitions changed."
+            revisions["reason"] += " Earlier corroboration did not match the current Audit rubric definitions."
         except UnavailableEvidenceError:
             revisions["reason"] += " Earlier corroboration was excluded because its source was changed or unavailable."
     definitions = canonical_definitions()

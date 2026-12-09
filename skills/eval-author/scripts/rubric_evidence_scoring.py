@@ -17,7 +17,7 @@ Version 1 packet contract (no caller-supplied scores):
   items: [{item_id: canonical ID, facts: {FACT_NAME: {
     basis: 'json_observation' OR 'recorded_judgment',
     source: {artifact_id: ID, pointer: '/facts/name', digest: value_digest(value)},
-    support: [{artifact_id: ID, pointer: JSON_POINTER, digest: value_digest(value)}]
+    support: [{artifact_id: ID, pointer: JSON_POINTER or null, digest: DIGEST}]
   }}}]
 Pass the eval-author-rubric references directory as guidance for standalone
 Rubric packets. Audit packets use definitions_digest() with no guidance. Use
@@ -27,10 +27,11 @@ Each fact source must be JSON with schema='rubric-fact-source-v1', the same
 subject and definitions_digest, plus provenance={kind: 'synthetic'|'agent'|
 'human'|'tool', actor_id: nonempty string, activity: 'review'|'observation',
 limitations: [nonempty strings]}. Source values are extracted, NOT supplied by
-packet callers. Support references name nonempty exact JSON values in selected
-artifacts (the task itself may be a support). All artifact bytes are bounded,
-no-follow, digest-checked. FACT_POLICIES exposes criterion-specific fact names,
-types, and explicit anchor predicates; absent/null facts stay unknown.
+packet callers. Support references use a JSON pointer and value_digest(value)
+for nonempty JSON values. Use a null pointer and the file's SHA256 to support a
+fact with an entire nonempty file, including non-JSON files. All artifact bytes
+are bounded, no-follow, digest-checked. FACT_POLICIES exposes criterion-specific
+fact names, types, and explicit anchor predicates; absent/null facts stay unknown.
 Robustness rows retain role/expected/observed fields. For each criterion and role,
 ROBUSTNESS_OUTCOMES gives (success, failure): expected must be success; observed
 must be success, failure, or null. Arbitrary equal text is rejected. Completed,
@@ -587,10 +588,10 @@ class EvidenceReader:
         self.raw: dict[str, bytes] = {}
         self.documents: dict[str, Any] = {}
 
-    def document(self, ident: str) -> Any:
+    def _bound_bytes(self, ident: str) -> bytes:
         if not isinstance(ident, str) or ident not in self.records:
             raise ValueError("unselected evidence artifact")
-        if ident not in self.documents:
+        if ident not in self.raw:
             record = self.records[ident]
             digest = record.get("digest")
             if (
@@ -603,9 +604,14 @@ class EvidenceReader:
             data, reason = read_selected(self.root, record.get("path"))
             if reason or data is None or hashlib.sha256(data).hexdigest() != digest:
                 raise UnavailableEvidenceError("missing, changed or unsafe evidence source")
-            self.raw[ident] = data
-            if sum(map(len, self.raw.values())) > MAX_TOTAL_BYTES:
+            if sum(map(len, self.raw.values())) + len(data) > MAX_TOTAL_BYTES:
                 raise ValueError("evidence budget exceeded")
+            self.raw[ident] = data
+        return self.raw[ident]
+
+    def document(self, ident: str) -> Any:
+        data = self._bound_bytes(ident)
+        if ident not in self.documents:
             self.documents[ident] = loads(data)
         return self.documents[ident]
 
@@ -629,6 +635,19 @@ class EvidenceReader:
         if value_digest(value) != ref["digest"]:
             raise ValueError("evidence content binding mismatch")
         return value
+
+    def support(self, reference: Any) -> dict[str, Any]:
+        ref = _object(reference, {"artifact_id", "pointer", "digest"})
+        ident = ref["artifact_id"]
+        if ref["pointer"] is None:
+            value = self._bound_bytes(ident)
+            if ref["digest"] != self.records[ident]["digest"]:
+                raise ValueError("whole-file evidence digest mismatch")
+        else:
+            value = self.reference(ref)
+        if value in (None, b"", "", [], {}):
+            raise ValueError("empty underlying evidence")
+        return self.records[ident]
 
     def revalidate(self) -> None:
         for ident, original in self.raw.items():
@@ -1150,17 +1169,13 @@ def assess_evidence(
             if record["source"]["pointer"] != "/facts/" + name:
                 raise ValueError("fact source pointer does not name the selected fact")
             for support in record["support"]:
-                _object(support, {"artifact_id", "pointer", "digest"})
-                supported = reader.reference(support)
-                support_record = reader.records[support["artifact_id"]]
+                support_record = reader.support(support)
                 if any(
                     support_record["path"] == reader.records[ident]["path"]
                     or support_record["digest"] == reader.records[ident]["digest"]
                     for ident in (record["source"]["artifact_id"], selector["artifact_id"])
                 ):
                     raise ValueError("fact assertion cannot support itself")
-                if supported is None or supported == "" or supported == [] or supported == {}:
-                    raise ValueError("empty underlying evidence")
             facts[name] = value
             fact_results.append(
                 {

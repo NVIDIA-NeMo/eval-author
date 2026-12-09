@@ -32,18 +32,24 @@ identifies the route without attesting which verifier ran.
 The selection accepts task files and exact bound Audit, Ethos, and document
 sources. Select retained runs or controls only for their bound task and run
 or validated receipt. Use [the shared freshness contract](../../eval-author/scripts/rubric_freshness.py)
-for their revision bindings. When the result lacks a validated native receipt,
-bind it to the selected task directory's tree digest. Record unavailable
-external artifacts without opening them. Use role `task_artifact` for
-additional required task files, with references establishing their role and
-access outcome.
-For criterion packets, the Audit subject record names the selected task directory
+for their revision bindings. A current validated receipt can supply the task
+revision. For other results, bind the task directory's tree digest. A historical
+receipt's task binding must match that receipt's recorded revision. Include
+required task artifacts outside the task tree in each result's bindings. Use
+role `task_artifact` for additional required task files and record unavailable
+external artifacts without opening them.
+
+For [criterion packets](../../eval-author/scripts/rubric_evidence_scoring.py),
+the Audit subject record names the selected task directory
 with its native revision in `digest`. The packet and its fact sources retain
 that same subject digest. Bind corroboration to exact selected records of the
 required controls and actor identities. The validator derives the primary
-observations from selected sources. It applies validated robustness facts when
-the packet's primary observations agree with the current ones. Reusing an observation or passing a structural validator does
-not establish independent corroboration.
+observations from selected sources. To apply a robustness fact, the packet's
+primary observations must match the current ones. The fact's `support` must
+also reference the external sources used by the assessment, excluding the
+selection document. Use whole-file support for sources such as `ETHOS.md`.
+Reusing an observation or passing a structural validator does not establish
+independent corroboration.
 
 Record sources and use the renderer's existing findings bindings. When a task,
 verifier, authority source, or evidence file changes, preserve the retained

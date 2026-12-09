@@ -276,9 +276,11 @@ def test_audit_rejects_unselected_external_artifact_before_reading(task_review, 
         (False, "conflict"),
         (False, "missing-primary"),
         (False, "stale-definitions"),
+        (False, "standalone-definitions"),
         (False, "malformed-definitions"),
         (False, "failed-review"),
         (False, "uncovered-external"),
+        (False, "bound-external"),
     ],
 )
 def test_audit_corroboration_requires_matching_current_facts(task_review, same_actor, change):
@@ -295,9 +297,10 @@ def test_audit_corroboration_requires_matching_current_facts(task_review, same_a
         }
         for path in paths
     ]
-    if change == "uncovered-external":
-        external = root / "extra-input.json"
-        external.write_text(json.dumps({"input": "required"}))
+    external = None
+    if change in {"uncovered-external", "bound-external"}:
+        external = root / "extra-input.md"
+        external.write_text("# Required input\n")
         inventory.append(
             {
                 "id": external.name,
@@ -320,14 +323,17 @@ def test_audit_corroboration_requires_matching_current_facts(task_review, same_a
     subject.update(
         path=task.relative_to(root).as_posix(), digest=native_revision, revision=native_revision, evidence=[]
     )
-    if change == "uncovered-external":
-        add_artifact(root, selection, "extra-input", {"input": "required"}, role="task_artifact")
+    if external is not None:
+        selection["artifacts"].append(_record(content, root, external.name, "extra-input", "task_artifact"))
     add_artifact(root, selection, "review-support", {"inventory": inventory})
 
     def bind_subject(document):
         document["subject"]["digest"] = native_revision
         if change == "stale-definitions":
             document["definitions_digest"] = "0" * 64
+        elif change == "standalone-definitions":
+            guidance = Path(scorer.__file__).resolve().parents[2] / "eval-author-rubric/references"
+            document["definitions_digest"] = scorer.definitions_digest(guidance=guidance)
         elif change == "malformed-definitions":
             document["definitions_digest"] = "malformed"
 
@@ -341,6 +347,11 @@ def test_audit_corroboration_requires_matching_current_facts(task_review, same_a
                 "pointer": "/inventory",
                 "digest": scorer.value_digest(inventory),
             }
+            if change == "bound-external":
+                assert external is not None
+                fact["support"].append(
+                    {"artifact_id": "extra-input", "pointer": None, "digest": content.sha(external.read_bytes())}
+                )
 
     rewrite(root, selection, "packet", rebind_packet)
     for index, record in enumerate(row for row in selection["artifacts"] if row is not subject):
@@ -352,19 +363,22 @@ def test_audit_corroboration_requires_matching_current_facts(task_review, same_a
         return
     report = _assessment(load(fixture))
     result = report[ACCESS]
-    if change == "stale-definitions":
+    if change in {"stale-definitions", "standalone-definitions"}:
         assert (result["score"], result["strength"]) == (2, "E2")
-        assert "rubric definitions changed" in report[REVISION]["reason"]
+        assert "did not match the current Audit rubric definitions" in report[REVISION]["reason"]
         return
     if change == "failed-review":
         assert (result["score"], result["strength"]) == (1, "E2")
         assert result["reason"].startswith("Retained corroboration identified a gap.")
         assert "Resolve the gap" in result["next_action"]
         return
-    if change == "uncovered-external":
-        assert (result["score"], result["strength"]) == (2, "E2")
-        assert "omitted external sources" in result["reason"]
-        assert {"facts.json", "review-support.json", "extra-input.json"} <= set(result["sources"])
+    if change in {"uncovered-external", "bound-external"}:
+        if change == "uncovered-external":
+            assert (result["score"], result["strength"]) == (2, "E2")
+            assert "omitted external sources" in result["reason"]
+        else:
+            assert (result["score"], result["strength"]) == (3, "E3")
+        assert {"facts.json", "review-support.json", "extra-input.md"} <= set(result["sources"])
         return
     if change in {"conflict", "missing-primary"}:
         assert (result["score"], result["strength"]) == (2, "E2")
