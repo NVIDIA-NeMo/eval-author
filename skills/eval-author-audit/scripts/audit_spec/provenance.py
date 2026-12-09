@@ -132,11 +132,14 @@ def _bound_access_report(root: Path, access: SelectedAccess, record: dict[str, A
     return False
 
 
-def _task_inventory(model: Content, task: dict[str, Any], selection: dict[str, Any]) -> Observation:
+def _task_inventory(
+    model: Content, task: dict[str, Any], selection: dict[str, Any]
+) -> tuple[Observation, tuple[str, ...]]:
     source = model.sources[task["source"]]["path"]
     path = f"{source}/task.toml"
     raw, problem = read_selected(model.repo, path)
     config = _access_fact(path, raw, problem)
+    native_entries = ()
     if raw is None:
         required = []
     else:
@@ -146,7 +149,16 @@ def _task_inventory(model: Content, task: dict[str, Any], selection: dict[str, A
             parsed = None
         required = [config]
         if parsed is not None:
-            required.extend(_native_task_files(model.repo, source, parsed))
+            instructions, verifier_groups = _native_task_files(model.repo, source, parsed)
+            required.extend(instructions)
+            required.extend({row["id"]: row for group in verifier_groups for row in group}.values())
+            native_entries = tuple(
+                dict.fromkeys(
+                    group[0]["id"]
+                    for group in verifier_groups
+                    if len(group) == 1 and group[0]["access"] == "accessible"
+                )
+            )
         else:
             required.append(_access_fact(f"{path} (configuration)", None, "unresolved"))
     sources = [source, *(row["id"] for row in required if row["access"] == "accessible")]
@@ -163,15 +175,18 @@ def _task_inventory(model: Content, task: dict[str, Any], selection: dict[str, A
         required.append(row)
         if row["access"] == "accessible":
             sources.append(row["id"])
-    return _access_observation(
+    inventory = _access_observation(
         "task_artifacts",
         required,
         sources,
         complete=bool(required) and all(row["access"] == "accessible" for row in required),
     )
+    return inventory, native_entries
 
 
-def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[dict[str, Any]]:
+def _native_task_files(
+    root: Path, task: str, config: dict[str, Any]
+) -> tuple[list[dict[str, Any]], list[list[dict[str, Any]]]]:
     steps = config.get("steps")
     if steps is None or steps == []:
         parameterization = [
@@ -182,7 +197,7 @@ def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[di
             if all(row["access"] != "missing" for row in parameterization)
             else [_observe_access(root, f"{task}/instruction.md")]
         )
-        return [*instructions, *_native_entries(root, task, config)]
+        return instructions, [_native_entries(root, task, config)]
     names = [step.get("name") for step in steps if isinstance(step, dict)] if isinstance(steps, list) else []
     if (
         not names
@@ -191,16 +206,10 @@ def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[di
         or not all(text(name) and PurePosixPath(name).parts == (name,) and name not in {".", ".."} for name in names)
         or len(set(names)) != len(names)
     ):
-        return [_access_fact(f"{task}/steps", None, "unresolved")]
-    return list(
-        {
-            row["id"]: row
-            for step in steps
-            for row in (
-                _observe_access(root, f"{task}/steps/{step['name']}/instruction.md"),
-                *_native_entries(root, task, config, step=step),
-            )
-        }.values()
+        return [_access_fact(f"{task}/steps", None, "unresolved")], []
+    return (
+        [_observe_access(root, f"{task}/steps/{step['name']}/instruction.md") for step in steps],
+        [_native_entries(root, task, config, step=step) for step in steps],
     )
 
 
@@ -234,9 +243,12 @@ def _native_entries(
         os = override.get("os", os)
 
     name = "test.bat" if isinstance(os, str) and os.lower() == "windows" else "test.sh"
-    inspected = [
-        row for path, _ in directories if (row := _observe_access(root, f"{path}/tests/{name}"))["access"] != "missing"
-    ]
+    inspected = []
+    for path, _ in directories:
+        row = _observe_access(root, f"{path}/tests/{name}")
+        if row["access"] != "missing":
+            inspected.append(row)
+            break
     extension = _observe_access(root, f"{directory}/tests/verifier.py")
     if extension["access"] != "missing":
         inspected.append(extension)
@@ -341,12 +353,16 @@ def _declares_dispatch(root: Path, task_path: str, config_digest: str | None, di
     return (
         isinstance(metadata, dict)
         and isinstance(metadata.get("grading_dispatch"), str)
-        and metadata["grading_dispatch"] == PurePosixPath(dispatch).relative_to(task_path).as_posix()
+        and PurePosixPath(metadata["grading_dispatch"]) == PurePosixPath(dispatch).relative_to(task_path)
     )
 
 
 def _route_observations(
-    model: Content, selection: dict[str, Any], sources: list[str], inventory: Observation
+    model: Content,
+    selection: dict[str, Any],
+    sources: list[str],
+    inventory: Observation,
+    native_entries: tuple[str, ...],
 ) -> tuple[Observation, Observation]:
     grading = Observation(
         fact="grading_routes",
@@ -355,19 +371,28 @@ def _route_observations(
         reason="The approved sources do not establish the grading selector and configuration.",
         next_action="Select the verifier entry point, configuration, and resolved selection rules.",
     )
-    dependencies = _access_observation("grading_dependencies", [], sources, complete=False)
+    dependencies = Observation(
+        fact="grading_dependencies",
+        rows=[],
+        sources=sources,
+        reason="The selected evidence does not establish the grading dependency graph.",
+        next_action="Select the declared dispatch and its revision-bound dependencies.",
+    )
     request = selection.get("route")
     task_path = sources[0]
     config_path = f"{task_path}/task.toml"
     paths = {row["id"]: row["revision"] for row in inventory["rows"] if row["access"] == "accessible"}
-    entries = paths.keys() & {f"{task_path}/tests/{name}" for name in ("test.sh", "test.bat", "verifier.py")}
-    if len(entries) == 1 and config_path in paths:
-        entry = entries.pop()
-        grading["rows"].append(
+    if native_entries:
+        grading["rows"].extend(
             dict(id=entry, selected_scorer=entry, declared_scorer=entry, configuration=None, branch="ambiguous")
+            for entry in native_entries
         )
-        grading["reason"] = "The task's verifier entry point is readable. Its downstream selection is unresolved."
-        grading["sources"] = [*sources, entry, config_path]
+        grading["reason"] = (
+            "The task's verifier entry point is readable. Its downstream selection is unresolved."
+            if len(native_entries) == 1
+            else "The task's verifier entry points are readable. Their downstream selection is unresolved."
+        )
+        grading["sources"] = [*sources, *native_entries, config_path]
     if request is None:
         return grading, dependencies
 
@@ -377,14 +402,20 @@ def _route_observations(
     entry_path = entry["path"]
     if not _declares_dispatch(model.repo, task_path, paths.get(config_path), entry_path):
         grading["reason"] = "The task configuration does not declare the selected grading dispatch."
+        grading["next_action"] = (
+            "Select the dispatch named by metadata.grading_dispatch in task.toml, or declare the intended dispatch there."
+        )
         if config_path in paths and config_path not in grading["sources"]:
-            grading["sources"].append(config_path)
+            grading["sources"] = [*grading["sources"], config_path]
         return grading, dependencies
 
     result = resolve_route(model.repo, records, request, include_declared_expectation=True)
     if result["scorer"] is None:
         grading["rows"].clear()
         grading["reason"] = "The declared dispatch does not establish which scorer is selected."
+        grading["sources"] = [*sources, config_path]
+        if any(row["code"] in {"route.dynamic_unresolved", "route.selection_missing"} for row in result["diagnostics"]):
+            grading["sources"].append(entry_path)
         return grading, dependencies
     scorer = result["scorer"]
     grading["rows"].clear()
@@ -396,10 +427,14 @@ def _route_observations(
     if scorer is not None:
         grading["sources"] = [*sources, config_path, entry_path]
         scorer_record = by_id.get(scorer)
-        scorer_bound = scorer_record is not None and not any(
-            row["subject"] == scorer
-            and (row["code"].startswith("identity.") or row["code"] == "route.scorer_role_invalid")
-            for row in result["diagnostics"]
+        scorer_bound = (
+            scorer_record is not None
+            and scorer in result["selected"]
+            and not any(
+                row["subject"] == scorer
+                and (row["code"].startswith("identity.") or row["code"] == "route.scorer_role_invalid")
+                for row in result["diagnostics"]
+            )
         )
         if scorer_bound:
             grading["sources"].append(scorer_record["path"])
@@ -465,10 +500,10 @@ def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
     task_source = model.sources[task["source"]]["path"]
     selection, selection_path = _scope_selection(model, task)
     sources = [task_source, *([selection_path] if selection_path else [])]
-    inventory = _task_inventory(model, task, selection)
+    inventory, native_entries = _task_inventory(model, task, selection)
     if selection_path:
         inventory["sources"].append(selection_path)
-    route, dependencies = _route_observations(model, selection, sources, inventory)
+    route, dependencies = _route_observations(model, selection, sources, inventory, native_entries)
     observations = (inventory, route, dependencies)
     definitions = canonical_definitions()
     results = []
