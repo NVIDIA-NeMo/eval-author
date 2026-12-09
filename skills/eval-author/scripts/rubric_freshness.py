@@ -153,7 +153,7 @@ def _native_control(root, entry, selected, validate, row, snapshots):
     row["status"] = "unresolved"
 
 
-def check_freshness(root, artifacts, evidence):
+def check_freshness(root, artifacts, evidence, *, task_tree: tuple[str, str] | None = None) -> dict:
     """Derive freshness over explicit source-bound dependencies.
 
     ``artifacts`` uses rubric_identity's selection records. ``evidence`` entries
@@ -163,6 +163,9 @@ def check_freshness(root, artifacts, evidence):
     selected, unique, and material or unknown. These are caller-supplied impact
     declarations, not a new persisted ledger or proof of material completeness.
     Changed ETHOS semantics remain unresolved. No rubric merit is assigned.
+    Audit may supply a task-tree path and digest it already verified. Only a
+    dependency on that exact task record may use its tree digest instead of a
+    file digest.
 
     Alternatively, an entry with exactly ``id``, ``kind='native_control'``, and
     ``task_dir`` (root-relative directory) selects an existing Harbor control
@@ -198,7 +201,7 @@ def check_freshness(root, artifacts, evidence):
             selected.setdefault(artifact["id"], []).append(artifact)
     counts = Counter(entry["id"] for entry in evidence if isinstance(entry, dict) and text(entry.get("id")))
 
-    def validate(ident):
+    def validate(ident, *, dependency=False):
         _require(ident in selected and len(selected[ident]) == 1)
         record = selected[ident][0]
         _require(record.get("access") in ("available", "missing", "denied", "unresolved"))
@@ -207,6 +210,9 @@ def check_freshness(root, artifacts, evidence):
         _require(checked["status"] != "fail" and len(checked["records"]) == 1)
         if record["access"] != "available":
             return record, "unknown"
+        if task_tree is not None and record["path"] == task_tree[0]:
+            _require(dependency and record["role"] == "task" and record["digest"] == task_tree[1])
+            return record, "pass"
         _require(len(record["evidence"]) <= MAX_FILES)
         status = "pass" if record["digest"] and record["evidence"] else "unknown"
         for ref in [{"path": record["path"], "digest": record["digest"]}, *record["evidence"]]:
@@ -234,7 +240,7 @@ def check_freshness(root, artifacts, evidence):
             else:
                 dependencies = _bound_dependencies(root, entry, selected, validate, snapshots)
                 for old in sorted(dependencies, key=lambda item: item["id"]):
-                    current, status = validate(old["id"])
+                    current, status = validate(old["id"], dependency=True)
                     new = {"digest": current["digest"] if status == "pass" else None, "revision": current["revision"]}
                     previous = {"digest": old["digest"], "revision": old["revision"]}
                     row["lineage"].append({"id": old["id"], "old": previous, "new": new, "impact": old["impact"]})

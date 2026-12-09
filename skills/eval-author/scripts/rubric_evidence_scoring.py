@@ -17,7 +17,7 @@ Version 1 packet contract (no caller-supplied scores):
   items: [{item_id: canonical ID, facts: {FACT_NAME: {
     basis: 'json_observation' OR 'recorded_judgment',
     source: {artifact_id: ID, pointer: '/facts/name', digest: value_digest(value)},
-    support: [{artifact_id: ID, pointer: JSON_POINTER, digest: value_digest(value)}]
+    support: [{artifact_id: ID, pointer: JSON_POINTER or null, digest: DIGEST}]
   }}}]
 Pass the eval-author-rubric references directory as guidance for standalone
 Rubric packets. Audit packets use definitions_digest() with no guidance. Use
@@ -27,10 +27,11 @@ Each fact source must be JSON with schema='rubric-fact-source-v1', the same
 subject and definitions_digest, plus provenance={kind: 'synthetic'|'agent'|
 'human'|'tool', actor_id: nonempty string, activity: 'review'|'observation',
 limitations: [nonempty strings]}. Source values are extracted, NOT supplied by
-packet callers. Support references name nonempty exact JSON values in selected
-artifacts (the task itself may be a support). All artifact bytes are bounded,
-no-follow, digest-checked. FACT_POLICIES exposes criterion-specific fact names,
-types, and explicit anchor predicates; absent/null facts stay unknown.
+packet callers. Support references use a JSON pointer and value_digest(value)
+for nonempty JSON values. Use a null pointer and the file's SHA256 to support a
+fact with an entire nonempty file, including non-JSON files. All artifact bytes
+are bounded, no-follow, digest-checked. FACT_POLICIES exposes criterion-specific
+fact names, types, and explicit anchor predicates; absent/null facts stay unknown.
 Robustness rows retain role/expected/observed fields. For each criterion and role,
 ROBUSTNESS_OUTCOMES gives (success, failure): expected must be success; observed
 must be success, failure, or null. Arbitrary equal text is rejected. Completed,
@@ -53,7 +54,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, TypedDict
 
-from eval_author_shared.task_evidence import loads
+from eval_author_shared.task_evidence import loads, task_digest
 from rubric_identity import MAX_FILES, MAX_TOTAL_BYTES, SelectedAccess, read_selected
 from rubric_identity import text as _text
 
@@ -560,6 +561,18 @@ def _object(value: Any, keys: set[str]) -> dict[str, Any]:
     return value
 
 
+class UnavailableEvidenceError(ValueError):
+    pass
+
+
+class StaleTaskEvidenceError(UnavailableEvidenceError):
+    pass
+
+
+class StaleDefinitionsEvidenceError(UnavailableEvidenceError):
+    pass
+
+
 class EvidenceReader:
     def __init__(self, root: Path, selection: dict[str, Any]):
         self.root = root.absolute()
@@ -575,10 +588,10 @@ class EvidenceReader:
         self.raw: dict[str, bytes] = {}
         self.documents: dict[str, Any] = {}
 
-    def document(self, ident: str) -> Any:
+    def _bound_bytes(self, ident: str) -> bytes:
         if not isinstance(ident, str) or ident not in self.records:
             raise ValueError("unselected evidence artifact")
-        if ident not in self.documents:
+        if ident not in self.raw:
             record = self.records[ident]
             digest = record.get("digest")
             if (
@@ -587,13 +600,18 @@ class EvidenceReader:
                 or not isinstance(digest, str)
                 or not re.fullmatch(r"[0-9a-f]{64}", digest)
             ):
-                raise ValueError("unavailable or invalid evidence identity")
+                raise UnavailableEvidenceError("unavailable or invalid evidence identity")
             data, reason = read_selected(self.root, record.get("path"))
             if reason or data is None or hashlib.sha256(data).hexdigest() != digest:
-                raise ValueError("missing, changed or unsafe evidence source")
-            self.raw[ident] = data
-            if sum(map(len, self.raw.values())) > MAX_TOTAL_BYTES:
+                raise UnavailableEvidenceError("missing, changed or unsafe evidence source")
+            if sum(map(len, self.raw.values())) + len(data) > MAX_TOTAL_BYTES:
                 raise ValueError("evidence budget exceeded")
+            self.raw[ident] = data
+        return self.raw[ident]
+
+    def document(self, ident: str) -> Any:
+        data = self._bound_bytes(ident)
+        if ident not in self.documents:
             self.documents[ident] = loads(data)
         return self.documents[ident]
 
@@ -618,19 +636,35 @@ class EvidenceReader:
             raise ValueError("evidence content binding mismatch")
         return value
 
+    def support(self, reference: Any) -> dict[str, Any]:
+        ref = _object(reference, {"artifact_id", "pointer", "digest"})
+        ident = ref["artifact_id"]
+        if ref["pointer"] is None:
+            value = self._bound_bytes(ident)
+            if ref["digest"] != self.records[ident]["digest"]:
+                raise ValueError("whole-file evidence digest mismatch")
+        else:
+            value = self.reference(ref)
+        if value in (None, b"", "", [], {}):
+            raise ValueError("empty underlying evidence")
+        return self.records[ident]
+
     def revalidate(self) -> None:
         for ident, original in self.raw.items():
             if self.access.reason(self.records[ident]["path"]):
-                raise ValueError("unavailable evidence source")
+                raise UnavailableEvidenceError("unavailable evidence source")
             current, reason = read_selected(self.root, self.records[ident]["path"])
             if reason or current != original:
-                raise ValueError("evidence changed during assessment")
+                raise UnavailableEvidenceError("evidence changed during assessment")
+
+
+MAX_FACT_ROWS = 256
 
 
 def _validate_fact(value: Any, policy: FactPolicy) -> None:
     if value is None:
         return
-    if not isinstance(value, list) or not value or len(value) > 256:
+    if not isinstance(value, list) or not value or len(value) > MAX_FACT_ROWS:
         raise ValueError("fact must be a nonempty bounded row inventory or null")
     ids = set()
     for row in value:
@@ -1030,7 +1064,11 @@ def score_criterion(ident: str, facts: dict[str, Any], *, simulated: bool = Fals
 
 
 def assess_evidence(
-    root: Path, selection: dict[str, Any], *, guidance: Path | None = None
+    root: Path,
+    selection: dict[str, Any],
+    *,
+    task_tree: tuple[Path, str] | None = None,
+    guidance: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
     rows = _empty_rows()
     if "criterion_evidence" not in selection:
@@ -1047,16 +1085,35 @@ def assess_evidence(
             "items",
         },
     )
-    if packet["schema"] != "rubric-criterion-evidence-v1" or packet["definitions_digest"] != definitions_digest(
-        guidance=guidance
+    digest = packet["definitions_digest"]
+    if (
+        packet["schema"] != "rubric-criterion-evidence-v1"
+        or not isinstance(digest, str)
+        or not re.fullmatch(r"[a-f0-9]{64}", digest)
     ):
-        raise ValueError("unsupported or stale criterion definitions")
+        raise ValueError("unsupported criterion evidence schema or invalid definitions digest")
+    if digest != definitions_digest(guidance=guidance):
+        raise StaleDefinitionsEvidenceError("stale criterion definitions")
     scope = packet["assessment_scope"]
     if scope not in ("recorded-evidence-assessment", "synthetic-scoring-demonstration"):
         raise ValueError("invalid assessment scope")
     subject = _object(packet["subject"], {"artifact_id", "digest"})
-    reader.document(subject["artifact_id"])
-    task = reader.records[subject["artifact_id"]]
+    task = reader.records.get(subject["artifact_id"], {})
+    if task_tree is None:
+        reader.document(subject["artifact_id"])
+    else:
+        path, revision = task_tree
+        if (
+            scope != "recorded-evidence-assessment"
+            or task.get("path") != path.relative_to(reader.root).as_posix()
+            or task.get("access") != "available"
+        ):
+            raise ValueError("criterion evidence must bind the selected native task")
+        recorded_revision = subject["digest"]
+        if not isinstance(recorded_revision, str) or not re.fullmatch(r"[a-f0-9]{64}", recorded_revision):
+            raise ValueError("criterion evidence has an invalid native task revision")
+        if recorded_revision != revision:
+            raise StaleTaskEvidenceError("criterion evidence belongs to an earlier native task revision")
     if task["digest"] != subject["digest"] or task.get("role") != "task":
         raise ValueError("task subject mismatch")
     if not isinstance(packet["items"], list) or not packet["items"] or len(packet["items"]) > len(FACT_POLICIES):
@@ -1112,17 +1169,13 @@ def assess_evidence(
             if record["source"]["pointer"] != "/facts/" + name:
                 raise ValueError("fact source pointer does not name the selected fact")
             for support in record["support"]:
-                _object(support, {"artifact_id", "pointer", "digest"})
-                supported = reader.reference(support)
-                support_record = reader.records[support["artifact_id"]]
+                support_record = reader.support(support)
                 if any(
                     support_record["path"] == reader.records[ident]["path"]
                     or support_record["digest"] == reader.records[ident]["digest"]
                     for ident in (record["source"]["artifact_id"], selector["artifact_id"])
                 ):
                     raise ValueError("fact assertion cannot support itself")
-                if supported is None or supported == "" or supported == [] or supported == {}:
-                    raise ValueError("empty underlying evidence")
             facts[name] = value
             fact_results.append(
                 {
@@ -1183,4 +1236,6 @@ def assess_evidence(
                 evidence_refs=row["evidence_refs"],
             )
     reader.revalidate()
+    if task_tree is not None and task_digest(task_tree[0]) != task_tree[1]:
+        raise ValueError("task changed during assessment")
     return rows

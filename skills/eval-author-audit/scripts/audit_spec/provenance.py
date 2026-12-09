@@ -10,9 +10,17 @@ from typing import TYPE_CHECKING, Any, TypedDict
 
 from eval_author_shared.task_evidence import loads
 from rubric_evidence_scoring import (
+    MAX_FACT_ROWS,
+    ROBUSTNESS_POLICIES,
+    StaleDefinitionsEvidenceError,
+    StaleTaskEvidenceError,
+    UnavailableEvidenceError,
+    assess_evidence,
     canonical_definitions,
     score_criterion,
+    value_digest,
 )
+from rubric_freshness import check_freshness
 from rubric_identity import (
     FIELDS,
     MAX_RECORDS,
@@ -29,7 +37,8 @@ if TYPE_CHECKING:
 ARTIFACT_ACCESS = "provenance.task-artifact-access"
 GRADING_PATH = "provenance.grading-path"
 DEPENDENCY_ACCESS = "provenance.grading-dependency-access"
-CRITERIA = (ARTIFACT_ACCESS, GRADING_PATH, DEPENDENCY_ACCESS)
+REVISION_CONSISTENCY = "provenance.evidence-revision-consistency"
+CRITERIA = (ARTIFACT_ACCESS, GRADING_PATH, DEPENDENCY_ACCESS, REVISION_CONSISTENCY)
 
 ACCESS_FAILURES = {
     "artifact_missing": "missing",
@@ -256,7 +265,9 @@ def _native_entries(
     return inspected or [_access_fact(f"{directory}/tests/{name}", None, "unresolved")]
 
 
-def _scope_selection(model: Content, task: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+def _scope_selection(
+    model: Content, task: dict[str, Any], receipts: dict[str, dict[str, Any]]
+) -> tuple[dict[str, Any], str | None]:
     identifier = task.get("provenance_selection")
     if identifier is None:
         return {}, None
@@ -267,8 +278,8 @@ def _scope_selection(model: Content, task: dict[str, Any]) -> tuple[dict[str, An
     if problem or raw is None or sha256(raw).hexdigest() != model.sources[identifier]["sha256"]:
         raise ValueError("Selected provenance inputs changed or are unavailable")
     selection = loads(raw)
-    if not isinstance(selection, dict) or selection.keys() - {"artifacts", "route"}:
-        raise ValueError("Expected shared artifact and declared route inputs")
+    if not isinstance(selection, dict) or selection.keys() - {"artifacts", "route", "freshness", "criterion_evidence"}:
+        raise ValueError("Expected shared artifacts, route, freshness, or criterion evidence inputs")
     records = selection.get("artifacts")
     if not isinstance(records, list) or len(records) > MAX_RECORDS:
         raise ValueError("Select a bounded provenance artifact list")
@@ -279,6 +290,28 @@ def _scope_selection(model: Content, task: dict[str, Any]) -> tuple[dict[str, An
         if other["id"] != task["id"]
     }
     selected = {row["path"] for row in model.sources.values() if row["kind"] in {"audit", "ethos", "document"}}
+    retained = {
+        ref
+        for control in receipts.values()
+        for ref in (control.get("path"), control.get("manifest"), control.get("result"))
+    }
+    from report_content import trace_path
+
+    run_sources = {
+        model.sources[run["source"]]["path"]
+        for run in model.data["runs"]
+        if run["task_id"] == task["id"]
+        and all(other.name != task_path.name for other in other_tasks)
+        and model.aggregate is not None
+        and any(
+            item["subject"]["run_id"] == run["id"]
+            and item["subject"]["task_id"] == task_path.name
+            and trace_path(model, item) == model.source(run["source"])
+            for item in model.aggregate["input_reports"]
+        )
+    }
+    selected.update(row["path"] for row in model.sources.values() if row["path"] in retained | run_sources)
+
     protected = {row["path"] for row in model.sources.values() if row["kind"] in {"run", "receipt", "manifest"}}
     protected.update(row["result"] for row in model.controls if row.get("result"))
 
@@ -296,8 +329,8 @@ def _scope_selection(model: Content, task: dict[str, Any]) -> tuple[dict[str, An
             raise ValueError("Invalid provenance source path")
         if any(relative.is_relative_to(other) for other in other_tasks):
             raise ValueError("Provenance evidence belongs to a different selected task")
-        if path in protected:
-            raise ValueError("Retained runs and controls are outside artifact and route selection")
+        if path in protected and path not in retained | run_sources:
+            raise ValueError("Retained provenance evidence must belong to this task")
         if path in selected:
             return
         if not unavailable and not relative.is_relative_to(task_path):
@@ -309,8 +342,10 @@ def _scope_selection(model: Content, task: dict[str, Any]) -> tuple[dict[str, An
             raise ValueError("Invalid or ambiguous provenance artifact identity")
         unavailable = record["access"] in ("missing", "denied", "unresolved") and record["digest"] is None
         check_path(record["path"], unavailable=unavailable)
-        if record["path"] == task_path.as_posix():
-            raise ValueError("Select a file within this task")
+        if record["path"] == task_path.as_posix() and (
+            record["role"] != "task" or record["access"] != "available" or record["digest"] is None
+        ):
+            raise ValueError("Provenance subject needs the native task revision")
         if not isinstance(record["evidence"], list):
             raise ValueError("Expected selected provenance source references")
         for ref in record["evidence"]:
@@ -338,6 +373,15 @@ def _scope_selection(model: Content, task: dict[str, Any]) -> tuple[dict[str, An
                 not PurePosixPath(graph["path"]).is_relative_to(task_path) or graph["path"] == source_path
             ):
                 raise ValueError("Declared grading dependency graph must belong to the approved task files")
+    freshness = selection.get("freshness", [])
+    if not isinstance(freshness, list) or any(
+        not isinstance(entry, dict)
+        or entry.get("kind") != "bindings"
+        or not text(entry.get("id"))
+        or by_id.get(entry["id"], {}).get("path") not in retained | run_sources
+        for entry in freshness
+    ):
+        raise ValueError("Freshness requires selected retained evidence for this task")
     return selection, source_path
 
 
@@ -364,7 +408,7 @@ def _route_observations(
     sources: list[str],
     inventory: Observation,
     native_entries: tuple[str, ...],
-) -> tuple[Observation, Observation]:
+) -> tuple[Observation, Observation, set[str]]:
     grading = Observation(
         fact="grading_routes",
         rows=[],
@@ -395,7 +439,7 @@ def _route_observations(
         )
         grading["sources"] = [*sources, *native_entries, config_path]
     if request is None:
-        return grading, dependencies
+        return grading, dependencies, set()
 
     records = [row for row in selection["artifacts"] if row["path"] != task_path]
     by_id = {row["id"]: row for row in records}
@@ -408,7 +452,7 @@ def _route_observations(
         )
         if config_path in paths and config_path not in grading["sources"]:
             grading["sources"] = [*grading["sources"], config_path]
-        return grading, dependencies
+        return grading, dependencies, set()
 
     result = resolve_route(model.repo, records, request, include_declared_expectation=True)
     if result["scorer"] is None:
@@ -417,7 +461,7 @@ def _route_observations(
         grading["sources"] = [*sources, config_path]
         if any(row["code"] in {"route.dynamic_unresolved", "route.selection_missing"} for row in result["diagnostics"]):
             grading["sources"].append(entry_path)
-        return grading, dependencies
+        return grading, dependencies, set()
     scorer = result["scorer"]
     grading["rows"].clear()
     mismatched = any(row["code"] == "route.scorer_mismatch" for row in result["diagnostics"])
@@ -473,8 +517,11 @@ def _route_observations(
 
     proof = result["dependency_source"]
     component_ids = set(result["selected"]) - {scorer}
+    material = {entry["id"], *result["selected"]} if route_complete else set()
+    if proof is not None and material:
+        material.add(proof["artifact_id"])
     if proof is None or mismatched or expectation_conflicts:
-        return grading, dependencies
+        return grading, dependencies, material
 
     rows = _selected_access_rows(model.repo, records, component_ids)
     links = [*sources, config_path, by_id[proof["artifact_id"]]["path"]]
@@ -494,23 +541,189 @@ def _route_observations(
             }
         )
     dependencies = _access_observation("grading_dependencies", rows, links, complete=result["bound_dependency"])
-    return grading, dependencies
+    return grading, dependencies, material
+
+
+def _revision_observation(
+    model: Content,
+    task: dict[str, Any],
+    selection: dict[str, Any],
+    sources: list[str],
+    receipts: dict[str, dict[str, Any]],
+    material: set[str],
+) -> Observation:
+    observation = Observation(
+        fact="result_revisions",
+        rows=[],
+        sources=list(sources),
+        reason="The selected evidence does not establish compatible retained result revisions.",
+        next_action="Select retained results with bindings for the task, verifier, and applicable authority and dependencies.",
+    )
+    by_id = {row["id"]: row for row in selection.get("artifacts", [])}
+    freshness = selection.get("freshness", [])
+    current_keys = set()
+    if freshness:
+        records = list(by_id.values())
+        task_path = model.sources[task["source"]]["path"]
+        task_revision = task["revision"]
+        native_result_revisions: dict[str, set[str]] = {}
+        for receipt in receipts.values():
+            native_result_revisions.setdefault(receipt["result"], set()).add(receipt["task_revision"])
+        required = material | {
+            row["id"]
+            for row in records
+            if row["role"] in {"ethos", "authority"}
+            or (row["role"] == "task_artifact" and not PurePosixPath(row["path"]).is_relative_to(task_path))
+        }
+        selected_ethos = model.data["inputs"]["ethos"]
+        assessed = check_freshness(model.repo, records, freshness, task_tree=(task_path, task_revision))
+        for record in assessed["records"]:
+            source = by_id[record["id"]]["path"]
+            if source in current_keys:
+                continue
+            lineage = record["lineage"]
+            links = {line["id"] for line in lineage}
+            task_link = next((line for line in lineage if by_id[line["id"]]["path"] == task_path), None)
+            receipt = receipts.get(source)
+            if receipt is not None:
+                old_revision = task_link["old"]["digest"] if task_link is not None else task_revision
+                if not lineage or old_revision != receipt["task_revision"]:
+                    continue
+            revision_bound = (
+                task_link["new"]["digest"] == task_revision if task_link is not None else receipt is not None
+            )
+            native_revisions = native_result_revisions.get(source)
+            if native_revisions:
+                revision_bound = (
+                    revision_bound and task_link is not None and native_revisions == {task_link["old"]["digest"]}
+                )
+            ethos_bound = selected_ethos is None or any(
+                by_id[key]["path"] == model.sources[selected_ethos]["path"] for key in links
+            )
+            complete = bool(material) and required <= links and ethos_bound and revision_bound
+            observation["sources"].append(source)
+            current_keys.add(source)
+            changed = bool(record["changed_dependencies"])
+            settled = (
+                complete
+                and record["status"] in {"current", "stale"}
+                and all(line["new"]["digest"] is not None for line in lineage)
+            )
+            excluded = changed and record["status"] == "stale"
+            if native_revisions and task_revision not in native_revisions:
+                excluded = True
+            observation["rows"].append(
+                {
+                    "id": source,
+                    "recorded_revision": value_digest({line["id"]: line["old"] for line in lineage})
+                    if lineage
+                    else None,
+                    "current_revision": value_digest({line["id"]: line["new"] for line in lineage})
+                    if settled
+                    else None,
+                    "change": "material" if changed and settled else "unchanged" if settled else "unknown",
+                    "disposition": "invalidated" if excluded else "current" if settled else "stale",
+                    "lineage": source if settled else None,
+                }
+            )
+            observation["sources"].extend(by_id[line["id"]]["path"] for line in lineage)
+
+    for path, receipt in receipts.items():
+        if path in current_keys:
+            continue
+        observation["sources"].append(path)
+        observation["rows"].append(
+            {
+                "id": path,
+                "recorded_revision": receipt["task_revision"],
+                "current_revision": task["revision"],
+                "change": "material" if receipt["classification"] == "stale" else "unchanged",
+                "disposition": "invalidated" if receipt["classification"] == "stale" else "current",
+                "lineage": None,  # Native task identity by itself does not bind external material.
+            }
+        )
+
+    if len(observation["rows"]) > MAX_FACT_ROWS:
+        observation["rows"] = []
+        observation["reason"] = f"The selected evidence exceeds the {MAX_FACT_ROWS}-result scoring limit."
+        observation["next_action"] = "Narrow the retained results to the evidence needed for this audit."
+        return observation
+
+    if any(row["disposition"] == "invalidated" for row in observation["rows"]):
+        observation["reason"] = "Earlier evidence was excluded after its material sources changed."
+    elif observation["rows"] and all(row["lineage"] for row in observation["rows"]):
+        observation["reason"] = "The selected results match their bound task, verifier, and material source revisions."
+        observation["next_action"] = "Retain corroboration of changed, unchanged, and historical evidence handling."
+    elif observation["rows"]:
+        observation["reason"] = "The available lineage is incomplete for one or more retained results."
+    return observation
 
 
 def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
     task_source = model.sources[task["source"]]["path"]
-    selection, selection_path = _scope_selection(model, task)
+    receipts = {
+        row["path"]: row
+        for row in model.controls
+        if row.get("task") == task_source
+        and row.get("task_revision")
+        and row.get("result")
+        and row["classification"] in {"passed", "false_rejection", "failed_control", "stale"}
+    }
+    selection, selection_path = _scope_selection(model, task, receipts)
     sources = [task_source, *([selection_path] if selection_path else [])]
     inventory, native_entries = _task_inventory(model, task, selection)
     if selection_path:
         inventory["sources"].append(selection_path)
-    route, dependencies = _route_observations(model, selection, sources, inventory, native_entries)
-    observations = (inventory, route, dependencies)
+    route, dependencies, material = _route_observations(model, selection, sources, inventory, native_entries)
+    revisions = _revision_observation(model, task, selection, sources, receipts, material)
+    corroboration = {}
+    if "criterion_evidence" in selection:
+        try:
+            corroboration = assess_evidence(
+                model.repo, selection, task_tree=(model.source(task["source"]), task["revision"])
+            )
+        except StaleTaskEvidenceError:
+            revisions["reason"] += " Earlier corroboration was excluded because the task revision changed."
+        except StaleDefinitionsEvidenceError:
+            revisions["reason"] += " Earlier corroboration did not match the current Audit rubric definitions."
+        except UnavailableEvidenceError:
+            revisions["reason"] += " Earlier corroboration was excluded because its source was changed or unavailable."
     definitions = canonical_definitions()
     results = []
-    for ident, observation in zip(CRITERIA, observations, strict=True):
-        score, strength = score_criterion(ident, {observation["fact"]: observation["rows"] or None})
+    by_id = {row["id"]: row["path"] for row in selection.get("artifacts", [])}
+    for ident, observation in zip(CRITERIA, (inventory, route, dependencies, revisions), strict=True):
+        facts = {observation["fact"]: observation["rows"] or None}
+        robustness, _ = ROBUSTNESS_POLICIES[ident]
+        refs = list(observation["sources"])
+        external = {
+            path for path in refs if path != selection_path and not PurePosixPath(path).is_relative_to(task_source)
+        }
+        retained = {fact["name"]: fact for fact in corroboration.get(ident, {}).get("fact_results", ())}
         reason, action = observation["reason"], observation["next_action"]
+        score, strength = score_criterion(ident, facts)
+        review = retained.get(robustness)
+        if review is not None:
+            primary = retained.get(observation["fact"])
+            support = {by_id[ref["artifact_id"]] for ref in review["support"]}
+            refs.extend([by_id[review["source"]["artifact_id"]], *sorted(support)])
+            if primary is not None:
+                refs.append(by_id[primary["source"]["artifact_id"]])
+            live_rows = {row["id"]: row for row in observation["rows"]}
+            recorded_rows = {row["id"]: row for row in (primary["value"] or [])} if primary else {}
+            if not live_rows or recorded_rows != live_rows:
+                reason += " Retained corroboration did not establish the same observations."
+            elif not external <= support:
+                reason += " Retained corroboration omitted external sources used for this assessment."
+            else:
+                facts[robustness] = review["value"]
+                live_score = score
+                score, strength = score_criterion(ident, facts)
+                if score is not None and live_score is not None and score < live_score:
+                    reason = f"Retained corroboration identified a gap. {definitions[ident]['scoring'][str(score)]}"
+                    action = "Resolve the gap reported by the retained corroboration and repeat the check."
+                elif score == 3:
+                    reason = f"{reason} {definitions[ident]['scoring']['3']}"
+                    action = "Retain the supporting records for the next audit."
         results.append(
             Assessment(
                 criterion=ident,
@@ -518,7 +731,7 @@ def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
                 score=score,
                 strength=strength,
                 reason=reason,
-                sources=list(dict.fromkeys(observation["sources"])),
+                sources=list(dict.fromkeys(refs)),
                 next_action=action,
             )
         )

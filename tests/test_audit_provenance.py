@@ -8,12 +8,15 @@ import json
 from pathlib import Path
 
 import pytest
+from rubric_vectors import robustness_for
 from test_audit_report_content import audit_report as audit_report
 from test_audit_report_content import example_data, load, save
+from test_rubric_evidence_scoring import add_artifact, facts_for, packet, rewrite
 
 ACCESS = "provenance.task-artifact-access"
 ROUTE = "provenance.grading-path"
 DEPENDENCIES = "provenance.grading-dependency-access"
+REVISION = "provenance.evidence-revision-consistency"
 
 
 def _assessment(model):
@@ -82,7 +85,7 @@ def task_review(audit_report):
     return audit_report, data, task
 
 
-def test_ordinary_task_review_publishes_provenance_and_resumes(task_review):
+def test_ordinary_task_review_publishes_four_assessments_and_resumes(task_review):
     fixture, _, _ = task_review
     content, renderer, root = fixture
     model = load(fixture)
@@ -95,12 +98,13 @@ def test_ordinary_task_review_publishes_provenance_and_resumes(task_review):
         < markdown.index("## Artifact provenance")
         < markdown.index("## Coverage report")
     )
-    assert [row["score"] for row in _assessment(model).values()] == [2, 1, None]
+    assert [row["score"] for row in _assessment(model).values()] == [2, 1, None, None]
     assert "grading dependency graph" in _assessment(model)[DEPENDENCIES]["reason"]
     assert "| Task artifact access | 2 / 3 | E2 · Recorded |" in markdown
+    assert "| Evidence revision consistency | Unassessed | Unavailable |" in markdown
     assert "Coverage was not measured" in markdown
     assert "audit-artifact-provenance" in html
-    assert "Task artifact access" in html
+    assert "Evidence revision consistency" in html
     assert "2 / 3" in html
     assert set(binding["path"] for binding in result["bindings"]) == {row["path"] for row in model.sources.values()}
     resumed = content.load(model.path, root)
@@ -258,6 +262,151 @@ def test_audit_rejects_unselected_external_artifact_before_reading(task_review, 
     monkeypatch.setattr(provenance, "read_selected", selected_read)
     with pytest.raises(content.ContentError, match="Select each external provenance source"):
         load(fixture)
+
+
+@pytest.mark.parametrize(
+    ("same_actor", "change"),
+    [
+        (False, "old-selection"),
+        (False, "refreshed-selection"),
+        (False, "support"),
+        (True, "old-selection"),
+        (True, "refreshed-selection"),
+        (True, "support"),
+        (False, "conflict"),
+        (False, "missing-primary"),
+        (False, "stale-definitions"),
+        (False, "standalone-definitions"),
+        (False, "malformed-definitions"),
+        (False, "failed-review"),
+        (False, "uncovered-external"),
+        (False, "bound-external"),
+    ],
+)
+def test_audit_corroboration_requires_matching_current_facts(task_review, same_actor, change):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    scorer = importlib.import_module("rubric_evidence_scoring")
+    paths = [(task / name).relative_to(root).as_posix() for name in ("task.toml", "instruction.md", "tests/test.sh")]
+    inventory = [
+        {
+            "id": path,
+            "access": "accessible",
+            "revision": content.sha((root / path).read_bytes()),
+            "inspection_effect": "none",
+        }
+        for path in paths
+    ]
+    external = None
+    if change in {"uncovered-external", "bound-external"}:
+        external = root / "extra-input.md"
+        external.write_text("# Required input\n")
+        inventory.append(
+            {
+                "id": external.name,
+                "access": "accessible",
+                "revision": content.sha(external.read_bytes()),
+                "inspection_effect": "none",
+            }
+        )
+    facts = robustness_for(ACCESS)
+    if change == "failed-review":
+        facts["inventory_reconstruction"][0]["observed"] = "inventory_incomplete"
+    if change != "missing-primary":
+        facts["task_artifacts"] = facts_for(ACCESS, 0)["task_artifacts"] if change == "conflict" else inventory
+    if same_actor:
+        for row in facts["inventory_reconstruction"]:
+            row["corroborating_actor"] = row["original_actor"]
+    selection = packet(root, scorer, ACCESS, facts, synthetic=False)
+    native_revision = data["tasks"][0]["revision"]
+    subject = next(row for row in selection["artifacts"] if row["role"] == "task")
+    subject.update(
+        path=task.relative_to(root).as_posix(), digest=native_revision, revision=native_revision, evidence=[]
+    )
+    if external is not None:
+        selection["artifacts"].append(_record(content, root, external.name, "extra-input", "task_artifact"))
+    add_artifact(root, selection, "review-support", {"inventory": inventory})
+
+    def bind_subject(document):
+        document["subject"]["digest"] = native_revision
+        if change == "stale-definitions":
+            document["definitions_digest"] = "0" * 64
+        elif change == "standalone-definitions":
+            guidance = Path(scorer.__file__).resolve().parents[2] / "eval-author-rubric/references"
+            document["definitions_digest"] = scorer.definitions_digest(guidance=guidance)
+        elif change == "malformed-definitions":
+            document["definitions_digest"] = "malformed"
+
+    rewrite(root, selection, "facts", bind_subject)
+
+    def rebind_packet(document):
+        bind_subject(document)
+        for fact in document["items"][0]["facts"].values():
+            fact["support"][0] = {
+                "artifact_id": "review-support",
+                "pointer": "/inventory",
+                "digest": scorer.value_digest(inventory),
+            }
+            if change == "bound-external":
+                assert external is not None
+                fact["support"].append(
+                    {"artifact_id": "extra-input", "pointer": None, "digest": content.sha(external.read_bytes())}
+                )
+
+    rewrite(root, selection, "packet", rebind_packet)
+    for index, record in enumerate(row for row in selection["artifacts"] if row is not subject):
+        _bind_source(content, root, data, record["path"], f"S{50 + index}")
+    _save_selection(content, root, data, selection)
+    if change == "malformed-definitions":
+        with pytest.raises(content.ContentError, match="invalid definitions digest"):
+            load(fixture)
+        return
+    report = _assessment(load(fixture))
+    result = report[ACCESS]
+    if change in {"stale-definitions", "standalone-definitions"}:
+        assert (result["score"], result["strength"]) == (2, "E2")
+        assert "did not match the current Audit rubric definitions" in report[REVISION]["reason"]
+        return
+    if change == "failed-review":
+        assert (result["score"], result["strength"]) == (1, "E2")
+        assert result["reason"].startswith("Retained corroboration identified a gap.")
+        assert "Resolve the gap" in result["next_action"]
+        return
+    if change in {"uncovered-external", "bound-external"}:
+        if change == "uncovered-external":
+            assert (result["score"], result["strength"]) == (2, "E2")
+            assert "omitted external sources" in result["reason"]
+        else:
+            assert (result["score"], result["strength"]) == (3, "E3")
+        assert {"facts.json", "review-support.json", "extra-input.md"} <= set(result["sources"])
+        return
+    if change in {"conflict", "missing-primary"}:
+        assert (result["score"], result["strength"]) == (2, "E2")
+        assert "did not establish the same observations" in result["reason"]
+        return
+    assert (result["score"], result["strength"]) == ((2, "E2") if same_actor else (3, "E3"))
+
+    original = (root / "packet.json").read_bytes()
+    if change == "support":
+        support = root / "review-support.json"
+        support.write_text('{"inventory":["updated"]}')
+        next(row for row in data["sources"] if row["path"] == support.name)["sha256"] = content.sha(
+            support.read_bytes()
+        )
+    else:
+        (task / "instruction.md").write_text("New instruction\n")
+        _bind_task(content, root, data)
+        if change == "refreshed-selection":
+            revision = data["tasks"][0]["revision"]
+            subject.update(digest=revision, revision=revision)
+            data["sources"] = [row for row in data["sources"] if row["id"] != "S99"]
+            _save_selection(content, root, data, selection)
+    model = load(fixture, data)
+    assert _assessment(model)[ACCESS]["score"] == 2
+    reason = _assessment(model)[REVISION]["reason"]
+    assert "Earlier corroboration was excluded" in reason
+    assert ("changed or unavailable" if change == "support" else "task revision changed") in reason
+    assert (root / "packet.json").read_bytes() == original
 
 
 @pytest.mark.parametrize(

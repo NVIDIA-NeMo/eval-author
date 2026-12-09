@@ -5,6 +5,7 @@ import importlib.util
 import json
 import sys
 from copy import deepcopy
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -44,17 +45,17 @@ def test_unscored_evidence_has_no_strength(tmp_path, synthetic, facts):
     assert row["evidence_strength"] is None
 
 
-@pytest.mark.parametrize("target", ["facts", "packet"])
+@pytest.mark.parametrize(("target", "pointer"), [("facts", "/subject"), ("packet", "/subject"), ("facts", None)])
 @pytest.mark.parametrize("alias_kind", ["path", "digest"])
-def test_same_source_as_support_rejects_aliases(tmp_path, target, alias_kind):
+def test_same_source_as_support_rejects_aliases(tmp_path, target, pointer, alias_kind):
     scorer = module()
     ident = "provenance.grading-path"
     selection = packet(tmp_path, scorer, ident, facts_for(ident, 2))
-    document = json.loads((tmp_path / f"{target}.json").read_text())
+    raw = (tmp_path / f"{target}.json").read_bytes()
     support = {
         "artifact_id": "support-alias",
-        "pointer": "/subject",
-        "digest": scorer.value_digest(document["subject"]),
+        "pointer": pointer,
+        "digest": sha256(raw).hexdigest() if pointer is None else scorer.value_digest(json.loads(raw)["subject"]),
     }
     rewrite(tmp_path, selection, "packet", lambda d: d["items"][0]["facts"]["grading_routes"].update(support=[support]))
     original = next(r for r in selection["artifacts"] if r["id"] == target)
@@ -67,6 +68,60 @@ def test_same_source_as_support_rejects_aliases(tmp_path, target, alias_kind):
         assert alias["path"] != original["path"]
     with pytest.raises(ValueError, match="fact assertion cannot support itself"):
         scorer.assess_evidence(tmp_path, selection)
+
+
+@pytest.mark.parametrize(
+    ("variant", "error"),
+    [
+        ("valid", None),
+        ("wrong-digest", "whole-file evidence digest mismatch"),
+        ("changed-file", "missing, changed or unsafe evidence source"),
+        ("empty-file", "empty underlying evidence"),
+        ("over-budget", "evidence budget exceeded"),
+        ("changed-after-read", "evidence changed during assessment"),
+    ],
+)
+def test_whole_file_support_is_bound_without_parsing(tmp_path, monkeypatch, variant, error):
+    scorer = module()
+    ident = "provenance.grading-path"
+    selection = packet(tmp_path, scorer, ident, facts_for(ident, 2))
+    path = tmp_path / "ETHOS.md"
+    raw = b"" if variant == "empty-file" else b"# Evaluation ethos\n\nUse the approved classification rules.\n"
+    path.write_bytes(raw)
+    digest = sha256(raw).hexdigest()
+    selection["artifacts"].append(
+        {
+            **selection["artifacts"][0],
+            "id": "ethos",
+            "path": path.name,
+            "digest": digest,
+            "role": "ethos",
+            "evidence": [{"path": path.name, "digest": digest}],
+        }
+    )
+    ref = {"artifact_id": "ethos", "pointer": None, "digest": "0" * 64 if variant == "wrong-digest" else digest}
+    rewrite(tmp_path, selection, "packet", lambda d: d["items"][0]["facts"]["grading_routes"].update(support=[ref]))
+    if variant == "changed-file":
+        path.write_bytes(b"changed")
+    elif variant == "over-budget":
+        non_support_size = sum((tmp_path / row["path"]).stat().st_size for row in selection["artifacts"][:-1])
+        monkeypatch.setattr(scorer, "MAX_TOTAL_BYTES", non_support_size)
+    elif variant == "changed-after-read":
+        original = scorer._derive
+
+        def change_support_after_read(criterion, facts):
+            result = original(criterion, facts)
+            path.write_bytes(b"changed")
+            return result
+
+        monkeypatch.setattr(scorer, "_derive", change_support_after_read)
+    if error:
+        with pytest.raises(ValueError, match=error):
+            scorer.assess_evidence(tmp_path, selection)
+    else:
+        row = scorer.assess_evidence(tmp_path, selection)[ident]
+        assert row["score"] == 2
+        assert row["fact_results"][0]["support"] == [ref]
 
 
 def test_all_rubric_definitions_preserve_canonical_anchors(tmp_path):
@@ -494,6 +549,7 @@ def rewrite(root, selection, ident, mutate):
         "wrong_subject",
         "missing_source",
         "bad_pointer",
+        "whole_file_source",
         "bad_content_digest",
         "empty_support",
         "missing_support",
@@ -525,12 +581,13 @@ def test_invalid_or_unbound_evidence_is_rejected(tmp_path, mutation):
         rewrite(tmp_path, selection, "facts", lambda d: d["subject"].update(digest="0" * 64))
     elif mutation == "missing_source":
         (tmp_path / "facts.json").unlink()
-    elif mutation == "bad_pointer":
+    elif mutation in {"bad_pointer", "whole_file_source"}:
+        pointer = "/not_there" if mutation == "bad_pointer" else None
         rewrite(
             tmp_path,
             selection,
             "packet",
-            lambda d: d["items"][0]["facts"][field]["source"].update(pointer="/not_there"),
+            lambda d: d["items"][0]["facts"][field]["source"].update(pointer=pointer),
         )
     elif mutation == "bad_content_digest":
         rewrite(

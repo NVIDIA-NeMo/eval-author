@@ -128,7 +128,20 @@ def test_failed_assertion_with_zero_aggregate_reward_is_a_finding(native_report)
 
 def test_new_task_revision_keeps_earlier_failure_historical(native_report):
     content, renderer, root, data, panel, _ = native_report
+    current = content.load(Path("report-content.json"), root)
+    published = renderer.refresh(current)
+    assert "suite_report_error" not in published
+    assert "available lineage is incomplete" in current.provenance["T1"][-1]["reason"]
+    grading, dependencies, freshness = current.provenance["T1"][1:]
+    assert grading["sources"] == dependencies["sources"] == ["tasks/example"]
+    assert any(path.startswith("measurements/") for path in freshness["sources"])
+
+    assert renderer.refresh(content.load(current.path, root))["written"] is False
+    receipt = panel.records / "early-exit-failed.json"
+    original = receipt.read_bytes()
     (panel.task / "verify.py").write_text("A revised synthetic verifier.\n")
+    with pytest.raises(content.ContentError, match="Saved source bytes changed"):
+        content.load(current.path, root)
     for source in data["sources"]:
         if source["kind"] == "task":
             source["sha256"] = panel.evidence.task_digest(panel.task)
@@ -137,7 +150,14 @@ def test_new_task_revision_keeps_earlier_failure_historical(native_report):
     data["tasks"][0]["revision"] = panel.evidence.task_digest(panel.task)
     save(root, data)
     model = content.load(Path("report-content.json"), root)
-    report = renderer.render(model)[0].decode()
+    updated = renderer.refresh(model)
+    assert "suite_report_error" not in updated
+    report = (root / updated["report"]).read_text()
+    html = (root / ".eval-author/report.html").read_text()
+    assert updated["written"] is True
+    assert "Earlier evidence was excluded after its material sources changed." in report
+    assert "Earlier evidence was excluded after its material sources changed." in html
+    assert receipt.read_bytes() == original
     assert "historical" in report
     assert "### ADVISORY" in report
     assert "historical, unresolved" in report
@@ -262,3 +282,230 @@ def test_private_control_requirements_are_linked_instead_of_copied(native_report
     report = renderer.render(content.load(Path("report-content.json"), root))[0].decode()
     assert private_text not in report
     assert "reward files written by the agent must not replace evidence" in report
+
+
+@pytest.mark.parametrize(
+    ("extra_authorities", "result_binding"),
+    [
+        (0, None),
+        (30, None),
+        (0, "task-directory"),
+        (0, "unrelated-file"),
+        (0, "receipt-id-collision"),
+        (0, "missing-binding"),
+        (0, "wrong-result-digest"),
+        (0, "duplicate-result"),
+        (0, "external-artifact-unbound"),
+        (0, "external-artifact-bound"),
+        (0, "historical-task"),
+        (0, "historical-task-mismatch"),
+        (0, "historical-result"),
+        (0, "historical-result-mismatch"),
+    ],
+)
+def test_provenance_invalidates_material_authority_without_rewriting_retained_bindings(
+    native_report, extra_authorities, result_binding
+):
+    from test_audit_provenance import _bind_source, _bind_task, _record, _save_selection
+
+    content, renderer, root, data, panel, _ = native_report
+    directory = panel.task.relative_to(root).as_posix()
+    authority = "grading-authority.json"
+    bindings = "retained-bindings.json"
+    (root / authority).write_text('{"reference":"approved rule"}')
+    dispatch = f"{directory}/dispatch.json"
+    graph = {"verifier": []}
+    (root / dispatch).write_text(
+        json.dumps({"selector": "main", "routes": {"main": "verifier"}, "dependencies": graph})
+    )
+    with (panel.task / "task.toml").open("a") as config:
+        config.write('\n[metadata]\ngrading_dispatch = "dispatch.json"\n')
+    _bind_task(content, root, data)
+
+    # Set up receipts produced from the fixture's initial revision before auditing it.
+    manifest = json.loads(panel.manifest.read_text())
+    manifest["task_sha256"] = data["tasks"][0]["revision"]
+    panel.manifest.write_text(json.dumps(manifest))
+    for source in data["sources"]:
+        path = root / source["path"]
+        if source["kind"] == "receipt":
+            receipt = json.loads(path.read_text())
+            receipt["manifest_sha256"] = panel.evidence.digest(panel.manifest)
+            path.write_text(json.dumps(receipt))
+        if source["kind"] in {"receipt", "manifest"}:
+            source["sha256"] = panel.evidence.digest(path)
+    save(root, data)
+    baseline = content.load(Path("report-content.json"), root)
+    receipts = [
+        _record(content, root, row["path"], f"receipt-{index}", "receipt")
+        for index, row in enumerate(baseline.controls)
+        if row.get("result") and row["classification"] in {"passed", "failed_control", "false_rejection"}
+    ]
+    assert receipts
+    material = [
+        _record(content, root, dispatch, "dispatch", "config"),
+        _record(content, root, f"{directory}/verify.py", "verifier", "scorer"),
+        _record(content, root, baseline.sources[data["inputs"]["ethos"]]["path"], "ethos", "ethos"),
+        _record(content, root, authority, "authority", "authority"),
+    ]
+    external = None
+    if result_binding in {"external-artifact-unbound", "external-artifact-bound"}:
+        path = "task-input.json"
+        (root / path).write_text('{"input":"original"}')
+        _bind_source(content, root, data, path, "S95")
+        external = _record(content, root, path, "task-input", "task_artifact")
+        if result_binding == "external-artifact-bound":
+            material.append(external)
+    for index in range(extra_authorities):
+        path = f"authority-{index}.json"
+        (root / path).write_text("{}")
+        _bind_source(content, root, data, path, f"S{200 + index}")
+        material.append(_record(content, root, path, f"authority-{index}", "authority"))
+    if extra_authorities:
+        assert len(receipts) * len(material) > 256
+    results = list(receipts)
+    historical_task = result_binding in {"historical-task", "historical-task-mismatch"}
+    historical_result = result_binding in {"historical-result", "historical-result-mismatch"}
+    if result_binding and external is None and not historical_task:
+        result = next(
+            row["result"] for row in baseline.controls if row.get("result") and row["classification"] == "passed"
+        )
+        result_id = results.pop()["path"] if result_binding == "receipt-id-collision" else "result"
+        results.append(_record(content, root, result, result_id, "evidence"))
+    if result_binding and external is None:
+        revision = data["tasks"][0]["revision"]
+        if result_binding != "unrelated-file":
+            subject = _record(content, root, dispatch, "subject", "task")
+            subject.update(path=directory, digest=revision, revision=revision, evidence=[])
+        else:
+            path = "unrelated.json"
+            (root / path).write_text('{"unrelated":true}')
+            _bind_source(content, root, data, path, "S96")
+            subject = _record(content, root, path, "subject", "task")
+            subject["revision"] = revision
+        material.append(subject)
+    retained = {
+        row["id"]: {
+            "evidence": {"id": row["id"], "digest": row["digest"]},
+            "dependencies": [
+                {key: record[key] for key in ("id", "digest", "revision")} | {"impact": "material"}
+                for record in material
+            ],
+        }
+        for row in results
+    }
+    if result_binding == "missing-binding":
+        del retained["result"]
+    elif result_binding == "wrong-result-digest":
+        evidence = retained["result"]["evidence"]
+        assert isinstance(evidence, dict)
+        evidence["digest"] = "0" * 64
+    (root / bindings).write_text(json.dumps(retained))
+    _bind_source(content, root, data, authority, "S97")
+    _bind_source(content, root, data, bindings, "S98")
+    selection = {
+        "artifacts": [*material, *results, _record(content, root, bindings, "bindings", "evidence")],
+        "route": {"entrypoint": "dispatch", "expected_scorer": "verifier", "dependencies": graph},
+        "freshness": [
+            {
+                "id": row["id"],
+                "kind": "bindings",
+                "source": "bindings",
+                "pointer": "/" + row["id"].replace("~", "~0").replace("/", "~1"),
+            }
+            for row in results
+        ],
+    }
+    if result_binding == "duplicate-result":
+        selection["freshness"].append(dict(selection["freshness"][-1]))
+    if external is not None and result_binding == "external-artifact-unbound":
+        selection["artifacts"].append(external)
+    _save_selection(content, root, data, selection)
+    current = content.load(Path("report-content.json"), root)
+    if external is not None:
+        assert external["path"] in current.provenance["T1"][0]["sources"]
+        expected_score = 2 if result_binding == "external-artifact-bound" else 1
+        assert current.provenance["T1"][-1]["score"] == expected_score
+        old_bindings = (root / bindings).read_bytes()
+        (root / external["path"]).write_text('{"input":"revised"}')
+        external.update(_record(content, root, external["path"], external["id"], external["role"]))
+        next(row for row in data["sources"] if row["id"] == "S95")["sha256"] = external["digest"]
+        data["sources"] = [row for row in data["sources"] if row["id"] != "S99"]
+        _save_selection(content, root, data, selection)
+        updated = content.load(current.path, root)
+        assert updated.provenance["T1"][-1]["score"] == expected_score
+        expected_reason = "available lineage is incomplete" if expected_score == 1 else "Earlier evidence was excluded"
+        assert expected_reason in updated.provenance["T1"][-1]["reason"]
+        assert (root / bindings).read_bytes() == old_bindings
+        return
+    if result_binding in {
+        "unrelated-file",
+        "receipt-id-collision",
+        "missing-binding",
+        "wrong-result-digest",
+        "duplicate-result",
+    }:
+        assert current.provenance["T1"][-1]["score"] == 1
+        assert "available lineage is incomplete" in current.provenance["T1"][-1]["reason"]
+        if result_binding == "duplicate-result":
+            assert current.provenance["T1"][-1]["sources"].count(results[-1]["path"]) == 1
+        return
+    assert current.provenance["T1"][-1]["score"] == 2
+    assert "match their bound" in current.provenance["T1"][-1]["reason"]
+    assert renderer.refresh(current)["written"]
+    assert not renderer.refresh(content.load(current.path, root))["written"]
+
+    old_bindings = (root / bindings).read_bytes()
+    if historical_task or historical_result:
+        (panel.task / "instruction.md").write_text("Revised task instructions.\n")
+        new_revision = panel.evidence.task_digest(panel.task)
+        data["tasks"][0]["revision"] = new_revision
+        next(row for row in data["sources"] if row["kind"] == "task")["sha256"] = new_revision
+        subject = next(row for row in material if row["id"] == "subject")
+        subject.update(digest=new_revision, revision=new_revision)
+        if result_binding in {"historical-task-mismatch", "historical-result-mismatch"}:
+            mismatched_ids = ["result"] if historical_result else list(retained)
+            for ident in mismatched_ids:
+                dependencies = retained[ident]["dependencies"]
+                assert isinstance(dependencies, list)
+                bound_subject = next(dependency for dependency in dependencies if dependency["id"] == "subject")
+                if historical_result:
+                    bound_subject.update(digest=new_revision, revision=new_revision)
+                else:
+                    bound_subject["digest"] = "0" * 64
+            (root / bindings).write_text(json.dumps(retained))
+            binding_record = next(row for row in selection["artifacts"] if row["id"] == "bindings")
+            binding_record.update(_record(content, root, bindings, "bindings", "evidence"))
+            next(row for row in data["sources"] if row["id"] == "S98")["sha256"] = binding_record["digest"]
+            old_bindings = (root / bindings).read_bytes()
+        data["sources"] = [row for row in data["sources"] if row["id"] != "S99"]
+        _save_selection(content, root, data, selection)
+        updated = content.load(current.path, root)
+        revision_row = updated.provenance["T1"][-1]
+        assert revision_row["score"] == (2 if result_binding in {"historical-task", "historical-result"} else 1)
+        assert "Earlier evidence was excluded" in revision_row["reason"]
+        if historical_result:
+            result_path = results[-1]["path"]
+            assert result_path in revision_row["sources"]
+            assert any(
+                row.get("result") == result_path and row["classification"] == "stale" for row in updated.controls
+            )
+        assert renderer.refresh(updated)["written"]
+        assert (root / bindings).read_bytes() == old_bindings
+        return
+    (root / authority).write_text('{"reference":"revised rule"}')
+    with pytest.raises(content.ContentError, match="Saved source bytes changed"):
+        content.load(current.path, root)
+    new_authority = _record(content, root, authority, "authority", "authority")
+    next(record for record in material if record["id"] == "authority").update(new_authority)
+    for source in data["sources"]:
+        if source["id"] == "S97":
+            source["sha256"] = new_authority["digest"]
+    data["sources"] = [row for row in data["sources"] if row["id"] != "S99"]
+    _save_selection(content, root, data, selection)
+    updated = content.load(current.path, root)
+    assert updated.provenance["T1"][-1]["score"] == 2
+    assert "Earlier evidence was excluded" in updated.provenance["T1"][-1]["reason"]
+    assert renderer.refresh(updated)["written"]
+    assert "Earlier evidence was excluded" in (root / ".eval-author/report.html").read_text()
+    assert (root / bindings).read_bytes() == old_bindings
