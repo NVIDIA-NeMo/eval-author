@@ -379,7 +379,9 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     if result_binding == "missing-binding":
         del retained["result"]
     elif result_binding == "wrong-result-digest":
-        retained["result"]["evidence"]["digest"] = "0" * 64
+        evidence = retained["result"]["evidence"]
+        assert isinstance(evidence, dict)
+        evidence["digest"] = "0" * 64
     (root / bindings).write_text(json.dumps(retained))
     _bind_source(content, root, data, authority, "S97")
     _bind_source(content, root, data, bindings, "S98")
