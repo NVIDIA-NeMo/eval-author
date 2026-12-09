@@ -566,6 +566,9 @@ def _revision_observation(
         records = list(by_id.values())
         task_path = model.sources[task["source"]]["path"]
         task_revision = task["revision"]
+        native_result_revisions: dict[str, set[str]] = {}
+        for receipt in receipts.values():
+            native_result_revisions.setdefault(receipt["result"], set()).add(receipt["task_revision"])
         required = material | {
             row["id"]
             for row in records
@@ -573,7 +576,7 @@ def _revision_observation(
             or (row["role"] == "task_artifact" and not PurePosixPath(row["path"]).is_relative_to(task_path))
         }
         selected_ethos = model.data["inputs"]["ethos"]
-        assessed = check_freshness(model.repo, records, freshness, task_tree=(task_path, task["revision"]))
+        assessed = check_freshness(model.repo, records, freshness, task_tree=(task_path, task_revision))
         for record in assessed["records"]:
             source = by_id[record["id"]]["path"]
             if source in current_keys:
@@ -589,6 +592,11 @@ def _revision_observation(
             revision_bound = (
                 task_link["new"]["digest"] == task_revision if task_link is not None else receipt is not None
             )
+            native_revisions = native_result_revisions.get(source)
+            if native_revisions:
+                revision_bound = (
+                    revision_bound and task_link is not None and native_revisions == {task_link["old"]["digest"]}
+                )
             ethos_bound = selected_ethos is None or any(
                 by_id[key]["path"] == model.sources[selected_ethos]["path"] for key in links
             )
@@ -602,6 +610,8 @@ def _revision_observation(
                 and all(line["new"]["digest"] is not None for line in lineage)
             )
             excluded = changed and record["status"] == "stale"
+            if native_revisions and task_revision not in native_revisions:
+                excluded = True
             observation["rows"].append(
                 {
                     "id": source,

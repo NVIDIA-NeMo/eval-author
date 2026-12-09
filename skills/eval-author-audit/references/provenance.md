@@ -32,10 +32,11 @@ identifies the route without attesting which verifier ran.
 The selection accepts task files and exact bound Audit, Ethos, and document
 sources. Select retained runs or controls only for their bound task and run
 or validated receipt. Use [the shared freshness contract](../../eval-author/scripts/rubric_freshness.py)
-for their revision bindings. A current validated receipt can supply the task
-revision. For other results, bind the task directory's tree digest. A historical
-receipt's task binding must match that receipt's recorded revision. Include
-required task artifacts outside the task tree in each result's bindings. Use
+for their revision bindings. A current validated receipt can supply its task
+revision. For other evidence, bind the task directory's tree digest. If a
+validated receipt identifies the result, the recorded tree digest must agree
+with the receipt. Include required task artifacts outside the task tree in each
+result's bindings. Use
 role `task_artifact` for additional required task files and record unavailable
 external artifacts without opening them.
 

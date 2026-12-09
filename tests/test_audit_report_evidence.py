@@ -299,6 +299,8 @@ def test_private_control_requirements_are_linked_instead_of_copied(native_report
         (0, "external-artifact-bound"),
         (0, "historical-task"),
         (0, "historical-task-mismatch"),
+        (0, "historical-result"),
+        (0, "historical-result-mismatch"),
     ],
 )
 def test_provenance_invalidates_material_authority_without_rewriting_retained_bindings(
@@ -363,6 +365,7 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
         assert len(receipts) * len(material) > 256
     results = list(receipts)
     historical_task = result_binding in {"historical-task", "historical-task-mismatch"}
+    historical_result = result_binding in {"historical-result", "historical-result-mismatch"}
     if result_binding and external is None and not historical_task:
         result = next(
             row["result"] for row in baseline.controls if row.get("result") and row["classification"] == "passed"
@@ -453,18 +456,23 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     assert not renderer.refresh(content.load(current.path, root))["written"]
 
     old_bindings = (root / bindings).read_bytes()
-    if historical_task:
+    if historical_task or historical_result:
         (panel.task / "instruction.md").write_text("Revised task instructions.\n")
         new_revision = panel.evidence.task_digest(panel.task)
         data["tasks"][0]["revision"] = new_revision
         next(row for row in data["sources"] if row["kind"] == "task")["sha256"] = new_revision
         subject = next(row for row in material if row["id"] == "subject")
         subject.update(digest=new_revision, revision=new_revision)
-        if result_binding == "historical-task-mismatch":
-            for binding in retained.values():
-                dependencies = binding["dependencies"]
+        if result_binding in {"historical-task-mismatch", "historical-result-mismatch"}:
+            mismatched_ids = ["result"] if historical_result else list(retained)
+            for ident in mismatched_ids:
+                dependencies = retained[ident]["dependencies"]
                 assert isinstance(dependencies, list)
-                next(dependency for dependency in dependencies if dependency["id"] == "subject")["digest"] = "0" * 64
+                bound_subject = next(dependency for dependency in dependencies if dependency["id"] == "subject")
+                if historical_result:
+                    bound_subject.update(digest=new_revision, revision=new_revision)
+                else:
+                    bound_subject["digest"] = "0" * 64
             (root / bindings).write_text(json.dumps(retained))
             binding_record = next(row for row in selection["artifacts"] if row["id"] == "bindings")
             binding_record.update(_record(content, root, bindings, "bindings", "evidence"))
@@ -473,8 +481,15 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
         data["sources"] = [row for row in data["sources"] if row["id"] != "S99"]
         _save_selection(content, root, data, selection)
         updated = content.load(current.path, root)
-        assert updated.provenance["T1"][-1]["score"] == (2 if result_binding == "historical-task" else 1)
-        assert "Earlier evidence was excluded" in updated.provenance["T1"][-1]["reason"]
+        revision_row = updated.provenance["T1"][-1]
+        assert revision_row["score"] == (2 if result_binding in {"historical-task", "historical-result"} else 1)
+        assert "Earlier evidence was excluded" in revision_row["reason"]
+        if historical_result:
+            result_path = results[-1]["path"]
+            assert result_path in revision_row["sources"]
+            assert any(
+                row.get("result") == result_path and row["classification"] == "stale" for row in updated.controls
+            )
         assert renderer.refresh(updated)["written"]
         assert (root / bindings).read_bytes() == old_bindings
         return
