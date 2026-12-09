@@ -305,6 +305,23 @@ def _scope_selection(model: Content, task: dict[str, Any]) -> tuple[dict[str, An
     return selection, source_path
 
 
+def _declares_dispatch(root: Path, task_path: str, config_digest: str | None, dispatch: str) -> bool:
+    if config_digest is None:
+        return False
+    raw, problem = read_selected(root, f"{task_path}/task.toml")
+    if problem or raw is None or sha256(raw).hexdigest() != config_digest:
+        return False
+    try:
+        metadata = tomllib.loads(raw.decode()).get("metadata")
+    except (UnicodeError, tomllib.TOMLDecodeError):
+        return False
+    return (
+        isinstance(metadata, dict)
+        and isinstance(metadata.get("grading_dispatch"), str)
+        and metadata["grading_dispatch"] == PurePosixPath(dispatch).relative_to(task_path).as_posix()
+    )
+
+
 def _route_observations(
     model: Content, selection: dict[str, Any], sources: list[str], inventory: Observation
 ) -> tuple[Observation, Observation]:
@@ -317,34 +334,44 @@ def _route_observations(
     )
     dependencies = _access_observation("grading_dependencies", [], sources, complete=False)
     request = selection.get("route")
+    task_path = sources[0]
+    config_path = f"{task_path}/task.toml"
+    paths = {row["id"]: row["revision"] for row in inventory["rows"] if row["access"] == "accessible"}
+    entries = paths.keys() & {f"{task_path}/tests/{name}" for name in ("test.sh", "test.bat", "verifier.py")}
+    if len(entries) == 1 and config_path in paths:
+        entry = entries.pop()
+        grading["rows"].append(
+            dict(id=entry, selected_scorer=entry, declared_scorer=entry, configuration=None, branch="ambiguous")
+        )
+        grading["reason"] = "The task's verifier entry point is readable. Its downstream selection is unresolved."
+        grading["sources"] = [*sources, entry, config_path]
     if request is None:
-        paths = {row["id"] for row in inventory["rows"] if row["access"] == "accessible"}
-        task_path = sources[0]
-        entries = paths & {f"{task_path}/tests/{name}" for name in ("test.sh", "test.bat", "verifier.py")}
-        if len(entries) == 1 and f"{task_path}/task.toml" in paths:
-            entry = entries.pop()
-            grading["rows"].append(
-                dict(id=entry, selected_scorer=entry, declared_scorer=entry, configuration=None, branch="ambiguous")
-            )
-            grading["reason"] = "The task's verifier entry point is readable. Its downstream selection is unresolved."
-            grading["sources"] = [*sources, entry, f"{task_path}/task.toml"]
         return grading, dependencies
 
-    records = [row for row in selection["artifacts"] if row["path"] != sources[0]]
+    records = [row for row in selection["artifacts"] if row["path"] != task_path]
     by_id = {row["id"]: row for row in records}
-    result = resolve_route(model.repo, records, request, include_declared_expectation=True)
-    if any(row["code"] in {"route.invalid", "route.entrypoint_missing"} for row in result["diagnostics"]):
-        return grading, dependencies
-    scorer = result["scorer"]
     entry = by_id[request["entrypoint"]]
     entry_path = entry["path"]
+    if not _declares_dispatch(model.repo, task_path, paths.get(config_path), entry_path):
+        grading["reason"] = "The task configuration does not declare the selected grading dispatch."
+        if config_path in paths and config_path not in grading["sources"]:
+            grading["sources"].append(config_path)
+        return grading, dependencies
+
+    result = resolve_route(model.repo, records, request, include_declared_expectation=True)
+    if result["scorer"] is None:
+        grading["rows"].clear()
+        grading["reason"] = "The declared dispatch does not establish which scorer is selected."
+        return grading, dependencies
+    scorer = result["scorer"]
+    grading["rows"].clear()
     mismatched = any(row["code"] == "route.scorer_mismatch" for row in result["diagnostics"])
     retained_expectation = result.get("declared_expected_scorer")
     expectation_conflicts = retained_expectation is not None and retained_expectation != request["expected_scorer"]
     wrong_confirmed = mismatched and retained_expectation == request["expected_scorer"]
     route_complete = result["status"] == "pass" and result["bound_dependency"] and not expectation_conflicts
     if scorer is not None:
-        grading["sources"] = [*sources, entry_path]
+        grading["sources"] = [*sources, config_path, entry_path]
         scorer_record = by_id.get(scorer)
         scorer_bound = scorer_record is not None and not any(
             row["subject"] == scorer
@@ -391,7 +418,7 @@ def _route_observations(
         return grading, dependencies
 
     rows = _selected_access_rows(model.repo, records, component_ids)
-    links = [*sources, by_id[proof["artifact_id"]]["path"]]
+    links = [*sources, config_path, by_id[proof["artifact_id"]]["path"]]
     for row in rows:
         row["reference_review"] = "resolved" if result["bound_dependency"] else "unresolved"
         if row["access"] == "accessible":

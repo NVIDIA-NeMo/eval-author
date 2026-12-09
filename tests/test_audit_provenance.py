@@ -116,6 +116,7 @@ def test_ordinary_task_review_publishes_provenance_and_resumes(task_review):
         ("caller-mismatch", (1, None)),
         ("retained-mismatch", (1, None)),
         ("unbound", (1, None)),
+        ("undeclared", (1, None)),
         ("missing", (1, 0)),
         ("denied", (1, 0)),
         ("incomplete", (1, 1)),
@@ -138,6 +139,9 @@ def test_audit_scores_declared_routes_using_approved_inputs(task_review, monkeyp
     if variant in {"wrong", "retained-mismatch"}:
         dispatch["expected_scorer"] = "other"
     (task / "dispatch.json").write_text(json.dumps(dispatch))
+    if variant != "undeclared":
+        with (task / "task.toml").open("a") as config:
+            config.write('\n[metadata]\ngrading_dispatch = "dispatch.json"\n')
     _bind_task(content, root, data)
     entry = _record(content, root, f"{directory}/dispatch.json", "dispatch", "config")
     verifier = _record(content, root, f"{directory}/verify.py", "verifier", "scorer")
@@ -181,6 +185,9 @@ def test_audit_scores_declared_routes_using_approved_inputs(task_review, monkeyp
     assert (rows[ROUTE]["score"], rows[DEPENDENCIES]["score"]) == scores
     assert rows[ROUTE]["strength"] in (None, "E2")
     assert rows[DEPENDENCIES]["strength"] in (None, "E2")
+    if variant == "undeclared":
+        assert "does not declare" in rows[ROUTE]["reason"]
+        assert not any(path.endswith("/dispatch.json") for path in rows[ROUTE]["sources"])
     if variant in {"missing", "denied"}:
         assert f"rules ({variant})" in rows[DEPENDENCIES]["reason"]
 
