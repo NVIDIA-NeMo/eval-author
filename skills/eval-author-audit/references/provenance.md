@@ -25,9 +25,9 @@ document containing `artifacts` and optional `route`, `freshness`, or
 Select the dispatch named by `metadata.grading_dispatch` in the task's
 `task.toml`, using a path relative to the task directory. Select any separate
 dependency graph from the approved task files. Full route credit requires a
-passing route and a graph bound to those sources. A wrong-scorer finding requires the retained dispatch to establish the
-expected scorer. A declaration identifies the route without attesting which
-verifier ran.
+passing route and a graph bound to those sources. A wrong-scorer finding
+requires the retained dispatch to establish the expected scorer. A declaration
+identifies the route without attesting which verifier ran.
 
 The selection accepts task files and exact bound Audit, Ethos, and document
 sources. Select retained runs or controls only for their bound task and run

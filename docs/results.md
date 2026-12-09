@@ -393,9 +393,13 @@ strength, supporting sources, and the next action. Expand a task in the HTML
 report to see its evidence.
 
 A zero records a confirmed defect under the criterion's rules. Unassessed means
-the selected evidence cannot establish a score. A row can link to earlier
-evidence and say why it was invalidated. Both Audit approaches run these
-assessments independently of coverage measurement.
+the selected evidence cannot establish a score. Audit can give full grading-path
+credit when the task's `task.toml` names the selected dispatch under
+`metadata.grading_dispatch` and the selected evidence resolves its scorer and
+dependencies. Retained corroboration must agree with the current observations
+to affect the score. A row can link to earlier evidence and say why it was
+invalidated. Both Audit approaches assess provenance independently of coverage
+measurement.
 
 ### Identity-aware coverage results
 
