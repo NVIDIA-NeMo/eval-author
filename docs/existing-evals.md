@@ -212,6 +212,9 @@ evidence.
 See [audit results](results.md#coverage-audits) for report editing, saved artifacts,
 and coverage limits.
 
+Both Audit approaches automatically assess
+[artifact provenance](results.md#artifact-provenance) for selected tasks.
+
 ### Check explicitly selected retained controls
 
 For an existing Markdown audit report, the read-only verifier evidence checker

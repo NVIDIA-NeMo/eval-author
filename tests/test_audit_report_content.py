@@ -69,6 +69,7 @@ def test_example_schema_layout_and_authored_values_are_consistent(audit_report):
         "Key findings",
         "Recommended next actions",
         "Task catalog",
+        "Artifact provenance",
         "Coverage report",
         "Verifier cheat screening",
         "Scope and Execution Evidence",

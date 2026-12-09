@@ -11,7 +11,10 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from provenance import Assessment
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _schema import load_audit_spec, validate_audit_spec  # noqa: E402
@@ -184,6 +187,7 @@ class Content:
     controls: list[dict] = field(default_factory=list)
     evidence: list[dict] = field(default_factory=list)
     warnings: list[dict] = field(default_factory=list)
+    provenance: dict[str, list[Assessment]] = field(default_factory=dict)
 
     def source(self, identifier: str) -> Path:
         if identifier not in self.paths:
@@ -494,6 +498,15 @@ def _references(model: Content) -> list[dict]:
         check(f"content.verifier_review.checks[{index}]", review_check)
     if not errors:
         check("content.verifier_review", lambda: _controls(model))
+    if not errors and model.tasks:
+        core_module()
+        from provenance import assess_task
+
+        for index, row in enumerate(data["tasks"]):
+            check(
+                f"content.tasks[{index}].revision",
+                lambda row=row: model.provenance.update({row["id"]: assess_task(model, row)}),
+            )
     for path, value in prose_fields(data, visible_only=True):
         for match in FINDING_REFERENCE.finditer(value):
             if match[1] not in findings:

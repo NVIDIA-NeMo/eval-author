@@ -169,13 +169,12 @@ applicable shared decisions but do not acquire unrelated onboarding requirements
 Trace-source selection remains required before searching or reading traces,
 apart from the bounded [retained-run lookup](references/shared-prerequisites.md#locate-retained-evaluation-runs).
 
-Load `eval-author-rubric` only after explicit end-user opt-in to that named
-experimental assessment; never load or run it automatically.
+The [Audit workflow](../eval-author-audit/references/provenance.md) assesses selected task provenance automatically.
+Load `eval-author-rubric` only after explicit end-user opt-in to the named experimental assessment.
 Do not infer consent from a generic review, audit, or anti-cheat request.
 Follow [the opt-in gate](../eval-author-rubric/SKILL.md#opt-in-gate) for consent,
-scope, continuation, withdrawal, and execution permissions. This scoped utility
-starts no audit. Normal task-validation controls remain required by their owning
-workflows; the opt-in gate applies only to the experimental assessment.
+scope, continuation, withdrawal, and execution permissions. This scoped utility starts no audit.
+Normal task-validation controls remain required by their owning workflows.
 
 ### Shared prerequisites and Ethos
 
