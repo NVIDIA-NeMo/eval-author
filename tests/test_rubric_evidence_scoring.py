@@ -239,7 +239,7 @@ def packet(root, scorer, item_id, facts, *, synthetic=True, kind="agent", guidan
     return selection
 
 
-def measure_cli(root: Path, selection: dict) -> dict:
+def measure_cli(root: Path, selection: dict, *, expected_exit: int = 1) -> dict:
     import subprocess
 
     request = root / "selection.json"
@@ -257,7 +257,7 @@ def measure_cli(root: Path, selection: dict) -> dict:
         text=True,
         timeout=30,
     )
-    assert result.returncode == 1, result.stderr
+    assert result.returncode == expected_exit, (result.stdout, result.stderr)
     return json.loads(result.stdout)
 
 
@@ -290,6 +290,16 @@ def test_measure_cli_separates_demonstration_from_task_scores(tmp_path, syntheti
             check["source_id"] for check in definition["checks"]
         ]
     assert [check["check_id"] for check in row["check_results"]] == [check["id"] for check in definition["checks"]]
+
+
+def test_standalone_packet_digest_binds_its_guidance(tmp_path):
+    scorer = module()
+    ident = "provenance.task-artifact-access"
+    facts = facts_for(ident, 2)
+    selection = packet(tmp_path, scorer, ident, facts, synthetic=False, guidance=GUIDANCE)
+    assert measure_cli(tmp_path, selection)["items"][ident]["score"] == 2
+    selection = packet(tmp_path, scorer, ident, facts, synthetic=False)
+    assert measure_cli(tmp_path, selection, expected_exit=2)["code"] == "selection.invalid"
 
 
 @pytest.mark.parametrize("target", ["packet", "task", "facts"])
