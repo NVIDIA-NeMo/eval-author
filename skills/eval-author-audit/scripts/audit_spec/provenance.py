@@ -172,8 +172,6 @@ def _task_inventory(model: Content, task: dict[str, Any], selection: dict[str, A
 
 
 def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[dict[str, Any]]:
-    environment = config.get("environment")
-    os = environment.get("os") if isinstance(environment, dict) else None
     steps = config.get("steps")
     if steps is None or steps == []:
         parameterization = [
@@ -184,7 +182,7 @@ def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[di
             if all(row["access"] != "missing" for row in parameterization)
             else [_observe_access(root, f"{task}/instruction.md")]
         )
-        return [*instructions, *_native_entries(root, task, os=os)]
+        return [*instructions, *_native_entries(root, task, config)]
     names = [step.get("name") for step in steps if isinstance(step, dict)] if isinstance(steps, list) else []
     if (
         not names
@@ -197,30 +195,55 @@ def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[di
     return list(
         {
             row["id"]: row
-            for name in names
+            for step in steps
             for row in (
-                _observe_access(root, f"{task}/steps/{name}/instruction.md"),
-                *_native_entries(root, f"{task}/steps/{name}", os=os, shared_task=task),
+                _observe_access(root, f"{task}/steps/{step['name']}/instruction.md"),
+                *_native_entries(root, task, config, step=step),
             )
         }.values()
     )
 
 
-def _native_entries(root: Path, task: str, *, os: str | None, shared_task: str | None = None) -> list[dict[str, Any]]:
-    inspected = []
-    for directory in (task, shared_task):
-        if directory is None:
-            continue
-        name = "test.bat" if os == "windows" else "test.sh"
-        shell = _observe_access(root, f"{directory}/tests/{name}")
-        if shell["access"] == "missing" and os is None:
-            shell = _observe_access(root, f"{directory}/tests/test.bat")
-        if shell["access"] != "missing":
-            inspected.append(shell)
-    extension = _observe_access(root, f"{task}/tests/verifier.py")
+def _config_table(config: dict[str, Any], name: str) -> dict[str, Any]:
+    table = config.get(name)
+    return table if isinstance(table, dict) else {}
+
+
+def _native_entries(
+    root: Path, task: str, config: dict[str, Any], *, step: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    directory = f"{task}/steps/{step['name']}" if step else task
+    verifier = _config_table(config, "verifier")
+    verifier_env = _config_table(verifier, "environment")
+    step_verifier = _config_table(step, "verifier") if step else {}
+    step_env = _config_table(step_verifier, "environment")
+    mode = step_verifier.get("environment_mode") or (
+        "separate" if "environment" in step_verifier else verifier.get("environment_mode")
+    )
+    mode = mode or ("separate" if "environment" in verifier else "shared")
+    os = _config_table(config, "environment").get("os", "linux")
+    directories = [(directory, step_env), (task, verifier_env)] if step else [(task, verifier_env)]
+    if mode == "separate":
+        if any(
+            env.get("docker_image")
+            or any(
+                _observe_access(root, f"{path}/tests/{name}")["access"] != "missing"
+                for name in ("Dockerfile", "docker-compose.yaml")
+            )
+            for path, env in directories
+        ):
+            return [_access_fact(f"{directory}/tests (bundled verifier)", None, "unresolved")]
+        override = step_env if "environment" in step_verifier else verifier_env
+        os = override.get("os", os)
+
+    name = "test.bat" if os == "windows" else "test.sh"
+    inspected = [
+        row for path, _ in directories if (row := _observe_access(root, f"{path}/tests/{name}"))["access"] != "missing"
+    ]
+    extension = _observe_access(root, f"{directory}/tests/verifier.py")
     if extension["access"] != "missing":
         inspected.append(extension)
-    return inspected or [_access_fact(f"{task}/tests/test.sh or tests/test.bat", None, "unresolved")]
+    return inspected or [_access_fact(f"{directory}/tests/{name}", None, "unresolved")]
 
 
 def _scope_selection(model: Content, task: dict[str, Any]) -> tuple[dict[str, Any], str | None]:

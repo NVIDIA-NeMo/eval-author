@@ -244,7 +244,16 @@ def test_audit_rejects_unselected_external_artifact_before_reading(task_review, 
 
 @pytest.mark.parametrize(
     "entry",
-    ["parameterized-gym", "parameterized-gym-with-plain", "windows", "windows-with-shell", "windows-shared-step"],
+    [
+        "parameterized-gym",
+        "parameterized-gym-with-plain",
+        "windows",
+        "windows-with-shell",
+        "windows-shared-step",
+        "default-linux",
+        "windows-separate-verifier",
+        "bundled-verifier",
+    ],
 )
 def test_supported_native_task_files_are_inventoried(task_review, entry):
     fixture, data, task = task_review
@@ -258,22 +267,36 @@ def test_supported_native_task_files_are_inventoried(task_review, entry):
         (task / "tasks.jsonl").write_text('{"task_id": "sample"}\n')
         expected = ("instruction.template.md", "tasks.jsonl")
     else:
-        if entry == "windows-with-shell":
-            (task / "task.toml").write_text('[environment]\nos = "windows"\n')
+        os_config = '[environment]\nos = "windows"\n'
+        if entry == "default-linux":
+            os_config = ""
+        elif entry == "windows-separate-verifier":
+            os_config = '[environment]\nos = "linux"\n[verifier.environment]\nos = "windows"\n'
+        elif entry == "bundled-verifier":
+            os_config = '[verifier.environment]\ndocker_image = "verifier:latest"\n'
+        (task / "task.toml").write_text(os_config)
+        if entry in {"windows-with-shell", "windows-separate-verifier", "bundled-verifier"}:
             incidental = "tests/test.sh"
         else:
             (task / "tests/test.sh").unlink()
         (task / "tests/test.bat").write_text("@echo off\n")
         expected = ("tests/test.bat",)
         if entry == "windows-shared-step":
-            (task / "task.toml").write_text('[[steps]]\nname = "start"\n')
+            with (task / "task.toml").open("a") as config:
+                config.write('[[steps]]\nname = "start"\n')
             step = task / "steps/start"
             step.mkdir(parents=True)
             (step / "instruction.md").write_text("Run the step.")
     _bind_task(content, root, data)
     row = _assessment(load(fixture, data))[ACCESS]
-    assert row["score"] == 2, row["reason"]
-    assert all(any(path.endswith(name) for path in row["sources"]) for name in expected)
+    if entry in {"default-linux", "bundled-verifier"}:
+        assert row["score"] == 1
+        expected_gap = "tests/test.sh" if entry == "default-linux" else "tests (bundled verifier)"
+        assert expected_gap in row["reason"]
+        assert not any(path.endswith(("tests/test.sh", "tests/test.bat")) for path in row["sources"])
+    else:
+        assert row["score"] == 2, row["reason"]
+        assert all(any(path.endswith(name) for path in row["sources"]) for name in expected)
     if incidental is not None:
         assert not any(path.endswith(incidental) for path in row["sources"])
 
