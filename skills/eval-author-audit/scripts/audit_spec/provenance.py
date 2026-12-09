@@ -539,7 +539,7 @@ def _revision_observation(
             excluded = changed and record["status"] == "stale"
             observation["rows"].append(
                 {
-                    "id": record["id"],
+                    "id": source,
                     "recorded_revision": value_digest({line["id"]: line["old"] for line in lineage}),
                     "current_revision": value_digest({line["id"]: line["new"] for line in lineage})
                     if settled

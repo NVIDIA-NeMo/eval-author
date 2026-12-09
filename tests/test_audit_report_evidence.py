@@ -285,7 +285,8 @@ def test_private_control_requirements_are_linked_instead_of_copied(native_report
 
 
 @pytest.mark.parametrize(
-    ("extra_authorities", "result_binding"), [(0, None), (30, None), (0, "task-directory"), (0, "unrelated-file")]
+    ("extra_authorities", "result_binding"),
+    [(0, None), (30, None), (0, "task-directory"), (0, "unrelated-file"), (0, "receipt-id-collision")],
 )
 def test_provenance_invalidates_material_authority_without_rewriting_retained_bindings(
     native_report, extra_authorities, result_binding
@@ -344,9 +345,10 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
         result = next(
             row["result"] for row in baseline.controls if row.get("result") and row["classification"] == "passed"
         )
-        results.append(_record(content, root, result, "result", "evidence"))
+        result_id = results.pop()["path"] if result_binding == "receipt-id-collision" else "result"
+        results.append(_record(content, root, result, result_id, "evidence"))
         revision = data["tasks"][0]["revision"]
-        if result_binding == "task-directory":
+        if result_binding in {"task-directory", "receipt-id-collision"}:
             subject = _record(content, root, dispatch, "subject", "task")
             subject.update(path=directory, digest=revision, revision=revision, evidence=[])
         else:
@@ -378,7 +380,7 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     }
     _save_selection(content, root, data, selection)
     current = content.load(Path("report-content.json"), root)
-    if result_binding == "unrelated-file":
+    if result_binding in {"unrelated-file", "receipt-id-collision"}:
         assert current.provenance["T1"][-1]["score"] == 1
         assert "available lineage is incomplete" in current.provenance["T1"][-1]["reason"]
         return
