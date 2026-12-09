@@ -3,11 +3,17 @@
 
 from __future__ import annotations
 
+import importlib
+import json
+from pathlib import Path
+
 import pytest
 from test_audit_report_content import audit_report as audit_report
 from test_audit_report_content import example_data, load, save
 
 ACCESS = "provenance.task-artifact-access"
+ROUTE = "provenance.grading-path"
+DEPENDENCIES = "provenance.grading-dependency-access"
 
 
 def _assessment(model):
@@ -24,6 +30,40 @@ def _bind_task(content, root, data):
         for task in finding["tasks"]:
             task["revision"] = revision
     return task_path
+
+
+def _bind_source(content, root, data, path, identifier):
+    data["sources"].append(
+        {
+            "id": identifier,
+            "kind": "document",
+            "path": path,
+            "sha256": content.sha((root / path).read_bytes()),
+        }
+    )
+
+
+def _save_selection(content, root, data, selection):
+    (root / "provenance.json").write_text(json.dumps(selection))
+    _bind_source(content, root, data, "provenance.json", "S99")
+    data["tasks"][0]["provenance_selection"] = "S99"
+    save(root, data)
+
+
+def _record(content, root, path, ident, role, *, access="available", ref=None):
+    revision = content.sha((root / path).read_bytes()) if access == "available" else None
+    evidence = ref or {"path": path, "digest": revision}
+    return dict(
+        id=ident,
+        role=role,
+        path=path,
+        digest=revision,
+        revision=revision,
+        access=access,
+        source="test audit",
+        selection_origin="selected task",
+        evidence=[evidence],
+    )
 
 
 @pytest.fixture
@@ -55,7 +95,8 @@ def test_ordinary_task_review_publishes_provenance_and_resumes(task_review):
         < markdown.index("## Artifact provenance")
         < markdown.index("## Coverage report")
     )
-    assert [row["score"] for row in _assessment(model).values()] == [2]
+    assert [row["score"] for row in _assessment(model).values()] == [2, 1, None]
+    assert "grading dependency graph" in _assessment(model)[DEPENDENCIES]["reason"]
     assert "| Task artifact access | 2 / 3 | E2 · Recorded |" in markdown
     assert "Coverage was not measured" in markdown
     assert "audit-artifact-provenance" in html
@@ -65,6 +106,158 @@ def test_ordinary_task_review_publishes_provenance_and_resumes(task_review):
     resumed = content.load(model.path, root)
     assert resumed.provenance == model.provenance
     assert renderer.refresh(resumed)["written"] is False
+
+
+@pytest.mark.parametrize(
+    ("variant", "scores"),
+    [
+        ("resolved", (2, 2)),
+        ("relative-dispatch", (2, 2)),
+        ("ambiguous", (None, None)),
+        ("wrong", (0, None)),
+        ("caller-mismatch", (1, None)),
+        ("retained-mismatch", (1, None)),
+        ("unbound", (1, None)),
+        ("mismatched-graph", (1, None)),
+        ("undeclared", (1, None)),
+        ("undeclared-without-native-entry", (None, None)),
+        ("missing", (1, 0)),
+        ("denied", (1, 0)),
+        ("incomplete", (1, 1)),
+        ("unselected", (1, None)),
+    ],
+)
+def test_audit_scores_declared_routes_using_approved_inputs(task_review, monkeypatch, variant, scores):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    directory = task.relative_to(root).as_posix()
+    dependency = f"{directory}/rules.json"
+    if variant not in {"missing", "denied", "unselected"}:
+        (root / dependency).write_text("{}")
+    graph = {"verifier": ["rules"], "rules": []}
+    if variant == "incomplete":
+        graph["verifier"].append("unknown")
+    dispatch = {"selector": "undocumented" if variant == "ambiguous" else "main", "routes": {"main": "verifier"}}
+    if variant != "unbound":
+        dispatch["dependencies"] = graph
+    if variant in {"wrong", "retained-mismatch"}:
+        dispatch["expected_scorer"] = "other"
+    (task / "dispatch.json").write_text(json.dumps(dispatch))
+    if variant == "undeclared-without-native-entry":
+        (task / "tests/test.sh").unlink()
+    if not variant.startswith("undeclared"):
+        dispatch_path = "./dispatch.json" if variant == "relative-dispatch" else "dispatch.json"
+        with (task / "task.toml").open("a") as config:
+            config.write(f'\n[metadata]\ngrading_dispatch = "{dispatch_path}"\n')
+    _bind_task(content, root, data)
+    entry = _record(content, root, f"{directory}/dispatch.json", "dispatch", "config")
+    verifier = _record(content, root, f"{directory}/verify.py", "verifier", "scorer")
+    if variant == "mismatched-graph":
+        verifier["digest"] = "0" * 64
+    selected = [entry, verifier]
+    if variant != "unselected":
+        selected.append(
+            _record(
+                content,
+                root,
+                dependency,
+                "rules",
+                "dependency",
+                access=variant if variant in {"missing", "denied"} else "available",
+                ref=entry["evidence"][0] if variant in {"missing", "denied"} else None,
+            )
+        )
+    _save_selection(
+        content,
+        root,
+        data,
+        {
+            "artifacts": selected,
+            "route": {
+                "entrypoint": "dispatch",
+                "expected_scorer": "other" if variant in {"wrong", "caller-mismatch"} else "verifier",
+                "dependencies": {"verifier": []} if variant == "mismatched-graph" else graph,
+            },
+        },
+    )
+    identity = importlib.import_module("rubric_identity")
+    read = identity.read_selected
+
+    def selected_read(repo, name, *args):
+        if variant in {"unselected", "denied"}:
+            assert name != dependency, "unselected or denied dependency was read"
+        return read(repo, name, *args)
+
+    monkeypatch.setattr(identity, "read_selected", selected_read)
+    monkeypatch.setattr(importlib.import_module("provenance"), "read_selected", selected_read)
+    rows = _assessment(load(fixture))
+    assert (rows[ROUTE]["score"], rows[DEPENDENCIES]["score"]) == scores
+    assert rows[ROUTE]["strength"] in (None, "E2")
+    assert rows[DEPENDENCIES]["strength"] in (None, "E2")
+    if variant.startswith("undeclared"):
+        assert "does not declare" in rows[ROUTE]["reason"]
+        assert not any(path.endswith("/dispatch.json") for path in rows[ROUTE]["sources"])
+        assert "metadata.grading_dispatch" in rows[ROUTE]["next_action"]
+        assert f"{directory}/task.toml" in rows[ROUTE]["sources"]
+        assert f"{directory}/task.toml" not in rows[DEPENDENCIES]["sources"]
+    if variant == "ambiguous":
+        assert f"{directory}/dispatch.json" in rows[ROUTE]["sources"]
+        assert f"{directory}/tests/test.sh" not in rows[ROUTE]["sources"]
+    if variant == "mismatched-graph":
+        assert f"{directory}/verify.py" not in rows[ROUTE]["sources"]
+        assert "cannot verify its identity" in rows[ROUTE]["reason"]
+    if variant in {"missing", "denied"}:
+        assert f"rules ({variant})" in rows[DEPENDENCIES]["reason"]
+
+
+def test_audit_preserves_denied_task_artifact_without_opening_it(task_review, monkeypatch):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    denied = "private/required.json"
+    instruction = _record(
+        content, root, (task / "instruction.md").relative_to(root).as_posix(), "instructions", "document"
+    )
+    unavailable = _record(
+        content,
+        root,
+        denied,
+        "required",
+        "task_artifact",
+        access="denied",
+        ref=instruction["evidence"][0],
+    )
+    _save_selection(content, root, data, {"artifacts": [instruction, unavailable]})
+    identity = importlib.import_module("rubric_identity")
+    read = identity.read_selected
+
+    def selected_read(repo, name, *args):
+        assert name != denied
+        return read(repo, name, *args)
+
+    monkeypatch.setattr(identity, "read_selected", selected_read)
+    monkeypatch.setattr(importlib.import_module("provenance"), "read_selected", selected_read)
+    row = _assessment(load(fixture))[ACCESS]
+    assert row["score"] == 0 and row["strength"] == "E2"
+    assert f"{denied} (denied)" in row["reason"]
+
+
+def test_audit_rejects_unselected_external_artifact_before_reading(task_review, monkeypatch):
+    fixture, data, _ = task_review
+    content, _, root = fixture
+    path = "unselected.json"
+    (root / path).write_text("{}")
+    record = _record(content, root, path, "foreign-run", "trace")
+    _save_selection(content, root, data, {"artifacts": [record]})
+    provenance = content.load_module("provenance", Path(content.__file__).with_name("provenance.py"))
+    read = provenance.read_selected
+
+    def selected_read(repo, name, *args):
+        assert name != path
+        return read(repo, name, *args)
+
+    monkeypatch.setattr(provenance, "read_selected", selected_read)
+    with pytest.raises(content.ContentError, match="Select each external provenance source"):
+        load(fixture)
 
 
 @pytest.mark.parametrize(
@@ -138,6 +331,62 @@ def test_supported_native_task_files_are_inventoried(task_review, entry):
         assert not any(path.endswith(incidental) for path in row["sources"])
 
 
+@pytest.mark.parametrize(
+    ("os", "missing_native", "native", "extra"),
+    [
+        ("Windows", False, "tests/test.bat", "tests/test.sh"),
+        ("linux", True, "tests/test.sh", "tests/test.bat"),
+    ],
+)
+def test_native_route_is_independent_of_selected_extras(task_review, os, missing_native, native, extra):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    (task / "task.toml").write_text(f'[environment]\nos = "{os}"\n')
+    (task / "tests/test.bat").write_text("@echo off\n")
+    if missing_native:
+        (task / native).unlink()
+    _bind_task(content, root, data)
+    before = _assessment(load(fixture, data))[ROUTE]
+    extra_path = (task / extra).relative_to(root).as_posix()
+    _save_selection(content, root, data, {"artifacts": [_record(content, root, extra_path, "extra", "task_artifact")]})
+    rows = _assessment(load(fixture))
+    assert extra_path in rows[ACCESS]["sources"]
+    assert extra_path not in rows[ROUTE]["sources"]
+    assert rows[ROUTE]["score"] == before["score"] == (None if missing_native else 1)
+    if not missing_native:
+        assert (task / native).relative_to(root).as_posix() in rows[ROUTE]["sources"]
+
+
+@pytest.mark.parametrize(
+    ("step_launchers", "shared_launcher", "expected"),
+    [
+        (True, True, {"steps/start/tests/test.sh", "steps/finish/tests/test.sh"}),
+        (False, True, {"tests/test.sh"}),
+        (False, False, set()),
+    ],
+)
+def test_multistep_route_uses_step_launchers_before_shared_fallback(
+    task_review, step_launchers, shared_launcher, expected
+):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    (task / "task.toml").write_text('[[steps]]\nname = "start"\n\n[[steps]]\nname = "finish"\n')
+    if not shared_launcher:
+        (task / "tests/test.sh").unlink()
+    for name in ("start", "finish"):
+        directory = task / "steps" / name
+        (directory / "tests").mkdir(parents=True)
+        (directory / "instruction.md").write_text(f"Instructions for {name}.")
+        (directory / "tests/verifier.py").write_text("# helper file\n")
+        if step_launchers:
+            (directory / "tests/test.sh").write_text("# step verifier fixture\n")
+    _bind_task(content, root, data)
+    row = _assessment(load(fixture, data))[ROUTE]
+    assert row["score"] == (1 if expected else None)
+    actual = {path for path in row["sources"] if "/tests/" in path}
+    assert actual == {(task / path).relative_to(root).as_posix() for path in expected}
+
+
 def test_edited_derived_provenance_points_to_evidence(task_review):
     fixture, _, _ = task_review
     content, renderer, root = fixture
@@ -171,3 +420,79 @@ def test_missing_required_instruction_and_multistep_inventory(task_review):
     assert row["score"] == 2
     assert len([path for path in row["sources"] if path.endswith("/tests/test.sh")]) == 1
     assert len([path for path in row["sources"] if path.endswith("/instruction.md")]) == 2
+
+
+def test_audit_rejects_provenance_from_a_different_selected_task(task_review):
+    fixture, data, _ = task_review
+    content, _, root = fixture
+    foreign = root / "report-sources/tasks/foreign"
+    foreign.mkdir()
+    (foreign / "dispatch.json").write_text('{"selector":"main","routes":{"main":"verifier"}}')
+    path = foreign.relative_to(root).as_posix()
+    revision = content.core_module().task_evidence.task_digest(foreign)
+    data["sources"].append({"id": "S98", "kind": "task", "path": path, "sha256": revision})
+    data["tasks"].append(
+        {
+            **data["tasks"][0],
+            "id": "T2",
+            "source": "S98",
+            "title": "Foreign task",
+            "revision": revision,
+        }
+    )
+    record = _record(content, root, f"{path}/dispatch.json", "dispatch", "config")
+    _save_selection(
+        content,
+        root,
+        data,
+        {
+            "artifacts": [record],
+            "route": {"entrypoint": "dispatch", "expected_scorer": "verifier", "dependencies": {}},
+        },
+    )
+    with pytest.raises(content.ContentError, match="Provenance evidence belongs to a different selected task"):
+        load(fixture)
+
+
+def test_selected_extra_cannot_supply_missing_native_inventory(task_review):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    (task / "task.toml").unlink()
+    (task / "extra.json").write_text("{}")
+    _bind_task(content, root, data)
+    assert _assessment(load(fixture, data))[ACCESS]["score"] is None
+    name = (task / "extra.json").relative_to(root).as_posix()
+    _save_selection(content, root, data, {"artifacts": [_record(content, root, name, "extra", "task_artifact")]})
+    row = _assessment(load(fixture))[ACCESS]
+    assert row["score"] == 1
+    assert "task.toml" in row["reason"]
+
+
+def test_route_dependency_graph_must_be_in_approved_task_files(task_review):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    dispatch = (task / "dispatch.json").relative_to(root).as_posix()
+    (root / dispatch).write_text('{"selector":"main","routes":{"main":"verifier"}}')
+    graph = {"verifier": []}
+    (root / "external-graph.json").write_text(json.dumps(graph))
+    _bind_task(content, root, data)
+    _bind_source(content, root, data, "external-graph.json", "S98")
+    _save_selection(
+        content,
+        root,
+        data,
+        {
+            "artifacts": [
+                _record(content, root, dispatch, "dispatch", "config"),
+                _record(content, root, "external-graph.json", "graph", "config"),
+            ],
+            "route": {
+                "entrypoint": "dispatch",
+                "expected_scorer": "verifier",
+                "dependencies": graph,
+                "dependency_source": {"artifact_id": "graph", "pointer": ""},
+            },
+        },
+    )
+    with pytest.raises(content.ContentError, match="dependency graph must belong to the approved task files"):
+        load(fixture)
