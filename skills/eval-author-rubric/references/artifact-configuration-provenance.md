@@ -12,7 +12,7 @@ not establish that integration.
 
 ## Canonical definitions
 
-The [canonical subset](artifact-configuration-provenance.json) is the
+The [canonical subset](../../eval-author/references/rubric/artifact-configuration-provenance.json) is the
 single source for the 11 criterion IDs, original questions, applicability,
 measurements, 38 checks, 44 score anchors, evidence requirements, and boundaries.
 Criterion IDs name this area. Each check ID adds its method. The source rubric's
@@ -81,7 +81,7 @@ IDs. Retain unsupported portions rather than silently dropping them.
 ## provenance.task-artifact-access — Task artifact access
 
 Canonical definition: the `provenance.task-artifact-access` entry in
-[artifact-configuration-provenance.json](artifact-configuration-provenance.json).
+[artifact-configuration-provenance.json](../../eval-author/references/rubric/artifact-configuration-provenance.json).
 
 **Methods and evidence:** Deterministic manifest/reference inventory and performed
 reviewer-access checks establish observed access and identity; independent source
@@ -95,7 +95,7 @@ says nothing about solver permissions or scoring correctness.
 ## provenance.grading-path — Grading-path identification
 
 Canonical definition: the `provenance.grading-path` entry in
-[artifact-configuration-provenance.json](artifact-configuration-provenance.json).
+[artifact-configuration-provenance.json](../../eval-author/references/rubric/artifact-configuration-provenance.json).
 
 **Methods and evidence:** Resolve explicit registrations, dispatch, entry points,
 and configuration deterministically; compare existing run metadata only when
@@ -110,7 +110,7 @@ not prove that it grades correctly or that a launcher actually selected it.
 ## provenance.grading-dependency-access — Grading dependency access
 
 Canonical definition: the `provenance.grading-dependency-access` entry in
-[artifact-configuration-provenance.json](artifact-configuration-provenance.json).
+[artifact-configuration-provenance.json](../../eval-author/references/rubric/artifact-configuration-provenance.json).
 
 **Methods and evidence:** Walk declared dependencies for the selected grading
 route and check reviewer access/version identity. Review unclear generated or
@@ -124,7 +124,7 @@ or award leakage-resistance credit from reviewer access.
 ## provenance.declared-configuration — Declared configuration identity
 
 Canonical definition: the `provenance.declared-configuration` entry in
-[artifact-configuration-provenance.json](artifact-configuration-provenance.json).
+[artifact-configuration-provenance.json](../../eval-author/references/rubric/artifact-configuration-provenance.json).
 
 **Methods and evidence:** Extract sourced configuration fields deterministically;
 review claim-specific implications of unknowns. A complete declaration and
@@ -138,7 +138,7 @@ settings. Materiality of an unknown field remains a review decision.
 ## provenance.observed-configuration — Observed configuration agreement
 
 Canonical definition: the `provenance.observed-configuration` entry in
-[artifact-configuration-provenance.json](artifact-configuration-provenance.json).
+[artifact-configuration-provenance.json](../../eval-author/references/rubric/artifact-configuration-provenance.json).
 
 **Methods and evidence:** Compare trusted run-bound observations with declarations
 and retain per-field matched, mismatched, and unobservable outcomes. Level 3
@@ -152,7 +152,7 @@ justified differences must bound the claim rather than disappear from the diff.
 ## provenance.runtime-route — Runtime route compatibility
 
 Canonical definition: the `provenance.runtime-route` entry in
-[artifact-configuration-provenance.json](artifact-configuration-provenance.json).
+[artifact-configuration-provenance.json](../../eval-author/references/rubric/artifact-configuration-provenance.json).
 
 **Methods and evidence:** Use authorized provider-owned manifest and adapter
 validation, retaining runtime identities and typed errors. Independent clean
@@ -166,7 +166,7 @@ checks are not provider validation or an end-to-end smoke pass.
 ## provenance.comparison-fairness — Comparison setup fairness
 
 Canonical definition: the `provenance.comparison-fairness` entry in
-[artifact-configuration-provenance.json](artifact-configuration-provenance.json).
+[artifact-configuration-provenance.json](../../eval-author/references/rubric/artifact-configuration-provenance.json).
 
 **Methods and evidence:** Produce a deterministic setup diff, then obtain
 scope-matched review of each material justification. Authorized matched
@@ -181,7 +181,7 @@ questions visible without starting an Audit workflow.
 ## provenance.solver-tool-access — Verify solver tool access
 
 Canonical definition: the `provenance.solver-tool-access` entry in
-[artifact-configuration-provenance.json](artifact-configuration-provenance.json).
+[artifact-configuration-provenance.json](../../eval-author/references/rubric/artifact-configuration-provenance.json).
 
 **Methods and evidence:** Review the required action/tool/permission map, compare
 exposed schemas and snapshots, and use authorized actual solver-role call,
@@ -195,7 +195,7 @@ of converting reviewer access or task reward into solver-readiness evidence.
 ## provenance.dependency-substitution — Inventory dependencies and substitution approval
 
 Canonical definition: the `provenance.dependency-substitution` entry in
-[artifact-configuration-provenance.json](artifact-configuration-provenance.json).
+[artifact-configuration-provenance.json](../../eval-author/references/rubric/artifact-configuration-provenance.json).
 
 **Methods and evidence:** Inventory observed real/replacement components, obtain
 scope-owner decisions, and match their allowed differences and revisions to
@@ -210,7 +210,7 @@ credit and does not authorize extra permissions.
 ## provenance.external-state — Control external state
 
 Canonical definition: the `provenance.external-state` entry in
-[artifact-configuration-provenance.json](artifact-configuration-provenance.json).
+[artifact-configuration-provenance.json](../../eval-author/references/rubric/artifact-configuration-provenance.json).
 
 **Methods and evidence:** Capture dependency pins, snapshots, or live-source/time/
 response identities; review live-state bounds and outcome relations. Authorized
@@ -225,7 +225,7 @@ and unresolved attribution rather than assigning full automated scores.
 ## provenance.evidence-revision-consistency — Evidence revision consistency
 
 Canonical definition: the `provenance.evidence-revision-consistency` entry in
-[artifact-configuration-provenance.json](artifact-configuration-provenance.json).
+[artifact-configuration-provenance.json](../../eval-author/references/rubric/artifact-configuration-provenance.json).
 
 **Methods and evidence:** Bind material task, scoring, configuration, runtime, and
 applicable ETHOS/obligation identities; compare retained evidence with current

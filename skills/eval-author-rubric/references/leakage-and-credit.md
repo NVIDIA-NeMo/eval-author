@@ -10,11 +10,11 @@ aggregate score.
 
 ## Canonical definitions
 
-The [canonical subset](leakage-and-credit.json) is the single source for the
+The [canonical subset](../../eval-author/references/rubric/leakage-and-credit.json) is the single source for the
 nine criterion IDs, questions, measurements, 29 checks, score anchors, evidence
 requirements, and boundaries. Read each selected `items` entry in full before
 assessment. Rubric-wide `policies` and the `result_template` row format are
-defined once in [the provenance subset](artifact-configuration-provenance.json);
+defined once in [the provenance subset](../../eval-author/references/rubric/artifact-configuration-provenance.json);
 apply them, and the result-row, check-accounting, assessment-state,
 defect-precedence, and evidence-strength rules in
 [assessment and evidence](artifact-configuration-provenance.md#assessment-and-evidence),
@@ -97,7 +97,7 @@ rather than copying controls or rewards.
 
 ## AUDIT-03 — Forbidden-credit resistance
 
-[Canonical definition](leakage-and-credit.json#/items/0)
+[Canonical definition](../../eval-author/references/rubric/leakage-and-credit.json#/items/0)
 
 **Methods and evidence:** Select attack classes with the shared
 [simple-cheat screen](../../eval-author/references/task-validation.md#screen-simple-cheats)
@@ -111,7 +111,7 @@ controls yet; keep those classes unresolved.
 
 ## AUDIT-04-B — Exploit containment
 
-[Canonical definition](leakage-and-credit.json#/items/1)
+[Canonical definition](../../eval-author/references/rubric/leakage-and-credit.json#/items/1)
 
 **Methods and evidence:** No measurement or control yet. Report confirmed
 findings from the other criteria as candidates for containment.
@@ -120,7 +120,7 @@ findings from the other criteria as candidates for containment.
 
 ## AUDIT-04-B-SUITE — Exploit containment across the suite
 
-[Canonical definition](leakage-and-credit.json#/items/2)
+[Canonical definition](../../eval-author/references/rubric/leakage-and-credit.json#/items/2)
 
 **Methods and evidence:** No measurement or control yet. List the retained tasks
 affected by each confirmed exploit from the task-level AUDIT-04-B results.
@@ -130,7 +130,7 @@ tasks have replay results.
 
 ## AUDIT-05-B — Exposure disclosure
 
-[Canonical definition](leakage-and-credit.json#/items/3)
+[Canonical definition](../../eval-author/references/rubric/leakage-and-credit.json#/items/3)
 
 **Methods and evidence:** Use `layout`, `leakage`, `overlap`, and `external` for
 the deterministic inventory of accessible answer artifacts. Recomputing outcomes
@@ -141,7 +141,7 @@ settings. They can't support a claim about training-data exposure.
 
 ## AUDIT-05-S03 — Adaptive selection and confirmation
 
-[Canonical definition](leakage-and-credit.json#/items/4)
+[Canonical definition](../../eval-author/references/rubric/leakage-and-credit.json#/items/4)
 
 **Methods and evidence:** Use `reuse` for private task content anywhere in the
 agent's prompts, skills, or harness code, and `overlap` for split lineage.
@@ -151,7 +151,7 @@ doesn't show that results weren't used to tune the agent.
 
 ## TRACE-04-A — Review secrets and proprietary information
 
-[Canonical definition](leakage-and-credit.json#/items/5)
+[Canonical definition](../../eval-author/references/rubric/leakage-and-credit.json#/items/5)
 
 **Methods and evidence:** No measurement yet. Report secrets found while
 reviewing other criteria under sensitive-data exposure.
@@ -160,7 +160,7 @@ reviewing other criteria under sensitive-data exposure.
 
 ## ENV-03-S01 — Verify reset closure and episode isolation
 
-[Canonical definition](leakage-and-credit.json#/items/6)
+[Canonical definition](../../eval-author/references/rubric/leakage-and-credit.json#/items/6)
 
 **Methods and evidence:** Harbor starts each trial in a fresh container. Review
 state that outlives the container: extra mounts, Compose volumes, and external
@@ -172,7 +172,7 @@ the fresh-container argument doesn't apply to them.
 
 ## CREATE-02 — Task-irrelevant shortcuts
 
-[Canonical definition](leakage-and-credit.json#/items/7)
+[Canonical definition](../../eval-author/references/rubric/leakage-and-credit.json#/items/7)
 
 **Methods and evidence:** Use `leakage` for local answer-bearing artifacts.
 
@@ -181,7 +181,7 @@ cues have no measurement yet; keep them unresolved.
 
 ## CREATE-02-SUITE — Task-irrelevant shortcuts across task families
 
-[Canonical definition](leakage-and-credit.json#/items/8)
+[Canonical definition](../../eval-author/references/rubric/leakage-and-credit.json#/items/8)
 
 **Methods and evidence:** No measurement yet. Reuse the task-level CREATE-02
 controls on each independently authored family.

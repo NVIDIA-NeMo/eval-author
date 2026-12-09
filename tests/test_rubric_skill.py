@@ -10,6 +10,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills/eval-author-rubric"
+DEFINITIONS = ROOT / "skills/eval-author/references/rubric"
 PLANNING_TICKET = re.compile(r"(?<![a-z0-9])" + "w" + r"(?:0[1-9]|1[01])(?![a-z0-9])", re.IGNORECASE)
 
 
@@ -37,7 +38,7 @@ def test_rubric_scope_and_single_table() -> None:
     assert "The rubric has 23 criteria, all scored in one table" in text
     for reference in ("artifact-configuration-provenance.md", "task-contract-authority.md", "leakage-and-credit.md"):
         assert f"references/{reference}" in text
-    assert "`scripts/rubric_evidence_scoring.py` is the only scorer" in text
+    assert "../eval-author/scripts/rubric_evidence_scoring.py" in text
     assert "Leave Audit reports unchanged" in text
 
 
@@ -92,7 +93,7 @@ METHOD_SLUGS = {
 @pytest.mark.parametrize("area", CANONICAL_AREAS)
 def test_rubric_canonical_source_preserves_criterion_checks_and_anchors(area: str) -> None:
     ids, check_count, keys = CANONICAL_AREAS[area]
-    data = json.loads((SKILL / f"references/{area}.json").read_text())
+    data = json.loads((DEFINITIONS / f"{area}.json").read_text())
     assert set(data) == keys, "Rubric-wide policies and result_template have one source"
     items = data["items"]
     assert [item["id"] for item in items] == ids
@@ -114,8 +115,8 @@ def test_rubric_canonical_source_preserves_criterion_checks_and_anchors(area: st
 
 @pytest.mark.parametrize("area", CANONICAL_AREAS)
 def test_rubric_reference_links_each_criterion_without_copying_anchors(area: str) -> None:
-    text = (SKILL / f"references/{area}.md").read_text()
-    items = json.loads((SKILL / f"references/{area}.json").read_text())["items"]
+    text = (SKILL / "references" / f"{area}.md").read_text()
+    items = json.loads((DEFINITIONS / f"{area}.json").read_text())["items"]
     sections = dict(re.findall(r"## (\S+) — ([\s\S]*?)(?=\n## |\Z)", text))
     assert set(sections) == {item["id"] for item in items}
     if area != "leakage-and-credit":
@@ -133,7 +134,7 @@ def test_rubric_reference_links_each_criterion_without_copying_anchors(area: str
 
 
 def test_provenance_reference_states_rubric_wide_assessment_rules() -> None:
-    text = (SKILL / "references/artifact-configuration-provenance.md").read_text()
+    text = (SKILL / "references" / "artifact-configuration-provenance.md").read_text()
     normalized = " ".join(text.split())
     for rule in (
         "E0 alone supports no numeric score",
@@ -173,7 +174,10 @@ def test_rubric_references_survive_copied_skill_install(tmp_path: Path) -> None:
 
     for name in ("eval-author", "eval-author-rubric"):
         shutil.copytree(ROOT / "skills" / name, tmp_path / name)
-    for document in (tmp_path / "eval-author-rubric").rglob("*.md"):
+    for document in (
+        *(tmp_path / "eval-author-rubric").rglob("*.md"),
+        *(tmp_path / "eval-author/references/rubric").rglob("*.md"),
+    ):
         for target in re.findall(r"\]\(([^)]+)\)", document.read_text()):
             assert not target.startswith(("http:", "https:"))
             path = target.split("#", 1)[0]
@@ -230,7 +234,7 @@ def test_rubric_dataset_contains_positive_and_negative_cases() -> None:
 
 
 def test_leakage_area_keeps_report_categories_apart() -> None:
-    text = (SKILL / "references/leakage-and-credit.md").read_text()
+    text = (SKILL / "references" / "leakage-and-credit.md").read_text()
     reports = text.split("## Reports", 1)[1].split("\n## ", 1)[0]
     for heading in (
         "Answer leakage",

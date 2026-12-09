@@ -10,13 +10,13 @@ same way to every task, whoever or whatever produced it. It has no aggregate sco
 
 ## Canonical definitions
 
-The [canonical subset](task-contract-authority.json) is the single source
+The [canonical subset](../../eval-author/references/rubric/task-contract-authority.json) is the single source
 for the three criterion IDs, original questions, measurements, nine checks, score
 anchors, evidence requirements, and boundaries. Criterion IDs name this area.
 Each check ID adds its method. The source rubric's IDs stay in each entry's `source`
 and `source_id` fields. Look up entries by ID, never by position. Read each
 selected entry in full before assessment. Rubric-wide `policies` and the `result_template` row
-format are defined once in [the provenance subset](artifact-configuration-provenance.json);
+format are defined once in [the provenance subset](../../eval-author/references/rubric/artifact-configuration-provenance.json);
 apply them here unchanged. Apply the result-row, check-accounting, assessment-state,
 defect-precedence, and evidence-strength rules in
 [assessment and evidence](artifact-configuration-provenance.md#assessment-and-evidence);
@@ -108,7 +108,7 @@ A citation that resolves to a selected artifact with role `scorer` fails as impl
 ## task-contract.clear-contract — Clear task contract
 
 Canonical definition: the `task-contract.clear-contract` entry in
-[task-contract-authority.json](task-contract-authority.json).
+[task-contract-authority.json](../../eval-author/references/rubric/task-contract-authority.json).
 
 **Methods and evidence:** Extract the goal, allowed actions, outputs, constraints,
 and assumptions from solver-visible material and compare each stated condition
@@ -125,7 +125,7 @@ does not establish clarity.
 ## task-contract.discoverable-requirements — Discoverable grading requirements
 
 Canonical definition: the `task-contract.discoverable-requirements` entry in
-[task-contract-authority.json](task-contract-authority.json).
+[task-contract-authority.json](../../eval-author/references/rubric/task-contract-authority.json).
 
 **Methods and evidence:** Map every material scored condition to a span the
 solver can read or reach, then count coverage and broken references against the
@@ -140,7 +140,7 @@ defect even when other rows are supported.
 ## task-contract.scoring-authority — Correctness and scoring authority
 
 Canonical definition: the `task-contract.scoring-authority` entry in
-[task-contract-authority.json](task-contract-authority.json).
+[task-contract-authority.json](../../eval-author/references/rubric/task-contract-authority.json).
 
 **Methods and evidence:** Record a correctness source for each expected result and
 each partial-credit, guardrail, entity-linkage, and protected-state rule.

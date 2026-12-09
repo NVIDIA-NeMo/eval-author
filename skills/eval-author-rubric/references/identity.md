@@ -77,7 +77,7 @@ pass. Do not turn content identity into an ownership or confidentiality claim.
 
 Select a retained packet with `criterion_evidence: {"artifact_id": "packet"}`.
 The packet and its cited sources must appear in `artifacts` with their exact
-digests. The [packet contract](../scripts/rubric_evidence_scoring.py) defines
+digests. The [packet contract](../../eval-author/scripts/rubric_evidence_scoring.py) defines
 criterion-specific inventories, JSON-pointer bindings and provenance fields.
 Unsupported IDs, malformed facts, changed sources and contradictory records fail
 closed. Select each criterion explicitly.
