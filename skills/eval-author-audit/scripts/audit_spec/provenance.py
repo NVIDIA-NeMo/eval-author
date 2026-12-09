@@ -12,6 +12,7 @@ from eval_author_shared.task_evidence import loads
 from rubric_evidence_scoring import (
     MAX_FACT_ROWS,
     ROBUSTNESS_POLICIES,
+    StaleDefinitionsEvidenceError,
     StaleTaskEvidenceError,
     UnavailableEvidenceError,
     assess_evidence,
@@ -550,7 +551,7 @@ def _revision_observation(
             complete = bool(material) and required <= set(links) and ethos_bound and revision_bound
             observation["sources"].append(source)
             lineage = record["lineage"]
-            if not lineage:
+            if not lineage and source in receipts:
                 continue
             current_keys.add(source)
             changed = bool(record["changed_dependencies"])
@@ -563,7 +564,9 @@ def _revision_observation(
             observation["rows"].append(
                 {
                     "id": source,
-                    "recorded_revision": value_digest({line["id"]: line["old"] for line in lineage}),
+                    "recorded_revision": value_digest({line["id"]: line["old"] for line in lineage})
+                    if lineage
+                    else None,
                     "current_revision": value_digest({line["id"]: line["new"] for line in lineage})
                     if settled
                     else None,
@@ -601,7 +604,7 @@ def _revision_observation(
         observation["reason"] = "The selected results match their bound task, verifier, and material source revisions."
         observation["next_action"] = "Retain corroboration of changed, unchanged, and historical evidence handling."
     elif observation["rows"]:
-        observation["reason"] = "Retained revisions were identified, but the available lineage is incomplete."
+        observation["reason"] = "The available lineage is incomplete for one or more retained results."
     return observation
 
 
@@ -630,6 +633,8 @@ def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
             )
         except StaleTaskEvidenceError:
             revisions["reason"] += " Earlier corroboration was excluded because the task revision changed."
+        except StaleDefinitionsEvidenceError:
+            revisions["reason"] += " Earlier corroboration was excluded because the rubric definitions changed."
         except UnavailableEvidenceError:
             revisions["reason"] += " Earlier corroboration was excluded because its source was changed or unavailable."
     definitions = canonical_definitions()
@@ -644,28 +649,30 @@ def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
         }
         retained = {fact["name"]: fact for fact in corroboration.get(ident, {}).get("fact_results", ())}
         reason, action = observation["reason"], observation["next_action"]
+        score, strength = score_criterion(ident, facts)
         review = retained.get(robustness)
         if review is not None:
             primary = retained.get(observation["fact"])
+            support = {by_id[ref["artifact_id"]] for ref in review["support"]}
+            refs.extend([by_id[review["source"]["artifact_id"]], *sorted(support)])
+            if primary is not None:
+                refs.append(by_id[primary["source"]["artifact_id"]])
             live_rows = {row["id"]: row for row in observation["rows"]}
             recorded_rows = {row["id"]: row for row in (primary["value"] or [])} if primary else {}
-            if primary is not None and live_rows and recorded_rows == live_rows:
-                support = {by_id[ref["artifact_id"]] for ref in review["support"]}
-                if external <= support:
-                    facts[robustness] = review["value"]
-                    refs.extend([by_id[review["source"]["artifact_id"]], *sorted(support)])
-                    refs.append(by_id[primary["source"]["artifact_id"]])
-            else:
+            if not live_rows or recorded_rows != live_rows:
                 reason += " Retained corroboration did not establish the same observations."
-                refs.append(by_id[review["source"]["artifact_id"]])
-                if primary:
-                    refs.append(by_id[primary["source"]["artifact_id"]])
-        score, strength = score_criterion(ident, facts)
-        if robustness in facts:
-            if score is not None:
-                reason = f"{reason} {definitions[ident]['scoring'][str(score)]}"
-            if score == 3:
-                action = "Retain the supporting records for the next audit."
+            elif not external <= support:
+                reason += " Retained corroboration omitted external sources used for this assessment."
+            else:
+                facts[robustness] = review["value"]
+                live_score = score
+                score, strength = score_criterion(ident, facts)
+                if score is not None and live_score is not None and score < live_score:
+                    reason = f"Retained corroboration identified a gap. {definitions[ident]['scoring'][str(score)]}"
+                    action = "Resolve the gap reported by the retained corroboration and repeat the check."
+                elif score == 3:
+                    reason = f"{reason} {definitions[ident]['scoring']['3']}"
+                    action = "Retain the supporting records for the next audit."
         results.append(
             Assessment(
                 criterion=ident,

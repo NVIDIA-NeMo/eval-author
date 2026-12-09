@@ -568,6 +568,10 @@ class StaleTaskEvidenceError(UnavailableEvidenceError):
     pass
 
 
+class StaleDefinitionsEvidenceError(UnavailableEvidenceError):
+    pass
+
+
 class EvidenceReader:
     def __init__(self, root: Path, selection: dict[str, Any]):
         self.root = root.absolute()
@@ -1062,10 +1066,15 @@ def assess_evidence(
             "items",
         },
     )
-    if packet["schema"] != "rubric-criterion-evidence-v1" or packet["definitions_digest"] != definitions_digest(
-        guidance=guidance
+    digest = packet["definitions_digest"]
+    if (
+        packet["schema"] != "rubric-criterion-evidence-v1"
+        or not isinstance(digest, str)
+        or not re.fullmatch(r"[a-f0-9]{64}", digest)
     ):
-        raise ValueError("unsupported or stale criterion definitions")
+        raise ValueError("unsupported criterion evidence schema or invalid definitions digest")
+    if digest != definitions_digest(guidance=guidance):
+        raise StaleDefinitionsEvidenceError("stale criterion definitions")
     scope = packet["assessment_scope"]
     if scope not in ("recorded-evidence-assessment", "synthetic-scoring-demonstration"):
         raise ValueError("invalid assessment scope")

@@ -257,6 +257,10 @@ def test_audit_rejects_unselected_external_artifact_before_reading(task_review, 
         (True, "support"),
         (False, "conflict"),
         (False, "missing-primary"),
+        (False, "stale-definitions"),
+        (False, "malformed-definitions"),
+        (False, "failed-review"),
+        (False, "uncovered-external"),
     ],
 )
 def test_audit_corroboration_requires_matching_current_facts(task_review, same_actor, change):
@@ -273,7 +277,20 @@ def test_audit_corroboration_requires_matching_current_facts(task_review, same_a
         }
         for path in paths
     ]
-    facts = {**robustness_for(ACCESS)}
+    if change == "uncovered-external":
+        external = root / "extra-input.json"
+        external.write_text(json.dumps({"input": "required"}))
+        inventory.append(
+            {
+                "id": external.name,
+                "access": "accessible",
+                "revision": content.sha(external.read_bytes()),
+                "inspection_effect": "none",
+            }
+        )
+    facts = robustness_for(ACCESS)
+    if change == "failed-review":
+        facts["inventory_reconstruction"][0]["observed"] = "inventory_incomplete"
     if change != "missing-primary":
         facts["task_artifacts"] = facts_for(ACCESS, 0)["task_artifacts"] if change == "conflict" else inventory
     if same_actor:
@@ -285,11 +302,21 @@ def test_audit_corroboration_requires_matching_current_facts(task_review, same_a
     subject.update(
         path=task.relative_to(root).as_posix(), digest=native_revision, revision=native_revision, evidence=[]
     )
+    if change == "uncovered-external":
+        add_artifact(root, selection, "extra-input", {"input": "required"}, role="task_artifact")
     add_artifact(root, selection, "review-support", {"inventory": inventory})
-    rewrite(root, selection, "facts", lambda document: document["subject"].update(digest=native_revision))
+
+    def bind_subject(document):
+        document["subject"]["digest"] = native_revision
+        if change == "stale-definitions":
+            document["definitions_digest"] = "0" * 64
+        elif change == "malformed-definitions":
+            document["definitions_digest"] = "malformed"
+
+    rewrite(root, selection, "facts", bind_subject)
 
     def rebind_packet(document):
-        document["subject"]["digest"] = native_revision
+        bind_subject(document)
         for fact in document["items"][0]["facts"].values():
             fact["support"][0] = {
                 "artifact_id": "review-support",
@@ -301,7 +328,26 @@ def test_audit_corroboration_requires_matching_current_facts(task_review, same_a
     for index, record in enumerate(row for row in selection["artifacts"] if row is not subject):
         _bind_source(content, root, data, record["path"], f"S{50 + index}")
     _save_selection(content, root, data, selection)
-    result = _assessment(load(fixture))[ACCESS]
+    if change == "malformed-definitions":
+        with pytest.raises(content.ContentError, match="invalid definitions digest"):
+            load(fixture)
+        return
+    report = _assessment(load(fixture))
+    result = report[ACCESS]
+    if change == "stale-definitions":
+        assert (result["score"], result["strength"]) == (2, "E2")
+        assert "rubric definitions changed" in report[REVISION]["reason"]
+        return
+    if change == "failed-review":
+        assert (result["score"], result["strength"]) == (1, "E2")
+        assert result["reason"].startswith("Retained corroboration identified a gap.")
+        assert "Resolve the gap" in result["next_action"]
+        return
+    if change == "uncovered-external":
+        assert (result["score"], result["strength"]) == (2, "E2")
+        assert "omitted external sources" in result["reason"]
+        assert {"facts.json", "review-support.json", "extra-input.json"} <= set(result["sources"])
+        return
     if change in {"conflict", "missing-primary"}:
         assert (result["score"], result["strength"]) == (2, "E2")
         assert "did not establish the same observations" in result["reason"]
