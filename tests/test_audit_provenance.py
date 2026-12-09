@@ -357,22 +357,34 @@ def test_native_route_is_independent_of_selected_extras(task_review, os, missing
         assert (task / native).relative_to(root).as_posix() in rows[ROUTE]["sources"]
 
 
-def test_multistep_route_uses_step_launchers_before_shared_fallback(task_review):
+@pytest.mark.parametrize(
+    ("step_launchers", "shared_launcher", "expected"),
+    [
+        (True, True, {"steps/start/tests/test.sh", "steps/finish/tests/test.sh"}),
+        (False, True, {"tests/test.sh"}),
+        (False, False, set()),
+    ],
+)
+def test_multistep_route_uses_step_launchers_before_shared_fallback(
+    task_review, step_launchers, shared_launcher, expected
+):
     fixture, data, task = task_review
     content, _, root = fixture
     (task / "task.toml").write_text('[[steps]]\nname = "start"\n\n[[steps]]\nname = "finish"\n')
+    if not shared_launcher:
+        (task / "tests/test.sh").unlink()
     for name in ("start", "finish"):
         directory = task / "steps" / name
         (directory / "tests").mkdir(parents=True)
         (directory / "instruction.md").write_text(f"Instructions for {name}.")
-        (directory / "tests/test.sh").write_text("# step verifier fixture\n")
+        (directory / "tests/verifier.py").write_text("# helper file\n")
+        if step_launchers:
+            (directory / "tests/test.sh").write_text("# step verifier fixture\n")
     _bind_task(content, root, data)
     row = _assessment(load(fixture, data))[ROUTE]
-    assert row["score"] == 1
-    actual = {path for path in row["sources"] if path.endswith("/tests/test.sh")}
-    assert actual == {
-        (task / f"steps/{step}/tests/test.sh").relative_to(root).as_posix() for step in ("start", "finish")
-    }
+    assert row["score"] == (1 if expected else None)
+    actual = {path for path in row["sources"] if "/tests/" in path}
+    assert actual == {(task / path).relative_to(root).as_posix() for path in expected}
 
 
 def test_edited_derived_provenance_points_to_evidence(task_review):

@@ -249,9 +249,10 @@ def _native_entries(
         if row["access"] != "missing":
             inspected.append(row)
             break
-    extension = _observe_access(root, f"{directory}/tests/verifier.py")
-    if extension["access"] != "missing":
-        inspected.append(extension)
+    if step is None:
+        extension = _observe_access(root, f"{task}/tests/verifier.py")
+        if extension["access"] != "missing":
+            inspected.append(extension)
     return inspected or [_access_fact(f"{directory}/tests/{name}", None, "unresolved")]
 
 
