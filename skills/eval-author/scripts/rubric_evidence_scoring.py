@@ -11,7 +11,7 @@ canonical_definitions() returns the unchanged canonical anchors and checks.
 Version 1 packet contract (no caller-supplied scores):
   schema: 'rubric-criterion-evidence-v1'
   subject: {artifact_id: selected task ID, digest: exact SHA256}
-  definitions_digest: definitions_digest()
+  definitions_digest: definitions_digest(guidance=...) for the consuming workflow
   assessment_scope: 'recorded-evidence-assessment' OR
                     'synthetic-scoring-demonstration'
   items: [{item_id: canonical ID, facts: {FACT_NAME: {
@@ -19,6 +19,10 @@ Version 1 packet contract (no caller-supplied scores):
     source: {artifact_id: ID, pointer: '/facts/name', digest: value_digest(value)},
     support: [{artifact_id: ID, pointer: JSON_POINTER, digest: value_digest(value)}]
   }}}]
+Pass the eval-author-rubric references directory as guidance for standalone
+Rubric packets. Audit packets use definitions_digest() with no guidance. Use
+the same digest in the packet and every fact source.
+
 Each fact source must be JSON with schema='rubric-fact-source-v1', the same
 subject and definitions_digest, plus provenance={kind: 'synthetic'|'agent'|
 'human'|'tool', actor_id: nonempty string, activity: 'review'|'observation',

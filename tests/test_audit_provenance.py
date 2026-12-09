@@ -120,6 +120,7 @@ def test_ordinary_task_review_publishes_four_assessments_and_resumes(task_review
         ("caller-mismatch", (1, None)),
         ("retained-mismatch", (1, None)),
         ("unbound", (1, None)),
+        ("undeclared", (1, None)),
         ("missing", (1, 0)),
         ("denied", (1, 0)),
         ("incomplete", (1, 1)),
@@ -142,6 +143,9 @@ def test_audit_scores_declared_routes_using_approved_inputs(task_review, monkeyp
     if variant in {"wrong", "retained-mismatch"}:
         dispatch["expected_scorer"] = "other"
     (task / "dispatch.json").write_text(json.dumps(dispatch))
+    if variant != "undeclared":
+        with (task / "task.toml").open("a") as config:
+            config.write('\n[metadata]\ngrading_dispatch = "dispatch.json"\n')
     _bind_task(content, root, data)
     entry = _record(content, root, f"{directory}/dispatch.json", "dispatch", "config")
     verifier = _record(content, root, f"{directory}/verify.py", "verifier", "scorer")
@@ -185,6 +189,9 @@ def test_audit_scores_declared_routes_using_approved_inputs(task_review, monkeyp
     assert (rows[ROUTE]["score"], rows[DEPENDENCIES]["score"]) == scores
     assert rows[ROUTE]["strength"] in (None, "E2")
     assert rows[DEPENDENCIES]["strength"] in (None, "E2")
+    if variant == "undeclared":
+        assert "does not declare" in rows[ROUTE]["reason"]
+        assert not any(path.endswith("/dispatch.json") for path in rows[ROUTE]["sources"])
     if variant in {"missing", "denied"}:
         assert f"rules ({variant})" in rows[DEPENDENCIES]["reason"]
 
@@ -246,6 +253,8 @@ def test_audit_rejects_unselected_external_artifact_before_reading(task_review, 
         (False, "refreshed-selection"),
         (False, "support"),
         (True, "old-selection"),
+        (True, "refreshed-selection"),
+        (True, "support"),
         (False, "conflict"),
         (False, "missing-primary"),
     ],
@@ -322,17 +331,27 @@ def test_audit_corroboration_requires_matching_current_facts(task_review, same_a
     assert (root / "packet.json").read_bytes() == original
 
 
-@pytest.mark.parametrize("entry", ["parameterized-gym", "windows", "windows-shared-step"])
+@pytest.mark.parametrize(
+    "entry",
+    ["parameterized-gym", "parameterized-gym-with-plain", "windows", "windows-with-shell", "windows-shared-step"],
+)
 def test_supported_native_task_files_are_inventoried(task_review, entry):
     fixture, data, task = task_review
     content, _, root = fixture
-    if entry == "parameterized-gym":
-        (task / "instruction.md").unlink()
+    incidental = None
+    if entry.startswith("parameterized-gym"):
+        if entry == "parameterized-gym":
+            (task / "instruction.md").unlink()
+        incidental = "instruction.md"
         (task / "instruction.template.md").write_text("Read the task input.")
         (task / "tasks.jsonl").write_text('{"task_id": "sample"}\n')
         expected = ("instruction.template.md", "tasks.jsonl")
     else:
-        (task / "tests/test.sh").unlink()
+        if entry == "windows-with-shell":
+            (task / "task.toml").write_text('[environment]\nos = "windows"\n')
+            incidental = "tests/test.sh"
+        else:
+            (task / "tests/test.sh").unlink()
         (task / "tests/test.bat").write_text("@echo off\n")
         expected = ("tests/test.bat",)
         if entry == "windows-shared-step":
@@ -344,6 +363,8 @@ def test_supported_native_task_files_are_inventoried(task_review, entry):
     row = _assessment(load(fixture, data))[ACCESS]
     assert row["score"] == 2, row["reason"]
     assert all(any(path.endswith(name) for path in row["sources"]) for name in expected)
+    if incidental is not None:
+        assert not any(path.endswith(incidental) for path in row["sources"])
 
 
 def test_edited_derived_provenance_points_to_evidence(task_review):
