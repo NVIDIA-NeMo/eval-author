@@ -115,17 +115,19 @@ def _task_inventory(model: Content, task: dict[str, Any]) -> Observation:
 
 
 def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[dict[str, Any]]:
+    environment = config.get("environment")
+    os = environment.get("os") if isinstance(environment, dict) else None
     steps = config.get("steps")
     if steps is None or steps == []:
-        instruction = _observe_access(root, f"{task}/instruction.md")
-        instructions = [instruction]
-        if instruction["access"] == "missing":
-            parameterization = [
-                _observe_access(root, f"{task}/{name}") for name in ("tasks.jsonl", "instruction.template.md")
-            ]
-            if all(row["access"] != "missing" for row in parameterization):
-                instructions = parameterization
-        return [*instructions, *_native_entries(root, task)]
+        parameterization = [
+            _observe_access(root, f"{task}/{name}") for name in ("tasks.jsonl", "instruction.template.md")
+        ]
+        instructions = (
+            parameterization
+            if all(row["access"] != "missing" for row in parameterization)
+            else [_observe_access(root, f"{task}/instruction.md")]
+        )
+        return [*instructions, *_native_entries(root, task, os=os)]
     names = [step.get("name") for step in steps if isinstance(step, dict)] if isinstance(steps, list) else []
     if (
         not names
@@ -141,19 +143,20 @@ def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[di
             for name in names
             for row in (
                 _observe_access(root, f"{task}/steps/{name}/instruction.md"),
-                *_native_entries(root, f"{task}/steps/{name}", shared_task=task),
+                *_native_entries(root, f"{task}/steps/{name}", os=os, shared_task=task),
             )
         }.values()
     )
 
 
-def _native_entries(root: Path, task: str, *, shared_task: str | None = None) -> list[dict[str, Any]]:
+def _native_entries(root: Path, task: str, *, os: str | None, shared_task: str | None = None) -> list[dict[str, Any]]:
     inspected = []
     for directory in (task, shared_task):
         if directory is None:
             continue
-        shell = _observe_access(root, f"{directory}/tests/test.sh")
-        if shell["access"] == "missing":
+        name = "test.bat" if os == "windows" else "test.sh"
+        shell = _observe_access(root, f"{directory}/tests/{name}")
+        if shell["access"] == "missing" and os is None:
             shell = _observe_access(root, f"{directory}/tests/test.bat")
         if shell["access"] != "missing":
             inspected.append(shell)

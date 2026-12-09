@@ -67,17 +67,27 @@ def test_ordinary_task_review_publishes_provenance_and_resumes(task_review):
     assert renderer.refresh(resumed)["written"] is False
 
 
-@pytest.mark.parametrize("entry", ["parameterized-gym", "windows", "windows-shared-step"])
+@pytest.mark.parametrize(
+    "entry",
+    ["parameterized-gym", "parameterized-gym-with-plain", "windows", "windows-with-shell", "windows-shared-step"],
+)
 def test_supported_native_task_files_are_inventoried(task_review, entry):
     fixture, data, task = task_review
     content, _, root = fixture
-    if entry == "parameterized-gym":
-        (task / "instruction.md").unlink()
+    incidental = None
+    if entry.startswith("parameterized-gym"):
+        if entry == "parameterized-gym":
+            (task / "instruction.md").unlink()
+        incidental = "instruction.md"
         (task / "instruction.template.md").write_text("Read the task input.")
         (task / "tasks.jsonl").write_text('{"task_id": "sample"}\n')
         expected = ("instruction.template.md", "tasks.jsonl")
     else:
-        (task / "tests/test.sh").unlink()
+        if entry == "windows-with-shell":
+            (task / "task.toml").write_text('[environment]\nos = "windows"\n')
+            incidental = "tests/test.sh"
+        else:
+            (task / "tests/test.sh").unlink()
         (task / "tests/test.bat").write_text("@echo off\n")
         expected = ("tests/test.bat",)
         if entry == "windows-shared-step":
@@ -89,6 +99,8 @@ def test_supported_native_task_files_are_inventoried(task_review, entry):
     row = _assessment(load(fixture, data))[ACCESS]
     assert row["score"] == 2, row["reason"]
     assert all(any(path.endswith(name) for path in row["sources"]) for name in expected)
+    if incidental is not None:
+        assert not any(path.endswith(incidental) for path in row["sources"])
 
 
 def test_edited_derived_provenance_points_to_evidence(task_review):
