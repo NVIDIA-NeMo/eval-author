@@ -99,6 +99,7 @@ def test_ordinary_task_review_publishes_four_assessments_and_resumes(task_review
         < markdown.index("## Coverage report")
     )
     assert [row["score"] for row in _assessment(model).values()] == [2, 1, None, None]
+    assert "grading dependency graph" in _assessment(model)[DEPENDENCIES]["reason"]
     assert "| Task artifact access | 2 / 3 | E2 · Recorded |" in markdown
     assert "| Evidence revision consistency | Unassessed | Unavailable |" in markdown
     assert "Coverage was not measured" in markdown
@@ -115,12 +116,15 @@ def test_ordinary_task_review_publishes_four_assessments_and_resumes(task_review
     ("variant", "scores"),
     [
         ("resolved", (2, 2)),
+        ("relative-dispatch", (2, 2)),
         ("ambiguous", (None, None)),
         ("wrong", (0, None)),
         ("caller-mismatch", (1, None)),
         ("retained-mismatch", (1, None)),
         ("unbound", (1, None)),
+        ("mismatched-graph", (1, None)),
         ("undeclared", (1, None)),
+        ("undeclared-without-native-entry", (None, None)),
         ("missing", (1, 0)),
         ("denied", (1, 0)),
         ("incomplete", (1, 1)),
@@ -143,12 +147,17 @@ def test_audit_scores_declared_routes_using_approved_inputs(task_review, monkeyp
     if variant in {"wrong", "retained-mismatch"}:
         dispatch["expected_scorer"] = "other"
     (task / "dispatch.json").write_text(json.dumps(dispatch))
-    if variant != "undeclared":
+    if variant == "undeclared-without-native-entry":
+        (task / "tests/test.sh").unlink()
+    if not variant.startswith("undeclared"):
+        dispatch_path = "./dispatch.json" if variant == "relative-dispatch" else "dispatch.json"
         with (task / "task.toml").open("a") as config:
-            config.write('\n[metadata]\ngrading_dispatch = "dispatch.json"\n')
+            config.write(f'\n[metadata]\ngrading_dispatch = "{dispatch_path}"\n')
     _bind_task(content, root, data)
     entry = _record(content, root, f"{directory}/dispatch.json", "dispatch", "config")
     verifier = _record(content, root, f"{directory}/verify.py", "verifier", "scorer")
+    if variant == "mismatched-graph":
+        verifier["digest"] = "0" * 64
     selected = [entry, verifier]
     if variant != "unselected":
         selected.append(
@@ -171,7 +180,7 @@ def test_audit_scores_declared_routes_using_approved_inputs(task_review, monkeyp
             "route": {
                 "entrypoint": "dispatch",
                 "expected_scorer": "other" if variant in {"wrong", "caller-mismatch"} else "verifier",
-                "dependencies": graph,
+                "dependencies": {"verifier": []} if variant == "mismatched-graph" else graph,
             },
         },
     )
@@ -189,9 +198,18 @@ def test_audit_scores_declared_routes_using_approved_inputs(task_review, monkeyp
     assert (rows[ROUTE]["score"], rows[DEPENDENCIES]["score"]) == scores
     assert rows[ROUTE]["strength"] in (None, "E2")
     assert rows[DEPENDENCIES]["strength"] in (None, "E2")
-    if variant == "undeclared":
+    if variant.startswith("undeclared"):
         assert "does not declare" in rows[ROUTE]["reason"]
         assert not any(path.endswith("/dispatch.json") for path in rows[ROUTE]["sources"])
+        assert "metadata.grading_dispatch" in rows[ROUTE]["next_action"]
+        assert f"{directory}/task.toml" in rows[ROUTE]["sources"]
+        assert f"{directory}/task.toml" not in rows[DEPENDENCIES]["sources"]
+    if variant == "ambiguous":
+        assert f"{directory}/dispatch.json" in rows[ROUTE]["sources"]
+        assert f"{directory}/tests/test.sh" not in rows[ROUTE]["sources"]
+    if variant == "mismatched-graph":
+        assert f"{directory}/verify.py" not in rows[ROUTE]["sources"]
+        assert "cannot verify its identity" in rows[ROUTE]["reason"]
     if variant in {"missing", "denied"}:
         assert f"rules ({variant})" in rows[DEPENDENCIES]["reason"]
 
@@ -446,6 +464,62 @@ def test_supported_native_task_files_are_inventoried(task_review, entry):
         assert all(any(path.endswith(name) for path in row["sources"]) for name in expected)
     if incidental is not None:
         assert not any(path.endswith(incidental) for path in row["sources"])
+
+
+@pytest.mark.parametrize(
+    ("os", "missing_native", "native", "extra"),
+    [
+        ("Windows", False, "tests/test.bat", "tests/test.sh"),
+        ("linux", True, "tests/test.sh", "tests/test.bat"),
+    ],
+)
+def test_native_route_is_independent_of_selected_extras(task_review, os, missing_native, native, extra):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    (task / "task.toml").write_text(f'[environment]\nos = "{os}"\n')
+    (task / "tests/test.bat").write_text("@echo off\n")
+    if missing_native:
+        (task / native).unlink()
+    _bind_task(content, root, data)
+    before = _assessment(load(fixture, data))[ROUTE]
+    extra_path = (task / extra).relative_to(root).as_posix()
+    _save_selection(content, root, data, {"artifacts": [_record(content, root, extra_path, "extra", "task_artifact")]})
+    rows = _assessment(load(fixture))
+    assert extra_path in rows[ACCESS]["sources"]
+    assert extra_path not in rows[ROUTE]["sources"]
+    assert rows[ROUTE]["score"] == before["score"] == (None if missing_native else 1)
+    if not missing_native:
+        assert (task / native).relative_to(root).as_posix() in rows[ROUTE]["sources"]
+
+
+@pytest.mark.parametrize(
+    ("step_launchers", "shared_launcher", "expected"),
+    [
+        (True, True, {"steps/start/tests/test.sh", "steps/finish/tests/test.sh"}),
+        (False, True, {"tests/test.sh"}),
+        (False, False, set()),
+    ],
+)
+def test_multistep_route_uses_step_launchers_before_shared_fallback(
+    task_review, step_launchers, shared_launcher, expected
+):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    (task / "task.toml").write_text('[[steps]]\nname = "start"\n\n[[steps]]\nname = "finish"\n')
+    if not shared_launcher:
+        (task / "tests/test.sh").unlink()
+    for name in ("start", "finish"):
+        directory = task / "steps" / name
+        (directory / "tests").mkdir(parents=True)
+        (directory / "instruction.md").write_text(f"Instructions for {name}.")
+        (directory / "tests/verifier.py").write_text("# helper file\n")
+        if step_launchers:
+            (directory / "tests/test.sh").write_text("# step verifier fixture\n")
+    _bind_task(content, root, data)
+    row = _assessment(load(fixture, data))[ROUTE]
+    assert row["score"] == (1 if expected else None)
+    actual = {path for path in row["sources"] if "/tests/" in path}
+    assert actual == {(task / path).relative_to(root).as_posix() for path in expected}
 
 
 def test_edited_derived_provenance_points_to_evidence(task_review):
