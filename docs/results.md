@@ -11,7 +11,7 @@ Eval Author normally saves reports and evaluation artifacts in the repository yo
 
 ## Rubric table
 
-`rubric_table.py` writes one table with all 23 rubric criteria: `results.md`, `results.html` and `assessment.json`. Each row has its level (task or suite), score, evidence strength and the anchor its evidence met. Simulated evidence has strength E1. Recorded evidence has E2, or E3 when a different actor corroborates. `U` means Unassessed: the criterion's facts are missing.
+`rubric_table.py` writes one table with all 23 rubric criteria in `results.md`, `results.html` and `assessment.json`. Each row has its level (task or suite), score, evidence strength and the anchor its evidence met. Simulated evidence and cited task-contract defects have strength E1. Other recorded scores have E2, or E3 when a different actor corroborates. `U` means Unassessed. For a task-contract criterion eligible for level 2 or 3, the report flags when a task owner or user still needs to adjudicate the grading conditions.
 
 The [rubric base simulation](determinism-checks.md#rubric-base-simulation) writes this table for the refund base and each mutation under `<case>/table/`. Its `summary.html` shows the base table, what each mutation lowered and every score side by side; `summary.md` and `summary.json` hold the same scores. Each case's `simulated-premises.json` lists its simulated inputs.
 

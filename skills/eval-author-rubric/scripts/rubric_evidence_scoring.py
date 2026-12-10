@@ -33,11 +33,11 @@ must be success, failure, or null. Arbitrary equal text is rejected. Completed,
 same-revision failures lower acceptance (confirmed defect outcomes to zero);
 unrun/error/other-revision controls neither corroborate nor establish defects.
 
-Both scopes apply the same criterion predicates. A score of 2 needs the
-criterion's observed facts; 3 also needs completed corroborating controls by a
-different actor. Simulated rows get E1; recorded rows get E2, or E3 when
-corroborated. Facts are content-bound to selected artifacts; reviewer identities
-are recorded, not authenticated.
+Both scopes apply the same anchor predicates. Recorded task-contract evidence
+also requires a human adjudication for levels 2 and 3. See the task-contract
+reference for how to record it and interpret evidence strength. Facts are
+content-bound to selected artifacts; reviewer identities are recorded, not
+authenticated.
 """
 
 from __future__ import annotations
@@ -207,6 +207,12 @@ FACT_POLICIES.update(
         },
     }
 )
+
+TASK_CONTRACT_ADJUDICATION = {
+    "task-contract.clear-contract": ("contract_requirements", "human-review"),
+    "task-contract.discoverable-requirements": ("scored_conditions", "llm-judge"),
+    "task-contract.scoring-authority": ("scoring_authorities", "human-review"),
+}
 
 ROBUSTNESS_POLICIES = {
     "provenance.task-artifact-access": ("inventory_reconstruction", ("inventory",)),
@@ -1017,21 +1023,23 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
             raise ValueError("unknown criterion fact")
         facts: dict[str, Any] = {}
         fact_results = []
+        adjudication = TASK_CONTRACT_ADJUDICATION.get(ident)
+        adjudicator = None
+        stale_decision = False
         for name, record in item["facts"].items():
             _object(record, {"basis", "source", "support"})
             if record["basis"] not in ("recorded_judgment", "json_observation"):
                 raise ValueError("unsupported fact basis")
             value = reader.reference(record["source"])
-            source = _object(
-                reader.document(record["source"]["artifact_id"]),
-                {
-                    "schema",
-                    "subject",
-                    "definitions_digest",
-                    "provenance",
-                    "facts",
-                },
-            )
+            source_role = reader.records[record["source"]["artifact_id"]].get("role")
+            source = reader.document(record["source"]["artifact_id"])
+            source_fields = {"schema", "subject", "definitions_digest", "provenance", "facts"}
+            if source_role == "decision" and isinstance(source, dict) and "bindings" in source:
+                source_fields.add("bindings")
+            source = _object(source, source_fields)
+            bindings = source.get("bindings", {})
+            if not isinstance(bindings, dict):
+                raise ValueError("invalid decision source bindings")
             if (
                 source["schema"] != "rubric-fact-source-v1"
                 or source["subject"] != subject
@@ -1056,6 +1064,7 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
                 raise ValueError("missing underlying evidence")
             if record["source"]["pointer"] != "/facts/" + name:
                 raise ValueError("fact source pointer does not name the selected fact")
+            support_bindings = {}
             for support in record["support"]:
                 _object(support, {"artifact_id", "pointer", "digest"})
                 supported = reader.reference(support)
@@ -1068,7 +1077,24 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
                     raise ValueError("fact assertion cannot support itself")
                 if supported is None or supported == "" or supported == [] or supported == {}:
                     raise ValueError("empty underlying evidence")
+                support_bindings[support["artifact_id"]] = {
+                    "path": support_record["path"],
+                    "digest": support_record["digest"],
+                }
             _validate_fact(value, FACT_POLICIES[ident][name])
+            if (
+                adjudication
+                and name == adjudication[0]
+                and value
+                and record["basis"] == "recorded_judgment"
+                and provenance["kind"] == "human"
+                and provenance["activity"] == "review"
+                and source_role == "decision"
+            ):
+                stale_decision = bindings.get(name) != support_bindings
+                if stale_decision:
+                    continue
+                adjudicator = provenance["actor_id"]
             facts[name] = value
             fact_results.append(
                 {
@@ -1109,6 +1135,7 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
                 r["observed"] == ROBUSTNESS_OUTCOMES[ident][r["role"]][0]
                 and r["execution"] == "completed"
                 and r["scope"] == "same-task-revision"
+                and r["corroborating_actor"] != adjudicator
                 and (
                     ident in ("provenance.comparison-fairness", "provenance.evidence-revision-consistency")
                     or r["original_actor"] != r["corroborating_actor"]
@@ -1118,8 +1145,13 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
         ):
             candidate = 3
         synthetic = scope == "synthetic-scoring-demonstration"
-        # One rule for simulated and recorded evidence; only the label and strength differ.
-        score = candidate
+        review_missing = adjudication is not None and not synthetic and adjudicator is None and candidate in (2, 3)
+        score = None if review_missing else candidate
+        gaps = []
+        if review_missing or (stale_decision and score is None):
+            gaps.append("Record the user or task owner's adjudication of the cited grading conditions.")
+        elif score is None:
+            gaps.append("Required facts are missing; no anchor applies.")
         row = rows[ident]
         row.update(
             status="ASSESSED" if score is not None else "NOT_ASSESSED",
@@ -1134,7 +1166,7 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
             evidence_strength=None
             if score is None
             else "E1"
-            if synthetic
+            if synthetic or (adjudication is not None and score in (0, 1))
             else "E3"
             if score == 3 and all(r["original_actor"] != r["corroborating_actor"] for r in controls or [])
             else "E2",
@@ -1160,7 +1192,7 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
                 subject["artifact_id"],
                 *sorted({f["source"]["artifact_id"] for f in fact_results}),
             ],
-            remaining_gaps=[] if score is not None else ["Required facts are missing; no anchor applies."],
+            remaining_gaps=gaps,
         )
         row["limitations"].append(
             "Simulated evidence."
@@ -1168,10 +1200,15 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
             else "Facts are content-bound to selected artifacts; recorded reviewer identities are not authenticated."
         )
         for check in row["check_results"]:
+            recorded = bool(fact_results)
+            if adjudication and not synthetic and check["check_id"] == f"{ident}.{adjudication[1]}":
+                recorded = adjudicator is not None
+                if recorded:
+                    check["method"] = "human_review"
             check.update(
-                outcome="RECORDED" if fact_results else "NOT_ASSESSED",
+                outcome="RECORDED" if recorded else "NOT_ASSESSED",
                 execution_state="NOT_RUN",
-                evidence_refs=row["evidence_refs"],
+                evidence_refs=row["evidence_refs"] if recorded else [],
             )
     reader.revalidate()
     return rows
