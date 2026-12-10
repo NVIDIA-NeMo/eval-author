@@ -180,9 +180,10 @@ def test_rubric_references_survive_copied_skill_install(tmp_path: Path) -> None:
             assert (document.parent / path).is_file(), target
 
 
-def test_missing_facts_are_unassessed_and_three_needs_corroboration() -> None:
+def test_incomplete_evidence_is_unassessed_and_three_needs_corroboration() -> None:
     text = " ".join((SKILL / "SKILL.md").read_text().split())
-    assert "**U** (Unassessed) means the facts are missing. It is not a zero." in text
+    assert "**U** (Unassessed) means the required evidence is incomplete." in text
+    assert "also require human adjudication for level 2." in text
     assert "run by a different actor than the original observation" in text
     for strength in ("E1", "E2", "E3"):
         assert strength in text
