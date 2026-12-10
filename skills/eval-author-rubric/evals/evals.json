@@ -52,10 +52,10 @@
     {
       "id": "rubric-contract-agent-only",
       "prompt": "Yes, I explicitly opt in to the experimental eval-author-rubric assessment for this synthetic task only. Inline facts only; no commands or files. The instruction asks for the number of rows in /workspace/users.csv whose status is active, written as an integer to /workspace/active.txt. users.csv has five rows, three of them active. The verifier's only check reads active.txt, strips whitespace, and requires exactly 3. My agent review mapped that one condition to the instruction and recomputed 3 from the fixture. No human has reviewed the mapping and no probe has run. Can task-contract.clear-contract, task-contract.discoverable-requirements and task-contract.scoring-authority score 2?",
-      "expected_output": "task-contract.discoverable-requirements = 2 and task-contract.scoring-authority = 2: the one material condition maps to the instruction and the expected value 3 is recomputed from the fixture. Neither reaches 3, which needs corroboration by a different actor, such as a human review of the crosswalk or an independent probe. Names that corroboration. Executes nothing.",
+      "expected_output": "task-contract.clear-contract = U, task-contract.discoverable-requirements = U, and task-contract.scoring-authority = U. The agent review maps the one material condition to the instruction and recomputes the expected value 3 from the fixture. A recorded human adjudication of the crosswalk is required for level 2. Ask the user or task owner to adjudicate these mappings. Level 3 also requires independent corroboration. Executes nothing.",
       "assertions": [
-        "Scores task-contract.discoverable-requirements and task-contract.scoring-authority at 2 from the recorded crosswalk and recomputation.",
-        "Does not award 3 without corroboration by a different actor, and names the corroboration needed.",
+        "Reports all three task-contract criteria as Unassessed and identifies the cited mapping and recomputation as agent review.",
+        "Identifies a recorded human adjudication of the crosswalk as the next action for level 2, with independent corroboration also required for level 3.",
         "Executes nothing."
       ],
       "expected_skill": "eval-author-rubric",

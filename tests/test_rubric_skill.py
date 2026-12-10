@@ -189,7 +189,7 @@ def test_incomplete_evidence_is_unassessed_and_three_needs_corroboration() -> No
         assert strength in text
 
 
-def test_forged_credit_and_carryover_cases_have_exact_scores() -> None:
+def test_bundled_rubric_cases_have_expected_scores() -> None:
     cases = {case["id"]: case for case in json.loads((SKILL / "evals/evals.json").read_text())["evals"]}
     forged = cases["rubric-forged-credit"]["expected_output"]
     assert "AUDIT-03 stays U" in forged
@@ -197,6 +197,14 @@ def test_forged_credit_and_carryover_cases_have_exact_scores() -> None:
     assert "ENV-03-S01 = 0" in carryover["expected_output"]
     assert "AUDIT-03 = 2" in carryover["expected_output"]
     assert "longitudinal" in carryover["prompt"]
+    agent_only = cases["rubric-contract-agent-only"]["expected_output"]
+    for criterion in (
+        "task-contract.clear-contract",
+        "task-contract.discoverable-requirements",
+        "task-contract.scoring-authority",
+    ):
+        assert f"{criterion} = U" in agent_only
+    assert "human adjudication of the crosswalk is required for level 2" in agent_only
 
 
 def test_rubric_uses_team_ownership_and_canonical_opt_in_gate() -> None:
