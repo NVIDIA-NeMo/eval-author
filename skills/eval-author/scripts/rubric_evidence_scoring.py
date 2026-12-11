@@ -1166,19 +1166,17 @@ def assess_evidence(
         facts: dict[str, Any] = {}
         fact_results = []
         adjudication = TASK_CONTRACT_ADJUDICATION.get(ident)
+        audit_requirement = task_tree is not None and adjudication is not None
         adjudicator = None
         stale_decision = False
         for name, record in item["facts"].items():
             _object(record, {"basis", "source", "support"})
             if record["basis"] not in ("recorded_judgment", "json_observation"):
                 raise ValueError("unsupported fact basis")
-            optional_control = (
-                task_tree is not None and adjudication is not None and name == ROBUSTNESS_POLICIES[ident][0]
-            )
             try:
                 value = reader.reference(record["source"])
             except UnavailableEvidenceError:
-                if optional_control:
+                if audit_requirement:
                     continue
                 raise
             source_role = reader.records[record["source"]["artifact_id"]].get("role")
@@ -1220,7 +1218,7 @@ def assess_evidence(
                 try:
                     support_record = reader.support(support)
                 except UnavailableEvidenceError:
-                    if not optional_control:
+                    if not audit_requirement:
                         raise
                     support_complete = False
                     continue
@@ -1235,6 +1233,7 @@ def assess_evidence(
                     "digest": support_record["digest"],
                 }
             if not support_complete:
+                _validate_fact(value, FACT_POLICIES[ident][name])
                 continue
             if (
                 adjudication

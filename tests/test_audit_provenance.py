@@ -472,6 +472,51 @@ def test_invalid_requirement_review_points_to_its_field(task_review, ambiguous_r
     assert error["field"] == (field + ".contract_requirements.rows" if rule == "schema" else field)
 
 
+@pytest.mark.parametrize("case", ["missing-source", "missing-support", "invalid-rows-with-missing-support"])
+def test_missing_requirement_evidence_preserves_other_owner_decisions(task_review, case):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    scorer = importlib.import_module("rubric_evidence_scoring")
+    clear = "task-contract.clear-contract"
+    discoverable = "task-contract.discoverable-requirements"
+    facts = {**facts_for(clear, 2), **facts_for(discoverable, 2)}
+    if case == "invalid-rows-with-missing-support":
+        facts["scored_conditions"] = [{}]
+    selection = packet(root, scorer, clear, facts, synthetic=False, kind="human", role="decision")
+    revision = data["tasks"][0]["revision"]
+    _native_subject(selection, root, task, revision)
+    rule = add_artifact(root, selection, "rule", {"format": "JSON"}, "specification")
+    support = {"artifact_id": "rule", "pointer": None, "digest": rule["digest"]}
+    missing = _record(content, root, "missing.json", "missing", "evidence", access="missing")
+    missing["evidence"] = []
+    selection["artifacts"].append(missing)
+
+    def bind_decision(document):
+        document["subject"]["digest"] = revision
+        for name in facts:
+            document["bindings"][name] = {"rule": {"path": rule["path"], "digest": rule["digest"]}}
+
+    def bind_packet(document):
+        document["subject"]["digest"] = revision
+        selected = document["items"][0]["facts"]
+        for fact in selected.values():
+            fact["support"] = [support.copy()]
+        mapping = selected.pop("scored_conditions")
+        ref = mapping["source"] if case == "missing-source" else mapping["support"][0]
+        ref["artifact_id"] = "missing"
+        document["items"].append({"item_id": discoverable, "facts": {"scored_conditions": mapping}})
+
+    rewrite(root, selection, "facts", bind_decision)
+    rewrite(root, selection, "packet", bind_packet)
+    if case == "invalid-rows-with-missing-support":
+        with pytest.raises(ValueError, match="malformed criterion evidence object"):
+            scorer.assess_evidence(root, selection, task_tree=(task, revision))
+        return
+    assessed = scorer.assess_evidence(root, selection, task_tree=(task, revision))
+    assert (assessed[clear]["score"], assessed[clear]["evidence_strength"]) == (2, "E2")
+    assert assessed[discoverable]["score"] is None
+
+
 @pytest.mark.parametrize(
     "case,expected",
     [

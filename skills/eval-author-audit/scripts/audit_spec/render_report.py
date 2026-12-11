@@ -1103,6 +1103,11 @@ def publish_suite_report(repo: Path) -> dict:
     except (suite_report.ReportError, OSError, UnicodeError, RecursionError) as exc:
         # The audit report is already published; a suite report failure is reported, never hidden.
         return {"suite_report": None, "suite_report_error": str(exc)}
+    if data["audit"] is None:
+        return {
+            "suite_report": None,
+            "suite_report_error": f"The HTML Audit tab could not include the audit. Read the full report in {OUTPUT}.",
+        }
     return {
         "suite_report": suite_report.REPORT_HTML,
         "suite_report_complete": data["inventory"]["complete"],

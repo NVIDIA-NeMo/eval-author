@@ -599,6 +599,16 @@ def test_refresh_changes_only_generated_audit_and_is_idempotent(audit_report):
     assert not (root / ".eval-author/.working/audit/history").exists()
 
 
+def test_audit_exceeding_html_read_limit_links_to_markdown(audit_report, monkeypatch):
+    _, renderer, root = audit_report
+    monkeypatch.setattr(renderer.suite_report, "MAX_AUDIT_BYTES", 1024)
+    result = renderer.refresh(load(audit_report))
+    assert result["suite_report"] is None
+    assert result["report"] in result["suite_report_error"]
+    assert "## Task requirements" in (root / result["report"]).read_text()
+    assert (root / renderer.suite_report.REPORT_HTML).is_file()
+
+
 def test_direct_markdown_edits_refuse_refresh_show_diff_and_name_field(audit_report):
     content, renderer, root = audit_report
     model = load(audit_report)
