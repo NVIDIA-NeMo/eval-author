@@ -1023,6 +1023,24 @@ def score_criterion(ident: str, facts: dict[str, Any], *, simulated: bool = Fals
     return score, strength
 
 
+def score_recorded_primary(
+    ident: str, primary: dict[str, Any], checks: list[dict[str, Any]]
+) -> tuple[int | None, str | None]:
+    """Score the primary task-contract fact and adjudication validated by assess_evidence, without its controls."""
+    name, suffix = TASK_CONTRACT_ADJUDICATION[ident]
+    owner_recorded = any(
+        check["check_id"] == f"{ident}.{suffix}"
+        and check["method"] == "human_review"
+        and check["outcome"] == "RECORDED"
+        for check in checks
+    )
+    adjudicator = primary["provenance"]["actor_id"] if owner_recorded else None
+    score, strength, _ = _score_reviewed_criterion(
+        ident, {name: primary["value"]}, simulated=False, adjudicator=adjudicator
+    )
+    return score, strength
+
+
 def _score_reviewed_criterion(
     ident: str, facts: dict[str, Any], *, simulated: bool, adjudicator: str | None
 ) -> tuple[int | None, str | None, bool]:
@@ -1148,13 +1166,19 @@ def assess_evidence(
         facts: dict[str, Any] = {}
         fact_results = []
         adjudication = TASK_CONTRACT_ADJUDICATION.get(ident)
+        audit_requirement = task_tree is not None and adjudication is not None
         adjudicator = None
         stale_decision = False
         for name, record in item["facts"].items():
             _object(record, {"basis", "source", "support"})
             if record["basis"] not in ("recorded_judgment", "json_observation"):
                 raise ValueError("unsupported fact basis")
-            value = reader.reference(record["source"])
+            try:
+                value = reader.reference(record["source"])
+            except UnavailableEvidenceError:
+                if audit_requirement:
+                    continue
+                raise
             source_role = reader.records[record["source"]["artifact_id"]].get("role")
             source = reader.document(record["source"]["artifact_id"])
             source_fields = {"schema", "subject", "definitions_digest", "provenance", "facts"}
@@ -1189,8 +1213,15 @@ def assess_evidence(
             if record["source"]["pointer"] != "/facts/" + name:
                 raise ValueError("fact source pointer does not name the selected fact")
             support_bindings = {}
+            support_complete = True
             for support in record["support"]:
-                support_record = reader.support(support)
+                try:
+                    support_record = reader.support(support)
+                except UnavailableEvidenceError:
+                    if not audit_requirement:
+                        raise
+                    support_complete = False
+                    continue
                 if any(
                     support_record["path"] == reader.records[ident]["path"]
                     or support_record["digest"] == reader.records[ident]["digest"]
@@ -1201,6 +1232,9 @@ def assess_evidence(
                     "path": support_record["path"],
                     "digest": support_record["digest"],
                 }
+            if not support_complete:
+                _validate_fact(value, FACT_POLICIES[ident][name])
+                continue
             if (
                 adjudication
                 and name == adjudication[0]

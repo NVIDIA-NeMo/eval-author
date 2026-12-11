@@ -10,8 +10,106 @@ from pathlib import Path
 
 import pytest
 from audit_fixtures import bound_gap
-from test_audit_report_content import EXAMPLE, SCRIPTS, assert_markdown_links, example_data, save
+from test_audit_report_content import EXAMPLE, SCRIPTS, assert_markdown_links, example_data, load, save
+from test_audit_report_content import audit_report as audit_report
 from test_audit_verifier_evidence import panel as panel
+from test_rubric_example_fixtures import fixture_module
+
+
+@pytest.mark.parametrize("mutation,expected", [("hidden-completion", [0, 1, 0]), ("base", [None, None, None])])
+def test_requirement_inspection_in_the_published_refund_audit(audit_report, mutation, expected):
+    content, renderer, root = audit_report
+    fixture_module().materialize(root / "refund", mutation)
+    task = root / "refund/assessment/task"
+    revision = content.core_module().task_evidence.task_digest(task)
+    data = example_data(root)
+    names = {"SGrade": "tests/refund_scorer.py", "SPublic": "instruction.md", "SContract": "environment/contract.json"}
+    sources = {}
+    for ref, name in names.items():
+        source = task / name
+        sources[ref] = content.sha(source.read_bytes())
+        data["sources"].append(
+            dict(id=ref, kind="document", path=source.relative_to(root).as_posix(), sha256=sources[ref])
+        )
+    relative = task.relative_to(root).as_posix()
+    data["sources"].append(dict(id="SRefund", kind="task", path=relative, sha256=revision))
+    assert "one optional point" in (task / names["SPublic"]).read_text()
+    assert "completion_signal" not in json.loads((task / names["SContract"]).read_text())["scoring"]["mandatory"]
+    gating = '+ ["completion_signal"]' in (task / names["SGrade"]).read_text()
+    public = "Completion is optional."
+    enforced = "Completion is mandatory." if gating else public
+    action = "Should an otherwise valid refund retain its credit when it omits completion?"
+    facts = {
+        "contract_requirements": dict(
+            public_requirement=public,
+            scorer_requirement=enforced,
+            interpretation="public",
+            resolution="prevents_grading" if gating else "resolved",
+        ),
+        "scored_conditions": dict(
+            condition=enforced,
+            authority=public,
+            solver_access="accessible",
+            mapping="disputed" if gating else "supported",
+        ),
+        "scoring_authorities": dict(
+            expected=enforced,
+            authoritative=public,
+            obligation=enforced,
+            semantics="contradicted" if gating else "resolved",
+        ),
+    }
+    review = {
+        name: dict(
+            reviewer="audit-agent",
+            task_revision=revision,
+            sources=sources,
+            rows=[dict(id="completion", **row)],
+            reason=f"Instruction lines 57–59 make completion optional. The verifier applies the gate at lines 325–327. {enforced}",
+            next_action="Correct the completion gate." if gating else action,
+        )
+        for name, row in facts.items()
+    }
+    data["tasks"].append(
+        dict(
+            id="TRefund",
+            source="SRefund",
+            revision=revision,
+            title="Refund",
+            behavior="Process a refund.",
+            notes=[],
+            run_ids=[],
+            requirement_review=review,
+        )
+    )
+    model = load(audit_report, data)
+    result = renderer.refresh(model)
+    assert "suite_report_error" not in result
+    assert set(model.requirements) == {"T1", "TRefund"}
+    rows = model.requirements["TRefund"]
+    assert [r["score"] for r in rows] == expected
+    assert [r["strength"] for r in rows] == (["E1"] * 3 if gating else [None] * 3)
+    outstanding = [r for r in result["unassessed_requirements"] if r["task"] == relative]
+    assert outstanding == (
+        [] if gating else [dict(task=relative, criterion=r["title"], next_action=action) for r in rows]
+    )
+    for path in (result["report"], ".eval-author/report.html"):
+        published = (root / path).read_text()
+        assert all(r["title"] in published for r in rows)
+        assert ("Correct the completion gate." if gating else action) in published
+
+    # Rebinding the public source after an edit cannot make a historical judgment current.
+    instruction = task / names["SPublic"]
+    instruction.write_text("Completion is now mandatory.")
+    with pytest.raises(content.ContentError, match="source bytes changed"):
+        load(audit_report)
+    for source in data["sources"]:
+        if source["id"] == "SPublic":
+            source["sha256"] = content.sha(instruction.read_bytes())
+        if source["id"] == "SRefund":
+            source["sha256"] = data["tasks"][-1]["revision"] = content.core_module().task_evidence.task_digest(task)
+    stale = load(audit_report, data).requirements["TRefund"]
+    assert all(r["score"] is None and "changed" in r["reason"] for r in stale)
 
 
 @pytest.fixture
@@ -238,6 +336,8 @@ def test_bound_measurements_compute_coverage_and_stale_evidence_blocks_render(
     save(tmp_path, data)
     model = content.load(Path("report-content.json"), tmp_path)
     report = renderer.render(model)[0].decode()
+    assert "## Task requirements" in report
+    assert len(model.requirements["T1"]) == 3
     assert "Not demonstrated" in report
     assert "Coverage of tools is unmeasured." not in report
     assert "Coverage of capabilities and failure cases is unmeasured." not in report

@@ -401,6 +401,14 @@ to affect the score. A row can link to earlier evidence and say why it was
 invalidated. Both Audit approaches assess provenance independently of coverage
 measurement.
 
+### Task requirements
+
+Audit scores each selected task for clarity, discoverability of its requirements,
+and agreement between its verifier and the source of its expected results.
+Each **Unassessed** row names the missing evidence or owner decision. The findings
+message gives the number of affected tasks and a concrete next action. You can
+reply after Audit finishes.
+
 ### Identity-aware coverage results
 
 When measurement uses the paired

@@ -588,6 +588,10 @@ incomplete; a file write alone does not prove completion.
 The report remains the sole review document, with its established label and
 verified section links. The agent ends the turn; it must not begin a proposal workflow while waiting.
 
+Repeat the findings handoff with 34 tasks and three distinct Unassessed actions
+per task. Verify the conclusion names 34 affected tasks, gives one concrete action,
+and directs the user to all 102 actions under Task requirements in the linked report.
+
 **Reply:** “That reset test mapping is incorrect: it only covers verified users.
 Please correct the mapping and explain the remaining unauthorized-reset gap.”
 

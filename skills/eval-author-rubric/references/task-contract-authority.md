@@ -3,7 +3,7 @@
 
 # Task contract and scoring authority
 
-**Experimental; selected-area opt-in only.** Follow the [skill gate and scope
+Ordinary Audit applies these criteria during verifier inspection. For the standalone experimental assessment, follow the [skill gate and scope
 selection](../SKILL.md#opt-in-gate). This validity area asks whether every scored
 condition and expected result in a task has legitimate authority. Apply it the
 same way to every task, whoever or whatever produced it. It has no aggregate score.

@@ -361,7 +361,12 @@ those as the content to review; do not ask the user to reapprove intended checks
 
 Record the findings in state, set `journey_status.audit` to `complete` if
 `audit.complete` is true, then run the history snapshot once. Finish this work
-before rendering `audit_findings`. Send its returned Markdown as the entire
+before rendering `audit_findings`. When `unassessed_requirements` is nonempty,
+use `conclusion` to say how many distinct tasks have Unassessed requirements.
+Name one affected task and its concrete next action, then point to **Task
+requirements** in the linked report for all outstanding actions. Keep the
+per-criterion list in the report. Owner decisions are optional follow-up after
+completion. Send the returned Markdown as the entire
 final response under the [unchanged-output contract](../../eval-author/references/conversation-rendering.md),
 then end the turn; do not replace it with a separately written summary.
 It asks no approval question and saves no pending checkpoint. A user correction

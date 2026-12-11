@@ -473,7 +473,7 @@ the Audit coverage report is introduced for guided review; other outputs are int
 | Report content (internal) | `.working/audit/report-content.json` | Validated authored narrative, mappings, recommendations, and source references |
 | Journey state (internal) | `.working/journey-state.json` | Shared decisions, audit progress, and resumption |
 
-Run the [artifact provenance assessment](references/provenance.md) as part of ordinary Audit for every selected task.
+During ordinary Audit, assess each selected task’s [artifact provenance](references/provenance.md) and [task requirements](references/coverage-report.md#inspect-verifier-behavior-and-retained-controls).
 
 For a full audit, create the Audit coverage report with the validated Audit
 specification, refresh it after measurement, and update it for final review.

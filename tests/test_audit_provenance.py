@@ -53,6 +53,12 @@ def _save_selection(content, root, data, selection):
     save(root, data)
 
 
+def _native_subject(selection, root, task, revision):
+    subject = next(row for row in selection["artifacts"] if row["role"] == "task")
+    subject.update(path=task.relative_to(root).as_posix(), digest=revision, revision=revision, evidence=[])
+    return subject
+
+
 def _record(content, root, path, ident, role, *, access="available", ref=None):
     revision = content.sha((root / path).read_bytes()) if access == "available" else None
     evidence = ref or {"path": path, "digest": revision}
@@ -260,8 +266,9 @@ def test_audit_rejects_unselected_external_artifact_before_reading(task_review, 
         return read(repo, name, *args)
 
     monkeypatch.setattr(provenance, "read_selected", selected_read)
-    with pytest.raises(content.ContentError, match="Select each external provenance source"):
+    with pytest.raises(content.ContentError, match="Select each external provenance source") as caught:
         load(fixture)
+    assert caught.value.errors[0]["field"] == "content.tasks[0].provenance_selection"
 
 
 @pytest.mark.parametrize(
@@ -319,10 +326,7 @@ def test_audit_corroboration_requires_matching_current_facts(task_review, same_a
             row["corroborating_actor"] = row["original_actor"]
     selection = packet(root, scorer, ACCESS, facts, synthetic=False)
     native_revision = data["tasks"][0]["revision"]
-    subject = next(row for row in selection["artifacts"] if row["role"] == "task")
-    subject.update(
-        path=task.relative_to(root).as_posix(), digest=native_revision, revision=native_revision, evidence=[]
-    )
+    subject = _native_subject(selection, root, task, native_revision)
     if external is not None:
         selection["artifacts"].append(_record(content, root, external.name, "extra-input", "task_artifact"))
     add_artifact(root, selection, "review-support", {"inventory": inventory})
@@ -407,6 +411,196 @@ def test_audit_corroboration_requires_matching_current_facts(task_review, same_a
     assert "Earlier corroboration was excluded" in reason
     assert ("changed or unavailable" if change == "support" else "task revision changed") in reason
     assert (root / "packet.json").read_bytes() == original
+
+
+@pytest.fixture
+def ambiguous_requirement(task_review):
+    _, data, _ = task_review
+    source = next(row for row in data["sources"] if row["id"] == "S4")
+    review = dict(
+        task_revision=data["tasks"][0]["revision"],
+        reviewer="audit-agent",
+        rows=facts_for("task-contract.clear-contract", 1)["contract_requirements"],
+        sources={"S4": source["sha256"]},
+        reason="The verifier leaves the accepted format ambiguous.",
+        next_action="Identify the accepted format.",
+    )
+    data["tasks"][0]["requirement_review"] = {"contract_requirements": review}
+    return review, source
+
+
+@pytest.mark.parametrize("access,score", [("available", 1), ("denied", None)])
+def test_ambiguous_contract_respects_task_source_access(task_review, ambiguous_requirement, access, score):
+    fixture, data, _ = task_review
+    content, _, root = fixture
+    _, source = ambiguous_requirement
+    record = _record(
+        content,
+        root,
+        source["path"],
+        "grader",
+        "scorer",
+        access=access,
+        ref={"path": source["path"], "digest": source["sha256"]},
+    )
+    _save_selection(content, root, data, {"artifacts": [record]})
+    assert load(fixture).requirements["T1"][0]["score"] == score
+
+
+@pytest.mark.parametrize(
+    "source_id,rows,rule",
+    [
+        ("SUnknown", None, "reference"),
+        ("S1", None, "reference"),
+        ("S4", [{}], "reference"),
+        ("S4", [], "schema"),
+        ("S4", [{}] * 257, "schema"),
+    ],
+    ids=["unknown-source", "wrong-source-kind", "invalid-fact", "empty-inventory", "oversized-inventory"],
+)
+def test_invalid_requirement_review_points_to_its_field(task_review, ambiguous_requirement, source_id, rows, rule):
+    fixture, data, _ = task_review
+    content, _, _ = fixture
+    review, _ = ambiguous_requirement
+    digest = next((row["sha256"] for row in data["sources"] if row["id"] == source_id), "0" * 64)
+    review.update(rows=rows, sources={source_id: digest})
+    with pytest.raises(content.ContentError) as caught:
+        load(fixture, data)
+    error = caught.value.errors[0]
+    field = "content.tasks[0].requirement_review"
+    assert error["rule"] == rule
+    assert error["field"] == (field + ".contract_requirements.rows" if rule == "schema" else field)
+
+
+@pytest.mark.parametrize("case", ["missing-source", "missing-support", "invalid-rows-with-missing-support"])
+def test_missing_requirement_evidence_preserves_other_owner_decisions(task_review, case):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    scorer = importlib.import_module("rubric_evidence_scoring")
+    clear = "task-contract.clear-contract"
+    discoverable = "task-contract.discoverable-requirements"
+    facts = {**facts_for(clear, 2), **facts_for(discoverable, 2)}
+    if case == "invalid-rows-with-missing-support":
+        facts["scored_conditions"] = [{}]
+    selection = packet(root, scorer, clear, facts, synthetic=False, kind="human", role="decision")
+    revision = data["tasks"][0]["revision"]
+    _native_subject(selection, root, task, revision)
+    rule = add_artifact(root, selection, "rule", {"format": "JSON"}, "specification")
+    support = {"artifact_id": "rule", "pointer": None, "digest": rule["digest"]}
+    missing = _record(content, root, "missing.json", "missing", "evidence", access="missing")
+    missing["evidence"] = []
+    selection["artifacts"].append(missing)
+
+    def bind_decision(document):
+        document["subject"]["digest"] = revision
+        for name in facts:
+            document["bindings"][name] = {"rule": {"path": rule["path"], "digest": rule["digest"]}}
+
+    def bind_packet(document):
+        document["subject"]["digest"] = revision
+        selected = document["items"][0]["facts"]
+        for fact in selected.values():
+            fact["support"] = [support.copy()]
+        mapping = selected.pop("scored_conditions")
+        ref = mapping["source"] if case == "missing-source" else mapping["support"][0]
+        ref["artifact_id"] = "missing"
+        document["items"].append({"item_id": discoverable, "facts": {"scored_conditions": mapping}})
+
+    rewrite(root, selection, "facts", bind_decision)
+    rewrite(root, selection, "packet", bind_packet)
+    if case == "invalid-rows-with-missing-support":
+        with pytest.raises(ValueError, match="malformed criterion evidence object"):
+            scorer.assess_evidence(root, selection, task_tree=(task, revision))
+        return
+    assessed = scorer.assess_evidence(root, selection, task_tree=(task, revision))
+    assert (assessed[clear]["score"], assessed[clear]["evidence_strength"]) == (2, "E2")
+    assert assessed[discoverable]["score"] is None
+
+
+@pytest.mark.parametrize(
+    "case,expected",
+    [
+        ("owner", 2),
+        ("corroborated", 3),
+        ("same-reviewer", 2),
+        ("unbound-control", 2),
+        ("unbound-missing-control", 2),
+        ("unbound-failed-control", 2),
+        ("unbound-ambiguous", 1),
+        ("unbound-agent-failure", None),
+        ("different-facts", None),
+        ("missing-support", None),
+    ],
+)
+def test_task_requirement_decision_applies_to_matching_inspection(task_review, case, expected):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    scorer = importlib.import_module("rubric_evidence_scoring")
+    criterion, name = "task-contract.clear-contract", "contract_requirements"
+    facts = facts_for(criterion, 1 if case == "unbound-ambiguous" else 2)
+    unbound_control = case.startswith("unbound-")
+    if case in {"corroborated", "same-reviewer"} or unbound_control:
+        facts.update(robustness_for(criterion))
+    if case in {"unbound-failed-control", "unbound-ambiguous", "unbound-agent-failure"}:
+        control = facts["boundary_solutions"][0]
+        control["observed"] = scorer.ROBUSTNESS_OUTCOMES[criterion][control["role"]][1]
+    kind = "agent" if case == "unbound-agent-failure" else "human"
+    selection = packet(root, scorer, criterion, facts, synthetic=False, kind=kind, role="decision")
+    revision = data["tasks"][0]["revision"]
+    _native_subject(selection, root, task, revision)
+    rule = add_artifact(root, selection, "grading-rule", {"required_format": "JSON"}, "specification")
+    _bind_source(content, root, data, rule["path"], "S50")
+    control_support = rule
+    if unbound_control:
+        control_support = add_artifact(root, selection, "control-output", {"run": "finished"})
+        if case == "unbound-missing-control":
+            (root / control_support["path"]).unlink()
+        else:
+            _bind_source(content, root, data, control_support["path"], "S53")
+    action = "Ask the task owner whether the specified JSON format is required."
+    review = {
+        "task_revision": revision,
+        "reviewer": "reviewer-b" if case == "same-reviewer" else "audit-agent",
+        "sources": {"S50": rule["digest"]},
+        "rows": [dict(row) for row in facts[name]],
+        "reason": "The inspected format rule requires JSON.",
+        "next_action": action,
+    }
+    data["tasks"][0]["requirement_review"] = {name: review}
+    if case == "owner":
+        agent_only = next(row for row in load(fixture, data).requirements["T1"] if row["criterion"] == criterion)
+        assert agent_only["score"] is None and agent_only["next_action"] == action
+    elif case == "different-facts":
+        review["rows"][0].update(public_requirement="CSV", scorer_requirement="CSV")
+    elif case == "missing-support":
+        ethos = next(row for row in data["sources"] if row["kind"] == "ethos")
+        review["sources"][ethos["id"]] = ethos["sha256"]
+
+    def bind_decision(document):
+        document["subject"]["digest"] = revision
+        document["bindings"][name] = {rule["id"]: {"path": rule["path"], "digest": rule["digest"]}}
+
+    def bind_packet(document):
+        document["subject"]["digest"] = revision
+        for key, fact in document["items"][0]["facts"].items():
+            source = rule if key == name else control_support
+            fact["support"] = [{"artifact_id": source["id"], "pointer": None, "digest": source["digest"]}]
+
+    rewrite(root, selection, "facts", bind_decision)
+    rewrite(root, selection, "packet", bind_packet)
+    if case == "unbound-missing-control":
+        control_support.update(access="missing", digest=None, revision=None, evidence=[])
+    _bind_source(content, root, data, "facts.json", "S51")
+    _bind_source(content, root, data, "packet.json", "S52")
+    _save_selection(content, root, data, selection)
+    assessed = next(row for row in load(fixture).requirements["T1"] if row["criterion"] == criterion)
+    assert (assessed["score"], assessed["strength"]) == (expected, {1: "E1", 2: "E2", 3: "E3", None: None}[expected])
+    if expected is not None and expected >= 2:
+        assert assessed["next_action"] != action
+        assert {"facts.json", rule["path"]} <= set(assessed["sources"])
+    else:
+        assert assessed["next_action"] == action
+    assert "control-output.json" not in assessed["sources"]
 
 
 @pytest.mark.parametrize(

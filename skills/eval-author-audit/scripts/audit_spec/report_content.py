@@ -188,6 +188,7 @@ class Content:
     evidence: list[dict] = field(default_factory=list)
     warnings: list[dict] = field(default_factory=list)
     provenance: dict[str, list[Assessment]] = field(default_factory=dict)
+    requirements: dict[str, list[Assessment]] = field(default_factory=dict)
 
     def source(self, identifier: str) -> Path:
         if identifier not in self.paths:
@@ -200,6 +201,16 @@ class Content:
             "validator_version": VERSION,
             "content_sha256": self.digest,
             "warnings": self.warnings,
+            "unassessed_requirements": [
+                {
+                    "task": self.sources[self.tasks[task_id]["source"]]["path"],
+                    "criterion": row["title"],
+                    "next_action": row["next_action"],
+                }
+                for task_id, rows in self.requirements.items()
+                for row in rows
+                if row["score"] is None
+            ],
             "bindings": [
                 {"path": row["path"], "digest": row["sha256"], "kind": "task" if row["kind"] == "task" else "file"}
                 for row in self.data["sources"]
@@ -379,7 +390,7 @@ def _references(model: Content) -> list[dict]:
 
     def check(path, action):
         try:
-            action()
+            return action()
         except (OSError, ValueError, KeyError, TypeError) as exc:
             errors.append(issue(path, "reference", str(exc)))
 
@@ -500,13 +511,25 @@ def _references(model: Content) -> list[dict]:
         check("content.verifier_review", lambda: _controls(model))
     if not errors and model.tasks:
         core_module()
-        from provenance import assess_task
+        from provenance import assess_provenance, assess_requirements
+        from rubric_evidence_scoring import canonical_definitions
 
+        definitions = canonical_definitions()
         for index, row in enumerate(data["tasks"]):
-            check(
+            provenance = check(
                 f"content.tasks[{index}].provenance_selection",
-                lambda row=row: model.provenance.update({row["id"]: assess_task(model, row)}),
+                lambda row=row: assess_provenance(model, row, definitions),
             )
+            if provenance is not None:
+                model.provenance[row["id"]], selection, corroboration = provenance
+                requirements = check(
+                    f"content.tasks[{index}].requirement_review",
+                    lambda row=row, selection=selection, corroboration=corroboration: assess_requirements(
+                        model, row, definitions, selection, corroboration
+                    ),
+                )
+                if requirements is not None:
+                    model.requirements[row["id"]] = requirements
     for path, value in prose_fields(data, visible_only=True):
         for match in FINDING_REFERENCE.finditer(value):
             if match[1] not in findings:

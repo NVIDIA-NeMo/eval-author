@@ -12,12 +12,13 @@ from eval_author_shared.task_evidence import loads
 from rubric_evidence_scoring import (
     MAX_FACT_ROWS,
     ROBUSTNESS_POLICIES,
+    TASK_CONTRACT_ADJUDICATION,
     StaleDefinitionsEvidenceError,
     StaleTaskEvidenceError,
     UnavailableEvidenceError,
     assess_evidence,
-    canonical_definitions,
     score_criterion,
+    score_recorded_primary,
     value_digest,
 )
 from rubric_freshness import check_freshness
@@ -39,6 +40,12 @@ GRADING_PATH = "provenance.grading-path"
 DEPENDENCY_ACCESS = "provenance.grading-dependency-access"
 REVISION_CONSISTENCY = "provenance.evidence-revision-consistency"
 CRITERIA = (ARTIFACT_ACCESS, GRADING_PATH, DEPENDENCY_ACCESS, REVISION_CONSISTENCY)
+
+REQUIREMENT_INSPECTION = {
+    "contract_requirements": "Compare the solver's instructions with the requirements enforced by the active verifier.",
+    "scored_conditions": "Map each material grading condition to a source the solver can read.",
+    "scoring_authorities": "Locate the correctness source and compare its expected result with the verifier's.",
+}
 
 ACCESS_FAILURES = {
     "artifact_missing": "missing",
@@ -659,7 +666,108 @@ def _revision_observation(
     return observation
 
 
-def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
+def assess_requirements(
+    model: Content,
+    task: dict[str, Any],
+    definitions: dict[str, dict[str, Any]],
+    selection: dict[str, Any],
+    corroboration: dict[str, dict[str, Any]],
+) -> list[Assessment]:
+    task_path = model.sources[task["source"]]["path"]
+    other_tasks = [model.source(other["source"]) for other in model.tasks.values() if other["id"] != task["id"]]
+    selected = {row["path"]: row for row in selection.get("artifacts", [])}
+    artifacts = {row["id"]: row["path"] for row in selected.values()}
+    results = []
+    for ident, (name, _) in TASK_CONTRACT_ADJUDICATION.items():
+        definition = definitions[ident]
+        result = Assessment(
+            criterion=ident,
+            title=definition["title"],
+            score=None,
+            strength=None,
+            reason="The verifier inspection has no evidence for this criterion.",
+            sources=[task_path],
+            next_action=REQUIREMENT_INSPECTION[name],
+        )
+        results.append(result)
+        review = task.get("requirement_review", {}).get(name)
+        if review is None:
+            continue
+        rows = review["rows"]
+        score, strength = score_criterion(ident, {name: rows})
+        subject = selected.get(task_path)
+        stale = review["task_revision"] != task["revision"] or (
+            subject is not None and subject["digest"] != task["revision"]
+        )
+        cited = set()
+        for ref, digest in review["sources"].items():
+            source = model.source(ref)
+            record = model.sources[ref]
+            if record["kind"] not in {"document", "ethos"} and ref != task["source"]:
+                raise ValueError("Cite the selected task, a document or the Ethos for a task requirement")
+            if any(source.is_relative_to(other) for other in other_tasks):
+                raise ValueError("Requirement evidence belongs to a different selected task")
+            cited.add(record["path"])
+            approved = selected.get(record["path"])
+            stale |= record["sha256"] != digest or (
+                approved is not None and (approved["access"] != "available" or approved["digest"] != digest)
+            )
+        result["sources"].extend(sorted(cited - {task_path}))
+        if stale:
+            result.update(
+                reason="The task or a cited source changed or is unavailable for this inspection.",
+                next_action="Inspect the current grading condition and refresh its requirement evidence.",
+            )
+            continue
+        result.update(score=score, strength=strength, reason=review["reason"], next_action=review["next_action"])
+        retained = corroboration.get(ident, {})
+        facts = {row["name"]: row for row in retained.get("fact_results", [])}
+        primary = facts.get(name)
+        if not rows or not primary or retained["score"] is None:
+            continue
+        if {r["id"]: r for r in rows} != {r["id"]: r for r in primary["value"] or []}:
+            continue
+        support = {artifacts[ref["artifact_id"]] for ref in primary["support"]}
+        if task_path in cited and not any(PurePosixPath(path).is_relative_to(task_path) for path in support):
+            continue
+        if not (cited - {task_path}) <= support:
+            continue
+        controls = facts.get(ROBUSTNESS_POLICIES[ident][0])
+        external = {path for path in cited if not PurePosixPath(path).is_relative_to(task_path)}
+        accepted_facts = list(facts.values())
+        decision_score, decision_strength = retained["score"], retained["evidence_strength"]
+        if controls and (
+            not external <= {artifacts[ref["artifact_id"]] for ref in controls["support"]}
+            or (
+                decision_score == 3
+                and any(row["corroborating_actor"] == review["reviewer"] for row in controls["value"] or [])
+            )
+        ):
+            decision_score, decision_strength = score_recorded_primary(ident, primary, retained["check_results"])
+            accepted_facts = [primary]
+        if decision_score is None:
+            continue
+        result["sources"].extend(
+            path
+            for path in sorted(
+                {artifacts[ref["artifact_id"]] for fact in accepted_facts for ref in [fact["source"], *fact["support"]]}
+            )
+            if path not in result["sources"]
+        )
+        result.update(score=decision_score, strength=decision_strength)
+        if decision_score >= 2:
+            result.update(
+                reason=f"The recorded owner decision supports this assessment. {definition['scoring'][str(decision_score)]}",
+                next_action="Retain the owner's decision with the cited evidence.",
+            )
+        elif score != decision_score:
+            result.update(reason=definition["scoring"][str(decision_score)], next_action=definition["on_gap"])
+    return results
+
+
+def assess_provenance(
+    model: Content, task: dict[str, Any], definitions: dict[str, dict[str, Any]]
+) -> tuple[list[Assessment], dict[str, Any], dict[str, dict[str, Any]]]:
     task_source = model.sources[task["source"]]["path"]
     receipts = {
         row["path"]: row
@@ -688,7 +796,6 @@ def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
             revisions["reason"] += " Earlier corroboration did not match the current Audit rubric definitions."
         except UnavailableEvidenceError:
             revisions["reason"] += " Earlier corroboration was excluded because its source was changed or unavailable."
-    definitions = canonical_definitions()
     results = []
     by_id = {row["id"]: row["path"] for row in selection.get("artifacts", [])}
     for ident, observation in zip(CRITERIA, (inventory, route, dependencies, revisions), strict=True):
@@ -735,4 +842,4 @@ def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
                 next_action=action,
             )
         )
-    return results
+    return results, selection, corroboration

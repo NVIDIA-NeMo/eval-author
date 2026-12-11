@@ -70,6 +70,7 @@ def test_example_schema_layout_and_authored_values_are_consistent(audit_report):
         "Recommended next actions",
         "Task catalog",
         "Artifact provenance",
+        "Task requirements",
         "Coverage report",
         "Verifier cheat screening",
         "Scope and Execution Evidence",
@@ -598,6 +599,16 @@ def test_refresh_changes_only_generated_audit_and_is_idempotent(audit_report):
     assert not (root / ".eval-author/.working/audit/history").exists()
 
 
+def test_audit_exceeding_html_read_limit_links_to_markdown(audit_report, monkeypatch):
+    _, renderer, root = audit_report
+    monkeypatch.setattr(renderer.suite_report, "MAX_AUDIT_BYTES", 1024)
+    result = renderer.refresh(load(audit_report))
+    assert result["suite_report"] is None
+    assert result["report"] in result["suite_report_error"]
+    assert "## Task requirements" in (root / result["report"]).read_text()
+    assert (root / renderer.suite_report.REPORT_HTML).is_file()
+
+
 def test_direct_markdown_edits_refuse_refresh_show_diff_and_name_field(audit_report):
     content, renderer, root = audit_report
     model = load(audit_report)
@@ -1042,10 +1053,23 @@ def test_finding_references_use_titles_and_other_braces_pass_through(audit_repor
     _, renderer, root = audit_report
     data = example_data(root)
     data["findings"][2]["explanation"] += " See {F4}. The F1 score and {kind, label} stay as written."
+    task = data["tasks"][0]
+    task["requirement_review"] = {
+        "scoring_authorities": {
+            "reviewer": "audit-agent",
+            "task_revision": task["revision"],
+            "sources": {task["source"]: task["revision"]},
+            "rows": None,
+            "reason": "See {F4} for the unresolved requirement.",
+            "next_action": "Inspect the verifier for T1.",
+        }
+    }
     save(root, data)
     text = renderer.render(load(audit_report))[0].decode()
     assert "See Quotation accuracy is unchecked." in finding_body(text, "f3")
     assert "The F1 score and \\{kind, label\\} stay as written." in text
+    assert "See Quotation accuracy is unchecked for the unresolved requirement." in text
+    assert "**Next** Inspect the verifier for [T1-source-answer](" in text
 
 
 def test_unknown_braced_identifier_in_audit_spec_stays_literal(audit_report):

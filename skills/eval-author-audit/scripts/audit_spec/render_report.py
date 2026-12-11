@@ -12,6 +12,7 @@ import posixpath
 import re
 import sys
 import tempfile
+from functools import partial
 from pathlib import Path
 from urllib.parse import quote, unquote
 
@@ -771,10 +772,15 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
             ]
         )
     add(table("tasks", task_rows) if task_rows else [layout.COPY["no_tasks"], ""], "tasks")
-    if model.provenance:
-        add(["## " + layout.PROVENANCE_HEADING, "", layout.PROVENANCE_SCOPE, ""], "provenance")
-        for task_id, assessments in model.provenance.items():
-            add(["### " + task_link(model, task_id), ""], "provenance")
+    for heading, scope, field, tasks, render_text in (
+        (layout.PROVENANCE_HEADING, layout.PROVENANCE_SCOPE, "provenance", model.provenance, cell),
+        (layout.REQUIREMENTS_HEADING, layout.REQUIREMENTS_SCOPE, "tasks", model.requirements, partial(prose, model)),
+    ):
+        if not tasks:
+            continue
+        add(["## " + heading, "", scope, ""], field)
+        for task_id, assessments in tasks.items():
+            add(["### " + task_link(model, task_id), ""], field)
             rows = []
             for assessment in assessments:
                 score = assessment["score"]
@@ -783,11 +789,11 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
                     [
                         cell(assessment["title"]),
                         "Unassessed" if score is None else f"{score} / 3",
-                        layout.PROVENANCE_STRENGTH[assessment["strength"]],
-                        f"{cell(assessment['reason'])} **Sources** {refs}. **Next** {cell(assessment['next_action'])}",
+                        layout.EVIDENCE_STRENGTH[assessment["strength"]],
+                        f"{render_text(assessment['reason'])} **Sources** {refs}. **Next** {render_text(assessment['next_action'])}",
                     ]
                 )
-            add(table("provenance", rows), "provenance")
+            add(table("assessments", rows), field)
     section(5, "task_mappings")
     add([layout.COPY["coverage"], "", layout.COPY["coverage_evidence"], ""], "task_mappings")
     for kind, _ in layout.KINDS:
@@ -1025,12 +1031,15 @@ def refresh(model: content.Content, *, convert_legacy: str | None = None, discar
                         for field in fields
                     ]
                 )
+    # Revalidate score evidence and bound inputs even on an unchanged refresh.
+    current = content.load(model.path, model.repo)
+    if (
+        current.digest != model.digest
+        or current.provenance != model.provenance
+        or current.requirements != model.requirements
+    ):
+        raise content.ContentError([content.issue("content", "concurrent_change", "Reload content before rendering")])
     if previous == rendered:
-        current = content.load(model.path, model.repo)
-        if current.digest != model.digest or current.provenance != model.provenance:
-            raise content.ContentError(
-                [content.issue("content", "concurrent_change", "Reload content before rendering")]
-            )
         return {
             **model.result(),
             "written": False,
@@ -1038,10 +1047,6 @@ def refresh(model: content.Content, *, convert_legacy: str | None = None, discar
             "report_sha256": content.sha(rendered),
             **publish_suite_report(model.repo),
         }
-    # Revalidate input bytes immediately before publication, including source bindings.
-    current = content.load(model.path, model.repo)
-    if current.digest != model.digest or current.provenance != model.provenance:
-        raise content.ContentError([content.issue("content", "concurrent_change", "Reload content before rendering")])
     output.parent.mkdir(parents=True, exist_ok=True)
     if backup_kind:
         assert previous is not None
@@ -1098,6 +1103,11 @@ def publish_suite_report(repo: Path) -> dict:
     except (suite_report.ReportError, OSError, UnicodeError, RecursionError) as exc:
         # The audit report is already published; a suite report failure is reported, never hidden.
         return {"suite_report": None, "suite_report_error": str(exc)}
+    if data["audit"] is None:
+        return {
+            "suite_report": None,
+            "suite_report_error": f"The HTML Audit tab could not include the audit. Read the full report in {OUTPUT}.",
+        }
     return {
         "suite_report": suite_report.REPORT_HTML,
         "suite_report_complete": data["inventory"]["complete"],

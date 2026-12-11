@@ -264,6 +264,12 @@ The renderer shows the [automatic assessments](provenance.md) for each
 selected task. Each row includes the score or Unassessed, evidence strength,
 a reason, source links, and the next action.
 
+## Task requirements
+
+For each selected task, the report shows the rubric scores computed from the
+[verifier inspection](coverage-report.md#inspect-verifier-behavior-and-retained-controls).
+Each Unassessed row names the evidence or decision needed to resolve it.
+
 ## Coverage report
 
 Every cell here is computed. You supply only `task_mappings`: the tasks for

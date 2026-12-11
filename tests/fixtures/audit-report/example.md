@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-[eval-author-audit-report]: urn:eval-author:audit-report:%7B%22body_sha256%22%3A%20%22a0682d8b7a769da499fe57f88fe50cb3d20c406bc3c5b8879499967f16f9c564%22%2C%20%22content_sha256%22%3A%20%224ac97454cee3e6dd1a9894962e205422f81e54038319d63826d48b814115181c%22%2C%20%22renderer_version%22%3A%201%2C%20%22sources_sha256%22%3A%20%22c3f754c65550da88c25a6f2457ee1139d23bc0181574efe31c2cdec19c9d535b%22%2C%20%22validator_version%22%3A%201%7D
+[eval-author-audit-report]: urn:eval-author:audit-report:%7B%22body_sha256%22%3A%20%22e11a10b1ac23242d7bf4ac61dd78d8446e066ae16f3c25442047ee416b76a946%22%2C%20%22content_sha256%22%3A%20%224ac97454cee3e6dd1a9894962e205422f81e54038319d63826d48b814115181c%22%2C%20%22renderer_version%22%3A%201%2C%20%22sources_sha256%22%3A%20%22c3f754c65550da88c25a6f2457ee1139d23bc0181574efe31c2cdec19c9d535b%22%2C%20%22validator_version%22%3A%201%7D
 
 # Audit coverage report: research-agent
 
@@ -78,7 +78,7 @@ The catalog lists inspected runnable tasks, their intended behavior, and their a
 
 ## Artifact provenance
 
-Audit assesses four artifact provenance criteria for each selected task. Other rubric criteria are pending integration.
+Audit assesses four artifact provenance criteria for each selected task.
 
 ### [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md)
 
@@ -88,6 +88,18 @@ Audit assesses four artifact provenance criteria for each selected task. Other r
 | Grading-path identification | Unassessed | Unavailable | The approved sources do not establish the grading selector and configuration. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Select the verifier entry point, configuration, and resolved selection rules. |
 | Grading dependency access | Unassessed | Unavailable | The selected evidence does not establish the grading dependency graph. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Select the declared dispatch and its revision-bound dependencies. |
 | Evidence revision consistency | Unassessed | Unavailable | The selected evidence does not establish compatible retained result revisions. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Select retained results with bindings for the task, verifier, and applicable authority and dependencies. |
+
+## Task requirements
+
+Audit compares the task instructions, verifier conditions, and sources of the expected results.
+
+### [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md)
+
+| Criterion | Score | Evidence strength | Evidence and next action |
+| --- | --- | --- | --- |
+| Clear task contract | Unassessed | Unavailable | The verifier inspection has no evidence for this criterion. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Compare the solver's instructions with the requirements enforced by the active verifier. |
+| Discoverable grading requirements | Unassessed | Unavailable | The verifier inspection has no evidence for this criterion. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Map each material grading condition to a source the solver can read. |
+| Correctness and scoring authority | Unassessed | Unavailable | The verifier inspection has no evidence for this criterion. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Locate the correctness source and compare its expected result with the verifier's. |
 
 ## Coverage report
 
