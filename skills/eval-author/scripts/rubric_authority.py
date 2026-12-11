@@ -9,10 +9,13 @@ import hashlib
 import os
 import re
 from pathlib import Path, PurePosixPath
-from typing import TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from eval_author_shared.task_evidence import loads
-from rubric_identity import diagnostic, finish, local_file, read_selected, resolve_pointer, text
+from rubric_identity import DIGEST, _relative_path, diagnostic, finish, local_file, read_selected, resolve_pointer, text
+
+if TYPE_CHECKING:
+    from rubric_evidence_scoring import EvidenceReader
 
 BASES = {"specification", "user_decision", "independent_reference", "unresolved"}
 AUTHORITY_DECISION_NEEDED = {
@@ -22,7 +25,7 @@ AUTHORITY_DECISION_NEEDED = {
 }
 # A locator is a whitespace-free path, optionally followed by `#fragment`.
 LOCATOR = re.compile(r"(?P<path>[^\s#]+)(?:#(?P<fragment>\S.*))?")
-LINES = re.compile(r"L([1-9][0-9]*)(?:-L([1-9][0-9]*))?")
+LINES = re.compile(r"L(?P<first>[1-9][0-9]*)(?:-L(?P<last>[1-9][0-9]*)|#(?P<pointer>/.*))?")
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 ATX = re.compile(r" {0,3}#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*")
 SETEXT = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
@@ -122,19 +125,33 @@ def _locator(reference, selected):
     return path, match["fragment"]
 
 
-def _fragment_found(data, fragment):
+def _line_range(match: re.Match[str], count: int) -> tuple[int, int] | None:
+    first, last = match["first"], match["last"] or match["first"]
+    if max(len(first), len(last)) > len(str(count)):
+        return None
+    start, end = int(first), int(last)
+    return (start, end) if start <= end <= count else None
+
+
+def fragment_found(data: bytes, fragment: str) -> bool:
+    """Check a heading, line span, JSON pointer, or line-specific JSONL pointer in the supplied bytes."""
     try:
         if fragment.startswith("/"):
             return resolve_pointer(loads(data), fragment)[1]
         # Match editors and the Ethos validator: ignore a BOM and accept any newline style.
         content = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+        match = LINES.fullmatch(fragment)
+        if match:
+            lines = content.split("\n")
+            count = len(lines) - content.endswith("\n") if content else 0
+            span = _line_range(match, count)
+            if span is None:
+                return False
+            if match["pointer"] is not None:
+                return resolve_pointer(loads(lines[span[0] - 1]), match["pointer"])[1]
+            return True
     except (ValueError, UnicodeDecodeError, RecursionError):
         return False
-    lines = LINES.fullmatch(fragment)
-    if lines:
-        first, last = int(lines[1]), int(lines[2] or lines[1])
-        count = len(content.split("\n")) - content.endswith("\n") if content else 0
-        return first <= last <= count
     headings = _headings(content)
     return (
         fragment in headings
@@ -143,21 +160,98 @@ def _fragment_found(data, fragment):
     )
 
 
+def _visible_fragment(data: bytes, fragment: str, visible: set[str]) -> bool:
+    if fragment in visible or any(
+        re.match(r"^(?:L[1-9][0-9]*#)?/", parent) and fragment.startswith(parent + "/") for parent in visible
+    ):
+        return True
+    requested = LINES.fullmatch(fragment)
+    if requested is None:
+        return False
+    # The requested locator already resolved, so its line numbers fit the file.
+    start = int(requested["first"])
+    end = int(requested["last"] or requested["first"])
+    count = len(data.splitlines())
+    intervals = []
+    for parent in visible:
+        lines = LINES.fullmatch(parent)
+        if lines and lines["pointer"] is None:
+            span = _line_range(lines, count)
+            if span is not None:
+                intervals.append(span)
+    for first, last in sorted(intervals):
+        if first > start:
+            break
+        start = max(start, last + 1)
+        if start > end:
+            return True
+    return False
+
+
+def reviewer_citation(
+    reader: EvidenceReader,
+    citation: dict[str, Any],
+    roles: set[str] | None,
+    *,
+    allowed_paths: frozenset[str] | None = None,
+    allowed_spans: frozenset[tuple[str, str]] = frozenset(),
+) -> str | None:
+    """Resolve a reviewer's cited span against the selected source and its recorded digest."""
+    if not isinstance(citation, dict) or set(citation) != {"path", "digest", "fragment", "meaning"}:
+        raise ValueError("Expected a citation with path, digest, fragment, and meaning")
+    path, digest, fragment = citation["path"], citation["digest"], citation["fragment"]
+    _relative_path(path)
+    if (
+        any(char in path for char in "\\\r\n")
+        or not isinstance(digest, str)
+        or not DIGEST.fullmatch(digest)
+        or not text(fragment)
+        or any(char in fragment for char in "\r\n\x00")
+        or not text(citation["meaning"])
+    ):
+        raise ValueError("Invalid review citation")
+    restricted = allowed_paths is not None and path not in allowed_paths
+    visible = {span for source, span in allowed_spans if source == path} if restricted else set()
+    if restricted and not visible:
+        return "The cited source is outside the verified scope for this evidence."
+    record = reader.records_by_path.get(path)
+    if record is None:
+        return "The cited path does not identify one selected source."
+    if roles is not None and record.get("role") not in roles:
+        return "The cited source has the wrong role for this evidence."
+    if record.get("digest") != digest:
+        return "The citation does not match the selected source revision."
+    data, reason = reader.read_source(record["id"])
+    if data is None:
+        return "The cited source has changed." if reason == "source_changed" else "The cited source is unavailable."
+    if not fragment_found(data, fragment):
+        return "The cited span does not resolve in the selected source."
+    if restricted and not _visible_fragment(data, fragment, visible):
+        return "The cited span is outside the verified scope for this evidence."
+    return None
+
+
 class _Sources:
     """Read each selected path once, checking its selected digest."""
 
-    def __init__(self, root, artifacts):
+    def __init__(self, root: Path, artifacts: list, reader: EvidenceReader | None = None):
         self.root = root
+        self.reader = reader
         records = [row for row in artifacts if isinstance(row, dict) and text(row.get("path"))]
         self.records = {row["path"]: row for row in records}
-        if len(self.records) != len(records):
+        if len(self.records) != len(records) or (
+            reader is not None and any(reader.records.get(record.get("id")) != record for record in records)
+        ):
             raise ValueError("invalid authority selection")
         self.cache = {}
 
     def data(self, path):
         if path not in self.cache:
             data, reason = None, None
-            if self.records[path].get("access") == "available":
+            if self.reader is not None:
+                if self.reader.records_by_path.get(path) is not None:
+                    data, reason = self.reader.read_source(self.records[path]["id"])
+            elif self.records[path].get("access") == "available":
                 data, reason = read_selected(self.root, path)
             self.cache[path] = data, reason
         return self.cache[path]
@@ -165,6 +259,8 @@ class _Sources:
     def status(self, path, fragment):
         record = self.records.get(path)
         if record is None:
+            if self.reader is not None:
+                return "unselected"
             try:
                 missing = not os.path.lexists(local_file(self.root, path))
             except ValueError:  # Absolute, escaping, or symlinked paths can't be checked without a selection.
@@ -172,10 +268,16 @@ class _Sources:
             return "broken" if missing else "unselected"
         data, reason = self.data(path)
         if data is None:
+            if reason == "source_changed":
+                return "changed"
             return "invalid" if reason == "reference_invalid" else "unreadable"
-        if record.get("digest") is not None and record["digest"] != hashlib.sha256(data).hexdigest():
+        if (
+            self.reader is None
+            and record.get("digest") is not None
+            and record["digest"] != hashlib.sha256(data).hexdigest()
+        ):
             return "changed"
-        return "resolved" if fragment is None or _fragment_found(data, fragment) else "broken"
+        return "resolved" if fragment is None or fragment_found(data, fragment) else "broken"
 
 
 def _plan(data):
@@ -209,11 +311,13 @@ def _plan(data):
     return requirements, checks
 
 
-def check_authority(root, artifacts, selected):
+def check_authority(
+    root: Path, artifacts: list[dict[str, Any]], selected: dict[str, Any], *, reader: EvidenceReader | None = None
+) -> dict[str, Any]:
     """Resolve each requirement's authority reference in one selected construction plan.
 
-    A reference written as a locator (`path`, `path#Heading`, `path#L3-L5`, or
-    `path#/json/pointer`) must name a selected artifact whose current bytes contain
+    A reference written as a locator (`path`, `path#Heading`, `path#L3-L5`,
+    `path#/json/pointer`, or `path#L2#/json/pointer`) must name a selected artifact whose current bytes contain
     it. Prose references are reported as not checkable, never as broken; the
     checker does not infer what they mean. Resolution shows the cited source
     exists, not that it supports the requirement.
@@ -238,7 +342,9 @@ def check_authority(root, artifacts, selected):
     ):
         raise ValueError("invalid authority selection")
     root = Path(root).resolve()
-    sources = _Sources(root, artifacts)
+    if reader is not None and reader.root != root:
+        raise ValueError("Authority selection must share the evidence root")
+    sources = _Sources(root, artifacts, reader)
     result = {
         "plan_artifact_id": ident,
         "result_artifact_id": result_ident,

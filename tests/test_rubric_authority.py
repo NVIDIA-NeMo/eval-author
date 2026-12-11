@@ -11,11 +11,14 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/eval-author/scripts"))
-from rubric_authority import check_authority  # noqa: E402
+import rubric_evidence_scoring as scoring  # noqa: E402
+from rubric_authority import check_authority, reviewer_citation  # noqa: E402
+from rubric_evidence_scoring import EvidenceReader  # noqa: E402
 
 ETHOS = b"---\nname: x\n---\n\n## Purpose & Outcomes\n\nTotals use two decimals.\n\n## Constraints\n\nNo writes.\n"
 INSTRUCTION = b"Compute the total.\nWrite it to total.txt.\n"
 FIXTURE = b'{"orders": [{"amount": 120.25}]}'
+JSONL = b'{"public":"first"}\r\n{"nested":[{"a/b":false}]}\r\n{"a":1,"a":2}\r\nnot JSON\r\n'
 # CRLF with a BOM, front matter, setext and formatted headings, a repeat, and a fenced comment.
 GUIDE = (
     (
@@ -57,6 +60,7 @@ def measure(root, references, *, checks=None, sources=None):
         record(root, "ethos", "ethos", "ETHOS.md", ETHOS),
         record(root, "instruction", "task", "tasks/t/instruction.md", INSTRUCTION),
         record(root, "fixture", "task", "tasks/t/orders.json", FIXTURE),
+        record(root, "rows", "task", "tasks/t/cases.jsonl", JSONL),
         record(root, "guide", "task", "docs/guide.md", GUIDE),
         record(root, "license", "task", "LICENSE", INSTRUCTION),
     ]
@@ -287,6 +291,142 @@ def test_duplicate_result_path_cannot_override_selected_digest(tmp_path):
         check_authority(tmp_path, artifacts, selected)
 
 
+@pytest.mark.parametrize(
+    "change,reason",
+    [
+        ("unchanged", None),
+        ("span", "cited span"),
+        ("changed", "has changed"),
+        ("reselected", "source revision"),
+        ("role", "wrong role"),
+        ("unselected", "one selected source"),
+        ("denied", "unavailable"),
+        ("symlink", "unavailable"),
+        ("oversized", "unavailable"),
+    ],
+)
+def test_review_citation_binds_revision_span_and_role(tmp_path, change, reason):
+    source = record(tmp_path, "instruction", "task", "rules.md", INSTRUCTION)
+    citation = {"path": "rules.md", "digest": source["digest"], "fragment": "L2", "meaning": "Write the result."}
+    if change == "span":
+        citation["fragment"] = "L3"
+    elif change == "changed":
+        (tmp_path / "rules.md").write_bytes(b"new rules")
+    elif change == "reselected":
+        source = record(tmp_path, "instruction", "task", "rules.md", b"new rules")
+    elif change == "role":
+        source["role"] = "scorer"
+    elif change == "unselected":
+        citation["path"] = "other.md"
+    elif change == "denied":
+        source["access"] = "denied"
+    elif change == "symlink":
+        (tmp_path / "rules.md").rename(tmp_path / "other.md")
+        (tmp_path / "rules.md").symlink_to("other.md")
+    elif change == "oversized":
+        (tmp_path / "rules.md").write_bytes(b" " * 1_048_577)
+    result = reviewer_citation(EvidenceReader(tmp_path, {"artifacts": [source]}), citation, {"task"})
+    if reason is None:
+        assert result is None
+    else:
+        assert result is not None and reason in result
+
+
+@pytest.mark.parametrize(
+    "visible,requested,accepted",
+    [
+        (["L2-L4"], "L3", True),
+        (["L2-L4"], "L3-L4", True),
+        (["L2-L3", "L4"], "L3-L4", True),
+        (["L2", "L4"], "L2-L4", False),
+        (["L2-L4"], "L1-L2", False),
+        (["L2-L4"], "L4-L5", False),
+        (["L2-L99"], "L3", False),
+        (["L2-L4"], "L3#/public", True),
+        (["L3#/public"], "L3", False),
+    ],
+)
+def test_only_wholly_visible_lines_qualify(tmp_path, visible, requested, accepted):
+    source = record(
+        tmp_path, "rules", "instruction", "rules.txt", b'private\npublic\n{"public":true}\npublic\nprivate\n'
+    )
+    ref = {"path": source["path"], "digest": source["digest"], "fragment": requested, "meaning": "Required"}
+    reason = reviewer_citation(
+        EvidenceReader(tmp_path, {"artifacts": [source]}),
+        ref,
+        None,
+        allowed_paths=frozenset(),
+        allowed_spans=frozenset((source["path"], span) for span in visible),
+    )
+    assert (reason is None) == accepted
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"path": "../rules.md"},
+        {"path": "/rules.md"},
+        {"path": "./rules.md"},
+        {"digest": "short"},
+        {"fragment": " "},
+        {"meaning": 12},
+        {"extra": "unchecked"},
+    ],
+)
+def test_malformed_review_citation_is_rejected(tmp_path, override):
+    citation = {"path": "rules.md", "digest": "1" * 64, "fragment": "L1", "meaning": "Rule text", **override}
+    with pytest.raises(ValueError):
+        reviewer_citation(EvidenceReader(tmp_path, {"artifacts": []}), citation, {"task"})
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason", "remaining"),
+    [("missing", "artifact_missing", 7), ("changed", "source_changed", 4), ("oversized", "source_too_large", 2)],
+)
+def test_failed_reads_share_citation_budget_and_are_cached(tmp_path, monkeypatch, failure, reason, remaining):
+    first = record(tmp_path, "first", "task", "first.md", b"abc")
+    if failure == "changed":
+        first["digest"] = "1" * 64
+    elif failure == "missing":
+        (tmp_path / first["path"]).unlink()
+    else:
+        (tmp_path / first["path"]).write_bytes(b"abcdef")
+    second = record(tmp_path, "second", "task", "second.md", b"12345")
+    monkeypatch.setattr(scoring, "MAX_TOTAL_BYTES", 7)
+    monkeypatch.setattr(scoring, "MAX_SOURCE_BYTES", 5)
+    original = scoring.read_selected
+    calls = []
+
+    def read(root, path, limit):
+        calls.append((path, limit))
+        return original(root, path, limit)
+
+    monkeypatch.setattr(scoring, "read_selected", read)
+    reader = EvidenceReader(tmp_path, {"artifacts": [first, second]})
+    assert reader.read_source("first") == reader.read_source("first") == (None, reason)
+    expected = (b"12345", None) if remaining >= 5 else (None, "total_bytes_limit")
+    assert reader.read_source("second") == reader.read_source("second") == expected
+    assert calls == [("first.md", 5), ("second.md", min(5, remaining))]
+
+
+def test_plan_and_citation_share_the_complete_selection_access_boundary(tmp_path, monkeypatch):
+    artifacts, selected = observation_selection(tmp_path)
+    rules = artifacts[1]
+    alias = {**rules, "id": "restricted", "access": "denied"}
+    reader = EvidenceReader(tmp_path, {"artifacts": [*artifacts, alias]})
+    read = reader.read_source
+
+    def permitted_read(ident):
+        assert ident not in {"rules", "restricted"}
+        return read(ident)
+
+    monkeypatch.setattr(reader, "read_source", permitted_read)
+    result = check_authority(tmp_path, artifacts, selected, reader=reader)
+    assert statuses(result) == ["unreadable"]
+    citation = {"path": rules["path"], "digest": rules["digest"], "fragment": "L1", "meaning": "Use totals."}
+    assert reviewer_citation(reader, citation, {"task"})
+
+
 def statuses(result):
     return [row["status"] for row in result["requirements"]]
 
@@ -302,6 +442,8 @@ def codes(result):
         "ETHOS.md#purpose--outcomes",
         "tasks/t/instruction.md#L1-L2",
         "tasks/t/orders.json#/orders/0/amount",
+        "tasks/t/cases.jsonl#L1#/public",
+        "tasks/t/cases.jsonl#L2#/nested/0/a~1b",
         "tasks/t/instruction.md",
         "./ETHOS.md#Constraints",
         "LICENSE#L2",
@@ -326,6 +468,15 @@ def test_locators_naming_selected_content_resolve(tmp_path, reference):
         "ETHSO.md#Constraints",
         "tasks/t/instruction.md#L2-L3",
         "tasks/t/orders.json#/orders/1",
+        "tasks/t/cases.jsonl#L1#/nested/0/a~1b",
+        "tasks/t/cases.jsonl#L2#/public",
+        "tasks/t/cases.jsonl#L2#/nested/0/a~2b",
+        "tasks/t/cases.jsonl#L3#/a",
+        "tasks/t/cases.jsonl#L4#/public",
+        "tasks/t/cases.jsonl#L5#/public",
+        "tasks/t/cases.jsonl#L0#/public",
+        "tasks/t/cases.jsonl#L1-L2#/public",
+        "tasks/t/cases.jsonl#L1#public",
         "docs/guide.md#Install deps",
         "docs/guide.md#title: Guide",
         "docs/guide.md#totals-2",
