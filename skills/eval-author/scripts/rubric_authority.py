@@ -9,10 +9,13 @@ import hashlib
 import os
 import re
 from pathlib import Path, PurePosixPath
-from typing import TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from eval_author_shared.task_evidence import loads
-from rubric_identity import diagnostic, finish, local_file, read_selected, resolve_pointer, text
+from rubric_identity import DIGEST, _relative_path, diagnostic, finish, local_file, read_selected, resolve_pointer, text
+
+if TYPE_CHECKING:
+    from rubric_evidence_scoring import EvidenceReader
 
 BASES = {"specification", "user_decision", "independent_reference", "unresolved"}
 AUTHORITY_DECISION_NEEDED = {
@@ -122,7 +125,7 @@ def _locator(reference, selected):
     return path, match["fragment"]
 
 
-def _fragment_found(data, fragment):
+def _fragment_found(data: bytes, fragment: str) -> bool:
     try:
         if fragment.startswith("/"):
             return resolve_pointer(loads(data), fragment)[1]
@@ -132,9 +135,9 @@ def _fragment_found(data, fragment):
         return False
     lines = LINES.fullmatch(fragment)
     if lines:
-        first, last = int(lines[1]), int(lines[2] or lines[1])
         count = len(content.split("\n")) - content.endswith("\n") if content else 0
-        return first <= last <= count
+        first, last = lines[1], lines[2] or lines[1]
+        return max(len(first), len(last)) <= len(str(count)) and int(first) <= int(last) <= count
     headings = _headings(content)
     return (
         fragment in headings
@@ -143,21 +146,57 @@ def _fragment_found(data, fragment):
     )
 
 
+def reviewer_citation(reader: EvidenceReader, citation: dict[str, Any], roles: set[str]) -> str | None:
+    """Resolve a reviewer's cited span against the selected source and its recorded digest."""
+    if not isinstance(citation, dict) or set(citation) != {"path", "digest", "fragment", "meaning"}:
+        raise ValueError("Expected a citation with path, digest, fragment, and meaning")
+    path, digest, fragment = citation["path"], citation["digest"], citation["fragment"]
+    _relative_path(path)
+    if (
+        any(char in path for char in "\\\r\n")
+        or not isinstance(digest, str)
+        or not DIGEST.fullmatch(digest)
+        or not text(fragment)
+        or any(char in fragment for char in "\r\n\x00")
+        or not text(citation["meaning"])
+    ):
+        raise ValueError("Invalid review citation")
+    record = reader.records_by_path.get(path)
+    if record is None:
+        return "The cited path does not identify one selected source."
+    if record.get("role") not in roles:
+        return "The cited source has the wrong role for this evidence."
+    if record.get("digest") != digest:
+        return "The citation does not match the selected source revision."
+    data, reason = reader.read_source(record["id"])
+    if data is None:
+        return "The cited source has changed." if reason == "source_changed" else "The cited source is unavailable."
+    if not _fragment_found(data, fragment):
+        return "The cited span does not resolve in the selected source."
+    return None
+
+
 class _Sources:
     """Read each selected path once, checking its selected digest."""
 
-    def __init__(self, root, artifacts):
+    def __init__(self, root: Path, artifacts: list, reader: EvidenceReader | None = None):
         self.root = root
+        self.reader = reader
         records = [row for row in artifacts if isinstance(row, dict) and text(row.get("path"))]
         self.records = {row["path"]: row for row in records}
-        if len(self.records) != len(records):
+        if len(self.records) != len(records) or (
+            reader is not None and any(reader.records.get(record.get("id")) != record for record in records)
+        ):
             raise ValueError("invalid authority selection")
         self.cache = {}
 
     def data(self, path):
         if path not in self.cache:
             data, reason = None, None
-            if self.records[path].get("access") == "available":
+            if self.reader is not None:
+                if self.reader.records_by_path.get(path) is not None:
+                    data, reason = self.reader.read_source(self.records[path]["id"])
+            elif self.records[path].get("access") == "available":
                 data, reason = read_selected(self.root, path)
             self.cache[path] = data, reason
         return self.cache[path]
@@ -165,6 +204,8 @@ class _Sources:
     def status(self, path, fragment):
         record = self.records.get(path)
         if record is None:
+            if self.reader is not None:
+                return "unselected"
             try:
                 missing = not os.path.lexists(local_file(self.root, path))
             except ValueError:  # Absolute, escaping, or symlinked paths can't be checked without a selection.
@@ -172,8 +213,14 @@ class _Sources:
             return "broken" if missing else "unselected"
         data, reason = self.data(path)
         if data is None:
+            if reason == "source_changed":
+                return "changed"
             return "invalid" if reason == "reference_invalid" else "unreadable"
-        if record.get("digest") is not None and record["digest"] != hashlib.sha256(data).hexdigest():
+        if (
+            self.reader is None
+            and record.get("digest") is not None
+            and record["digest"] != hashlib.sha256(data).hexdigest()
+        ):
             return "changed"
         return "resolved" if fragment is None or _fragment_found(data, fragment) else "broken"
 
@@ -209,7 +256,9 @@ def _plan(data):
     return requirements, checks
 
 
-def check_authority(root, artifacts, selected):
+def check_authority(
+    root: Path, artifacts: list[dict[str, Any]], selected: dict[str, Any], *, reader: EvidenceReader | None = None
+) -> dict[str, Any]:
     """Resolve each requirement's authority reference in one selected construction plan.
 
     A reference written as a locator (`path`, `path#Heading`, `path#L3-L5`, or
@@ -238,7 +287,9 @@ def check_authority(root, artifacts, selected):
     ):
         raise ValueError("invalid authority selection")
     root = Path(root).resolve()
-    sources = _Sources(root, artifacts)
+    if reader is not None and reader.root != root:
+        raise ValueError("Authority selection must share the evidence root")
+    sources = _Sources(root, artifacts, reader)
     result = {
         "plan_artifact_id": ident,
         "result_artifact_id": result_ident,

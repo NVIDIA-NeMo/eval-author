@@ -11,7 +11,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/eval-author/scripts"))
-from rubric_authority import check_authority  # noqa: E402
+from rubric_authority import check_authority, reviewer_citation  # noqa: E402
+from rubric_evidence_scoring import EvidenceReader  # noqa: E402
 
 ETHOS = b"---\nname: x\n---\n\n## Purpose & Outcomes\n\nTotals use two decimals.\n\n## Constraints\n\nNo writes.\n"
 INSTRUCTION = b"Compute the total.\nWrite it to total.txt.\n"
@@ -285,6 +286,83 @@ def test_duplicate_result_path_cannot_override_selected_digest(tmp_path):
     )
     with pytest.raises(ValueError, match="invalid authority selection"):
         check_authority(tmp_path, artifacts, selected)
+
+
+@pytest.mark.parametrize(
+    "change,reason",
+    [
+        ("unchanged", None),
+        ("span", "cited span"),
+        ("changed", "has changed"),
+        ("reselected", "source revision"),
+        ("role", "wrong role"),
+        ("unselected", "one selected source"),
+        ("denied", "unavailable"),
+        ("symlink", "unavailable"),
+        ("oversized", "unavailable"),
+    ],
+)
+def test_review_citation_binds_revision_span_and_role(tmp_path, change, reason):
+    source = record(tmp_path, "instruction", "task", "rules.md", INSTRUCTION)
+    citation = {"path": "rules.md", "digest": source["digest"], "fragment": "L2", "meaning": "Write the result."}
+    if change == "span":
+        citation["fragment"] = "L3"
+    elif change == "changed":
+        (tmp_path / "rules.md").write_bytes(b"new rules")
+    elif change == "reselected":
+        source = record(tmp_path, "instruction", "task", "rules.md", b"new rules")
+    elif change == "role":
+        source["role"] = "scorer"
+    elif change == "unselected":
+        citation["path"] = "other.md"
+    elif change == "denied":
+        source["access"] = "denied"
+    elif change == "symlink":
+        (tmp_path / "rules.md").rename(tmp_path / "other.md")
+        (tmp_path / "rules.md").symlink_to("other.md")
+    elif change == "oversized":
+        (tmp_path / "rules.md").write_bytes(b" " * 1_048_577)
+    result = reviewer_citation(EvidenceReader(tmp_path, {"artifacts": [source]}), citation, {"task"})
+    if reason is None:
+        assert result is None
+    else:
+        assert result is not None and reason in result
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"path": "../rules.md"},
+        {"path": "/rules.md"},
+        {"path": "./rules.md"},
+        {"digest": "short"},
+        {"fragment": " "},
+        {"meaning": 12},
+        {"extra": "unchecked"},
+    ],
+)
+def test_malformed_review_citation_is_rejected(tmp_path, override):
+    citation = {"path": "rules.md", "digest": "1" * 64, "fragment": "L1", "meaning": "Rule text", **override}
+    with pytest.raises(ValueError):
+        reviewer_citation(EvidenceReader(tmp_path, {"artifacts": []}), citation, {"task"})
+
+
+def test_plan_and_citation_share_the_complete_selection_access_boundary(tmp_path, monkeypatch):
+    artifacts, selected = observation_selection(tmp_path)
+    rules = artifacts[1]
+    alias = {**rules, "id": "restricted", "access": "denied"}
+    reader = EvidenceReader(tmp_path, {"artifacts": [*artifacts, alias]})
+    read = reader.read_source
+
+    def permitted_read(ident):
+        assert ident not in {"rules", "restricted"}
+        return read(ident)
+
+    monkeypatch.setattr(reader, "read_source", permitted_read)
+    result = check_authority(tmp_path, artifacts, selected, reader=reader)
+    assert statuses(result) == ["unreadable"]
+    citation = {"path": rules["path"], "digest": rules["digest"], "fragment": "L1", "meaning": "Use totals."}
+    assert reviewer_citation(reader, citation, {"task"})
 
 
 def statuses(result):
