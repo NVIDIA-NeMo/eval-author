@@ -333,6 +333,35 @@ def test_review_citation_binds_revision_span_and_role(tmp_path, change, reason):
 
 
 @pytest.mark.parametrize(
+    "visible,requested,accepted",
+    [
+        (["L2-L4"], "L3", True),
+        (["L2-L4"], "L3-L4", True),
+        (["L2-L3", "L4"], "L3-L4", True),
+        (["L2", "L4"], "L2-L4", False),
+        (["L2-L4"], "L1-L2", False),
+        (["L2-L4"], "L4-L5", False),
+        (["L2-L99"], "L3", False),
+        (["L2-L4"], "L3#/public", True),
+        (["L3#/public"], "L3", False),
+    ],
+)
+def test_only_wholly_visible_lines_qualify(tmp_path, visible, requested, accepted):
+    source = record(
+        tmp_path, "rules", "instruction", "rules.txt", b'private\npublic\n{"public":true}\npublic\nprivate\n'
+    )
+    ref = {"path": source["path"], "digest": source["digest"], "fragment": requested, "meaning": "Required"}
+    reason = reviewer_citation(
+        EvidenceReader(tmp_path, {"artifacts": [source]}),
+        ref,
+        None,
+        allowed_paths=frozenset(),
+        allowed_spans=frozenset((source["path"], span) for span in visible),
+    )
+    assert (reason is None) == accepted
+
+
+@pytest.mark.parametrize(
     "override",
     [
         {"path": "../rules.md"},

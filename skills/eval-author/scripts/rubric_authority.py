@@ -125,6 +125,14 @@ def _locator(reference, selected):
     return path, match["fragment"]
 
 
+def _line_range(match: re.Match[str], count: int) -> tuple[int, int] | None:
+    first, last = match["first"], match["last"] or match["first"]
+    if max(len(first), len(last)) > len(str(count)):
+        return None
+    start, end = int(first), int(last)
+    return (start, end) if start <= end <= count else None
+
+
 def fragment_found(data: bytes, fragment: str) -> bool:
     """Check a heading, line span, JSON pointer, or line-specific JSONL pointer in the supplied bytes."""
     try:
@@ -136,11 +144,11 @@ def fragment_found(data: bytes, fragment: str) -> bool:
         if match:
             lines = content.split("\n")
             count = len(lines) - content.endswith("\n") if content else 0
-            first, last = match["first"], match["last"] or match["first"]
-            if max(len(first), len(last)) > len(str(count)) or not int(first) <= int(last) <= count:
+            span = _line_range(match, count)
+            if span is None:
                 return False
             if match["pointer"] is not None:
-                return resolve_pointer(loads(lines[int(first) - 1]), match["pointer"])[1]
+                return resolve_pointer(loads(lines[span[0] - 1]), match["pointer"])[1]
             return True
     except (ValueError, UnicodeDecodeError, RecursionError):
         return False
@@ -150,6 +158,34 @@ def fragment_found(data: bytes, fragment: str) -> bool:
         or fragment in {_visible(heading) for heading in headings}
         or fragment in _anchors(headings)
     )
+
+
+def _visible_fragment(data: bytes, fragment: str, visible: set[str]) -> bool:
+    if fragment in visible or any(
+        re.match(r"^(?:L[1-9][0-9]*#)?/", parent) and fragment.startswith(parent + "/") for parent in visible
+    ):
+        return True
+    requested = LINES.fullmatch(fragment)
+    if requested is None:
+        return False
+    # The requested locator already resolved, so its line numbers fit the file.
+    start = int(requested["first"])
+    end = int(requested["last"] or requested["first"])
+    count = len(data.splitlines())
+    intervals = []
+    for parent in visible:
+        lines = LINES.fullmatch(parent)
+        if lines and lines["pointer"] is None:
+            span = _line_range(lines, count)
+            if span is not None:
+                intervals.append(span)
+    for first, last in sorted(intervals):
+        if first > start:
+            break
+        start = max(start, last + 1)
+        if start > end:
+            return True
+    return False
 
 
 def reviewer_citation(
@@ -174,18 +210,9 @@ def reviewer_citation(
         or not text(citation["meaning"])
     ):
         raise ValueError("Invalid review citation")
-    if (
-        allowed_paths is not None
-        and path not in allowed_paths
-        and not any(
-            path == visible_path
-            and (
-                fragment == visible_fragment
-                or (re.match(r"^(?:L[1-9][0-9]*#)?/", visible_fragment) and fragment.startswith(visible_fragment + "/"))
-            )
-            for visible_path, visible_fragment in allowed_spans
-        )
-    ):
+    restricted = allowed_paths is not None and path not in allowed_paths
+    visible = {span for source, span in allowed_spans if source == path} if restricted else set()
+    if restricted and not visible:
         return "The cited source is outside the verified scope for this evidence."
     record = reader.records_by_path.get(path)
     if record is None:
@@ -199,6 +226,8 @@ def reviewer_citation(
         return "The cited source has changed." if reason == "source_changed" else "The cited source is unavailable."
     if not fragment_found(data, fragment):
         return "The cited span does not resolve in the selected source."
+    if restricted and not _visible_fragment(data, fragment, visible):
+        return "The cited span is outside the verified scope for this evidence."
     return None
 
 
