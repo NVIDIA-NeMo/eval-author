@@ -488,7 +488,12 @@
       "additionalProperties": false,
       "required": ["reviewer", "task_revision", "sources", "rows", "reason", "next_action"],
       "properties": {
-        "reviewer": {"type": "string", "pattern": "\\S", "maxLength": 200},
+        "reviewer": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 200,
+          "description": "The criterion-evidence actor ID of the person or agent that inspected the task."
+        },
         "task_revision": {"$ref": "#/$defs/digest"},
         "sources": {
           "type": "object",
@@ -498,6 +503,8 @@
         },
         "rows": {
           "type": ["array", "null"],
+          "minItems": 1,
+          "maxItems": 256,
           "items": {"type": "object"},
           "description": "Use the shared rubric scorer's primary fact rows for this criterion."
         },

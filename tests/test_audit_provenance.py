@@ -266,8 +266,9 @@ def test_audit_rejects_unselected_external_artifact_before_reading(task_review, 
         return read(repo, name, *args)
 
     monkeypatch.setattr(provenance, "read_selected", selected_read)
-    with pytest.raises(content.ContentError, match="Select each external provenance source"):
+    with pytest.raises(content.ContentError, match="Select each external provenance source") as caught:
         load(fixture)
+    assert caught.value.errors[0]["field"] == "content.tasks[0].provenance_selection"
 
 
 @pytest.mark.parametrize(
@@ -412,11 +413,27 @@ def test_audit_corroboration_requires_matching_current_facts(task_review, same_a
     assert (root / "packet.json").read_bytes() == original
 
 
+@pytest.fixture
+def ambiguous_requirement(task_review):
+    _, data, _ = task_review
+    source = next(row for row in data["sources"] if row["id"] == "S4")
+    review = dict(
+        task_revision=data["tasks"][0]["revision"],
+        reviewer="audit-agent",
+        rows=facts_for("task-contract.clear-contract", 1)["contract_requirements"],
+        sources={"S4": source["sha256"]},
+        reason="The verifier leaves the accepted format ambiguous.",
+        next_action="Identify the accepted format.",
+    )
+    data["tasks"][0]["requirement_review"] = {"contract_requirements": review}
+    return review, source
+
+
 @pytest.mark.parametrize("access,score", [("available", 1), ("denied", None)])
-def test_ambiguous_contract_respects_task_source_access(task_review, access, score):
+def test_ambiguous_contract_respects_task_source_access(task_review, ambiguous_requirement, access, score):
     fixture, data, _ = task_review
     content, _, root = fixture
-    source = next(row for row in data["sources"] if row["id"] == "S4")
+    _, source = ambiguous_requirement
     record = _record(
         content,
         root,
@@ -426,18 +443,33 @@ def test_ambiguous_contract_respects_task_source_access(task_review, access, sco
         access=access,
         ref={"path": source["path"], "digest": source["sha256"]},
     )
-    data["tasks"][0]["requirement_review"] = {
-        "contract_requirements": dict(
-            task_revision=data["tasks"][0]["revision"],
-            reviewer="audit-agent",
-            rows=facts_for("task-contract.clear-contract", 1)["contract_requirements"],
-            sources={"S4": source["sha256"]},
-            reason="The verifier leaves the accepted format ambiguous.",
-            next_action="Identify the accepted format.",
-        )
-    }
     _save_selection(content, root, data, {"artifacts": [record]})
     assert load(fixture).requirements["T1"][0]["score"] == score
+
+
+@pytest.mark.parametrize(
+    "source_id,rows,rule",
+    [
+        ("SUnknown", None, "reference"),
+        ("S1", None, "reference"),
+        ("S4", [{}], "reference"),
+        ("S4", [], "schema"),
+        ("S4", [{}] * 257, "schema"),
+    ],
+    ids=["unknown-source", "wrong-source-kind", "invalid-fact", "empty-inventory", "oversized-inventory"],
+)
+def test_invalid_requirement_review_points_to_its_field(task_review, ambiguous_requirement, source_id, rows, rule):
+    fixture, data, _ = task_review
+    content, _, _ = fixture
+    review, _ = ambiguous_requirement
+    digest = next((row["sha256"] for row in data["sources"] if row["id"] == source_id), "0" * 64)
+    review.update(rows=rows, sources={source_id: digest})
+    with pytest.raises(content.ContentError) as caught:
+        load(fixture, data)
+    error = caught.value.errors[0]
+    field = "content.tasks[0].requirement_review"
+    assert error["rule"] == rule
+    assert error["field"] == (field + ".contract_requirements.rows" if rule == "schema" else field)
 
 
 @pytest.mark.parametrize(

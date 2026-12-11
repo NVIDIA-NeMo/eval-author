@@ -61,7 +61,7 @@ def test_requirement_inspection_in_the_published_refund_audit(audit_report, muta
     }
     review = {
         name: dict(
-            reviewer="Audit agent",
+            reviewer="audit-agent",
             task_revision=revision,
             sources=sources,
             rows=[dict(id="completion", **row)],

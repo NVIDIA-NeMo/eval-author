@@ -1046,7 +1046,7 @@ def test_finding_references_use_titles_and_other_braces_pass_through(audit_repor
     task = data["tasks"][0]
     task["requirement_review"] = {
         "scoring_authorities": {
-            "reviewer": "Audit",
+            "reviewer": "audit-agent",
             "task_revision": task["revision"],
             "sources": {task["source"]: task["revision"]},
             "rows": None,

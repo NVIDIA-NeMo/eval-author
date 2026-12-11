@@ -405,8 +405,9 @@ measurement.
 
 Audit scores each selected task for clarity, discoverability of its requirements,
 and agreement between its verifier and the source of its expected results.
-When a score is **Unassessed**, the report and findings message name the missing
-evidence or owner decision. You can reply to resolve the score after Audit finishes.
+Each **Unassessed** row names the missing evidence or owner decision. The findings
+message gives the number of affected tasks and a concrete next action. You can
+reply after Audit finishes.
 
 ### Identity-aware coverage results
 

@@ -17,7 +17,6 @@ from rubric_evidence_scoring import (
     StaleTaskEvidenceError,
     UnavailableEvidenceError,
     assess_evidence,
-    canonical_definitions,
     score_criterion,
     score_recorded_primary,
     value_digest,
@@ -766,7 +765,9 @@ def assess_requirements(
     return results
 
 
-def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
+def assess_provenance(
+    model: Content, task: dict[str, Any], definitions: dict[str, dict[str, Any]]
+) -> tuple[list[Assessment], dict[str, Any], dict[str, dict[str, Any]]]:
     task_source = model.sources[task["source"]]["path"]
     receipts = {
         row["path"]: row
@@ -795,7 +796,6 @@ def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
             revisions["reason"] += " Earlier corroboration did not match the current Audit rubric definitions."
         except UnavailableEvidenceError:
             revisions["reason"] += " Earlier corroboration was excluded because its source was changed or unavailable."
-    definitions = canonical_definitions()
     results = []
     by_id = {row["id"]: row["path"] for row in selection.get("artifacts", [])}
     for ident, observation in zip(CRITERIA, (inventory, route, dependencies, revisions), strict=True):
@@ -842,5 +842,4 @@ def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
                 next_action=action,
             )
         )
-    model.requirements[task["id"]] = assess_requirements(model, task, definitions, selection, corroboration)
-    return results
+    return results, selection, corroboration

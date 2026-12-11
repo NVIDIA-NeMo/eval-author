@@ -390,7 +390,7 @@ def _references(model: Content) -> list[dict]:
 
     def check(path, action):
         try:
-            action()
+            return action()
         except (OSError, ValueError, KeyError, TypeError) as exc:
             errors.append(issue(path, "reference", str(exc)))
 
@@ -511,13 +511,25 @@ def _references(model: Content) -> list[dict]:
         check("content.verifier_review", lambda: _controls(model))
     if not errors and model.tasks:
         core_module()
-        from provenance import assess_task
+        from provenance import assess_provenance, assess_requirements
+        from rubric_evidence_scoring import canonical_definitions
 
+        definitions = canonical_definitions()
         for index, row in enumerate(data["tasks"]):
-            check(
+            provenance = check(
                 f"content.tasks[{index}].provenance_selection",
-                lambda row=row: model.provenance.update({row["id"]: assess_task(model, row)}),
+                lambda row=row: assess_provenance(model, row, definitions),
             )
+            if provenance is not None:
+                model.provenance[row["id"]], selection, corroboration = provenance
+                requirements = check(
+                    f"content.tasks[{index}].requirement_review",
+                    lambda row=row, selection=selection, corroboration=corroboration: assess_requirements(
+                        model, row, definitions, selection, corroboration
+                    ),
+                )
+                if requirements is not None:
+                    model.requirements[row["id"]] = requirements
     for path, value in prose_fields(data, visible_only=True):
         for match in FINDING_REFERENCE.finditer(value):
             if match[1] not in findings:
