@@ -194,7 +194,7 @@ def reviewer_citation(
     roles: set[str] | None,
     *,
     allowed_paths: frozenset[str] | None = None,
-    allowed_spans: frozenset[tuple[str, str]] = frozenset(),
+    allowed_spans: frozenset[tuple[str, str]] | None = None,
 ) -> str | None:
     """Resolve a reviewer's cited span against the selected source and its recorded digest."""
     if not isinstance(citation, dict) or set(citation) != {"path", "digest", "fragment", "meaning"}:
@@ -210,8 +210,8 @@ def reviewer_citation(
         or not text(citation["meaning"])
     ):
         raise ValueError("Invalid review citation")
-    restricted = allowed_paths is not None and path not in allowed_paths
-    visible = {span for source, span in allowed_spans if source == path} if restricted else set()
+    restricted = (allowed_paths is not None or allowed_spans is not None) and path not in (allowed_paths or ())
+    visible = {span for source, span in allowed_spans or () if source == path} if restricted else set()
     if restricted and not visible:
         return "The cited source is outside the verified scope for this evidence."
     record = reader.records_by_path.get(path)

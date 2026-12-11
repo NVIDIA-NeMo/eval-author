@@ -116,7 +116,8 @@ def test_whole_file_support_is_bound_without_parsing(tmp_path, monkeypatch, vari
 
         monkeypatch.setattr(scorer, "_derive", change_support_after_read)
     if error:
-        with pytest.raises(ValueError, match=error):
+        expected = scorer.UnavailableEvidenceError if variant == "over-budget" else ValueError
+        with pytest.raises(expected, match=error):
             scorer.assess_evidence(tmp_path, selection)
     else:
         row = scorer.assess_evidence(tmp_path, selection)[ident]
@@ -368,14 +369,14 @@ def test_selection_wide_alias_restrictions_precede_reads(tmp_path, monkeypatch, 
     )
     record = next(r for r in selection["artifacts"] if r["id"] == target)
     selection["artifacts"].append({**record, "id": "restricted-alias", "access": access})
-    original = scorer.read_selected
+    original = scorer.read_selected_counted
     reads = []
 
-    def tracked_read(root, path, limit):
+    def tracked_read(root, path, limit, budget):
         reads.append(path)
-        return original(root, path, limit)
+        return original(root, path, limit, budget)
 
-    monkeypatch.setattr(scorer, "read_selected", tracked_read)
+    monkeypatch.setattr(scorer, "read_selected_counted", tracked_read)
     with pytest.raises(ValueError, match="unavailable"):
         scorer.assess_evidence(tmp_path, selection)
     assert record["path"] not in reads

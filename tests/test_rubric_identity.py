@@ -790,7 +790,8 @@ def test_dispatch_reread_is_bounded_and_nofollow(tmp_path, monkeypatch, replacem
         ]
 
 
-def test_identity_rejects_replaced_source_during_read(tmp_path, monkeypatch):
+@pytest.mark.parametrize("consumer", ["identity", "counted"])
+def test_identity_rejects_replaced_source_during_read(tmp_path, monkeypatch, consumer):
     checker = load_checker()
     data = b"original"
     path = tmp_path / "selected.bin"
@@ -807,6 +808,9 @@ def test_identity_rejects_replaced_source_during_read(tmp_path, monkeypatch):
         return original(descriptor)
 
     monkeypatch.setattr(checker.os, "fstat", replaced)
+    if consumer == "counted":
+        assert checker.read_selected_counted(tmp_path, path.name, 100, 20) == (None, "source_changed", len(data))
+        return
     result = checker.identify(tmp_path, [selected_record(path.name, data)])
     assert result["status"] == "unknown"
     assert result["diagnostics"] == [
