@@ -188,6 +188,7 @@ class Content:
     evidence: list[dict] = field(default_factory=list)
     warnings: list[dict] = field(default_factory=list)
     provenance: dict[str, list[Assessment]] = field(default_factory=dict)
+    requirements: dict[str, list[Assessment]] = field(default_factory=dict)
 
     def source(self, identifier: str) -> Path:
         if identifier not in self.paths:
@@ -200,6 +201,16 @@ class Content:
             "validator_version": VERSION,
             "content_sha256": self.digest,
             "warnings": self.warnings,
+            "unassessed_requirements": [
+                {
+                    "task": self.sources[self.tasks[task_id]["source"]]["path"],
+                    "criterion": row["title"],
+                    "next_action": row["next_action"],
+                }
+                for task_id, rows in self.requirements.items()
+                for row in rows
+                if row["score"] is None
+            ],
             "bindings": [
                 {"path": row["path"], "digest": row["sha256"], "kind": "task" if row["kind"] == "task" else "file"}
                 for row in self.data["sources"]

@@ -53,6 +53,12 @@ def _save_selection(content, root, data, selection):
     save(root, data)
 
 
+def _native_subject(selection, root, task, revision):
+    subject = next(row for row in selection["artifacts"] if row["role"] == "task")
+    subject.update(path=task.relative_to(root).as_posix(), digest=revision, revision=revision, evidence=[])
+    return subject
+
+
 def _record(content, root, path, ident, role, *, access="available", ref=None):
     revision = content.sha((root / path).read_bytes()) if access == "available" else None
     evidence = ref or {"path": path, "digest": revision}
@@ -319,10 +325,7 @@ def test_audit_corroboration_requires_matching_current_facts(task_review, same_a
             row["corroborating_actor"] = row["original_actor"]
     selection = packet(root, scorer, ACCESS, facts, synthetic=False)
     native_revision = data["tasks"][0]["revision"]
-    subject = next(row for row in selection["artifacts"] if row["role"] == "task")
-    subject.update(
-        path=task.relative_to(root).as_posix(), digest=native_revision, revision=native_revision, evidence=[]
-    )
+    subject = _native_subject(selection, root, task, native_revision)
     if external is not None:
         selection["artifacts"].append(_record(content, root, external.name, "extra-input", "task_artifact"))
     add_artifact(root, selection, "review-support", {"inventory": inventory})
@@ -407,6 +410,90 @@ def test_audit_corroboration_requires_matching_current_facts(task_review, same_a
     assert "Earlier corroboration was excluded" in reason
     assert ("changed or unavailable" if change == "support" else "task revision changed") in reason
     assert (root / "packet.json").read_bytes() == original
+
+
+@pytest.mark.parametrize("access,score", [("available", 1), ("denied", None)])
+def test_ambiguous_contract_respects_task_source_access(task_review, access, score):
+    fixture, data, _ = task_review
+    content, _, root = fixture
+    source = next(row for row in data["sources"] if row["id"] == "S4")
+    record = _record(
+        content,
+        root,
+        source["path"],
+        "grader",
+        "scorer",
+        access=access,
+        ref={"path": source["path"], "digest": source["sha256"]},
+    )
+    data["tasks"][0]["requirement_review"] = {
+        "contract_requirements": dict(
+            task_revision=data["tasks"][0]["revision"],
+            reviewer="audit-agent",
+            rows=facts_for("task-contract.clear-contract", 1)["contract_requirements"],
+            sources={"S4": source["sha256"]},
+            reason="The verifier leaves the accepted format ambiguous.",
+            next_action="Identify the accepted format.",
+        )
+    }
+    _save_selection(content, root, data, {"artifacts": [record]})
+    assert load(fixture).requirements["T1"][0]["score"] == score
+
+
+@pytest.mark.parametrize(
+    "case,expected", [("owner", 2), ("corroborated", 3), ("different-facts", None), ("missing-support", None)]
+)
+def test_task_requirement_decision_applies_to_matching_inspection(task_review, case, expected):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    scorer = importlib.import_module("rubric_evidence_scoring")
+    criterion, name = "task-contract.clear-contract", "contract_requirements"
+    facts = facts_for(criterion, 2)
+    if case == "corroborated":
+        facts.update(robustness_for(criterion))
+    selection = packet(root, scorer, criterion, facts, synthetic=False, kind="human", role="decision")
+    revision = data["tasks"][0]["revision"]
+    _native_subject(selection, root, task, revision)
+    rule = add_artifact(root, selection, "grading-rule", {"required_format": "JSON"}, "specification")
+    _bind_source(content, root, data, rule["path"], "S50")
+    action = "Ask the task owner whether the specified JSON format is required."
+    review = {
+        "task_revision": revision,
+        "reviewer": "audit-agent",
+        "sources": {"S50": rule["digest"]},
+        "rows": [dict(row) for row in facts[name]],
+        "reason": "The inspected format rule requires JSON.",
+        "next_action": action,
+    }
+    data["tasks"][0]["requirement_review"] = {name: review}
+    if case == "owner":
+        agent_only = next(row for row in load(fixture, data).requirements["T1"] if row["criterion"] == criterion)
+        assert agent_only["score"] is None and agent_only["next_action"] == action
+    elif case == "different-facts":
+        review["rows"][0].update(public_requirement="CSV", scorer_requirement="CSV")
+    elif case == "missing-support":
+        ethos = next(row for row in data["sources"] if row["kind"] == "ethos")
+        review["sources"][ethos["id"]] = ethos["sha256"]
+
+    def bind_decision(document):
+        document["subject"]["digest"] = revision
+        document["bindings"][name] = {rule["id"]: {"path": rule["path"], "digest": rule["digest"]}}
+
+    def bind_packet(document):
+        document["subject"]["digest"] = revision
+        for fact in document["items"][0]["facts"].values():
+            fact["support"] = [{"artifact_id": rule["id"], "pointer": None, "digest": rule["digest"]}]
+
+    rewrite(root, selection, "facts", bind_decision)
+    rewrite(root, selection, "packet", bind_packet)
+    _bind_source(content, root, data, "facts.json", "S51")
+    _bind_source(content, root, data, "packet.json", "S52")
+    _save_selection(content, root, data, selection)
+    assessed = next(row for row in load(fixture).requirements["T1"] if row["criterion"] == criterion)
+    assert (assessed["score"], assessed["strength"]) == (expected, {2: "E2", 3: "E3", None: None}[expected])
+    assert (assessed["next_action"] == action) is (expected is None)
+    if expected is not None:
+        assert {"facts.json", rule["path"]} <= set(assessed["sources"])
 
 
 @pytest.mark.parametrize(
