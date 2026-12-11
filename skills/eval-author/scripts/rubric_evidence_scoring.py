@@ -1172,7 +1172,15 @@ def assess_evidence(
             _object(record, {"basis", "source", "support"})
             if record["basis"] not in ("recorded_judgment", "json_observation"):
                 raise ValueError("unsupported fact basis")
-            value = reader.reference(record["source"])
+            optional_control = (
+                task_tree is not None and adjudication is not None and name == ROBUSTNESS_POLICIES[ident][0]
+            )
+            try:
+                value = reader.reference(record["source"])
+            except UnavailableEvidenceError:
+                if optional_control:
+                    continue
+                raise
             source_role = reader.records[record["source"]["artifact_id"]].get("role")
             source = reader.document(record["source"]["artifact_id"])
             source_fields = {"schema", "subject", "definitions_digest", "provenance", "facts"}
@@ -1207,8 +1215,15 @@ def assess_evidence(
             if record["source"]["pointer"] != "/facts/" + name:
                 raise ValueError("fact source pointer does not name the selected fact")
             support_bindings = {}
+            support_complete = True
             for support in record["support"]:
-                support_record = reader.support(support)
+                try:
+                    support_record = reader.support(support)
+                except UnavailableEvidenceError:
+                    if not optional_control:
+                        raise
+                    support_complete = False
+                    continue
                 if any(
                     support_record["path"] == reader.records[ident]["path"]
                     or support_record["digest"] == reader.records[ident]["digest"]
@@ -1219,6 +1234,8 @@ def assess_evidence(
                     "path": support_record["path"],
                     "digest": support_record["digest"],
                 }
+            if not support_complete:
+                continue
             if (
                 adjudication
                 and name == adjudication[0]

@@ -85,6 +85,7 @@ def test_requirement_inspection_in_the_published_refund_audit(audit_report, muta
     model = load(audit_report, data)
     result = renderer.refresh(model)
     assert "suite_report_error" not in result
+    assert set(model.requirements) == {"T1", "TRefund"}
     rows = model.requirements["TRefund"]
     assert [r["score"] for r in rows] == expected
     assert [r["strength"] for r in rows] == (["E1"] * 3 if gating else [None] * 3)
@@ -335,6 +336,8 @@ def test_bound_measurements_compute_coverage_and_stale_evidence_blocks_render(
     save(tmp_path, data)
     model = content.load(Path("report-content.json"), tmp_path)
     report = renderer.render(model)[0].decode()
+    assert "## Task requirements" in report
+    assert len(model.requirements["T1"]) == 3
     assert "Not demonstrated" in report
     assert "Coverage of tools is unmeasured." not in report
     assert "Coverage of capabilities and failure cases is unmeasured." not in report

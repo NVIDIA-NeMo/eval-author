@@ -447,6 +447,7 @@ def test_ambiguous_contract_respects_task_source_access(task_review, access, sco
         ("corroborated", 3),
         ("same-reviewer", 2),
         ("unbound-control", 2),
+        ("unbound-missing-control", 2),
         ("unbound-failed-control", 2),
         ("unbound-ambiguous", 1),
         ("unbound-agent-failure", None),
@@ -475,7 +476,10 @@ def test_task_requirement_decision_applies_to_matching_inspection(task_review, c
     control_support = rule
     if unbound_control:
         control_support = add_artifact(root, selection, "control-output", {"run": "finished"})
-        _bind_source(content, root, data, control_support["path"], "S53")
+        if case == "unbound-missing-control":
+            (root / control_support["path"]).unlink()
+        else:
+            _bind_source(content, root, data, control_support["path"], "S53")
     action = "Ask the task owner whether the specified JSON format is required."
     review = {
         "task_revision": revision,
@@ -507,6 +511,8 @@ def test_task_requirement_decision_applies_to_matching_inspection(task_review, c
 
     rewrite(root, selection, "facts", bind_decision)
     rewrite(root, selection, "packet", bind_packet)
+    if case == "unbound-missing-control":
+        control_support.update(access="missing", digest=None, revision=None, evidence=[])
     _bind_source(content, root, data, "facts.json", "S51")
     _bind_source(content, root, data, "packet.json", "S52")
     _save_selection(content, root, data, selection)
