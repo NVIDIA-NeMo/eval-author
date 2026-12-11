@@ -12,7 +12,7 @@ from test_rubric_authority import record
 from test_rubric_example_fixtures import fixture_module
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/eval-author/scripts"))
-from audit_contract_review import ContractReview, assess_verifier_review  # noqa: E402
+from audit_contract_review import ContractReview, TaskReviewScope, assess_verifier_review  # noqa: E402
 from eval_author_shared.task_evidence import task_digest  # noqa: E402
 
 CLEAR = "task-contract.clear-contract"
@@ -71,11 +71,30 @@ def refund_review(root: Path, mutation: str = "base") -> tuple[Path, list[dict],
     )
 
 
+def task_scope(
+    root: Path,
+    task: Path,
+    verifier_paths: tuple[str, ...] = ("task/verify.py",),
+    solver_visible_paths: tuple[str, ...] = ("task/instruction.md",),
+) -> TaskReviewScope:
+    return TaskReviewScope(
+        task.relative_to(root).as_posix(), task_digest(task), frozenset(verifier_paths), frozenset(solver_visible_paths)
+    )
+
+
 def assess(
-    root: Path, task: Path, artifacts: list[dict], review: dict, *, authority: dict | None = None
+    root: Path,
+    task: Path,
+    artifacts: list[dict],
+    review: dict,
+    *,
+    authority: dict | None = None,
+    scope: TaskReviewScope | None = None,
 ) -> ContractReview:
     selected = record(root, "review", "review", "refund-review.json", json.dumps(review).encode())
-    return assess_verifier_review(root, task, [*artifacts, selected], "review", authority=authority)
+    return assess_verifier_review(
+        root, task, [*artifacts, selected], "review", authority=authority, scope=scope or task_scope(root, task)
+    )
 
 
 @pytest.mark.parametrize("mutation,expected", [("hidden-completion", (0, 1, 0)), ("base", (None, None, None))])
@@ -83,7 +102,13 @@ def test_refund_review_scores_optional_completion(
     tmp_path: Path, mutation: str, expected: tuple[int | None, ...]
 ) -> None:
     task, artifacts, review = refund_review(tmp_path, mutation)
-    result = assess(tmp_path, task, artifacts, review)
+    scope = task_scope(
+        tmp_path,
+        task,
+        ("refund/assessment/task/tests/refund_scorer.py",),
+        ("refund/assessment/task/instruction.md", "refund/assessment/task/environment/contract.json"),
+    )
+    result = assess(tmp_path, task, artifacts, review, scope=scope)
     rows = [result["assessments"][ident] for ident in (CLEAR, DISCOVERABLE, AUTHORITY)]
     assert tuple(row["score"] for row in rows) == expected
     assert [row["evidence_strength"] for row in rows] == (["E1"] * 3 if mutation == "hidden-completion" else [None] * 3)
@@ -195,23 +220,78 @@ def test_cited_mismatch_takes_precedence_over_reviewer_label(
     assert (row["score"], row["evidence_strength"]) == (0, "E1")
 
 
-@pytest.mark.parametrize("inventory", ["complete", "partial", "omitted"])
-def test_hidden_rule_requires_search_of_all_selected_visible_sources(
+@pytest.mark.parametrize("bound,grade", [(True, 0), (False, None)])
+def test_verifier_citation_requires_a_bound_grading_path(
+    tmp_path: Path, single_condition: tuple, bound: bool, grade: int | None
+) -> None:
+    task, artifacts, review = single_condition
+    rules = record(
+        tmp_path, "shared", "dependency" if bound else "scorer", "other/grading.py", b'accepted = result["complete"]\n'
+    )
+    artifacts.append(rules)
+    review["conditions"][0]["verifier"] = cite(rules, "L1", "Completion is required.")
+    verifiers = ("task/verify.py", "other/grading.py") if bound else ("task/verify.py",)
+    result = assess(tmp_path, task, artifacts, review, scope=task_scope(tmp_path, task, verifiers))
+    assert result["assessments"][CLEAR]["score"] == grade
+    assert result["assessments"][AUTHORITY]["score"] == grade
+    assert (result["conditions"][0]["citation_status"]["verifier"] == "resolved") is bound
+
+
+@pytest.mark.parametrize("public", [True, False])
+def test_only_explicitly_visible_sources_can_establish_solver_requirements(
+    tmp_path: Path, single_condition: tuple, public: bool
+) -> None:
+    task, artifacts, review = single_condition
+    role = "fixture" if public else "specification"
+    rules = record(tmp_path, "rules", role, "policy.json", b'{"completion":"optional"}')
+    artifacts.append(rules)
+    # A private owner decision can establish correctness even when the solver cannot read it.
+    artifacts[2]["role"] = "authority"
+    review["conditions"][0]["requirement"] = cite(rules, "/completion", "Completion is optional.")
+    visible = ("task/instruction.md", "policy.json") if public else ("task/instruction.md",)
+    result = assess(tmp_path, task, artifacts, review, scope=task_scope(tmp_path, task, solver_visible_paths=visible))
+    rows = result["assessments"]
+    assert rows[CLEAR]["score"] == (0 if public else None)
+    assert rows[DISCOVERABLE]["score"] == (1 if public else None)
+    assert rows[AUTHORITY]["score"] == 0
+
+
+@pytest.mark.parametrize(
+    "inventory",
+    ["complete", "empty-file", "partial", "unselected-fixture", "undeclared-instruction", "omitted", "null"],
+)
+def test_hidden_rule_requires_search_of_the_solver_visible_files(
     tmp_path: Path, single_condition: tuple, inventory: str
 ) -> None:
     task, artifacts, review = single_condition
-    # Both solver-visible sources discuss what to submit, but neither mentions the completion flag.
     artifacts[1] = record(tmp_path, "instructions", "instruction", "task/instruction.md", b"Report the total.\n")
-    artifacts[2] = record(tmp_path, "policy", "specification", "rules.md", b"Use integer cents.\n")
-    review["task_revision"] = task_digest(task)
+    public = record(
+        tmp_path, "user-fixture", "fixture", "policy.json", b"" if inventory == "empty-file" else b'{"unit":"cents"}'
+    )
+    artifacts.append(public)
+    visible = ("task/instruction.md", "policy.json")
+    searched = [artifacts[1], public]
+    if inventory in ("partial", "unselected-fixture"):
+        searched = [artifacts[1]]
+        if inventory == "unselected-fixture":
+            artifacts.remove(public)
+    elif inventory == "undeclared-instruction":
+        visible = ("policy.json",)
+        searched = [public]
+        del artifacts[1]
     review["conditions"][0].update(requirement=None, authority=None, mapping="hidden", clarity=None, semantics=None)
-    if inventory != "omitted":
-        searched = artifacts[1:] if inventory == "complete" else artifacts[1:2]
+    review["task_revision"] = task_digest(task)
+    if inventory == "null":
+        review["visible_inventory"] = None
+    elif inventory != "omitted":
         review["visible_inventory"] = [{"path": source["path"], "digest": source["digest"]} for source in searched]
-    row = assess(tmp_path, task, artifacts, review)["assessments"][DISCOVERABLE]
-    assert row["score"] == (0 if inventory == "complete" else None)
-    assert row["evidence_strength"] == ("E1" if inventory == "complete" else None)
-    if inventory != "complete":
+    result = assess(tmp_path, task, artifacts, review, scope=task_scope(tmp_path, task, solver_visible_paths=visible))
+    row = result["assessments"][DISCOVERABLE]
+    complete = inventory in ("complete", "empty-file")
+    assert row["score"] == (0 if complete else None)
+    assert row["evidence_strength"] == ("E1" if complete else None)
+    assert result["visible_inventory"] == (review.get("visible_inventory") or [])
+    if not complete:
         assert row["remaining_gaps"]
 
 
@@ -248,3 +328,12 @@ def test_observed_result_does_not_resolve_missing_correctness_authority(
     assert result["authority"]["checks"][0]["status"] == "observed"
     assert result["authority"]["requirements"][0]["status"] == "resolved"
     assert result["assessments"][AUTHORITY]["score"] is None
+
+
+def test_repository_alias_preserves_task_relative_identity(tmp_path: Path, single_condition: tuple) -> None:
+    task, artifacts, review = single_condition
+    alias = tmp_path / "checkout"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    result = assess(alias, alias / task.name, artifacts, review)
+    assert result["task"] == task.name
+    assert result["assessments"][CLEAR]["score"] == 0

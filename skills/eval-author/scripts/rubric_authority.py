@@ -146,7 +146,13 @@ def _fragment_found(data: bytes, fragment: str) -> bool:
     )
 
 
-def reviewer_citation(reader: EvidenceReader, citation: dict[str, Any], roles: set[str]) -> str | None:
+def reviewer_citation(
+    reader: EvidenceReader,
+    citation: dict[str, Any],
+    roles: set[str] | None,
+    *,
+    allowed_paths: frozenset[str] | None = None,
+) -> str | None:
     """Resolve a reviewer's cited span against the selected source and its recorded digest."""
     if not isinstance(citation, dict) or set(citation) != {"path", "digest", "fragment", "meaning"}:
         raise ValueError("Expected a citation with path, digest, fragment, and meaning")
@@ -161,10 +167,12 @@ def reviewer_citation(reader: EvidenceReader, citation: dict[str, Any], roles: s
         or not text(citation["meaning"])
     ):
         raise ValueError("Invalid review citation")
+    if allowed_paths is not None and path not in allowed_paths:
+        return "The cited source is outside the verified scope for this evidence."
     record = reader.records_by_path.get(path)
     if record is None:
         return "The cited path does not identify one selected source."
-    if record.get("role") not in roles:
+    if roles is not None and record.get("role") not in roles:
         return "The cited source has the wrong role for this evidence."
     if record.get("digest") != digest:
         return "The citation does not match the selected source revision."

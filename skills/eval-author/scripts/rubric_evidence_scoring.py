@@ -55,7 +55,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from eval_author_shared.task_evidence import loads, task_digest
-from rubric_identity import MAX_FILES, MAX_TOTAL_BYTES, SelectedAccess, read_selected
+from rubric_identity import MAX_FILES, MAX_SOURCE_BYTES, MAX_TOTAL_BYTES, SelectedAccess, read_charge, read_selected
 from rubric_identity import text as _text
 
 
@@ -598,6 +598,7 @@ class EvidenceReader:
         self.access = SelectedAccess(records)
         self.raw: dict[str, bytes] = {}
         self.read_errors: dict[str, str] = {}
+        self.remaining_bytes = MAX_TOTAL_BYTES
         self.documents: dict[str, Any] = {}
 
     def read_source(self, ident: str) -> tuple[bytes | None, str | None]:
@@ -615,19 +616,23 @@ class EvidenceReader:
                 or not re.fullmatch(r"[0-9a-f]{64}", digest)
             ):
                 return None, "identity_unavailable"
-            data, reason = read_selected(self.root, record.get("path"))
+            limit = min(MAX_SOURCE_BYTES, self.remaining_bytes)
+            data, reason = read_selected(self.root, record.get("path"), limit)
+            self.remaining_bytes -= read_charge(data, reason, limit)
+            if reason == "source_too_large" and limit < MAX_SOURCE_BYTES:
+                reason = "total_bytes_limit"
             if data is not None and hashlib.sha256(data).hexdigest() != digest:
                 reason = "source_changed"
             if reason or data is None:
                 self.read_errors[ident] = reason or "identity_unavailable"
                 return None, self.read_errors[ident]
-            if sum(map(len, self.raw.values())) + len(data) > MAX_TOTAL_BYTES:
-                raise ValueError("evidence budget exceeded")
             self.raw[ident] = data
         return self.raw[ident], None
 
     def _bound_bytes(self, ident: str) -> bytes:
         data, reason = self.read_source(ident)
+        if reason == "total_bytes_limit":
+            raise ValueError("evidence budget exceeded")
         if reason == "identity_unavailable":
             raise UnavailableEvidenceError("unavailable or invalid evidence identity")
         if data is None:
@@ -678,7 +683,7 @@ class EvidenceReader:
         for ident, original in self.raw.items():
             if self.access.reason(self.records[ident]["path"]):
                 raise UnavailableEvidenceError("unavailable evidence source")
-            current, reason = read_selected(self.root, self.records[ident]["path"])
+            current, reason = read_selected(self.root, self.records[ident]["path"], len(original))
             if reason or current != original:
                 raise UnavailableEvidenceError("evidence changed during assessment")
 

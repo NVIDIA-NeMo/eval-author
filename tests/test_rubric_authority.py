@@ -11,6 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/eval-author/scripts"))
+import rubric_evidence_scoring as scoring  # noqa: E402
 from rubric_authority import check_authority, reviewer_citation  # noqa: E402
 from rubric_evidence_scoring import EvidenceReader  # noqa: E402
 
@@ -345,6 +346,36 @@ def test_malformed_review_citation_is_rejected(tmp_path, override):
     citation = {"path": "rules.md", "digest": "1" * 64, "fragment": "L1", "meaning": "Rule text", **override}
     with pytest.raises(ValueError):
         reviewer_citation(EvidenceReader(tmp_path, {"artifacts": []}), citation, {"task"})
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason", "remaining"),
+    [("missing", "artifact_missing", 7), ("changed", "source_changed", 4), ("oversized", "source_too_large", 2)],
+)
+def test_failed_reads_share_citation_budget_and_are_cached(tmp_path, monkeypatch, failure, reason, remaining):
+    first = record(tmp_path, "first", "task", "first.md", b"abc")
+    if failure == "changed":
+        first["digest"] = "1" * 64
+    elif failure == "missing":
+        (tmp_path / first["path"]).unlink()
+    else:
+        (tmp_path / first["path"]).write_bytes(b"abcdef")
+    second = record(tmp_path, "second", "task", "second.md", b"12345")
+    monkeypatch.setattr(scoring, "MAX_TOTAL_BYTES", 7)
+    monkeypatch.setattr(scoring, "MAX_SOURCE_BYTES", 5)
+    original = scoring.read_selected
+    calls = []
+
+    def read(root, path, limit):
+        calls.append((path, limit))
+        return original(root, path, limit)
+
+    monkeypatch.setattr(scoring, "read_selected", read)
+    reader = EvidenceReader(tmp_path, {"artifacts": [first, second]})
+    assert reader.read_source("first") == reader.read_source("first") == (None, reason)
+    expected = (b"12345", None) if remaining >= 5 else (None, "total_bytes_limit")
+    assert reader.read_source("second") == reader.read_source("second") == expected
+    assert calls == [("first.md", 5), ("second.md", min(5, remaining))]
 
 
 def test_plan_and_citation_share_the_complete_selection_access_boundary(tmp_path, monkeypatch):

@@ -22,6 +22,7 @@ running a verifier, control or model.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -36,21 +37,53 @@ from rubric_evidence_scoring import (
     UnavailableEvidenceError,
     score_criterion,
 )
-from rubric_identity import DIGEST, local_file, text
+from rubric_identity import DIGEST, MAX_FILES, _relative_path, local_file, text
 
 CLEAR, DISCOVERABLE, AUTHORITY = (
     "task-contract.clear-contract",
     "task-contract.discoverable-requirements",
     "task-contract.scoring-authority",
 )
-VISIBLE = {"task_artifact", "instruction", "specification"}
-CORRECTNESS = VISIBLE | {"fixture", "decision"}
-CITATIONS = {"verifier": {"scorer"}, "requirement": VISIBLE, "authority": CORRECTNESS}
+CORRECTNESS = {"task_artifact", "instruction", "specification", "authority", "fixture", "decision"}
+CITATIONS = {"verifier": {"scorer", "dependency"}, "requirement": None, "authority": CORRECTNESS}
 DISPOSITIONS = {
     "clarity": (CLEAR, "resolution"),
     "mapping": (DISCOVERABLE, "mapping"),
     "semantics": (AUTHORITY, "semantics"),
 }
+
+
+@dataclass(frozen=True)
+class TaskReviewScope:
+    """Audit's current, independently inspected scope for one native task revision.
+
+    verifier_paths names the active entry point and its inspected dependencies.
+    solver_visible_paths names the complete material reachable under solver
+    permissions, or None when Audit could not establish that inventory. Paths
+    are repository-relative and may include approved shared files outside the
+    task directory. Supply the scope from the task/environment and grading path
+    inspection, independently of the review being assessed.
+    """
+
+    task: str
+    revision: str
+    verifier_paths: frozenset[str]
+    solver_visible_paths: frozenset[str] | None
+
+    def __post_init__(self) -> None:
+        _relative_path(self.task)
+        if not isinstance(self.revision, str) or not DIGEST.fullmatch(self.revision):
+            raise ValueError("Bind the scope to the inspected native task revision")
+        inventories = (
+            (self.verifier_paths,)
+            if self.solver_visible_paths is None
+            else (self.verifier_paths, self.solver_visible_paths)
+        )
+        for paths in inventories:
+            if not isinstance(paths, frozenset):
+                raise ValueError("Expected a set of repository-relative source paths")
+            for path in paths:
+                _relative_path(path)
 
 
 class Assessment(TypedDict):
@@ -85,31 +118,37 @@ def _assess(facts: dict[str, list[dict[str, Any]]], gaps: dict[str, list[str]]) 
     return assessments
 
 
-def _inventory_checked(reader: EvidenceReader, inventory: Any) -> bool:
+def _inventory_checked(reader: EvidenceReader, inventory: Any, scope: TaskReviewScope) -> bool:
     if inventory is None:
         return False
-    if not isinstance(inventory, list) or len(inventory) > len(reader.records):
+    if not isinstance(inventory, list) or len(inventory) > MAX_FILES:
         raise ValueError("Invalid solver-visible inventory")
-    searched: set[str] = set()
+    searched: dict[str, str] = {}
     for ref in inventory:
         if not isinstance(ref, dict) or set(ref) != {"path", "digest"} or not text(ref["path"]):
             raise ValueError("Invalid solver-visible inventory reference")
         if ref["path"] in searched:
             raise ValueError("Duplicate file in solver-visible inventory")
-        searched.add(ref["path"])
-        record = reader.records_by_path.get(ref["path"])
-        if not record or record.get("role") not in VISIBLE or record.get("digest") != ref["digest"]:
+        searched[ref["path"]] = ref["digest"]
+    if not searched or searched.keys() != scope.solver_visible_paths:
+        return False
+    instruction = Path(scope.task) / "instruction.md"
+    if (reader.root / instruction).is_file() and instruction.as_posix() not in searched:
+        return False
+    for path, digest in searched.items():
+        record = reader.records_by_path.get(path)
+        if not record or record.get("digest") != digest or reader.read_source(record["id"])[0] is None:
             return False
-        try:
-            reader.support({"artifact_id": record["id"], "pointer": None, "digest": ref["digest"]})
-        except UnavailableEvidenceError:
-            return False
-    selected = {record["path"] for record in reader.records.values() if record.get("role") in VISIBLE}
-    return bool(searched) and searched == selected
+    return True
 
 
 def _condition(
-    reader: EvidenceReader, row: dict, searched: bool, facts: dict[str, list[dict]], gaps: dict[str, list[str]]
+    reader: EvidenceReader,
+    row: dict,
+    scope: TaskReviewScope,
+    searched: bool,
+    facts: dict[str, list[dict]],
+    gaps: dict[str, list[str]],
 ) -> dict[str, Any]:
     if not isinstance(row, dict) or set(row) != {"id", *CITATIONS, *DISPOSITIONS} or not text(row["id"]):
         raise ValueError("Expected one identified verifier condition with citations and dispositions")
@@ -117,8 +156,11 @@ def _condition(
         name = TASK_CONTRACT_ADJUDICATION[criterion][0]
         if row[field] is not None and row[field] not in FACT_POLICIES[criterion][name]["fields"][axis]:
             raise ValueError(f"Invalid reviewed {field}")
+    allowed_paths = {"verifier": scope.verifier_paths, "requirement": scope.solver_visible_paths or frozenset()}
     problems = {
-        key: reviewer_citation(reader, row[key], roles) if row[key] is not None else "missing"
+        key: reviewer_citation(reader, row[key], roles, allowed_paths=allowed_paths.get(key))
+        if row[key] is not None
+        else "missing"
         for key, roles in CITATIONS.items()
     }
     ident = row["id"]
@@ -171,11 +213,22 @@ def _condition(
 
 
 def assess_verifier_review(
-    root: Path, task: Path, artifacts: list[dict], review_id: str, *, authority: dict | None = None
+    root: Path,
+    task: Path,
+    artifacts: list[dict],
+    review_id: str,
+    *,
+    scope: TaskReviewScope,
+    authority: dict | None = None,
 ) -> ContractReview:
     """Assess one selected native task using an agent's retained, cited condition review."""
-    root = root.resolve()
-    relative = (task if not task.is_absolute() else task.relative_to(root)).as_posix()
+    supplied_root = root.absolute()
+    root = supplied_root.resolve()
+    if task.is_absolute():
+        task = task.relative_to(supplied_root) if task.is_relative_to(supplied_root) else task.relative_to(root)
+    relative = task.as_posix()
+    if scope.task != relative:
+        raise ValueError("Verifier scope belongs to a different task")
     task = local_file(root, relative)
     reader = EvidenceReader(root, {"artifacts": artifacts})
     if len(reader.records_by_path) != len(reader.records):
@@ -224,13 +277,13 @@ def assess_verifier_review(
         revision = task_digest(task)
     except (OSError, ValueError):
         return unavailable("A current native task revision is unavailable. Restore its files and refresh the review.")
-    if review["task_revision"] != revision:
+    if review["task_revision"] != revision or scope.revision != revision:
         return unavailable("The task revision changed. Review its current grading conditions.")
-    searched = _inventory_checked(reader, review.get("visible_inventory"))
-    result["visible_inventory"] = review.get("visible_inventory", [])
+    searched = _inventory_checked(reader, review.get("visible_inventory"), scope)
+    result["visible_inventory"] = review.get("visible_inventory") or []
     seen: set[str] = set()
     for condition in review["conditions"]:
-        checked = _condition(reader, condition, searched, facts, gaps)
+        checked = _condition(reader, condition, scope, searched, facts, gaps)
         if checked["id"] in seen:
             raise ValueError("Duplicate verifier condition")
         seen.add(checked["id"])

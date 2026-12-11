@@ -371,9 +371,9 @@ def test_selection_wide_alias_restrictions_precede_reads(tmp_path, monkeypatch, 
     original = scorer.read_selected
     reads = []
 
-    def tracked_read(root, path):
+    def tracked_read(root, path, limit):
         reads.append(path)
-        return original(root, path)
+        return original(root, path, limit)
 
     monkeypatch.setattr(scorer, "read_selected", tracked_read)
     with pytest.raises(ValueError, match="unavailable"):
