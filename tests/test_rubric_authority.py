@@ -361,6 +361,16 @@ def test_only_wholly_visible_lines_qualify(tmp_path, visible, requested, accepte
     assert (reason is None) == accepted
 
 
+@pytest.mark.parametrize("visible", [frozenset(), frozenset({("cases.jsonl", "L1#/prompt")})])
+def test_span_only_scope_excludes_other_fields(tmp_path, visible):
+    source = record(tmp_path, "cases", "task", "cases.jsonl", b'{"prompt":"Add two","answer":4}\n')
+    reader = EvidenceReader(tmp_path, {"artifacts": [source]})
+    citation = {"path": source["path"], "digest": source["digest"], "fragment": "L1#/answer", "meaning": "The answer"}
+    assert reviewer_citation(reader, citation, {"task"}, allowed_spans=visible) is not None
+    citation.update(fragment="L1#/prompt", meaning="The task")
+    assert (reviewer_citation(reader, citation, {"task"}, allowed_spans=visible) is None) == bool(visible)
+
+
 @pytest.mark.parametrize(
     "override",
     [
@@ -381,9 +391,10 @@ def test_malformed_review_citation_is_rejected(tmp_path, override):
 
 @pytest.mark.parametrize(
     ("failure", "reason", "remaining"),
-    [("missing", "artifact_missing", 7), ("changed", "source_changed", 4), ("oversized", "source_too_large", 2)],
+    [("missing", "artifact_missing", 4), ("changed", "source_changed", 1), ("oversized", "source_too_large", 4)],
 )
 def test_failed_reads_share_citation_budget_and_are_cached(tmp_path, monkeypatch, failure, reason, remaining):
+    warmup = record(tmp_path, "warmup", "task", "warmup.md", b"abc")
     first = record(tmp_path, "first", "task", "first.md", b"abc")
     if failure == "changed":
         first["digest"] = "1" * 64
@@ -391,22 +402,27 @@ def test_failed_reads_share_citation_budget_and_are_cached(tmp_path, monkeypatch
         (tmp_path / first["path"]).unlink()
     else:
         (tmp_path / first["path"]).write_bytes(b"abcdef")
-    second = record(tmp_path, "second", "task", "second.md", b"12345")
+    second = record(tmp_path, "second", "task", "second.md", b"1234")
+    last = record(tmp_path, "last", "task", "last.md", b"1")
     monkeypatch.setattr(scoring, "MAX_TOTAL_BYTES", 7)
     monkeypatch.setattr(scoring, "MAX_SOURCE_BYTES", 5)
-    original = scoring.read_selected
+    original = scoring.read_selected_counted
     calls = []
 
-    def read(root, path, limit):
-        calls.append((path, limit))
-        return original(root, path, limit)
+    def read(root, path, limit, budget):
+        calls.append((path, limit, budget))
+        return original(root, path, limit, budget)
 
-    monkeypatch.setattr(scoring, "read_selected", read)
-    reader = EvidenceReader(tmp_path, {"artifacts": [first, second]})
+    monkeypatch.setattr(scoring, "read_selected_counted", read)
+    reader = EvidenceReader(tmp_path, {"artifacts": [warmup, first, second, last]})
+    assert reader.read_source("warmup") == (b"abc", None)
     assert reader.read_source("first") == reader.read_source("first") == (None, reason)
-    expected = (b"12345", None) if remaining >= 5 else (None, "total_bytes_limit")
+    assert reader.remaining_bytes == remaining
+    expected = (b"1234", None) if remaining == 4 else (None, "total_bytes_limit")
     assert reader.read_source("second") == reader.read_source("second") == expected
-    assert calls == [("first.md", 5), ("second.md", min(5, remaining))]
+    assert calls == [("warmup.md", 5, 7), ("first.md", 5, 4), ("second.md", 5, remaining)]
+    if remaining == 1:
+        assert reader.read_source("last") == (b"1", None)
 
 
 def test_plan_and_citation_share_the_complete_selection_access_boundary(tmp_path, monkeypatch):

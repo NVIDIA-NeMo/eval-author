@@ -276,6 +276,7 @@ def test_audit_rejects_unselected_external_artifact_before_reading(task_review, 
         (False, "conflict"),
         (False, "missing-primary"),
         (False, "stale-definitions"),
+        (False, "byte-budget"),
         (False, "standalone-definitions"),
         (False, "malformed-definitions"),
         (False, "failed-review"),
@@ -283,7 +284,7 @@ def test_audit_rejects_unselected_external_artifact_before_reading(task_review, 
         (False, "bound-external"),
     ],
 )
-def test_audit_corroboration_requires_matching_current_facts(task_review, same_actor, change):
+def test_audit_corroboration_requires_matching_current_facts(task_review, same_actor, change, monkeypatch):
     fixture, data, task = task_review
     content, _, root = fixture
     scorer = importlib.import_module("rubric_evidence_scoring")
@@ -357,12 +358,18 @@ def test_audit_corroboration_requires_matching_current_facts(task_review, same_a
     for index, record in enumerate(row for row in selection["artifacts"] if row is not subject):
         _bind_source(content, root, data, record["path"], f"S{50 + index}")
     _save_selection(content, root, data, selection)
+    if change == "byte-budget":
+        monkeypatch.setattr(scorer, "MAX_TOTAL_BYTES", (root / "packet.json").stat().st_size)
     if change == "malformed-definitions":
         with pytest.raises(content.ContentError, match="invalid definitions digest"):
             load(fixture)
         return
     report = _assessment(load(fixture))
     result = report[ACCESS]
+    if change == "byte-budget":
+        assert (result["score"], result["strength"]) == (2, "E2")
+        assert "Earlier corroboration was excluded" in report[REVISION]["reason"]
+        return
     if change in {"stale-definitions", "standalone-definitions"}:
         assert (result["score"], result["strength"]) == (2, "E2")
         assert "did not match the current Audit rubric definitions" in report[REVISION]["reason"]

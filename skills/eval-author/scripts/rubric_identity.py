@@ -96,18 +96,26 @@ def _read_selected(root, relative, limit=MAX_SOURCE_BYTES):
 
 
 def read_selected(root, relative, limit=MAX_SOURCE_BYTES):
+    data, reason, _ = read_selected_counted(root, relative, limit)
+    return data, reason
+
+
+def read_selected_counted(
+    root: Path, relative: object, limit: int, remaining_bytes: int | None = None
+) -> tuple[bytes | None, str | None, int]:
     """Read bounded regular bytes under a root resolved once by the caller.
 
     Keep the resolved path unchanged between reads so replacement symlinks fail.
-    Directory descriptors pin the full chain and are rechecked after the read.
+    Return bytes consumed even when subsequent checks discard the data.
     """
     descriptors = []
+    consumed = 0
     try:
         root = Path(root).absolute()
         path = local_file(root, relative)
         absolute_root = root.absolute()
         if ".." in absolute_root.parts:
-            return None, "reference_invalid"
+            return None, "reference_invalid", consumed
         descriptors.append(os.open(absolute_root.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW))
         parts = (*absolute_root.parts[1:], *path.relative_to(root).parts)
         for part in parts[:-1]:
@@ -115,20 +123,26 @@ def read_selected(root, relative, limit=MAX_SOURCE_BYTES):
         descriptors.append(os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptors[-1]))
         before = os.fstat(descriptors[-1])
         if not stat.S_ISREG(before.st_mode):
-            return None, "reference_invalid"
+            return None, "reference_invalid", consumed
         if before.st_size > limit:
-            return None, "source_too_large"
-        with os.fdopen(os.dup(descriptors[-1]), "rb") as stream:
-            data = stream.read(limit + 1)
+            return None, "source_too_large", consumed
+        if remaining_bytes is not None and before.st_size > remaining_bytes:
+            return None, "total_bytes_limit", consumed
+        read_size = limit + 1 if remaining_bytes is None else min(limit + 1, remaining_bytes)
+        with os.fdopen(os.dup(descriptors[-1]), "rb", buffering=-1 if remaining_bytes is None else 0) as stream:
+            data = stream.read(read_size)
+            consumed = len(data)
         after = os.fstat(descriptors[-1])
-        if len(data) > limit:
-            return None, "source_too_large"
+        if consumed > limit:
+            return None, "source_too_large", consumed
+        if remaining_bytes is not None and consumed != before.st_size:
+            return None, "source_changed", consumed
         if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
             after.st_size,
             after.st_mtime_ns,
             after.st_ctime_ns,
         ):
-            return None, "source_changed"
+            return None, "source_changed", consumed
         # Confirm the opened chain still names this source, without following
         # replacements or comparing atime (which the read itself may advance).
         try:
@@ -136,16 +150,16 @@ def read_selected(root, relative, limit=MAX_SOURCE_BYTES):
                 named = os.stat(part, dir_fd=descriptors[index], follow_symlinks=False)
                 opened = os.fstat(descriptors[index + 1])
                 if (named.st_dev, named.st_ino, named.st_mode) != (opened.st_dev, opened.st_ino, opened.st_mode):
-                    return None, "source_changed"
+                    return None, "source_changed", consumed
         except OSError:
-            return None, "source_changed"
-        return data, None
+            return None, "source_changed", consumed
+        return data, None, consumed
     except FileNotFoundError:
-        return None, "artifact_missing"
+        return None, "artifact_missing", consumed
     except PermissionError:
-        return None, "access_denied"
+        return None, "access_denied", consumed
     except (OSError, ValueError):
-        return None, "reference_invalid"
+        return None, "reference_invalid", consumed
     finally:
         for descriptor in reversed(descriptors):
             os.close(descriptor)

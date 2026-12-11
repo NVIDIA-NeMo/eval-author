@@ -55,7 +55,14 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from eval_author_shared.task_evidence import loads, task_digest
-from rubric_identity import MAX_FILES, MAX_SOURCE_BYTES, MAX_TOTAL_BYTES, SelectedAccess, read_charge, read_selected
+from rubric_identity import (
+    MAX_FILES,
+    MAX_SOURCE_BYTES,
+    MAX_TOTAL_BYTES,
+    SelectedAccess,
+    read_selected,
+    read_selected_counted,
+)
 from rubric_identity import text as _text
 
 
@@ -616,11 +623,10 @@ class EvidenceReader:
                 or not re.fullmatch(r"[0-9a-f]{64}", digest)
             ):
                 return None, "identity_unavailable"
-            limit = min(MAX_SOURCE_BYTES, self.remaining_bytes)
-            data, reason = read_selected(self.root, record.get("path"), limit)
-            self.remaining_bytes -= read_charge(data, reason, limit)
-            if reason == "source_too_large" and limit < MAX_SOURCE_BYTES:
-                reason = "total_bytes_limit"
+            data, reason, consumed = read_selected_counted(
+                self.root, record.get("path"), MAX_SOURCE_BYTES, self.remaining_bytes
+            )
+            self.remaining_bytes -= consumed
             if data is not None and hashlib.sha256(data).hexdigest() != digest:
                 reason = "source_changed"
             if reason or data is None:
@@ -632,7 +638,7 @@ class EvidenceReader:
     def _bound_bytes(self, ident: str) -> bytes:
         data, reason = self.read_source(ident)
         if reason == "total_bytes_limit":
-            raise ValueError("evidence budget exceeded")
+            raise UnavailableEvidenceError("evidence budget exceeded")
         if reason == "identity_unavailable":
             raise UnavailableEvidenceError("unavailable or invalid evidence identity")
         if data is None:
