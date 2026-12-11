@@ -9,9 +9,10 @@ records task (repository-relative directory), task_revision (task_digest), revie
 and authority citations, plus the reviewer's clarity, mapping and semantics
 dispositions. A citation is null or {path, digest, fragment, meaning}. The
 meaning is the reviewer's normalized obligation or result at the cited span.
-Use the same value for equivalent outcomes, including valid alternatives. A hidden or unmapped condition also
-needs visible_inventory, the complete list of {path,digest} files the reviewer
-searched under solver permissions. Omit it when the search was incomplete.
+Use the same value for equivalent outcomes, including valid alternatives.
+For an absence finding, visible_inventory lists each {path, digest} or
+{path, digest, fragment} the reviewer searched under solver permissions.
+Omit it when the search was incomplete.
 
 Call assess_verifier_review with the task's approved artifact selection. The
 optional construction authority selector uses rubric_authority.check_authority.
@@ -27,7 +28,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from eval_author_shared.task_evidence import task_digest
-from rubric_authority import check_authority, reviewer_citation
+from rubric_authority import check_authority, fragment_found, reviewer_citation
 from rubric_evidence_scoring import (
     FACT_POLICIES,
     MAX_FACT_ROWS,
@@ -37,7 +38,7 @@ from rubric_evidence_scoring import (
     UnavailableEvidenceError,
     score_criterion,
 )
-from rubric_identity import DIGEST, MAX_FILES, _relative_path, local_file, text
+from rubric_identity import DIGEST, _relative_path, local_file, text
 
 CLEAR, DISCOVERABLE, AUTHORITY = (
     "task-contract.clear-contract",
@@ -58,8 +59,10 @@ class TaskReviewScope:
     """Audit's current, independently inspected scope for one native task revision.
 
     verifier_paths names the active entry point and its inspected dependencies.
-    solver_visible_paths names the complete material reachable under solver
-    permissions, or None when Audit could not establish that inventory. Paths
+    solver_visible_paths names entire files known to be solver-visible.
+    For mixed files, solver_visible_spans names verified fragments, including
+    L2#/responses_create_params/input for a field on the second JSONL line.
+    solver_visible_complete records whether Audit established the full inventory. Paths
     are repository-relative and may include approved shared files outside the
     task directory. Supply the scope from the task/environment and grading path
     inspection, independently of the review being assessed.
@@ -68,22 +71,27 @@ class TaskReviewScope:
     task: str
     revision: str
     verifier_paths: frozenset[str]
-    solver_visible_paths: frozenset[str] | None
+    solver_visible_paths: frozenset[str]
+    solver_visible_complete: bool
+    solver_visible_spans: frozenset[tuple[str, str]] = frozenset()
 
     def __post_init__(self) -> None:
         _relative_path(self.task)
         if not isinstance(self.revision, str) or not DIGEST.fullmatch(self.revision):
             raise ValueError("Bind the scope to the inspected native task revision")
-        inventories = (
-            (self.verifier_paths,)
-            if self.solver_visible_paths is None
-            else (self.verifier_paths, self.solver_visible_paths)
-        )
-        for paths in inventories:
-            if not isinstance(paths, frozenset):
-                raise ValueError("Expected a set of repository-relative source paths")
-            for path in paths:
-                _relative_path(path)
+        if type(self.solver_visible_complete) is not bool:
+            raise ValueError("Establish whether the solver-visible inventory is complete")
+        if not all(
+            isinstance(paths, frozenset)
+            for paths in (self.verifier_paths, self.solver_visible_paths, self.solver_visible_spans)
+        ):
+            raise ValueError("Expected frozen sets of verified paths and spans")
+        for path in self.verifier_paths | self.solver_visible_paths:
+            _relative_path(path)
+        for path, fragment in self.solver_visible_spans:
+            _relative_path(path)
+            if not text(fragment) or path in self.solver_visible_paths:
+                raise ValueError("Select either whole-file visibility or specific visible spans")
 
 
 class Assessment(TypedDict):
@@ -121,23 +129,32 @@ def _assess(facts: dict[str, list[dict[str, Any]]], gaps: dict[str, list[str]]) 
 def _inventory_checked(reader: EvidenceReader, inventory: Any, scope: TaskReviewScope) -> bool:
     if inventory is None:
         return False
-    if not isinstance(inventory, list) or len(inventory) > MAX_FILES:
+    if not isinstance(inventory, list) or len(inventory) > MAX_FACT_ROWS:
         raise ValueError("Invalid solver-visible inventory")
-    searched: dict[str, str] = {}
+    searched: dict[tuple[str, str | None], str] = {}
     for ref in inventory:
-        if not isinstance(ref, dict) or set(ref) != {"path", "digest"} or not text(ref["path"]):
+        if not isinstance(ref, dict) or set(ref) not in ({"path", "digest"}, {"path", "digest", "fragment"}):
             raise ValueError("Invalid solver-visible inventory reference")
-        if ref["path"] in searched:
-            raise ValueError("Duplicate file in solver-visible inventory")
-        searched[ref["path"]] = ref["digest"]
-    if not searched or searched.keys() != scope.solver_visible_paths:
+        _relative_path(ref["path"])
+        if (
+            not isinstance(ref["digest"], str)
+            or not DIGEST.fullmatch(ref["digest"])
+            or ("fragment" in ref and not text(ref["fragment"]))
+        ):
+            raise ValueError("Invalid solver-visible inventory binding")
+        key = (ref["path"], ref.get("fragment"))
+        if key in searched:
+            raise ValueError("Duplicate solver-visible inventory reference")
+        searched[key] = ref["digest"]
+    expected = {(path, None) for path in scope.solver_visible_paths} | set(scope.solver_visible_spans)
+    if not scope.solver_visible_complete or searched.keys() != expected:
         return False
-    instruction = Path(scope.task) / "instruction.md"
-    if (reader.root / instruction).is_file() and instruction.as_posix() not in searched:
-        return False
-    for path, digest in searched.items():
+    for (path, fragment), digest in searched.items():
         record = reader.records_by_path.get(path)
-        if not record or record.get("digest") != digest or reader.read_source(record["id"])[0] is None:
+        if not record or record.get("digest") != digest:
+            return False
+        data, _ = reader.read_source(record["id"])
+        if data is None or (fragment is not None and not fragment_found(data, fragment)):
             return False
     return True
 
@@ -156,9 +173,15 @@ def _condition(
         name = TASK_CONTRACT_ADJUDICATION[criterion][0]
         if row[field] is not None and row[field] not in FACT_POLICIES[criterion][name]["fields"][axis]:
             raise ValueError(f"Invalid reviewed {field}")
-    allowed_paths = {"verifier": scope.verifier_paths, "requirement": scope.solver_visible_paths or frozenset()}
+    allowed_paths = {"verifier": scope.verifier_paths, "requirement": scope.solver_visible_paths}
     problems = {
-        key: reviewer_citation(reader, row[key], roles, allowed_paths=allowed_paths.get(key))
+        key: reviewer_citation(
+            reader,
+            row[key],
+            roles,
+            allowed_paths=allowed_paths.get(key),
+            allowed_spans=scope.solver_visible_spans if key == "requirement" else frozenset(),
+        )
         if row[key] is not None
         else "missing"
         for key, roles in CITATIONS.items()

@@ -76,9 +76,17 @@ def task_scope(
     task: Path,
     verifier_paths: tuple[str, ...] = ("task/verify.py",),
     solver_visible_paths: tuple[str, ...] = ("task/instruction.md",),
+    *,
+    complete: bool = True,
+    spans: tuple[tuple[str, str], ...] = (),
 ) -> TaskReviewScope:
     return TaskReviewScope(
-        task.relative_to(root).as_posix(), task_digest(task), frozenset(verifier_paths), frozenset(solver_visible_paths)
+        task=task.relative_to(root).as_posix(),
+        revision=task_digest(task),
+        verifier_paths=frozenset(verifier_paths),
+        solver_visible_paths=frozenset(solver_visible_paths),
+        solver_visible_complete=complete,
+        solver_visible_spans=frozenset(spans),
     )
 
 
@@ -258,7 +266,7 @@ def test_only_explicitly_visible_sources_can_establish_solver_requirements(
 
 @pytest.mark.parametrize(
     "inventory",
-    ["complete", "empty-file", "partial", "unselected-fixture", "undeclared-instruction", "omitted", "null"],
+    ["complete", "empty-file", "partial", "unselected-fixture", "unselected-instruction", "omitted", "null"],
 )
 def test_hidden_rule_requires_search_of_the_solver_visible_files(
     tmp_path: Path, single_condition: tuple, inventory: str
@@ -275,9 +283,7 @@ def test_hidden_rule_requires_search_of_the_solver_visible_files(
         searched = [artifacts[1]]
         if inventory == "unselected-fixture":
             artifacts.remove(public)
-    elif inventory == "undeclared-instruction":
-        visible = ("policy.json",)
-        searched = [public]
+    elif inventory == "unselected-instruction":
         del artifacts[1]
     review["conditions"][0].update(requirement=None, authority=None, mapping="hidden", clarity=None, semantics=None)
     review["task_revision"] = task_digest(task)
@@ -293,6 +299,94 @@ def test_hidden_rule_requires_search_of_the_solver_visible_files(
     assert result["visible_inventory"] == (review.get("visible_inventory") or [])
     if not complete:
         assert row["remaining_gaps"]
+
+
+GYM_PROMPT = "L2#/responses_create_params/input/0/content"
+GYM_TOOL = "L2#/responses_create_params/tools/0/description"
+
+
+@pytest.fixture
+def gym_condition(tmp_path: Path, single_condition: tuple) -> tuple[Path, list[dict], dict, dict]:
+    task, artifacts, review = single_condition
+    jsonl = Path(__file__).parent / "fixtures/gym_ledger/data.jsonl"
+    dataset = record(tmp_path, "dataset", "fixture", "task/data.jsonl", jsonl.read_bytes())
+    artifacts.append(dataset)
+    review["task_revision"] = task_digest(task)
+    return task, artifacts, review, dataset
+
+
+@pytest.mark.parametrize(
+    "citation,complete,public",
+    [
+        (GYM_PROMPT, True, True),
+        (GYM_PROMPT, False, True),
+        ("L2#/amounts", True, False),
+        ("L2", True, False),
+        ("L1#/responses_create_params/input/0/content", True, False),
+    ],
+)
+def test_gym_requirement_is_bound_to_the_input_field_shown_to_this_solver(
+    tmp_path: Path, gym_condition: tuple, citation: str, complete: bool, public: bool
+) -> None:
+    task, artifacts, review, dataset = gym_condition
+    review["conditions"][0]["requirement"] = cite(dataset, citation, "Report only the total.")
+    scope = task_scope(
+        tmp_path, task, solver_visible_paths=(), complete=complete, spans=(("task/data.jsonl", GYM_PROMPT),)
+    )
+    result = assess(tmp_path, task, artifacts, review, scope=scope)
+    assert (result["conditions"][0]["citation_status"]["requirement"] == "resolved") is public
+    rows = result["assessments"]
+    assert (rows[CLEAR]["score"], rows[DISCOVERABLE]["score"]) == ((0, 1) if public else (None, None))
+
+
+@pytest.mark.parametrize(
+    "inventory,complete,score",
+    [
+        ((GYM_PROMPT, GYM_TOOL), True, 0),
+        ((GYM_PROMPT, GYM_TOOL), False, None),
+        ((GYM_PROMPT,), True, None),
+        ((GYM_PROMPT, "L2#/amounts"), True, None),
+        ((GYM_PROMPT, None), True, None),
+    ],
+)
+def test_gym_hidden_requirement_needs_the_complete_solver_view(
+    tmp_path: Path, gym_condition: tuple, inventory: tuple[str | None, ...], complete: bool, score: int | None
+) -> None:
+    task, artifacts, review, dataset = gym_condition
+    # Gym passes only the row's prompt and tool description to the solver. The native
+    # directory also contains instruction.md, which explicitly mentions the completion signal.
+    review["conditions"][0].update(requirement=None, authority=None, mapping="hidden", clarity=None, semantics=None)
+    review["visible_inventory"] = [
+        {
+            "path": dataset["path"],
+            "digest": dataset["digest"],
+            **({"fragment": fragment} if fragment is not None else {}),
+        }
+        for fragment in inventory
+    ]
+    scope = task_scope(
+        tmp_path,
+        task,
+        solver_visible_paths=(),
+        complete=complete,
+        spans=(("task/data.jsonl", GYM_PROMPT), ("task/data.jsonl", GYM_TOOL)),
+    )
+    result = assess(tmp_path, task, artifacts, review, scope=scope)
+    row = result["assessments"][DISCOVERABLE]
+    assert (row["score"], row["evidence_strength"]) == (score, "E1" if score == 0 else None)
+    assert result["visible_inventory"] == review["visible_inventory"]
+
+
+@pytest.mark.parametrize("complete,score", [(True, 0), (False, None)])
+def test_explicit_empty_solver_view_is_distinct_from_unknown(
+    tmp_path: Path, single_condition: tuple, complete: bool, score: int | None
+) -> None:
+    task, artifacts, review = single_condition
+    review["conditions"][0].update(requirement=None, authority=None, mapping="hidden", clarity=None, semantics=None)
+    review["visible_inventory"] = []
+    scope = task_scope(tmp_path, task, solver_visible_paths=(), complete=complete)
+    row = assess(tmp_path, task, artifacts, review, scope=scope)["assessments"][DISCOVERABLE]
+    assert row["score"] == score
 
 
 def test_observed_result_does_not_resolve_missing_correctness_authority(

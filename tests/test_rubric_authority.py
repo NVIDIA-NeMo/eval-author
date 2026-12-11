@@ -18,6 +18,7 @@ from rubric_evidence_scoring import EvidenceReader  # noqa: E402
 ETHOS = b"---\nname: x\n---\n\n## Purpose & Outcomes\n\nTotals use two decimals.\n\n## Constraints\n\nNo writes.\n"
 INSTRUCTION = b"Compute the total.\nWrite it to total.txt.\n"
 FIXTURE = b'{"orders": [{"amount": 120.25}]}'
+JSONL = b'{"public":"first"}\r\n{"nested":[{"a/b":false}]}\r\n{"a":1,"a":2}\r\nnot JSON\r\n'
 # CRLF with a BOM, front matter, setext and formatted headings, a repeat, and a fenced comment.
 GUIDE = (
     (
@@ -59,6 +60,7 @@ def measure(root, references, *, checks=None, sources=None):
         record(root, "ethos", "ethos", "ETHOS.md", ETHOS),
         record(root, "instruction", "task", "tasks/t/instruction.md", INSTRUCTION),
         record(root, "fixture", "task", "tasks/t/orders.json", FIXTURE),
+        record(root, "rows", "task", "tasks/t/cases.jsonl", JSONL),
         record(root, "guide", "task", "docs/guide.md", GUIDE),
         record(root, "license", "task", "LICENSE", INSTRUCTION),
     ]
@@ -411,6 +413,8 @@ def codes(result):
         "ETHOS.md#purpose--outcomes",
         "tasks/t/instruction.md#L1-L2",
         "tasks/t/orders.json#/orders/0/amount",
+        "tasks/t/cases.jsonl#L1#/public",
+        "tasks/t/cases.jsonl#L2#/nested/0/a~1b",
         "tasks/t/instruction.md",
         "./ETHOS.md#Constraints",
         "LICENSE#L2",
@@ -435,6 +439,15 @@ def test_locators_naming_selected_content_resolve(tmp_path, reference):
         "ETHSO.md#Constraints",
         "tasks/t/instruction.md#L2-L3",
         "tasks/t/orders.json#/orders/1",
+        "tasks/t/cases.jsonl#L1#/nested/0/a~1b",
+        "tasks/t/cases.jsonl#L2#/public",
+        "tasks/t/cases.jsonl#L2#/nested/0/a~2b",
+        "tasks/t/cases.jsonl#L3#/a",
+        "tasks/t/cases.jsonl#L4#/public",
+        "tasks/t/cases.jsonl#L5#/public",
+        "tasks/t/cases.jsonl#L0#/public",
+        "tasks/t/cases.jsonl#L1-L2#/public",
+        "tasks/t/cases.jsonl#L1#public",
         "docs/guide.md#Install deps",
         "docs/guide.md#title: Guide",
         "docs/guide.md#totals-2",
