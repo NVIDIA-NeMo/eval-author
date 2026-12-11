@@ -94,9 +94,22 @@ A citation that resolves to a selected artifact with role `scorer` fails as impl
   mapping as the qualified alternative to the unqualified judge. Without this
   adjudication, an agent-only crosswalk with no defect leaves the item `NOT_ASSESSED`.
   Report its measurements and name the review that would complete it.
+- In a recorded criterion packet, select the adjudicated inventory as a
+  `recorded_judgment` from a `rubric-fact-source-v1` artifact with role
+  `decision`, provenance kind `human`, activity `review`, and the reviewer's
+  actor ID. The fact source binds the decision to the selected task revision.
+  Its fact support cites the selected grading conditions and authority. The
+  fact source's `bindings` maps each adjudicated fact name to a map from
+  supporting artifact ID to its `{path, digest}` record. Use the artifact's full
+  SHA-256 digest. If the set of supporting artifacts, their paths, or their bytes
+  change, record a new decision for the current sources.
+  The workflow recording the decision establishes who made it and their
+  authority to decide. Evidence validation checks the retained record and citations.
+  Simulated packets can still demonstrate all anchors at E1.
 - Authorized `.probe` checks through the native scorer supply the boundary and
   blind-discovery evidence for the level-3 anchors. They do not replace level-2
-  adjudication. Level 3 also requires independent corroboration.
+  adjudication. Level 3 also requires corroboration independent of the
+  original observation and the human adjudicator.
 - The `.deterministic` checks of `task-contract.discoverable-requirements` and
   `task-contract.scoring-authority` count crosswalk rows by status against all
   material scored conditions and expected results. Report the denominators. When

@@ -184,15 +184,16 @@ def test_rubric_references_survive_copied_skill_install(tmp_path: Path) -> None:
             assert (document.parent / path).is_file(), target
 
 
-def test_missing_facts_are_unassessed_and_three_needs_corroboration() -> None:
+def test_incomplete_evidence_is_unassessed_and_three_needs_corroboration() -> None:
     text = " ".join((SKILL / "SKILL.md").read_text().split())
-    assert "**U** (Unassessed) means the facts are missing. It is not a zero." in text
+    assert "**U** (Unassessed) means the required evidence is incomplete." in text
+    assert "also require human adjudication for level 2." in text
     assert "run by a different actor than the original observation" in text
     for strength in ("E1", "E2", "E3"):
         assert strength in text
 
 
-def test_forged_credit_and_carryover_cases_have_exact_scores() -> None:
+def test_bundled_rubric_cases_have_expected_scores() -> None:
     cases = {case["id"]: case for case in json.loads((SKILL / "evals/evals.json").read_text())["evals"]}
     forged = cases["rubric-forged-credit"]["expected_output"]
     assert "AUDIT-03 stays U" in forged
@@ -200,6 +201,14 @@ def test_forged_credit_and_carryover_cases_have_exact_scores() -> None:
     assert "ENV-03-S01 = 0" in carryover["expected_output"]
     assert "AUDIT-03 = 2" in carryover["expected_output"]
     assert "longitudinal" in carryover["prompt"]
+    agent_only = cases["rubric-contract-agent-only"]["expected_output"]
+    for criterion in (
+        "task-contract.clear-contract",
+        "task-contract.discoverable-requirements",
+        "task-contract.scoring-authority",
+    ):
+        assert f"{criterion} = U" in agent_only
+    assert "human adjudication of the crosswalk is required for level 2" in agent_only
 
 
 def test_rubric_uses_team_ownership_and_canonical_opt_in_gate() -> None:

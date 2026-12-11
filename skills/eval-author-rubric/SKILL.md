@@ -78,15 +78,17 @@ blind, and whether that is disclosed and qualified. It is not part of the
 facts each criterion needs and their fields. The scorer applies that criterion's
 canonical anchors to the facts:
 
-- **0, 1 or 2** follow from the criterion's observed facts.
+- **0, 1 or 2** follow from the criterion's observed facts. Recorded
+  [task-contract assessments](references/task-contract-authority.md#scoring-rules)
+  also require human adjudication for level 2.
 - **3** also needs completed corroborating controls, run by a different actor
   than the original observation. `ROBUSTNESS_POLICIES` names the required roles.
-- **U** (Unassessed) means the facts are missing. It is not a zero.
+- **U** (Unassessed) means the required evidence is incomplete.
 
 A completed corroborating control that fails lowers the score. Facts are
 content-bound to the selected artifacts. Reviewer identities are recorded, not
 authenticated. Recorded evidence has strength E2, or E3 when corroborated.
-Simulated evidence has strength E1.
+Cited task-contract defects and simulated evidence have strength E1.
 
 ## Instructions
 
@@ -99,7 +101,7 @@ Simulated evidence has strength E1.
    only the controls the user has authorized. Never invent a receipt or a review.
 3. **Write the evidence.** Record each corroborating actor as it is: name it, and
    do not call it independent or blind unless it is. That record is METHOD-J1's
-   fact. Write one fact source (`rubric-fact-source-v1`) and one
+   fact. Write the fact sources (`rubric-fact-source-v1`) and one
    criterion evidence packet (`rubric-criterion-evidence-v1`) as described in the
    [packet contract](../eval-author/scripts/rubric_evidence_scoring.py). Pass
    this skill's `references/` directory to `definitions_digest(guidance=...)`. Use scope

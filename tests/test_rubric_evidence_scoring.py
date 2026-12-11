@@ -249,7 +249,7 @@ def add_artifact(root, selection, ident, document, role="evidence"):
 GUIDANCE = ROOT / "skills/eval-author-rubric/references"
 
 
-def packet(root, scorer, item_id, facts, *, synthetic=True, kind="agent", guidance=None):
+def packet(root, scorer, item_id, facts, *, synthetic=True, kind="agent", role="evidence", guidance=None):
     selection = {"artifacts": []}
     task = add_artifact(root, selection, "task", {"requirements": ["output exact JSON"]}, "task")
     subject = {"artifact_id": "task", "digest": task["digest"]}
@@ -267,7 +267,9 @@ def packet(root, scorer, item_id, facts, *, synthetic=True, kind="agent", guidan
         },
         "facts": facts,
     }
-    add_artifact(root, selection, "facts", source)
+    if role == "decision":
+        source["bindings"] = {name: {"task": {"path": task["path"], "digest": task["digest"]}} for name in facts}
+    add_artifact(root, selection, "facts", source, role)
     selected_facts = {
         name: {
             "basis": "recorded_judgment",
@@ -336,7 +338,7 @@ def test_measure_cli_separates_demonstration_from_task_scores(tmp_path, syntheti
     report = measure_cli(tmp_path, selection)
     row = report["items"][ident]
     assert row["score"] == 0
-    assert row["evidence_strength"] == ("E1" if synthetic else "E2")
+    assert row["evidence_strength"] == ("E1" if synthetic or ident.startswith("task-contract.") else "E2")
     definition = scorer.canonical_definitions()[ident]
     if "source" in definition:
         assert row["source"] == definition["source"]
@@ -640,15 +642,106 @@ def test_invalid_or_unbound_evidence_is_rejected(tmp_path, mutation):
 @pytest.mark.parametrize("kind", ["agent", "human", "tool"])
 def test_recorded_corroboration_scores_three_without_authenticating(tmp_path, ident, kind):
     scorer = module()
-    selection = packet(
-        tmp_path, scorer, ident, {**facts_for(ident, 2), **robustness_for(ident)}, synthetic=False, kind=kind
-    )
+    facts = {**facts_for(ident, 2), **robustness_for(ident)}
+    selection = packet(tmp_path, scorer, ident, facts, synthetic=False, kind=kind)
     row = scorer.assess_evidence(tmp_path, selection)[ident]
-    assert row["status"] == "ASSESSED"
-    assert row["score"] == 3
-    assert row["evidence_strength"] == "E3"
+    needs_decision = ident.startswith("task-contract.")
+    assert row["status"] == ("NOT_ASSESSED" if needs_decision else "ASSESSED")
+    expected = (None, None) if needs_decision else (3, "E3")
+    assert (row["score"], row["evidence_strength"]) == expected
+    assert scorer.score_criterion(ident, facts) == expected
     assert row["reviewer_authenticated"] is False
     assert row["native_execution_verified"] is False
+
+
+@pytest.mark.parametrize(
+    "ident,review_check",
+    [
+        ("task-contract.clear-contract", "human-review"),
+        ("task-contract.discoverable-requirements", "llm-judge"),
+        ("task-contract.scoring-authority", "human-review"),
+    ],
+)
+@pytest.mark.parametrize(
+    "kind,role,activity,corroboration,expected",
+    [
+        ("agent", "decision", "review", "independent", None),
+        ("human", "evidence", "review", "none", None),
+        ("human", "decision", "observation", "none", None),
+        ("human", "decision", "review", "none", 2),
+        ("human", "decision", "review", "same-actor", 2),
+        ("human", "decision", "review", "same-adjudicator", 2),
+        ("human", "decision", "review", "independent", 3),
+    ],
+)
+def test_task_contract_review_must_be_a_bound_human_decision(
+    tmp_path, ident, review_check, kind, role, activity, corroboration, expected
+):
+    scorer = module()
+    facts = facts_for(ident, 2)
+    if corroboration != "none":
+        controls = robustness_for(ident)
+        if corroboration == "same-actor":
+            for control in next(iter(controls.values())):
+                control["corroborating_actor"] = control["original_actor"]
+        elif corroboration == "same-adjudicator":
+            for control in next(iter(controls.values())):
+                control["corroborating_actor"] = "fixture-author"
+        facts.update(controls)
+    selection = packet(tmp_path, scorer, ident, facts, synthetic=False, kind=kind, role=role)
+    if activity != "review":
+        rewrite(tmp_path, selection, "facts", lambda doc: doc["provenance"].update(activity=activity))
+
+    row = scorer.assess_evidence(tmp_path, selection)[ident]
+    assert row["score"] == expected
+    assert row["evidence_strength"] == {None: None, 2: "E2", 3: "E3"}[expected]
+    assert row["reviewer_authenticated"] is False
+    review = next(check for check in row["check_results"] if check["check_id"] == f"{ident}.{review_check}")
+    if expected is None:
+        assert review["outcome"] == "NOT_ASSESSED"
+        assert review["evidence_refs"] == []
+        assert row["remaining_gaps"] == [
+            "Record the user or task owner's adjudication of the cited grading conditions."
+        ]
+    else:
+        assert review["outcome"] == "RECORDED"
+        assert review["method"] == "human_review"
+        assert row["remaining_gaps"] == []
+
+
+@pytest.mark.parametrize("anchor", [0, 2])
+def test_task_contract_review_requires_a_new_decision_when_cited_bytes_change(tmp_path, anchor):
+    scorer = module()
+    ident = "task-contract.scoring-authority"
+    selection = packet(
+        tmp_path, scorer, ident, facts_for(ident, anchor), synthetic=False, kind="human", role="decision"
+    )
+    authority = {"rule": "Use the refund amount from the ledger.", "revision": "first"}
+    artifact = add_artifact(tmp_path, selection, "authority", authority)
+    citation = {
+        "artifact_id": "authority",
+        "pointer": "/rule",
+        "digest": scorer.value_digest(authority["rule"]),
+    }
+    rewrite(
+        tmp_path,
+        selection,
+        "packet",
+        lambda doc: doc["items"][0]["facts"]["scoring_authorities"]["support"].append(citation),
+    )
+    bindings = {
+        row["id"]: {"path": row["path"], "digest": row["digest"]}
+        for row in selection["artifacts"]
+        if row["id"] in {"task", "authority"}
+    }
+    rewrite(tmp_path, selection, "facts", lambda doc: doc["bindings"].update(scoring_authorities=bindings))
+    assert scorer.assess_evidence(tmp_path, selection)[ident]["score"] == anchor
+
+    rewrite(tmp_path, selection, "authority", lambda doc: doc.update(revision="second"))
+    assert artifact["digest"] != bindings["authority"]["digest"]
+    row = scorer.assess_evidence(tmp_path, selection)[ident]
+    assert row["score"] is None
+    assert row["remaining_gaps"]
 
 
 @pytest.mark.parametrize("mutation", ["symlink", "parent_symlink", "oversize", "digest", "duplicate_json", "nan"])
@@ -832,17 +925,15 @@ def test_fact_inventory_rejects_booleans_scalars_and_verdict_objects(tmp_path, b
         scorer.assess_evidence(tmp_path, selection)
 
 
-def test_zero_and_partial_merit_do_not_change_evidence_strength(tmp_path):
+@pytest.mark.parametrize("anchor", [0, 1])
+def test_cited_task_contract_defects_score_without_human_adjudication(tmp_path, anchor):
     scorer = module()
-    strengths = []
-    for score in (0, 1, 2, 3):
-        facts = facts_for("task-contract.clear-contract", min(score, 2))
-        if score == 3:
-            facts.update(robustness_for("task-contract.clear-contract"))
-        selection = packet(tmp_path, scorer, "task-contract.clear-contract", facts)
-        result = scorer.assess_evidence(tmp_path, selection)["task-contract.clear-contract"]
-        strengths.append(result["evidence_strength"])
-    assert strengths == ["E1"] * 4
+    ident = "task-contract.clear-contract"
+    facts = {**facts_for(ident, anchor), **robustness_for(ident)}
+    selection = packet(tmp_path, scorer, ident, facts, synthetic=False)
+    result = scorer.assess_evidence(tmp_path, selection)[ident]
+    assert (result["score"], result["evidence_strength"]) == (anchor, "E1")
+    assert result["remaining_gaps"] == []
 
 
 @pytest.mark.parametrize(

@@ -86,8 +86,9 @@ Recorded (`recorded-evidence-assessment`) and simulated
 (`synthetic-scoring-demonstration`) packets use the same criterion predicates, and
 both score rows in `items`. Simulated rows have strength E1. Recorded rows have E2,
 or E3 when every corroborating control has a different actor than the original
-observation. A bound JSON record does not authenticate a reviewer, establish solver
-permissions or prove native execution.
+observation. See [task-contract scoring rules](task-contract-authority.md#scoring-rules)
+for the cited-defect and human-adjudication requirements. A bound JSON record
+does not authenticate a reviewer, establish solver permissions or prove native execution.
 
 ## Selected Ethos structure
 
