@@ -1043,10 +1043,23 @@ def test_finding_references_use_titles_and_other_braces_pass_through(audit_repor
     _, renderer, root = audit_report
     data = example_data(root)
     data["findings"][2]["explanation"] += " See {F4}. The F1 score and {kind, label} stay as written."
+    task = data["tasks"][0]
+    task["requirement_review"] = {
+        "scoring_authorities": {
+            "reviewer": "Audit",
+            "task_revision": task["revision"],
+            "sources": {task["source"]: task["revision"]},
+            "rows": None,
+            "reason": "See {F4} for the unresolved requirement.",
+            "next_action": "Inspect the verifier for T1.",
+        }
+    }
     save(root, data)
     text = renderer.render(load(audit_report))[0].decode()
     assert "See Quotation accuracy is unchecked." in finding_body(text, "f3")
     assert "The F1 score and \\{kind, label\\} stay as written." in text
+    assert "See Quotation accuracy is unchecked for the unresolved requirement." in text
+    assert "**Next** Inspect the verifier for [T1-source-answer](" in text
 
 
 def test_unknown_braced_identifier_in_audit_spec_stays_literal(audit_report):

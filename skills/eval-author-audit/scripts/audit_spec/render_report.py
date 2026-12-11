@@ -12,6 +12,7 @@ import posixpath
 import re
 import sys
 import tempfile
+from functools import partial
 from pathlib import Path
 from urllib.parse import quote, unquote
 
@@ -771,9 +772,9 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
             ]
         )
     add(table("tasks", task_rows) if task_rows else [layout.COPY["no_tasks"], ""], "tasks")
-    for heading, scope, field, tasks in (
-        (layout.PROVENANCE_HEADING, layout.PROVENANCE_SCOPE, "provenance", model.provenance),
-        (layout.REQUIREMENTS_HEADING, layout.REQUIREMENTS_SCOPE, "tasks", model.requirements),
+    for heading, scope, field, tasks, render_text in (
+        (layout.PROVENANCE_HEADING, layout.PROVENANCE_SCOPE, "provenance", model.provenance, cell),
+        (layout.REQUIREMENTS_HEADING, layout.REQUIREMENTS_SCOPE, "tasks", model.requirements, partial(prose, model)),
     ):
         if not tasks:
             continue
@@ -789,7 +790,7 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
                         cell(assessment["title"]),
                         "Unassessed" if score is None else f"{score} / 3",
                         layout.EVIDENCE_STRENGTH[assessment["strength"]],
-                        f"{cell(assessment['reason'])} **Sources** {refs}. **Next** {cell(assessment['next_action'])}",
+                        f"{render_text(assessment['reason'])} **Sources** {refs}. **Next** {render_text(assessment['next_action'])}",
                     ]
                 )
             add(table("assessments", rows), field)

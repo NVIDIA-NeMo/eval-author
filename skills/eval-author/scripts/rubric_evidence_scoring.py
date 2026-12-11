@@ -1023,6 +1023,24 @@ def score_criterion(ident: str, facts: dict[str, Any], *, simulated: bool = Fals
     return score, strength
 
 
+def score_recorded_primary(
+    ident: str, primary: dict[str, Any], checks: list[dict[str, Any]]
+) -> tuple[int | None, str | None]:
+    """Score the primary task-contract fact and adjudication validated by assess_evidence, without its controls."""
+    name, suffix = TASK_CONTRACT_ADJUDICATION[ident]
+    owner_recorded = any(
+        check["check_id"] == f"{ident}.{suffix}"
+        and check["method"] == "human_review"
+        and check["outcome"] == "RECORDED"
+        for check in checks
+    )
+    adjudicator = primary["provenance"]["actor_id"] if owner_recorded else None
+    score, strength, _ = _score_reviewed_criterion(
+        ident, {name: primary["value"]}, simulated=False, adjudicator=adjudicator
+    )
+    return score, strength
+
+
 def _score_reviewed_criterion(
     ident: str, facts: dict[str, Any], *, simulated: bool, adjudicator: str | None
 ) -> tuple[int | None, str | None, bool]:

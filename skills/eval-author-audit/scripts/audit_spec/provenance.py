@@ -19,6 +19,7 @@ from rubric_evidence_scoring import (
     assess_evidence,
     canonical_definitions,
     score_criterion,
+    score_recorded_primary,
     value_digest,
 )
 from rubric_freshness import check_freshness
@@ -734,23 +735,34 @@ def assess_requirements(
             continue
         controls = facts.get(ROBUSTNESS_POLICIES[ident][0])
         external = {path for path in cited if not PurePosixPath(path).is_relative_to(task_path)}
-        if controls and not external <= {artifacts[ref["artifact_id"]] for ref in controls["support"]}:
+        accepted_facts = list(facts.values())
+        decision_score, decision_strength = retained["score"], retained["evidence_strength"]
+        if controls and (
+            not external <= {artifacts[ref["artifact_id"]] for ref in controls["support"]}
+            or (
+                decision_score == 3
+                and any(row["corroborating_actor"] == review["reviewer"] for row in controls["value"] or [])
+            )
+        ):
+            decision_score, decision_strength = score_recorded_primary(ident, primary, retained["check_results"])
+            accepted_facts = [primary]
+        if decision_score is None:
             continue
         result["sources"].extend(
             path
             for path in sorted(
-                {artifacts[ref["artifact_id"]] for fact in facts.values() for ref in [fact["source"], *fact["support"]]}
+                {artifacts[ref["artifact_id"]] for fact in accepted_facts for ref in [fact["source"], *fact["support"]]}
             )
             if path not in result["sources"]
         )
-        result.update(score=retained["score"], strength=retained["evidence_strength"])
-        if retained["score"] >= 2:
+        result.update(score=decision_score, strength=decision_strength)
+        if decision_score >= 2:
             result.update(
-                reason=f"The recorded owner decision supports this assessment. {definition['scoring'][str(retained['score'])]}",
+                reason=f"The recorded owner decision supports this assessment. {definition['scoring'][str(decision_score)]}",
                 next_action="Retain the owner's decision with the cited evidence.",
             )
-        elif score != retained["score"]:
-            result.update(reason=definition["scoring"][str(retained["score"])], next_action=definition["on_gap"])
+        elif score != decision_score:
+            result.update(reason=definition["scoring"][str(decision_score)], next_action=definition["on_gap"])
     return results
 
 

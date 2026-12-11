@@ -441,25 +441,45 @@ def test_ambiguous_contract_respects_task_source_access(task_review, access, sco
 
 
 @pytest.mark.parametrize(
-    "case,expected", [("owner", 2), ("corroborated", 3), ("different-facts", None), ("missing-support", None)]
+    "case,expected",
+    [
+        ("owner", 2),
+        ("corroborated", 3),
+        ("same-reviewer", 2),
+        ("unbound-control", 2),
+        ("unbound-failed-control", 2),
+        ("unbound-ambiguous", 1),
+        ("unbound-agent-failure", None),
+        ("different-facts", None),
+        ("missing-support", None),
+    ],
 )
 def test_task_requirement_decision_applies_to_matching_inspection(task_review, case, expected):
     fixture, data, task = task_review
     content, _, root = fixture
     scorer = importlib.import_module("rubric_evidence_scoring")
     criterion, name = "task-contract.clear-contract", "contract_requirements"
-    facts = facts_for(criterion, 2)
-    if case == "corroborated":
+    facts = facts_for(criterion, 1 if case == "unbound-ambiguous" else 2)
+    unbound_control = case.startswith("unbound-")
+    if case in {"corroborated", "same-reviewer"} or unbound_control:
         facts.update(robustness_for(criterion))
-    selection = packet(root, scorer, criterion, facts, synthetic=False, kind="human", role="decision")
+    if case in {"unbound-failed-control", "unbound-ambiguous", "unbound-agent-failure"}:
+        control = facts["boundary_solutions"][0]
+        control["observed"] = scorer.ROBUSTNESS_OUTCOMES[criterion][control["role"]][1]
+    kind = "agent" if case == "unbound-agent-failure" else "human"
+    selection = packet(root, scorer, criterion, facts, synthetic=False, kind=kind, role="decision")
     revision = data["tasks"][0]["revision"]
     _native_subject(selection, root, task, revision)
     rule = add_artifact(root, selection, "grading-rule", {"required_format": "JSON"}, "specification")
     _bind_source(content, root, data, rule["path"], "S50")
+    control_support = rule
+    if unbound_control:
+        control_support = add_artifact(root, selection, "control-output", {"run": "finished"})
+        _bind_source(content, root, data, control_support["path"], "S53")
     action = "Ask the task owner whether the specified JSON format is required."
     review = {
         "task_revision": revision,
-        "reviewer": "audit-agent",
+        "reviewer": "reviewer-b" if case == "same-reviewer" else "audit-agent",
         "sources": {"S50": rule["digest"]},
         "rows": [dict(row) for row in facts[name]],
         "reason": "The inspected format rule requires JSON.",
@@ -481,8 +501,9 @@ def test_task_requirement_decision_applies_to_matching_inspection(task_review, c
 
     def bind_packet(document):
         document["subject"]["digest"] = revision
-        for fact in document["items"][0]["facts"].values():
-            fact["support"] = [{"artifact_id": rule["id"], "pointer": None, "digest": rule["digest"]}]
+        for key, fact in document["items"][0]["facts"].items():
+            source = rule if key == name else control_support
+            fact["support"] = [{"artifact_id": source["id"], "pointer": None, "digest": source["digest"]}]
 
     rewrite(root, selection, "facts", bind_decision)
     rewrite(root, selection, "packet", bind_packet)
@@ -490,10 +511,13 @@ def test_task_requirement_decision_applies_to_matching_inspection(task_review, c
     _bind_source(content, root, data, "packet.json", "S52")
     _save_selection(content, root, data, selection)
     assessed = next(row for row in load(fixture).requirements["T1"] if row["criterion"] == criterion)
-    assert (assessed["score"], assessed["strength"]) == (expected, {2: "E2", 3: "E3", None: None}[expected])
-    assert (assessed["next_action"] == action) is (expected is None)
-    if expected is not None:
+    assert (assessed["score"], assessed["strength"]) == (expected, {1: "E1", 2: "E2", 3: "E3", None: None}[expected])
+    if expected is not None and expected >= 2:
+        assert assessed["next_action"] != action
         assert {"facts.json", rule["path"]} <= set(assessed["sources"])
+    else:
+        assert assessed["next_action"] == action
+    assert "control-output.json" not in assessed["sources"]
 
 
 @pytest.mark.parametrize(
