@@ -3,15 +3,21 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from test_rubric_authority import record
+from test_rubric_ethos import VALID as VALID_ETHOS
+from test_rubric_ethos import VALIDATOR
 from test_rubric_example_fixtures import fixture_module
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/eval-author/scripts"))
+import audit_contract_review  # noqa: E402
+import journey_state  # noqa: E402
 from audit_contract_review import ContractReview, TaskReviewScope, assess_verifier_review  # noqa: E402
 from eval_author_shared.task_evidence import task_digest  # noqa: E402
 
@@ -79,7 +85,10 @@ def task_scope(
     *,
     complete: bool = True,
     spans: tuple[tuple[str, str], ...] = (),
+    verifier_inputs: tuple[str, ...] = (),
+    visibility_inputs: tuple[str, ...] = (),
 ) -> TaskReviewScope:
+    inspected = set(verifier_inputs) | set(visibility_inputs) | set(verifier_paths) | {p for p, _ in spans}
     return TaskReviewScope(
         task=task.relative_to(root).as_posix(),
         revision=task_digest(task),
@@ -87,6 +96,13 @@ def task_scope(
         solver_visible_paths=frozenset(solver_visible_paths),
         solver_visible_complete=complete,
         solver_visible_spans=frozenset(spans),
+        external_revisions=frozenset(
+            (path, hashlib.sha256((root / path).read_bytes()).hexdigest())
+            for path in inspected
+            if not (root / path).is_relative_to(task)
+        ),
+        verifier_inputs=frozenset(verifier_inputs),
+        visibility_inputs=frozenset(visibility_inputs),
     )
 
 
@@ -98,10 +114,17 @@ def assess(
     *,
     authority: dict | None = None,
     scope: TaskReviewScope | None = None,
+    ethos_validator: Path | None = None,
 ) -> ContractReview:
     selected = record(root, "review", "review", "refund-review.json", json.dumps(review).encode())
     return assess_verifier_review(
-        root, task, [*artifacts, selected], "review", authority=authority, scope=scope or task_scope(root, task)
+        root,
+        task,
+        [*artifacts, selected],
+        "review",
+        authority=authority,
+        scope=scope or task_scope(root, task),
+        ethos_validator=ethos_validator,
     )
 
 
@@ -155,14 +178,102 @@ def single_condition(tmp_path: Path) -> tuple[Path, list[dict], dict]:
     )
 
 
-def test_changed_task_invalidates_prior_contradiction(tmp_path: Path, single_condition: tuple) -> None:
+@pytest.mark.parametrize("changed", ["instructions", "task-symlink"])
+def test_changed_task_invalidates_prior_contradiction(tmp_path: Path, single_condition: tuple, changed: str) -> None:
     task, artifacts, review = single_condition
-    assert assess(tmp_path, task, artifacts, review)["assessments"][CLEAR]["score"] == 0
-    with (task / "instruction.md").open("a") as stream:
-        stream.write("\nCompletion is now mandatory.\n")
-    row = assess(tmp_path, task, artifacts, review)["assessments"][CLEAR]
+    scope = task_scope(tmp_path, task)
+    assert assess(tmp_path, task, artifacts, review, scope=scope)["assessments"][CLEAR]["score"] == 0
+    if changed == "task-symlink":
+        task.symlink_to(task.rename(tmp_path / "moved-task"), target_is_directory=True)
+    else:
+        with (task / "instruction.md").open("a") as stream:
+            stream.write("\nCompletion is now mandatory.\n")
+    row = assess(tmp_path, task, artifacts, review, scope=scope)["assessments"][CLEAR]
     assert row["score"] is None
     assert row["remaining_gaps"]
+
+
+@pytest.mark.parametrize("stale", ["scope", "task-subject", "neither"])
+def test_selected_and_inspected_revisions_must_agree(tmp_path: Path, single_condition: tuple, stale: str) -> None:
+    task, artifacts, review = single_condition
+    revision = review["task_revision"]
+    scope = replace(task_scope(tmp_path, task), revision="0" * 64 if stale == "scope" else revision)
+    artifacts.append(
+        {
+            **artifacts[0],
+            "id": "subject",
+            "role": "task",
+            "path": "task",
+            "digest": "0" * 64 if stale == "task-subject" else revision,
+        }
+    )
+    result = assess(tmp_path, task, artifacts, review, scope=scope)
+    assert result["assessments"][CLEAR]["score"] == (0 if stale == "neither" else None)
+    assert bool(result["conditions"]) == (stale == "neither")
+
+
+@pytest.mark.parametrize("location,scorable", [("task/environment/private.bin", False), ("shared/private.bin", True)])
+def test_unavailable_native_file_prevents_revision_check(
+    tmp_path: Path, single_condition: tuple, location: str, scorable: bool
+) -> None:
+    task, artifacts, review = single_condition
+    artifacts.append(
+        {**artifacts[0], "id": "private", "role": "task_artifact", "path": location, "digest": None, "access": "denied"}
+    )
+    result = assess(tmp_path, task, artifacts, review)
+    assert bool(result["conditions"]) == scorable
+    assert result["assessments"][CLEAR]["score"] == (0 if scorable else None)
+
+
+@pytest.mark.parametrize("role,path", [("document", "review.json"), ("review", "task/review.json")])
+def test_review_is_a_separate_agent_record(tmp_path: Path, single_condition: tuple, role: str, path: str) -> None:
+    task, artifacts, review = single_condition
+    selected = record(tmp_path, "review", role, path, json.dumps(review).encode())
+    with pytest.raises(ValueError, match="role 'review' outside the native task"):
+        assess_verifier_review(tmp_path, task, [*artifacts, selected], "review", scope=task_scope(tmp_path, task))
+
+
+@pytest.mark.parametrize(
+    "invalid,error",
+    [
+        ("duplicate", "Duplicate verifier condition"),
+        ("meaning-clarity", "distinct reviewed obligations"),
+        ("meaning-authority", "distinct reviewed results"),
+        ("unknown-clarity", "resolved, ambiguous, prevents_grading"),
+    ],
+)
+def test_invalid_condition_explains_the_repair(
+    tmp_path: Path, single_condition: tuple, invalid: str, error: str
+) -> None:
+    task, artifacts, review = single_condition
+    condition = review["conditions"][0]
+    if invalid == "duplicate":
+        review["conditions"].append(condition)
+    elif invalid == "unknown-clarity":
+        condition["clarity"] = "unclear"
+    else:
+        key = "requirement" if invalid == "meaning-clarity" else "authority"
+        condition[key]["meaning"] = condition["verifier"]["meaning"]
+    with pytest.raises(ValueError, match=error):
+        assess(tmp_path, task, artifacts, review)
+
+
+@pytest.mark.parametrize("changed", ["selected-source", "native-task"])
+def test_change_during_assessment_discards_scores(
+    tmp_path: Path, single_condition: tuple, monkeypatch: pytest.MonkeyPatch, changed: str
+) -> None:
+    task, artifacts, review = single_condition
+    revalidate = audit_contract_review.EvidenceReader.revalidate
+
+    def change_then_revalidate(reader: audit_contract_review.EvidenceReader) -> None:
+        path = tmp_path / "rules.md" if changed == "selected-source" else task / "task.toml"
+        path.write_text("changed after the review was read")
+        revalidate(reader)
+
+    monkeypatch.setattr(audit_contract_review.EvidenceReader, "revalidate", change_then_revalidate)
+    result = assess(tmp_path, task, artifacts, review)
+    assert result["conditions"] == []
+    assert all(row["score"] is None and row["remaining_gaps"] for row in result["assessments"].values())
 
 
 @pytest.mark.parametrize(
@@ -192,6 +303,57 @@ def test_contradiction_requires_a_current_correctness_source(
     assert row["score"] is None
     assert row["remaining_gaps"]
     assert result["conditions"][0]["citation_status"]["authority"] != "resolved"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "confirmed",
+        "changed",
+        "other-path",
+        "review-reopened",
+        "task-artifact-role",
+        "invalid-structure",
+        "unselected-state",
+        "denied-state",
+        "no-validator",
+        "repository-validator",
+    ],
+)
+def test_ethos_authority_requires_current_confirmed_intent(tmp_path: Path, single_condition: tuple, case: str) -> None:
+    task, artifacts, review = single_condition
+    document = VALID_ETHOS.replace(b"## Constraints\n", b"## Constraints\n\n- The completion signal is optional.\n")
+    if case == "invalid-structure":
+        document = document.replace(b"## Role\n", b"## Profile\n")
+    ethos = record(tmp_path, "intent", "ethos", "ETHOS.md", document)
+    journey_state.initialize(tmp_path, agent="support", journey="audit")
+    journey_state.confirm_ethos(tmp_path, reviewed_digest=ethos["digest"], source="owner reply", validation="passed")
+    if case == "changed":
+        ethos = record(tmp_path, "intent", "ethos", "ETHOS.md", document + b"\nUpdated example.\n")
+    elif case == "other-path":
+        ethos = record(tmp_path, "intent", "ethos", "agents/other/ETHOS.md", document)
+    elif case in ("review-reopened", "task-artifact-role"):
+        journey_state.update(tmp_path, {"ethos": {"stage": "review"}})
+        if case == "task-artifact-role":
+            ethos["role"] = "task_artifact"
+    artifacts.append(ethos)
+    state_path = journey_state.state_path(tmp_path)
+    if case != "unselected-state":
+        state = record(
+            tmp_path, "journey", "document", state_path.relative_to(tmp_path).as_posix(), state_path.read_bytes()
+        )
+        if case == "denied-state":
+            state.update(access="denied", digest=None)
+        artifacts.append(state)
+    validator = None if case == "no-validator" else VALIDATOR
+    if case == "repository-validator":
+        validator = tmp_path / "validate_ethos.py"
+        validator.write_bytes(VALIDATOR.read_bytes())
+    review["conditions"][0]["authority"] = cite(ethos, "Constraints", "Omitting completion is valid.")
+    result = assess(tmp_path, task, artifacts, review, ethos_validator=validator)
+    assert (result["conditions"][0]["citation_status"]["authority"] == "resolved") is (case == "confirmed")
+    assert result["assessments"][AUTHORITY]["score"] == (0 if case == "confirmed" else None)
+    assert result["assessments"][CLEAR]["score"] == 0
 
 
 def test_ambiguous_wording_and_disputed_semantics_retain_the_review(tmp_path: Path, single_condition: tuple) -> None:
@@ -243,6 +405,103 @@ def test_verifier_citation_requires_a_bound_grading_path(
     assert result["assessments"][CLEAR]["score"] == grade
     assert result["assessments"][AUTHORITY]["score"] == grade
     assert (result["conditions"][0]["citation_status"]["verifier"] == "resolved") is bound
+
+
+@pytest.mark.parametrize(
+    "use,change,expected",
+    [
+        ("verifier", "current", (0, 1, 0)),
+        ("verifier", "stale-selection", (None, None, None)),
+        ("verifier", "new-selection", (None, None, None)),
+        ("verifier", "during", (None, None, None)),
+        ("visibility", "new-selection", (None, None, 0)),
+    ],
+)
+def test_uncited_scope_inputs_remain_bound_to_the_inspection(
+    tmp_path: Path,
+    single_condition: tuple,
+    monkeypatch: pytest.MonkeyPatch,
+    use: str,
+    change: str,
+    expected: tuple[int | None, ...],
+) -> None:
+    task, artifacts, review = single_condition
+    path = "shared/dispatch.json" if use == "verifier" else "shared/permissions.json"
+    selected = record(tmp_path, "config", "dependency", path, b'["task/verify.py","task/instruction.md"]')
+    artifacts.append(selected)
+    scope = task_scope(
+        tmp_path,
+        task,
+        verifier_inputs=(path,) if use == "verifier" else (),
+        visibility_inputs=(path,) if use == "visibility" else (),
+    )
+    with pytest.raises(ValueError, match="Bind each external"):
+        replace(scope, external_revisions=frozenset())
+    if change == "during":
+        original = audit_contract_review.EvidenceReader.revalidate
+
+        def changed(reader: audit_contract_review.EvidenceReader) -> None:
+            (tmp_path / path).write_bytes(b"[]")
+            original(reader)
+
+        monkeypatch.setattr(audit_contract_review.EvidenceReader, "revalidate", changed)
+    elif change == "new-selection":
+        artifacts[-1] = record(tmp_path, "config", "dependency", path, b"[]")
+    elif change == "stale-selection":
+        (tmp_path / path).write_bytes(b"[]")
+    rows = assess(tmp_path, task, artifacts, review, scope=scope)["assessments"]
+    assert tuple(rows[k]["score"] for k in (CLEAR, DISCOVERABLE, AUTHORITY)) == expected
+
+
+def test_refreshing_a_shared_mixed_file_does_not_reuse_its_old_visibility(
+    tmp_path: Path, single_condition: tuple
+) -> None:
+    task, artifacts, review = single_condition
+    path = "shared/data.json"
+    record(tmp_path, "data", "fixture", path, b'{"view":"public"}')
+    scope = task_scope(tmp_path, task, spans=((path, "/view"),))
+    current = record(tmp_path, "data", "fixture", path, b'{"view":"private"}')
+    artifacts.append(current)
+    condition = review["conditions"][0]
+    review["conditions"].append({**condition, "id": "shared", "requirement": cite(current, "/view", "Optional")})
+    result = assess(tmp_path, task, artifacts, review, scope=scope)
+    assert result["conditions"][0]["citation_status"]["requirement"] == "resolved"
+    assert result["conditions"][1]["citation_status"]["requirement"] != "resolved"
+    assert result["assessments"][CLEAR]["score"] == 0
+
+
+def test_review_hash_matches_native_order_modes_and_ignores_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = tmp_path / "task"
+    (task / "a").mkdir(parents=True)
+    # Sorting paths puts a/n before a-z; lexicographic string sorting reverses them.
+    (task / "a/n").write_bytes(b"large fixture" * 100_000)
+    (task / "a-z").write_text("script")
+    (task / "a-z").chmod(0o751)
+    (task / ".git").mkdir()
+    (task / ".git/ignored").symlink_to(tmp_path)
+    expected = task_digest(task)
+    monkeypatch.setattr(Path, "read_bytes", lambda path: pytest.fail(f"Whole-file allocation for {path}"))
+    assert audit_contract_review.task_digest(task) == expected
+
+
+@pytest.mark.parametrize("limit", ["MAX_TASK_BYTES", "MAX_TASK_ENTRIES"])
+def test_review_leaves_over_budget_native_trees_unassessed(
+    tmp_path: Path,
+    single_condition: tuple,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: str,
+) -> None:
+    from eval_author_shared import task_evidence
+
+    task, artifacts, review = single_condition
+    scope = task_scope(tmp_path, task)
+    monkeypatch.setattr(task_evidence, limit, 1)
+    result = assess(tmp_path, task, artifacts, review, scope=scope)
+    assert not result["conditions"]
+    assert all(row["score"] is None and row["remaining_gaps"] for row in result["assessments"].values())
 
 
 @pytest.mark.parametrize("public", [True, False])
@@ -406,7 +665,8 @@ def test_observed_result_does_not_resolve_missing_correctness_authority(
                 "id": "completion_signal",
                 "requirements": ["completion-rule"],
                 "success": {"pointer": "/checks/completion_signal", "equals": True},
-            }
+            },
+            {"id": "unreviewed", "requirements": ["completion-rule"]},
         ],
     }
     artifacts.extend(
@@ -421,6 +681,7 @@ def test_observed_result_does_not_resolve_missing_correctness_authority(
     assert result["authority"] is not None
     assert result["authority"]["checks"][0]["status"] == "observed"
     assert result["authority"]["requirements"][0]["status"] == "resolved"
+    assert all(any("unreviewed" in gap for gap in row["remaining_gaps"]) for row in result["assessments"].values())
     assert result["assessments"][AUTHORITY]["score"] is None
 
 

@@ -16,9 +16,7 @@ import argparse
 import copy
 import hashlib
 import json
-import os
 import re
-import stat
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,11 +36,17 @@ from conversation_templates import (  # noqa: E402
 from interaction_types import user_simulation_enabled, validate_user_simulation  # noqa: E402
 from runtime_policy import load as runtime_policy  # noqa: E402
 from working_paths import (  # noqa: E402
+    MAX_TASK_BYTES,
+    MAX_TASK_ENTRIES,
     atomic_write_json,
+    bounded_task_entries,
     json_bytes,
     repository_root,
     working_lock,
     working_path,
+)
+from working_paths import (
+    file_digest as _file_digest,
 )
 
 STAGES = {"explore", "interview", "draft", "write", "review", "complete"}
@@ -63,8 +67,6 @@ LEGACY_NAMES = ("audit-progress.md", "first-eval.md", "intent-notes.md")
 MAX_BYTES = 2 * 1024 * 1024
 DIGEST = re.compile(r"[0-9a-f]{64}")
 TASK_IGNORED = {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
-MAX_TASK_ENTRIES = 10000
-MAX_TASK_BYTES = 64 * 1024 * 1024
 MAX_TASK_EVIDENCE = 32
 
 
@@ -465,23 +467,6 @@ def _task_local_path(repo: Path, relative: str) -> Path:
     return path
 
 
-def _file_digest(path: Path, remaining: int | None) -> tuple[str, int]:
-    """Hash regular files with an optional byte limit; never follow a final-component symlink."""
-    if not stat.S_ISREG(path.lstat().st_mode):
-        raise ValueError("Task content or evidence must be a regular file")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    with os.fdopen(os.open(path, flags), "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or (remaining is not None and info.st_size > remaining):
-            raise ValueError("Task content or evidence is not a bounded regular file")
-        if remaining is None:
-            return hashlib.file_digest(stream, "sha256").hexdigest(), info.st_size
-        payload = stream.read(remaining + 1)
-        if len(payload) > remaining:
-            raise ValueError("Task content or evidence exceeds the byte limit")
-        return digest(payload), len(payload)
-
-
 def task_digest(repo: Path, task: str) -> str:
     """Hash the selected task tree, including README and modes, without executing it."""
     root = _task_local_path(repo, task)
@@ -489,29 +474,7 @@ def task_digest(repo: Path, task: str) -> str:
         raise ValueError("Task content must be an existing directory")
     if state_path(repo).is_relative_to(root):
         raise ValueError("Task content must not contain its own journey state")
-    entries = []
-    remaining = MAX_TASK_BYTES
-    pending = [root]
-    while pending:
-        directory = pending.pop()
-        with os.scandir(directory) as children:
-            for child in children:
-                if child.name in TASK_IGNORED:
-                    continue
-                if len(entries) >= MAX_TASK_ENTRIES:
-                    raise ValueError("Task content exceeds the entry limit")
-                info = child.stat(follow_symlinks=False)
-                path = Path(child.path)
-                relative = path.relative_to(root).as_posix()
-                if stat.S_ISDIR(info.st_mode):
-                    pending.append(path)
-                    checksum = None
-                elif stat.S_ISREG(info.st_mode):
-                    checksum, size = _file_digest(path, remaining)
-                    remaining -= size
-                else:
-                    raise ValueError("Task content must contain only regular files and directories, no symlinks")
-                entries.append([relative, info.st_mode & 0o777, checksum])
+    entries = bounded_task_entries(root, TASK_IGNORED, max_entries=MAX_TASK_ENTRIES, max_bytes=MAX_TASK_BYTES)
     return digest(json.dumps(sorted(entries)).encode())
 
 

@@ -20,11 +20,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from working_paths import atomic_write_json
+from working_paths import MAX_TASK_BYTES, MAX_TASK_ENTRIES, atomic_write_json, bounded_task_entries
 
 from . import construction
 from . import workspace_contract as _workspace
@@ -102,12 +102,21 @@ def _task_entries(task: Path) -> list[list[Any]]:
     return entries
 
 
-def _entries_digest(entries: list[list[Any]]) -> str:
+def _entries_digest(entries: Sequence[Sequence[object]]) -> str:
     return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
 
 
 def task_digest(task: Path) -> str:
     return _entries_digest(_task_entries(task))
+
+
+def bounded_task_digest(task: Path) -> str:
+    """Measure the native revision with Audit’s tree entry and byte limits."""
+    entries = bounded_task_entries(task, IGNORED, max_entries=MAX_TASK_ENTRIES, max_bytes=MAX_TASK_BYTES)
+    if not entries:
+        raise EvidenceError("task is empty")
+    entries.sort(key=lambda row: Path(row[0]))
+    return _entries_digest(entries)
 
 
 def _task_digests(task: Path) -> dict[str, str]:

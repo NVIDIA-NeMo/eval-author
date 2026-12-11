@@ -5,11 +5,69 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import stat
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+
+MAX_TASK_ENTRIES = 10_000
+MAX_TASK_BYTES = 64 * 1024 * 1024
+
+
+def file_digest(path: Path, remaining: int | None) -> tuple[str, int]:
+    """Hash a regular file in chunks, enforcing the byte limit even if the file grows."""
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError("Task content or evidence must be a regular file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or (remaining is not None and info.st_size > remaining):
+            raise ValueError("Task content or evidence is not a bounded regular file")
+        if remaining is None:
+            return hashlib.file_digest(stream, "sha256").hexdigest(), info.st_size
+        checksum = hashlib.sha256()
+        size = 0
+        while chunk := stream.read(min(256 * 1024, remaining - size + 1)):
+            size += len(chunk)
+            if size > remaining:
+                raise ValueError("Task content or evidence exceeds the byte limit")
+            checksum.update(chunk)
+        return checksum.hexdigest(), size
+
+
+def bounded_task_entries(
+    root: Path, ignored: set[str], *, max_entries: int, max_bytes: int
+) -> list[tuple[str, int, str | None]]:
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("Task content must be an existing regular directory")
+    entries = []
+    pending = [root]
+    remaining = max_bytes
+    while pending:
+        directory = pending.pop()
+        if directory.is_symlink():
+            raise ValueError("Task content must not traverse symlinks")
+        with os.scandir(directory) as children:
+            for child in children:
+                if child.name in ignored:
+                    continue
+                if len(entries) >= max_entries:
+                    raise ValueError("Task content exceeds the entry limit")
+                info = child.stat(follow_symlinks=False)
+                path = Path(child.path)
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(path)
+                    checksum = None
+                elif stat.S_ISREG(info.st_mode):
+                    checksum, size = file_digest(path, remaining)
+                    remaining -= size
+                else:
+                    raise ValueError("Task content must contain only regular files and directories, no symlinks")
+                entries.append((path.relative_to(root).as_posix(), info.st_mode & 0o777, checksum))
+    return entries
 
 
 def repository_root(repo: Path | str | None = None) -> Path:

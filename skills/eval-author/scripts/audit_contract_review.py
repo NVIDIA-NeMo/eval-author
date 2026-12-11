@@ -3,13 +3,28 @@
 
 """Turn Audit’s recorded verifier inspection into source-bound task-contract facts.
 
-The review is an explicitly selected JSON document outside the native task. It
+Select the review JSON document outside the native task with artifact role
+'review'. Pass its artifact ID as review_id. The document
 records task (repository-relative directory), task_revision (task_digest), reviewer
 (agent identity) and conditions. Each condition has an id, verifier, requirement
 and authority citations, plus the reviewer's clarity, mapping and semantics
 dispositions. A citation is null or {path, digest, fragment, meaning}. The
 meaning is the reviewer's normalized obligation or result at the cited span.
 Use the same value for equivalent outcomes, including valid alternatives.
+
+Select the active verifier with role 'scorer' or 'dependency'. Requirement
+citations can use any artifact role within the verified solver-visible scope.
+Select the correctness source with role 'task_artifact', 'instruction',
+'specification', 'authority', 'fixture' or 'decision'.
+To cite an Ethos as owner intent, select it with role 'ethos' and select the
+repository's saved journey state. Pass the installed ethos-write validator,
+outside the reviewed repository, as ethos_validator.
+The dispositions use the shared rubric vocabulary:
+  clarity: resolved, ambiguous, prevents_grading
+  mapping: supported, disputed, unmapped, hidden
+  semantics: resolved, disputed, contradicted
+Use JSON null for a disposition the review could not establish.
+
 For an absence finding, visible_inventory lists each {path, digest} or
 {path, digest, fragment} the reviewer searched under solver permissions.
 Omit it when the search was incomplete.
@@ -23,12 +38,16 @@ running a verifier, control or model.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from functools import cache
 from pathlib import Path
 from typing import Any, TypedDict
 
-from eval_author_shared.task_evidence import task_digest
+import journey_state
+from eval_author_shared.task_evidence import bounded_task_digest as task_digest
 from rubric_authority import check_authority, fragment_found, reviewer_citation
+from rubric_ethos import check_ethos
 from rubric_evidence_scoring import (
     FACT_POLICIES,
     MAX_FACT_ROWS,
@@ -38,14 +57,14 @@ from rubric_evidence_scoring import (
     UnavailableEvidenceError,
     score_criterion,
 )
-from rubric_identity import DIGEST, _relative_path, local_file, text
+from rubric_identity import DIGEST, MAX_FILES, _relative_path, local_file, text
 
 CLEAR, DISCOVERABLE, AUTHORITY = (
     "task-contract.clear-contract",
     "task-contract.discoverable-requirements",
     "task-contract.scoring-authority",
 )
-CORRECTNESS = {"task_artifact", "instruction", "specification", "authority", "fixture", "decision"}
+CORRECTNESS = {"task_artifact", "instruction", "specification", "authority", "fixture", "decision", "ethos"}
 CITATIONS = {"verifier": {"scorer", "dependency"}, "requirement": None, "authority": CORRECTNESS}
 DISPOSITIONS = {
     "clarity": (CLEAR, "resolution"),
@@ -66,6 +85,12 @@ class TaskReviewScope:
     are repository-relative and may include approved shared files outside the
     task directory. Supply the scope from the task/environment and grading path
     inspection, independently of the review being assessed.
+
+    Bind each shared verifier file and mixed visibility source to its digest
+    at inspection in external_revisions (path, digest). Add external dispatch
+    and permission inputs that established the scope to verifier_inputs or
+    visibility_inputs respectively, and bind their inspected revisions too.
+    Ordinary whole-file public sources are checked when cited or searched.
     """
 
     task: str
@@ -75,6 +100,10 @@ class TaskReviewScope:
     solver_visible_complete: bool
     solver_visible_spans: frozenset[tuple[str, str]] = frozenset()
 
+    external_revisions: frozenset[tuple[str, str]] = frozenset()
+    verifier_inputs: frozenset[str] = frozenset()
+    visibility_inputs: frozenset[str] = frozenset()
+
     def __post_init__(self) -> None:
         _relative_path(self.task)
         if not isinstance(self.revision, str) or not DIGEST.fullmatch(self.revision):
@@ -83,7 +112,14 @@ class TaskReviewScope:
             raise ValueError("Establish whether the solver-visible inventory is complete")
         if not all(
             isinstance(paths, frozenset)
-            for paths in (self.verifier_paths, self.solver_visible_paths, self.solver_visible_spans)
+            for paths in (
+                self.verifier_paths,
+                self.solver_visible_paths,
+                self.solver_visible_spans,
+                self.verifier_inputs,
+                self.visibility_inputs,
+                self.external_revisions,
+            )
         ):
             raise ValueError("Expected frozen sets of verified paths and spans")
         for path in self.verifier_paths | self.solver_visible_paths:
@@ -92,6 +128,45 @@ class TaskReviewScope:
             _relative_path(path)
             if not text(fragment) or path in self.solver_visible_paths:
                 raise ValueError("Select either whole-file visibility or specific visible spans")
+        bindings = dict(self.external_revisions)
+        if len(bindings) != len(self.external_revisions) or len(bindings) > MAX_FILES:
+            raise ValueError("Select one inspected revision per external scope source")
+        for path, digest in bindings.items():
+            if (
+                _relative_path(path).is_relative_to(self.task)
+                or not isinstance(digest, str)
+                or not DIGEST.fullmatch(digest)
+            ):
+                raise ValueError("Bind external scope inputs to their inspected paths and digests")
+        external = {p for p in self.verifier_paths if not Path(p).is_relative_to(self.task)}
+        external.update(p for p, _ in self.solver_visible_spans if not Path(p).is_relative_to(self.task))
+        if not (external | self.verifier_inputs | self.visibility_inputs) <= bindings.keys():
+            raise ValueError("Bind each external grading path, mixed visibility source, and scope input")
+
+    def current(self, reader: EvidenceReader) -> TaskReviewScope | None:
+        bindings = dict(self.external_revisions)
+
+        def verified(path: str) -> bool:
+            record = reader.records_by_path.get(path)
+            return bool(
+                record and record.get("digest") == bindings[path] and reader.read_source(record["id"])[0] is not None
+            )
+
+        if not all(verified(path) for path in sorted(self.verifier_inputs | (self.verifier_paths & bindings.keys()))):
+            return None
+        if not all(verified(path) for path in sorted(self.visibility_inputs)):
+            return replace(
+                self, solver_visible_paths=frozenset(), solver_visible_spans=frozenset(), solver_visible_complete=False
+            )
+        # Cited or searched spans still need to pass the reader's current-byte check.
+        spans = frozenset(
+            (path, span)
+            for path, span in self.solver_visible_spans
+            if path not in bindings or (reader.records_by_path.get(path) or {}).get("digest") == bindings[path]
+        )
+        if spans != self.solver_visible_spans:
+            return replace(self, solver_visible_spans=spans, solver_visible_complete=False)
+        return self
 
 
 class Assessment(TypedDict):
@@ -166,13 +241,15 @@ def _condition(
     searched: bool,
     facts: dict[str, list[dict]],
     gaps: dict[str, list[str]],
+    confirmed_ethos: Callable[[str], bool],
 ) -> dict[str, Any]:
     if not isinstance(row, dict) or set(row) != {"id", *CITATIONS, *DISPOSITIONS} or not text(row["id"]):
         raise ValueError("Expected one identified verifier condition with citations and dispositions")
     for field, (criterion, axis) in DISPOSITIONS.items():
         name = TASK_CONTRACT_ADJUDICATION[criterion][0]
-        if row[field] is not None and row[field] not in FACT_POLICIES[criterion][name]["fields"][axis]:
-            raise ValueError(f"Invalid reviewed {field}")
+        choices = FACT_POLICIES[criterion][name]["fields"][axis]
+        if row[field] is not None and row[field] not in choices:
+            raise ValueError(f"Expected {field} to be null or one of {', '.join(choices)}")
     allowed_paths = {"verifier": scope.verifier_paths, "requirement": scope.solver_visible_paths}
     problems = {
         key: reviewer_citation(
@@ -180,12 +257,18 @@ def _condition(
             row[key],
             roles,
             allowed_paths=allowed_paths.get(key),
-            allowed_spans=scope.solver_visible_spans if key == "requirement" else frozenset(),
+            allowed_spans=scope.solver_visible_spans if key == "requirement" else None,
         )
         if row[key] is not None
         else "missing"
         for key, roles in CITATIONS.items()
     }
+    if not problems["authority"]:
+        path = row["authority"]["path"]
+        record = reader.records_by_path[path]
+        if record is not None and (record["role"] == "ethos" or Path(path).name == "ETHOS.md"):
+            if record["role"] != "ethos" or not confirmed_ethos(path):
+                problems["authority"] = "Select a validated, owner-confirmed Ethos with role 'ethos'."
     ident = row["id"]
     expected = row["verifier"]["meaning"] if not problems["verifier"] else None
     public = row["requirement"]["meaning"] if not problems["requirement"] else None
@@ -243,6 +326,7 @@ def assess_verifier_review(
     *,
     scope: TaskReviewScope,
     authority: dict | None = None,
+    ethos_validator: Path | None = None,
 ) -> ContractReview:
     """Assess one selected native task using an agent's retained, cited condition review."""
     supplied_root = root.absolute()
@@ -252,13 +336,12 @@ def assess_verifier_review(
     relative = task.as_posix()
     if scope.task != relative:
         raise ValueError("Verifier scope belongs to a different task")
-    task = local_file(root, relative)
     reader = EvidenceReader(root, {"artifacts": artifacts})
     if len(reader.records_by_path) != len(reader.records):
         raise ValueError("Select each artifact path once")
     record = reader.records.get(review_id)
     if record is None or record.get("role") != "review" or Path(record["path"]).is_relative_to(relative):
-        raise ValueError("Select the agent review as a document outside the native task")
+        raise ValueError("Select a document with role 'review' outside the native task")
     facts: dict[str, list[dict]] = {ident: [] for ident in TASK_CONTRACT_ADJUDICATION}
     gaps: dict[str, list[str]] = {ident: [] for ident in facts}
     result = ContractReview(
@@ -297,16 +380,53 @@ def assess_verifier_review(
     if any(r.get("access") != "available" and Path(r["path"]).is_relative_to(relative) for r in artifacts):
         return unavailable("Restore access to the native task files and refresh the verifier review.")
     try:
-        revision = task_digest(task)
+        revision = task_digest(local_file(root, relative))
     except (OSError, ValueError):
         return unavailable("A current native task revision is unavailable. Restore its files and refresh the review.")
+    subject = reader.records_by_path.get(relative)
+    if subject is not None and (subject.get("role") != "task" or subject.get("digest") != revision):
+        return unavailable("Select the current native task revision as the task subject and refresh the review.")
     if review["task_revision"] != revision or scope.revision != revision:
         return unavailable("The task revision changed. Review its current grading conditions.")
+    current_scope = scope.current(reader)
+    if current_scope is None:
+        return unavailable("Restore the inspected external grading path or refresh its scope and verifier review.")
+    scope = current_scope
     searched = _inventory_checked(reader, review.get("visible_inventory"), scope)
     result["visible_inventory"] = review.get("visible_inventory") or []
+
+    @cache
+    def confirmed_ethos(path: str) -> bool:
+        if ethos_validator is None:
+            return False
+        try:
+            validator = ethos_validator.resolve(strict=True)
+            if validator.is_relative_to(root):
+                return False
+            state_path = journey_state.state_path(root).relative_to(root).as_posix()
+            state_source = reader.records_by_path.get(state_path)
+            if state_source is None:
+                return False
+            state = reader.document(state_source["id"])
+            journey_state.validate(state)
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            return False
+        ethos = state["ethos"]
+        source = reader.records_by_path[path]
+        if (
+            source is None
+            or state["repository"] != str(root)
+            or ethos["stage"] != "complete"
+            or ethos["path"] != path
+            or ethos["confirmed_digest"] != source["digest"]
+        ):
+            return False
+        structure = check_ethos(root, [source], {"artifact_id": source["id"]}, validator)
+        return structure["status"] == "pass" and structure["digest"] == source["digest"]
+
     seen: set[str] = set()
     for condition in review["conditions"]:
-        checked = _condition(reader, condition, scope, searched, facts, gaps)
+        checked = _condition(reader, condition, scope, searched, facts, gaps, confirmed_ethos)
         if checked["id"] in seen:
             raise ValueError("Duplicate verifier condition")
         seen.add(checked["id"])
@@ -320,7 +440,7 @@ def assess_verifier_review(
                 pending.append("Review the declared grading checks: " + ", ".join(missing))
     try:
         reader.revalidate()
-        if task_digest(task) != revision:
+        if task_digest(local_file(root, relative)) != revision:
             return unavailable("The task changed during assessment. Refresh the verifier review.")
     except (OSError, ValueError):
         return unavailable("Selected evidence changed during assessment. Refresh the verifier review.")
