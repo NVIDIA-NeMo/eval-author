@@ -474,7 +474,9 @@ def task_digest(repo: Path, task: str) -> str:
         raise ValueError("Task content must be an existing directory")
     if state_path(repo).is_relative_to(root):
         raise ValueError("Task content must not contain its own journey state")
-    entries = bounded_task_entries(root, TASK_IGNORED, max_entries=MAX_TASK_ENTRIES, max_bytes=MAX_TASK_BYTES)
+    entries = bounded_task_entries(
+        root, TASK_IGNORED, max_entries=MAX_TASK_ENTRIES, max_bytes=MAX_TASK_BYTES, pin_directories=False
+    )
     return digest(json.dumps(sorted(entries)).encode())
 
 

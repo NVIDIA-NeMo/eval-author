@@ -10,21 +10,26 @@ import json
 import os
 import stat
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 MAX_TASK_ENTRIES = 10_000
 MAX_TASK_BYTES = 64 * 1024 * 1024
 
 
-def file_digest(path: Path, remaining: int | None) -> tuple[str, int]:
+def file_digest(
+    path: Path, remaining: int | None, *, parent: int | None = None, observed: os.stat_result | None = None
+) -> tuple[str, int]:
     """Hash a regular file in chunks, enforcing the byte limit even if the file grows."""
-    if not stat.S_ISREG(path.lstat().st_mode):
+    before = observed or path.lstat()
+    if not stat.S_ISREG(before.st_mode):
         raise ValueError("Task content or evidence must be a regular file")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    with os.fdopen(os.open(path, flags), "rb") as stream:
+    with os.fdopen(os.open(path, flags, dir_fd=parent), "rb") as stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or (remaining is not None and info.st_size > remaining):
+        if not os.path.samestat(before, info) or before.st_mode != info.st_mode:
+            raise ValueError("Task content or evidence changed during lookup")
+        if remaining is not None and info.st_size > remaining:
             raise ValueError("Task content or evidence is not a bounded regular file")
         if remaining is None:
             return hashlib.file_digest(stream, "sha256").hexdigest(), info.st_size
@@ -38,35 +43,58 @@ def file_digest(path: Path, remaining: int | None) -> tuple[str, int]:
         return checksum.hexdigest(), size
 
 
+def _open_task_directory(stack: ExitStack, parent: int | None, path: Path) -> int:
+    from eval_author_shared.retained_runs import DirectoryChain, open_directory, validate_chain
+
+    chain: DirectoryChain = []
+    for part in path.parts:
+        parent = open_directory(stack, parent, part, chain)
+    if parent is None:
+        raise ValueError("Expected an absolute task directory")
+    stack.callback(validate_chain, chain)
+    return parent
+
+
 def bounded_task_entries(
-    root: Path, ignored: set[str], *, max_entries: int, max_bytes: int
+    root: Path, ignored: set[str], *, max_entries: int, max_bytes: int, pin_directories: bool = True
 ) -> list[tuple[str, int, str | None]]:
     if root.is_symlink() or not root.is_dir():
         raise ValueError("Task content must be an existing regular directory")
+    if pin_directories:
+        from eval_author_shared.retained_runs import SAFE_DIRECTORY_READS
+
+        if not SAFE_DIRECTORY_READS:
+            raise ValueError("Cannot safely open task directories on this platform")
     entries = []
-    pending = [root]
+    pending = [(Path(), root.lstat())]
     remaining = max_bytes
-    while pending:
-        directory = pending.pop()
-        if directory.is_symlink():
-            raise ValueError("Task content must not traverse symlinks")
-        with os.scandir(directory) as children:
-            for child in children:
-                if child.name in ignored:
-                    continue
-                if len(entries) >= max_entries:
-                    raise ValueError("Task content exceeds the entry limit")
-                info = child.stat(follow_symlinks=False)
-                path = Path(child.path)
-                if stat.S_ISDIR(info.st_mode):
-                    pending.append(path)
-                    checksum = None
-                elif stat.S_ISREG(info.st_mode):
-                    checksum, size = file_digest(path, remaining)
-                    remaining -= size
-                else:
-                    raise ValueError("Task content must contain only regular files and directories, no symlinks")
-                entries.append((path.relative_to(root).as_posix(), info.st_mode & 0o777, checksum))
+    with ExitStack() as tree:
+        root_fd = _open_task_directory(tree, None, root.absolute()) if pin_directories else None
+        while pending:
+            relative, observed = pending.pop()
+            with ExitStack() as directory:
+                parent = _open_task_directory(directory, root_fd, relative) if root_fd is not None else None
+                current = os.fstat(parent) if parent is not None else (root / relative).lstat()
+                if not os.path.samestat(observed, current) or observed.st_mode != current.st_mode:
+                    raise ValueError("Task directory changed during lookup")
+                children = directory.enter_context(os.scandir(parent if parent is not None else root / relative))
+                for child in children:
+                    if child.name in ignored:
+                        continue
+                    if len(entries) >= max_entries:
+                        raise ValueError("Task content exceeds the entry limit")
+                    path = relative / child.name
+                    info = child.stat(follow_symlinks=False) if parent is not None else (root / path).lstat()
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append((path, info))
+                        checksum = None
+                    elif stat.S_ISREG(info.st_mode):
+                        name = Path(child.name) if parent is not None else root / path
+                        checksum, size = file_digest(name, remaining, parent=parent, observed=info)
+                        remaining -= size
+                    else:
+                        raise ValueError("Task content must contain only regular files and directories, no symlinks")
+                    entries.append((path.as_posix(), info.st_mode & 0o777, checksum))
     return entries
 
 

@@ -313,6 +313,7 @@ def test_contradiction_requires_a_current_correctness_source(
         "other-path",
         "review-reopened",
         "task-artifact-role",
+        "case-alias",
         "invalid-structure",
         "unselected-state",
         "denied-state",
@@ -332,6 +333,11 @@ def test_ethos_authority_requires_current_confirmed_intent(tmp_path: Path, singl
         ethos = record(tmp_path, "intent", "ethos", "ETHOS.md", document + b"\nUpdated example.\n")
     elif case == "other-path":
         ethos = record(tmp_path, "intent", "ethos", "agents/other/ETHOS.md", document)
+    elif case == "case-alias":
+        alias = tmp_path / "ethos.md"
+        if not alias.exists():
+            alias.hardlink_to(tmp_path / "ETHOS.md")
+        ethos = record(tmp_path, "intent", "task_artifact", alias.name, document)
     elif case in ("review-reopened", "task-artifact-role"):
         journey_state.update(tmp_path, {"ethos": {"stage": "review"}})
         if case == "task-artifact-role":
@@ -401,7 +407,10 @@ def test_verifier_citation_requires_a_bound_grading_path(
     artifacts.append(rules)
     review["conditions"][0]["verifier"] = cite(rules, "L1", "Completion is required.")
     verifiers = ("task/verify.py", "other/grading.py") if bound else ("task/verify.py",)
-    result = assess(tmp_path, task, artifacts, review, scope=task_scope(tmp_path, task, verifiers))
+    scope = task_scope(tmp_path, task, verifiers)
+    if bound:
+        review["verifier_revisions"] = {rules["path"]: rules["digest"]}
+    result = assess(tmp_path, task, artifacts, review, scope=scope)
     assert result["assessments"][CLEAR]["score"] == grade
     assert result["assessments"][AUTHORITY]["score"] == grade
     assert (result["conditions"][0]["citation_status"]["verifier"] == "resolved") is bound
@@ -413,8 +422,11 @@ def test_verifier_citation_requires_a_bound_grading_path(
         ("verifier", "current", (0, 1, 0)),
         ("verifier", "stale-selection", (None, None, None)),
         ("verifier", "new-selection", (None, None, None)),
+        ("verifier", "fresh-scope", (None, None, None)),
+        ("verifier", "missing-binding", (None, None, None)),
         ("verifier", "during", (None, None, None)),
         ("visibility", "new-selection", (None, None, 0)),
+        ("visibility", "fresh-scope", (None, None, 0)),
     ],
 )
 def test_uncited_scope_inputs_remain_bound_to_the_inspection(
@@ -437,6 +449,10 @@ def test_uncited_scope_inputs_remain_bound_to_the_inspection(
     )
     with pytest.raises(ValueError, match="Bind each external"):
         replace(scope, external_revisions=frozenset())
+    field = "verifier_revisions" if use == "verifier" else "visibility_revisions"
+    assert scope.review_bindings()[field] == {path: selected["digest"]}
+    if change != "missing-binding":
+        review[field] = {path: selected["digest"]}
     if change == "during":
         original = audit_contract_review.EvidenceReader.revalidate
 
@@ -445,8 +461,10 @@ def test_uncited_scope_inputs_remain_bound_to_the_inspection(
             original(reader)
 
         monkeypatch.setattr(audit_contract_review.EvidenceReader, "revalidate", changed)
-    elif change == "new-selection":
+    elif change in ("new-selection", "fresh-scope"):
         artifacts[-1] = record(tmp_path, "config", "dependency", path, b"[]")
+        if change == "fresh-scope":
+            scope = replace(scope, external_revisions=frozenset({(path, artifacts[-1]["digest"])}))
     elif change == "stale-selection":
         (tmp_path / path).write_bytes(b"[]")
     rows = assess(tmp_path, task, artifacts, review, scope=scope)["assessments"]
@@ -482,9 +500,47 @@ def test_review_hash_matches_native_order_modes_and_ignores_cache(
     (task / "a-z").chmod(0o751)
     (task / ".git").mkdir()
     (task / ".git/ignored").symlink_to(tmp_path)
+    import working_paths
+    from eval_author_shared.retained_runs import SAFE_DIRECTORY_READS
+
+    if not SAFE_DIRECTORY_READS:
+        with pytest.raises(ValueError, match="safely open"):
+            audit_contract_review.task_digest(task)
+        return
     expected = task_digest(task)
+    scandir, open_file = working_paths.os.scandir, working_paths.os.open
+
+    def scan(descriptor):
+        assert isinstance(descriptor, int), "Task enumeration must use a pinned directory"
+        return scandir(descriptor)
+
+    def opened(name, flags, *, dir_fd=None):
+        if not flags & working_paths.os.O_DIRECTORY:
+            assert isinstance(dir_fd, int) and Path(name).parent == Path(".")
+            assert flags & working_paths.os.O_NOFOLLOW
+        return open_file(name, flags, dir_fd=dir_fd)
+
+    monkeypatch.setattr(working_paths.os, "scandir", scan)
+    monkeypatch.setattr(working_paths.os, "open", opened)
     monkeypatch.setattr(Path, "read_bytes", lambda path: pytest.fail(f"Whole-file allocation for {path}"))
     assert audit_contract_review.task_digest(task) == expected
+
+
+def test_journey_task_digest_remains_available_without_descriptor_traversal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from eval_author_shared import retained_runs
+
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "instruction.md").write_text("Complete the task.")
+    revision = journey_state.task_digest(tmp_path, "task")
+    monkeypatch.setattr(retained_runs, "SAFE_DIRECTORY_READS", False)
+    alias = tmp_path / "repository-alias"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    assert journey_state.task_digest(alias, "task") == revision
+    with pytest.raises(ValueError, match="safely open"):
+        audit_contract_review.task_digest(task)
 
 
 @pytest.mark.parametrize("limit", ["MAX_TASK_BYTES", "MAX_TASK_ENTRIES"])

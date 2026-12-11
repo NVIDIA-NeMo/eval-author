@@ -11,6 +11,9 @@ and authority citations, plus the reviewer's clarity, mapping and semantics
 dispositions. A citation is null or {path, digest, fragment, meaning}. The
 meaning is the reviewer's normalized obligation or result at the cited span.
 Use the same value for equivalent outcomes, including valid alternatives.
+When retaining the review, add the path-to-digest maps returned by
+scope.review_bindings() for that inspection. These bind the condition meanings
+to any external grader or permission settings. Empty maps may be omitted.
 
 Select the active verifier with role 'scorer' or 'dependency'. Requirement
 citations can use any artifact role within the verified solver-visible scope.
@@ -143,18 +146,35 @@ class TaskReviewScope:
         if not (external | self.verifier_inputs | self.visibility_inputs) <= bindings.keys():
             raise ValueError("Bind each external grading path, mixed visibility source, and scope input")
 
-    def current(self, reader: EvidenceReader) -> TaskReviewScope | None:
+    def review_bindings(self) -> dict[str, dict[str, str]]:
+        """Capture the external inputs that determine how to interpret the reviewed sources."""
+        revisions = sorted(self.external_revisions)
+        return {
+            "verifier_revisions": {
+                path: digest
+                for path, digest in revisions
+                if path in self.verifier_inputs or path in self.verifier_paths
+            },
+            "visibility_revisions": {path: digest for path, digest in revisions if path in self.visibility_inputs},
+        }
+
+    def current(self, reader: EvidenceReader, review: dict) -> TaskReviewScope | None:
         bindings = dict(self.external_revisions)
+        retained_inputs = self.review_bindings()
 
-        def verified(path: str) -> bool:
-            record = reader.records_by_path.get(path)
-            return bool(
-                record and record.get("digest") == bindings[path] and reader.read_source(record["id"])[0] is not None
-            )
+        def verified(field: str) -> bool:
+            expected = retained_inputs[field]
+            if review.get(field, {}) != expected:
+                return False
+            for path, digest in expected.items():
+                record = reader.records_by_path.get(path)
+                if not record or record.get("digest") != digest or reader.read_source(record["id"])[0] is None:
+                    return False
+            return True
 
-        if not all(verified(path) for path in sorted(self.verifier_inputs | (self.verifier_paths & bindings.keys()))):
+        if not verified("verifier_revisions"):
             return None
-        if not all(verified(path) for path in sorted(self.visibility_inputs)):
+        if not verified("visibility_revisions"):
             return replace(
                 self, solver_visible_paths=frozenset(), solver_visible_spans=frozenset(), solver_visible_complete=False
             )
@@ -266,7 +286,7 @@ def _condition(
     if not problems["authority"]:
         path = row["authority"]["path"]
         record = reader.records_by_path[path]
-        if record is not None and (record["role"] == "ethos" or Path(path).name == "ETHOS.md"):
+        if record is not None and (record["role"] == "ethos" or Path(path).name.casefold() == "ethos.md"):
             if record["role"] != "ethos" or not confirmed_ethos(path):
                 problems["authority"] = "Select a validated, owner-confirmed Ethos with role 'ethos'."
     ident = row["id"]
@@ -367,7 +387,7 @@ def assess_verifier_review(
     required = {"task", "task_revision", "reviewer", "conditions"}
     if (
         not isinstance(review, dict)
-        or set(review) - {"visible_inventory"} != required
+        or set(review) - {"visible_inventory", "verifier_revisions", "visibility_revisions"} != required
         or review["task"] != relative
         or not text(review["reviewer"])
         or not isinstance(review["task_revision"], str)
@@ -388,7 +408,7 @@ def assess_verifier_review(
         return unavailable("Select the current native task revision as the task subject and refresh the review.")
     if review["task_revision"] != revision or scope.revision != revision:
         return unavailable("The task revision changed. Review its current grading conditions.")
-    current_scope = scope.current(reader)
+    current_scope = scope.current(reader, review)
     if current_scope is None:
         return unavailable("Restore the inspected external grading path or refresh its scope and verifier review.")
     scope = current_scope
