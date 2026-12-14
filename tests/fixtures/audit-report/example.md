@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-[eval-author-audit-report]: urn:eval-author:audit-report:%7B%22body_sha256%22%3A%20%22a66fc1dd9917e4af0c7bab536463e95ba536ad99327896ef8ae106f995d96063%22%2C%20%22content_sha256%22%3A%20%224ac97454cee3e6dd1a9894962e205422f81e54038319d63826d48b814115181c%22%2C%20%22renderer_version%22%3A%201%2C%20%22sources_sha256%22%3A%20%22c3f754c65550da88c25a6f2457ee1139d23bc0181574efe31c2cdec19c9d535b%22%2C%20%22validator_version%22%3A%201%7D
+[eval-author-audit-report]: urn:eval-author:audit-report:%7B%22body_sha256%22%3A%20%2297eedbbc56bcf8a882d72b7d7c9c68c2783dc752dc5a36a9bad6c53e835bbc35%22%2C%20%22content_sha256%22%3A%20%224ac97454cee3e6dd1a9894962e205422f81e54038319d63826d48b814115181c%22%2C%20%22renderer_version%22%3A%201%2C%20%22sources_sha256%22%3A%20%22c3f754c65550da88c25a6f2457ee1139d23bc0181574efe31c2cdec19c9d535b%22%2C%20%22validator_version%22%3A%201%7D
 
 # Audit coverage report: research-agent
 
@@ -84,7 +84,7 @@ Audit assesses task artifact access, grading-path identification, and grading de
 
 | Criterion | Score | Evidence strength | Evidence and next action |
 | --- | --- | --- | --- |
-| Task artifact access | 1 / 3 | E2 · Recorded | The material file inventory or its revisions could only be verified in part. Unresolved files include report-sources/tasks/source-answer/tests/test.sh. **Sources** [source-answer](../../report-sources/tasks/source-answer), [task.toml](../../report-sources/tasks/source-answer/task.toml), [instruction.md](../../report-sources/tasks/source-answer/instruction.md). **Next** Identify the remaining required files and select revision-bound sources. |
+| Task artifact access | 1 / 3 | E2 · Recorded | The material file inventory or its revisions could only be verified in part. Unresolved files include report-sources/tasks/source-answer/tests/test.sh, report-sources/tasks/source-answer/environment \(build definition\). **Sources** [source-answer](../../report-sources/tasks/source-answer), [task.toml](../../report-sources/tasks/source-answer/task.toml), [instruction.md](../../report-sources/tasks/source-answer/instruction.md). **Next** Identify the remaining required files and select revision-bound sources. |
 | Grading-path identification | Unassessed | Unavailable | The approved sources do not establish the grading selector and configuration. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Select the verifier entry point, configuration, and resolved selection rules. |
 | Grading dependency access | Unassessed | Unavailable | The selected evidence does not establish the grading dependency graph. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Select the declared dispatch and its revision-bound dependencies. |
 
