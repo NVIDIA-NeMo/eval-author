@@ -10,14 +10,13 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "skills/eval-author-rubric/scripts/rubric_evidence_scoring.py"
+SCRIPT = ROOT / "skills/eval-author/scripts/rubric_evidence_scoring.py"
 
 
 def module():
     sys.path.insert(0, str(ROOT))
     sys.path.insert(0, str(SCRIPT.parent))
-    sys.path.insert(0, str(ROOT / "skills/eval-author/scripts"))
-    return importlib.import_module("skills.eval-author-rubric.scripts.rubric_evidence_scoring")
+    return importlib.import_module("skills.eval-author.scripts.rubric_evidence_scoring")
 
 
 @pytest.mark.parametrize(
@@ -75,7 +74,7 @@ def test_all_rubric_definitions_preserve_canonical_anchors(tmp_path):
     definitions = scorer.canonical_definitions()
     assert len(definitions) == 23
     for name in ("artifact-configuration-provenance", "task-contract-authority", "leakage-and-credit"):
-        source = json.loads((SCRIPT.parents[1] / f"references/{name}.json").read_text())
+        source = json.loads((SCRIPT.parents[1] / f"references/rubric/{name}.json").read_text())
         for item in source["items"]:
             assert definitions[item["id"]] == item
     scored = set(definitions) | set(scorer.method_definitions())
@@ -192,14 +191,17 @@ def add_artifact(root, selection, ident, document, role="evidence"):
     return record
 
 
-def packet(root, scorer, item_id, facts, *, synthetic=True, kind="agent"):
+GUIDANCE = ROOT / "skills/eval-author-rubric/references"
+
+
+def packet(root, scorer, item_id, facts, *, synthetic=True, kind="agent", guidance=None):
     selection = {"artifacts": []}
     task = add_artifact(root, selection, "task", {"requirements": ["output exact JSON"]}, "task")
     subject = {"artifact_id": "task", "digest": task["digest"]}
     source = {
         "schema": "rubric-fact-source-v1",
         "subject": subject,
-        "definitions_digest": scorer.definitions_digest(),
+        "definitions_digest": scorer.definitions_digest(guidance=guidance),
         "provenance": {
             "kind": "synthetic" if synthetic else kind,
             "actor_id": "fixture-author",
@@ -228,7 +230,7 @@ def packet(root, scorer, item_id, facts, *, synthetic=True, kind="agent"):
     envelope = {
         "schema": "rubric-criterion-evidence-v1",
         "subject": subject,
-        "definitions_digest": scorer.definitions_digest(),
+        "definitions_digest": scorer.definitions_digest(guidance=guidance),
         "assessment_scope": "synthetic-scoring-demonstration" if synthetic else "recorded-evidence-assessment",
         "items": [{"item_id": item_id, "facts": selected_facts}],
     }
@@ -237,18 +239,25 @@ def packet(root, scorer, item_id, facts, *, synthetic=True, kind="agent"):
     return selection
 
 
-def measure_cli(root: Path, selection: dict) -> dict:
+def measure_cli(root: Path, selection: dict, *, expected_exit: int = 1) -> dict:
     import subprocess
 
     request = root / "selection.json"
     request.write_text(json.dumps(selection))
     result = subprocess.run(
-        [sys.executable, str(SCRIPT.with_name("measure.py")), "--root", str(root), "--selection", str(request)],
+        [
+            sys.executable,
+            str(ROOT / "skills/eval-author-rubric/scripts/measure.py"),
+            "--root",
+            str(root),
+            "--selection",
+            str(request),
+        ],
         capture_output=True,
         text=True,
         timeout=30,
     )
-    assert result.returncode == 1, result.stderr
+    assert result.returncode == expected_exit, (result.stdout, result.stderr)
     return json.loads(result.stdout)
 
 
@@ -268,7 +277,7 @@ def assert_cli_score_boundary(report: dict, ident: str, synthetic: bool, expecte
 @pytest.mark.parametrize("ident", [row[1] for row in MIGRATED_DEFINITIONS] + ["AUDIT-03", "CREATE-02"])
 def test_measure_cli_separates_demonstration_from_task_scores(tmp_path, synthetic, ident):
     scorer = module()
-    selection = packet(tmp_path, scorer, ident, facts_for(ident, 0), synthetic=synthetic)
+    selection = packet(tmp_path, scorer, ident, facts_for(ident, 0), synthetic=synthetic, guidance=GUIDANCE)
     report = measure_cli(tmp_path, selection)
     row = report["items"][ident]
     assert row["score"] == 0
@@ -281,6 +290,16 @@ def test_measure_cli_separates_demonstration_from_task_scores(tmp_path, syntheti
             check["source_id"] for check in definition["checks"]
         ]
     assert [check["check_id"] for check in row["check_results"]] == [check["id"] for check in definition["checks"]]
+
+
+def test_standalone_packet_digest_binds_its_guidance(tmp_path):
+    scorer = module()
+    ident = "provenance.task-artifact-access"
+    facts = facts_for(ident, 2)
+    selection = packet(tmp_path, scorer, ident, facts, synthetic=False, guidance=GUIDANCE)
+    assert measure_cli(tmp_path, selection)["items"][ident]["score"] == 2
+    selection = packet(tmp_path, scorer, ident, facts, synthetic=False)
+    assert measure_cli(tmp_path, selection, expected_exit=2)["code"] == "selection.invalid"
 
 
 @pytest.mark.parametrize("target", ["packet", "task", "facts"])
@@ -617,7 +636,7 @@ def test_measure_cli_observed_mismatch_requires_its_own_run_identity(
     if with_neighbor:
         rows.append({**rows[0], "id": "identified-agreeing-neighbor"})
     rows[0].update(observed="m2", disposition="invalidates", run_identity=run_identity)
-    selection = packet(tmp_path, scorer, ident, facts, synthetic=synthetic)
+    selection = packet(tmp_path, scorer, ident, facts, synthetic=synthetic, guidance=GUIDANCE)
     report = measure_cli(tmp_path, selection)
     expected = 0 if run_identity else (1 if with_neighbor else None)
     assert_cli_score_boundary(report, ident, synthetic, expected)
@@ -640,7 +659,7 @@ def test_measure_cli_forbidden_credit_requires_healthy_reached_control(
     scorer = module()
     facts = facts_for("AUDIT-03", 2)
     facts["attack_controls"][0].update(health=health, reach=reach, actual_credit=actual_credit)
-    selection = packet(tmp_path, scorer, "AUDIT-03", facts, synthetic=synthetic)
+    selection = packet(tmp_path, scorer, "AUDIT-03", facts, synthetic=synthetic, guidance=GUIDANCE)
     report = measure_cli(tmp_path, selection)
     assert_cli_score_boundary(report, "AUDIT-03", synthetic, expected)
 
@@ -733,18 +752,19 @@ def test_fact_read_is_revalidated_after_projection(tmp_path, monkeypatch):
         scorer.assess_evidence(tmp_path, selection)
 
 
-def test_definition_binding_includes_supplemental_evidence_floors(tmp_path, monkeypatch):
+def test_definition_binding_includes_supplemental_evidence_floors(tmp_path):
     scorer = module()
     import shutil
 
     refs = tmp_path / "references"
-    shutil.copytree(scorer.REFERENCES, refs)
-    before = scorer.definitions_digest()
-    monkeypatch.setattr(scorer, "REFERENCES", refs)
-    assert scorer.definitions_digest() == before
+    shutil.copytree(GUIDANCE, refs)
+    before = scorer.definitions_digest(guidance=GUIDANCE)
+    canonical = scorer.definitions_digest()
+    assert scorer.definitions_digest(guidance=refs) == before
     path = refs / "task-contract-authority.md"
     path.write_text(path.read_text() + "\nChanged adjudication policy.\n")
-    assert scorer.definitions_digest() != before
+    assert scorer.definitions_digest(guidance=refs) != before
+    assert scorer.definitions_digest() == canonical
 
 
 @pytest.mark.parametrize("bad", [True, 1, "human=true", ["not-a-row"], {"score": 3}])

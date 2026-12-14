@@ -11,7 +11,7 @@ canonical_definitions() returns the unchanged canonical anchors and checks.
 Version 1 packet contract (no caller-supplied scores):
   schema: 'rubric-criterion-evidence-v1'
   subject: {artifact_id: selected task ID, digest: exact SHA256}
-  definitions_digest: definitions_digest()
+  definitions_digest: definitions_digest(guidance=...) for the consuming workflow
   assessment_scope: 'recorded-evidence-assessment' OR
                     'synthetic-scoring-demonstration'
   items: [{item_id: canonical ID, facts: {FACT_NAME: {
@@ -19,6 +19,10 @@ Version 1 packet contract (no caller-supplied scores):
     source: {artifact_id: ID, pointer: '/facts/name', digest: value_digest(value)},
     support: [{artifact_id: ID, pointer: JSON_POINTER, digest: value_digest(value)}]
   }}}]
+Pass the eval-author-rubric references directory as guidance for standalone
+Rubric packets. Audit packets use definitions_digest() with no guidance. Use
+the same digest in the packet and every fact source.
+
 Each fact source must be JSON with schema='rubric-fact-source-v1', the same
 subject and definitions_digest, plus provenance={kind: 'synthetic'|'agent'|
 'human'|'tool', actor_id: nonempty string, activity: 'review'|'observation',
@@ -480,7 +484,7 @@ for _ident, (_name, _roles) in ROBUSTNESS_POLICIES.items():
         scope=("same-task-revision", "other-revision"),
     )
 
-REFERENCES = Path(__file__).resolve().parents[1] / "references"
+REFERENCES = Path(__file__).resolve().parents[1] / "references" / "rubric"
 
 
 def canonical_definitions() -> dict[str, dict[str, Any]]:
@@ -502,25 +506,20 @@ def value_digest(value: Any) -> str:
     ).hexdigest()
 
 
-def definitions_digest() -> str:
-    return value_digest(
-        {
-            "definitions": {**canonical_definitions(), **method_definitions()},
-            "sources": {
-                name: hashlib.sha256((REFERENCES / name).read_bytes()).hexdigest()
-                for name in (
-                    "artifact-configuration-provenance.json",
-                    "artifact-configuration-provenance.md",
-                    "task-contract-authority.json",
-                    "task-contract-authority.md",
-                    "leakage-and-credit.json",
-                    "leakage-and-credit.md",
-                    "method-qualification.json",
-                    "method-qualification.md",
-                )
-            },
-        }
+def definitions_digest(*, guidance: Path | None = None) -> str:
+    definitions = {**canonical_definitions(), **method_definitions()}
+    areas = (
+        "artifact-configuration-provenance",
+        "task-contract-authority",
+        "leakage-and-credit",
+        "method-qualification",
     )
+    sources = {f"{area}.json": hashlib.sha256((REFERENCES / f"{area}.json").read_bytes()).hexdigest() for area in areas}
+    if guidance is not None:
+        sources.update(
+            {f"{area}.md": hashlib.sha256((guidance / f"{area}.md").read_bytes()).hexdigest() for area in areas}
+        )
+    return value_digest({"definitions": definitions, "sources": sources})
 
 
 def _empty_rows() -> dict[str, dict[str, Any]]:
@@ -978,7 +977,9 @@ def _derive(ident: str, facts: dict[str, Any]) -> int | None:
     return None
 
 
-def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def assess_evidence(
+    root: Path, selection: dict[str, Any], *, guidance: Path | None = None
+) -> dict[str, dict[str, Any]]:
     rows = _empty_rows()
     if "criterion_evidence" not in selection:
         return rows
@@ -994,7 +995,9 @@ def assess_evidence(root: Path, selection: dict[str, Any]) -> dict[str, dict[str
             "items",
         },
     )
-    if packet["schema"] != "rubric-criterion-evidence-v1" or packet["definitions_digest"] != definitions_digest():
+    if packet["schema"] != "rubric-criterion-evidence-v1" or packet["definitions_digest"] != definitions_digest(
+        guidance=guidance
+    ):
         raise ValueError("unsupported or stale criterion definitions")
     scope = packet["assessment_scope"]
     if scope not in ("recorded-evidence-assessment", "synthetic-scoring-demonstration"):
