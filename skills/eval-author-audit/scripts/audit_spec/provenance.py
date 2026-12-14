@@ -226,10 +226,12 @@ def _gym_task_files(model: Content, task: str) -> list[dict[str, Any]]:
 
     datasets = gym_dataset_references(data)
     documents = {row["path"]: row["sha256"] for row in model.sources.values() if row["kind"] == "document"}
-    rows = [manifest]
-    config = _observe_access(model.repo, manifest_path.with_name("config.yaml").as_posix())
-    if config["access"] != "missing":
-        rows.append(config)
+    config_path = manifest_path.with_name("config.yaml").as_posix()
+    config = _observe_access(model.repo, config_path)
+    if config["access"] == "missing":
+        rows = [manifest, _access_fact(f"{config_path} (component configuration)", None, "unresolved")]
+    else:
+        rows = [manifest, config, _access_fact(f"{path} (component inputs)", None, "unresolved")]
     incomplete = not datasets.complete or len(datasets.paths) > MAX_RECORDS
     for value in dict.fromkeys(datasets.paths[:MAX_RECORDS]):
         relative = PurePosixPath(value)
@@ -255,8 +257,6 @@ def _gym_task_files(model: Content, task: str) -> list[dict[str, Any]]:
             rows.append(_access_fact(reference, None, "unresolved"))
     if incomplete:
         rows.append(_access_fact(f"{path} (dataset references)", None, "unresolved"))
-    if data.get("components") or config["access"] != "missing":
-        rows.append(_access_fact(f"{path} (component inputs)", None, "unresolved"))
     return rows
 
 

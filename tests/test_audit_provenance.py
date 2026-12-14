@@ -142,12 +142,11 @@ def test_inventory_limit_keeps_confirmed_blockers(task_review, monkeypatch, miss
 @pytest.mark.parametrize(
     ("layout", "score"),
     [
-        ("local", 2),
+        ("local", 1),
         ("missing", 0),
         ("external-unselected", 1),
-        ("external-bound", 2),
+        ("external-bound", 1),
         ("invalid", 1),
-        ("component-scope", 1),
         ("config-scope", 1),
         ("unknown-kind", 1),
     ],
@@ -167,11 +166,9 @@ def test_native_gym_manifest_inventories_declared_datasets(task_review, monkeypa
     manifest = task / "manifest.yaml"
     kind = "dataset-index" if layout == "unknown-kind" else "environment"
     manifest.write_text(f"name: example\nkind: {kind}\ndatasets:\n  - jsonl_fpath: {dataset_path}\n")
-    if layout == "component-scope":
-        with manifest.open("a") as output:
-            output.write("components:\n  - resources_server: example\n")
-    elif layout == "config-scope":
-        (task / "config.yaml").write_text("resources_servers:\n  example: {}\n")
+    config = task / "config.yaml"
+    if layout == "config-scope":
+        config.write_text("resources_servers:\n  example: {}\n")
     if layout == "external-bound":
         data["sources"].append(
             {"id": "S99", "path": reference, "kind": "document", "sha256": content.sha(dataset.read_bytes())}
@@ -189,13 +186,16 @@ def test_native_gym_manifest_inventories_declared_datasets(task_review, monkeypa
     report = _assessment(load(fixture, data))[ACCESS]
     assert report["score"] == score
     assert manifest.relative_to(root).as_posix() in report["sources"]
-    assert (reference in report["sources"]) == (
-        layout in {"local", "external-bound", "component-scope", "config-scope"}
-    )
+    assert (reference in report["sources"]) == (layout in {"local", "external-bound", "config-scope"})
     if layout == "missing":
         assert f"{reference} (missing)" in report["reason"]
     if layout == "external-unselected":
         assert reference in report["reason"]
+    if layout == "local":
+        assert f"{config.relative_to(root).as_posix()} (component configuration)" in report["reason"]
+    elif layout == "config-scope":
+        assert config.relative_to(root).as_posix() in report["sources"]
+        assert "(component inputs)" in report["reason"]
 
 
 @pytest.mark.parametrize(
@@ -203,8 +203,8 @@ def test_native_gym_manifest_inventories_declared_datasets(task_review, monkeypa
     [
         ("scaffold", 1),
         ("catalog-entry", 1),
-        ("benchmark", 2),
-        ("bound-sibling", 2),
+        ("benchmark", 1),
+        ("bound-sibling", 1),
         ("missing", 0),
         ("ambiguous", None),
         ("root-and-catalog", None),

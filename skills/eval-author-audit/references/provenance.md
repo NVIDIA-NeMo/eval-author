@@ -17,5 +17,6 @@ selected `manifest.yaml` or the single manifest in its native catalog.
 Dataset paths are relative to the Gym repository or scaffold root. Select
 any dataset outside the selected task directory as a bound document. Multiple
 manifests, unselected dataset paths, and unresolved component inputs remain
-evidence gaps. The inventory reads existing sources without launching builds
-or controls.
+evidence gaps. A missing adjacent `config.yaml` leaves the component
+configuration unresolved. The inventory reads existing sources without
+launching builds or controls.
