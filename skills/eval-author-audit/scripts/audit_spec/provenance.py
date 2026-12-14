@@ -3,13 +3,16 @@
 
 from __future__ import annotations
 
+import os
 import tomllib
+from contextlib import ExitStack
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, TypedDict
 
 import yaml
 from eval_author_shared.gym_manifest import gym_dataset_references, has_native_gym_identity
+from eval_author_shared.retained_runs import SAFE_DIRECTORY_READS, DirectoryChain, open_directory, validate_chain
 from harbor_inputs import declared_inputs
 from rubric_evidence_scoring import (
     MAX_FACT_ROWS,
@@ -111,6 +114,7 @@ def _task_inventory(model: Content, task: dict[str, Any]) -> Observation:
             required.append(_access_fact(f"{path} (configuration)", None, "unresolved"))
     required = list({row["id"]: row for row in required}.values())
     if len(required) > MAX_FACT_ROWS:
+        required.sort(key=lambda row: row["inspection_effect"] != "blocks")
         required = [
             *required[: MAX_FACT_ROWS - 1],
             _access_fact(f"{source} (additional artifact references)", None, "unresolved"),
@@ -134,7 +138,7 @@ def _harbor_task_inputs(root: Path, task: str, config: dict[str, Any]) -> list[d
     path = f"{context}/Dockerfile"
     raw, problem = read_selected(root, path)
     if problem == "artifact_missing":
-        return []
+        return [_access_fact(f"{context} (build definition)", None, "unresolved")]
     if raw is None:
         return [_access_fact(path, raw, problem)]
 
@@ -152,11 +156,56 @@ def _harbor_task_inputs(root: Path, task: str, config: dict[str, Any]) -> list[d
     return rows
 
 
+_GYM_CATALOGS = {"environments": "environment", "benchmarks": "benchmark"}
+
+
+def _scaffold_gym_manifests(repo: Path, task: str) -> tuple[list[str], bool]:
+    if not SAFE_DIRECTORY_READS:
+        return [], False
+    manifests = []
+    try:
+        with ExitStack() as stack:
+            chain: DirectoryChain = []
+            selected = open_directory(stack, None, repo.anchor, chain)
+            for part in (*repo.parts[1:], *PurePosixPath(task).parts):
+                selected = open_directory(stack, selected, part, chain)
+            for catalog in _GYM_CATALOGS:
+                try:
+                    directory = open_directory(stack, selected, catalog, chain)
+                except FileNotFoundError:
+                    continue
+                with os.scandir(directory) as entries:
+                    for index, entry in enumerate(entries):
+                        if index >= MAX_RECORDS or entry.is_symlink():
+                            return manifests, False
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
+                        if not text(entry.name) or any(char in entry.name for char in "\\:\r\n\x00"):
+                            return manifests, False
+                        with ExitStack() as child_stack:
+                            child = open_directory(child_stack, directory, entry.name, [])
+                            try:
+                                os.stat("manifest.yaml", dir_fd=child, follow_symlinks=False)
+                            except FileNotFoundError:
+                                continue
+                            manifests.append(f"{task}/{catalog}/{entry.name}/manifest.yaml")
+            validate_chain(chain)
+    except (OSError, ValueError):
+        return manifests, False
+    return manifests, True
+
+
 def _gym_task_files(model: Content, task: str) -> list[dict[str, Any]]:
     path = f"{task}/manifest.yaml"
     raw, problem = read_selected(model.repo, path)
     if problem == "artifact_missing":
-        return []
+        candidates, complete = _scaffold_gym_manifests(model.repo, task)
+        if not complete or len(candidates) > 1:
+            return [_access_fact(f"{task} (Gym manifest selection)", None, "unresolved")]
+        if not candidates:
+            return []
+        path = candidates[0]
+        raw, problem = read_selected(model.repo, path)
     manifest = _access_fact(path, raw, problem)
     if raw is None:
         return [manifest]
@@ -166,13 +215,16 @@ def _gym_task_files(model: Content, task: str) -> list[dict[str, Any]]:
         data = None
     if not isinstance(data, dict):
         return [manifest, _access_fact(f"{path} (configuration)", None, "unresolved")]
-    if not has_native_gym_identity(data.get("name"), data.get("kind")):
+    kind = data.get("kind")
+    manifest_path = PurePosixPath(path)
+    catalog = next((part for part in manifest_path.parents if part.name in _GYM_CATALOGS), None)
+    if not has_native_gym_identity(data.get("name"), kind) or (catalog and _GYM_CATALOGS[catalog.name] != kind):
         return [manifest, _access_fact(f"{path} (Gym identity)", None, "unresolved")]
 
     datasets = gym_dataset_references(data)
     documents = {row["path"]: row["sha256"] for row in model.sources.values() if row["kind"] == "document"}
     rows = [manifest]
-    config = _observe_access(model.repo, f"{task}/config.yaml")
+    config = _observe_access(model.repo, manifest_path.with_name("config.yaml").as_posix())
     if config["access"] != "missing":
         rows.append(config)
     incomplete = not datasets.complete or len(datasets.paths) > MAX_RECORDS
@@ -187,8 +239,9 @@ def _gym_task_files(model: Content, task: str) -> list[dict[str, Any]]:
         ):
             incomplete = True
             continue
-        reference = relative.as_posix()
-        if relative.is_relative_to(task):
+        actual = catalog.parent / relative if catalog else relative
+        reference = actual.as_posix()
+        if actual.is_relative_to(task):
             rows.append(_observe_access(model.repo, reference))
         elif reference in documents:
             data_bytes, reason = read_selected(model.repo, reference)
@@ -267,12 +320,16 @@ def _native_entries(
         os = override.get("os", os)
 
     name = "test.bat" if isinstance(os, str) and os.lower() == "windows" else "test.sh"
-    inspected = [
-        row for path, _ in directories if (row := _observe_access(root, f"{path}/tests/{name}"))["access"] != "missing"
-    ]
-    extension = _observe_access(root, f"{directory}/tests/verifier.py")
-    if extension["access"] != "missing":
-        inspected.append(extension)
+    inspected = []
+    for path, _ in directories:
+        row = _observe_access(root, f"{path}/tests/{name}")
+        if row["access"] != "missing":
+            inspected.append(row)
+            break
+    if step is None:
+        extension = _observe_access(root, f"{task}/tests/verifier.py")
+        if extension["access"] != "missing":
+            inspected.append(extension)
     return inspected or [_access_fact(f"{directory}/tests/{name}", None, "unresolved")]
 
 
