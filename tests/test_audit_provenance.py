@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import importlib
+
 import pytest
 from test_audit_report_content import audit_report as audit_report
 from test_audit_report_content import example_data, load, save
@@ -65,6 +67,125 @@ def test_ordinary_task_review_publishes_provenance_and_resumes(task_review):
     resumed = content.load(model.path, root)
     assert resumed.provenance == model.provenance
     assert renderer.refresh(resumed)["written"] is False
+
+
+@pytest.mark.parametrize(
+    ("layout", "score"),
+    [
+        ("local", 2),
+        ("missing", 0),
+        ("dynamic", 1),
+        ("compose", 1),
+        ("filtered", 1),
+        ("unused-stage", 1),
+        ("prebuilt", 2),
+    ],
+)
+def test_harbor_environment_inputs_affect_artifact_score(task_review, layout, score):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    environment = task / "environment"
+    environment.mkdir()
+    (task / "instruction.md").write_text("Sum the values in /workspace/orders.csv.\n")
+    source = "${DATA}" if layout == "dynamic" else "orders.csv"
+    dockerfile = environment / "Dockerfile"
+    unused_stage = "FROM scratch AS unused\nCOPY absent.csv /absent.csv\n" if layout == "unused-stage" else ""
+    dockerfile.write_text(f"{unused_stage}FROM scratch\nCOPY {source} /workspace/orders.csv\n")
+    orders = environment / "orders.csv"
+    if layout in {"local", "filtered", "unused-stage"}:
+        orders.write_text("amount\n12.30\n")
+        if layout == "filtered":
+            (environment / ".dockerignore").write_text("orders.csv\n")
+    elif layout == "compose":
+        (environment / "docker-compose.yaml").write_text("services: {}\n")
+    elif layout == "prebuilt":
+        (task / "task.toml").write_text('[environment]\ndocker_image = "task-image:latest"\n')
+    _bind_task(content, root, data)
+    report = _assessment(load(fixture, data))[ACCESS]
+    relative_orders = orders.relative_to(root).as_posix()
+    assert report["score"] == score
+    assert (relative_orders in report["sources"]) == (layout in {"local", "filtered", "unused-stage"})
+    if layout == "missing":
+        assert f"{relative_orders} (missing)" in report["reason"]
+    elif layout in {"compose", "dynamic", "filtered", "unused-stage"}:
+        assert "(build inputs)" in report["reason"]
+        assert "absent.csv (missing)" not in report["reason"]
+    elif layout == "prebuilt":
+        assert dockerfile.relative_to(root).as_posix() not in report["sources"]
+
+
+@pytest.mark.parametrize(
+    ("layout", "score"),
+    [
+        ("local", 2),
+        ("missing", 0),
+        ("external-unselected", 1),
+        ("external-bound", 2),
+        ("invalid", 1),
+        ("component-scope", 1),
+        ("config-scope", 1),
+        ("unknown-kind", 1),
+    ],
+)
+def test_native_gym_manifest_inventories_declared_datasets(task_review, monkeypatch, layout, score):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    (task / "task.toml").unlink()
+    (task / "instruction.md").unlink()
+    (task / "tests/test.sh").unlink()
+    dataset = (root if layout.startswith("external") else task) / "data/examples.jsonl"
+    reference = dataset.relative_to(root).as_posix()
+    if layout != "missing":
+        dataset.parent.mkdir()
+        dataset.write_text('{"input":"example"}\n')
+    dataset_path = "../data/examples.jsonl" if layout == "invalid" else reference
+    manifest = task / "manifest.yaml"
+    kind = "dataset-index" if layout == "unknown-kind" else "environment"
+    manifest.write_text(f"name: example\nkind: {kind}\ndatasets:\n  - jsonl_fpath: {dataset_path}\n")
+    if layout == "component-scope":
+        with manifest.open("a") as output:
+            output.write("components:\n  - resources_server: example\n")
+    elif layout == "config-scope":
+        (task / "config.yaml").write_text("resources_servers:\n  example: {}\n")
+    if layout == "external-bound":
+        data["sources"].append(
+            {"id": "S99", "path": reference, "kind": "document", "sha256": content.sha(dataset.read_bytes())}
+        )
+    if layout in {"external-unselected", "invalid", "unknown-kind"}:
+        provenance = importlib.import_module("provenance")
+        read = provenance.read_selected
+
+        def selected_read(repo, path, *args):
+            assert path not in {dataset_path, reference}
+            return read(repo, path, *args)
+
+        monkeypatch.setattr(provenance, "read_selected", selected_read)
+    _bind_task(content, root, data)
+    report = _assessment(load(fixture, data))[ACCESS]
+    assert report["score"] == score
+    assert manifest.relative_to(root).as_posix() in report["sources"]
+    assert (reference in report["sources"]) == (
+        layout in {"local", "external-bound", "component-scope", "config-scope"}
+    )
+    if layout == "missing":
+        assert f"{reference} (missing)" in report["reason"]
+    if layout == "external-unselected":
+        assert reference in report["reason"]
+
+
+@pytest.mark.parametrize(
+    "config",
+    ["invalid = TOML", "nested = " + "[" * 1500 + "0" + "]" * 1500],
+    ids=["invalid", "too-deep"],
+)
+def test_unparseable_harbor_config_leaves_inventory_partial(task_review, config):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    (task / "task.toml").write_text(config)
+    _bind_task(content, root, data)
+    row = _assessment(load(fixture, data))[ACCESS]
+    assert row["score"] == 1
+    assert "task.toml (configuration)" in row["reason"]
 
 
 @pytest.mark.parametrize(

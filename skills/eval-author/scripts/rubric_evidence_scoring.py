@@ -627,10 +627,13 @@ class EvidenceReader:
                 raise ValueError("evidence changed during assessment")
 
 
+MAX_FACT_ROWS = 256
+
+
 def _validate_fact(value: Any, policy: FactPolicy) -> None:
     if value is None:
         return
-    if not isinstance(value, list) or not value or len(value) > 256:
+    if not isinstance(value, list) or not value or len(value) > MAX_FACT_ROWS:
         raise ValueError("fact must be a nonempty bounded row inventory or null")
     ids = set()
     for row in value:

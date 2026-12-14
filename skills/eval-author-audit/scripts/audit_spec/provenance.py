@@ -8,7 +8,11 @@ from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, TypedDict
 
+import yaml
+from eval_author_shared.gym_manifest import gym_dataset_references, has_native_gym_identity
+from harbor_inputs import declared_inputs
 from rubric_evidence_scoring import (
+    MAX_FACT_ROWS,
     canonical_definitions,
     score_criterion,
 )
@@ -92,19 +96,25 @@ def _task_inventory(model: Content, task: dict[str, Any]) -> Observation:
     source = model.sources[task["source"]]["path"]
     path = f"{source}/task.toml"
     raw, problem = read_selected(model.repo, path)
-    config = _access_fact(path, raw, problem)
     if raw is None:
-        required = []
+        required = _gym_task_files(model, source) if problem == "artifact_missing" else []
     else:
         try:
             parsed = tomllib.loads(raw.decode())
-        except (UnicodeError, tomllib.TOMLDecodeError):
+        except (UnicodeError, tomllib.TOMLDecodeError, RecursionError):
             parsed = None
-        required = [config]
+        required = [_access_fact(path, raw, problem)]
         if parsed is not None:
             required.extend(_native_task_files(model.repo, source, parsed))
+            required.extend(_harbor_task_inputs(model.repo, source, parsed))
         else:
             required.append(_access_fact(f"{path} (configuration)", None, "unresolved"))
+    required = list({row["id"]: row for row in required}.values())
+    if len(required) > MAX_FACT_ROWS:
+        required = [
+            *required[: MAX_FACT_ROWS - 1],
+            _access_fact(f"{source} (additional artifact references)", None, "unresolved"),
+        ]
     sources = [source, *(row["id"] for row in required if row["access"] == "accessible")]
     return _access_observation(
         "task_artifacts",
@@ -112,6 +122,86 @@ def _task_inventory(model: Content, task: dict[str, Any]) -> Observation:
         sources,
         complete=bool(required) and all(row["access"] == "accessible" for row in required),
     )
+
+
+def _harbor_task_inputs(root: Path, task: str, config: dict[str, Any]) -> list[dict[str, Any]]:
+    context = f"{task}/environment"
+    compose = _observe_access(root, f"{context}/docker-compose.yaml")
+    if compose["access"] != "missing":
+        return [compose, _access_fact(f"{context}/docker-compose.yaml (build inputs)", None, "unresolved")]
+    if _config_table(config, "environment").get("docker_image"):
+        return []
+    path = f"{context}/Dockerfile"
+    raw, problem = read_selected(root, path)
+    if problem == "artifact_missing":
+        return []
+    if raw is None:
+        return [_access_fact(path, raw, problem)]
+
+    declarations, incomplete = declared_inputs(raw)
+    rows = [_access_fact(path, raw, None)]
+    rows.extend(_observe_access(root, f"{context}/{name}") for name in declarations[:MAX_RECORDS])
+    if declarations:
+        for name in (".dockerignore", "Dockerfile.dockerignore"):
+            ignore = _observe_access(root, f"{context}/{name}")
+            if ignore["access"] != "missing":
+                rows.append(ignore)
+                incomplete = True
+    if incomplete or len(declarations) > MAX_RECORDS:
+        rows.append(_access_fact(f"{path} (build inputs)", None, "unresolved"))
+    return rows
+
+
+def _gym_task_files(model: Content, task: str) -> list[dict[str, Any]]:
+    path = f"{task}/manifest.yaml"
+    raw, problem = read_selected(model.repo, path)
+    if problem == "artifact_missing":
+        return []
+    manifest = _access_fact(path, raw, problem)
+    if raw is None:
+        return [manifest]
+    try:
+        data = yaml.safe_load(raw)
+    except (yaml.YAMLError, UnicodeError, RecursionError, ValueError):
+        data = None
+    if not isinstance(data, dict):
+        return [manifest, _access_fact(f"{path} (configuration)", None, "unresolved")]
+    if not has_native_gym_identity(data.get("name"), data.get("kind")):
+        return [manifest, _access_fact(f"{path} (Gym identity)", None, "unresolved")]
+
+    datasets = gym_dataset_references(data)
+    documents = {row["path"]: row["sha256"] for row in model.sources.values() if row["kind"] == "document"}
+    rows = [manifest]
+    config = _observe_access(model.repo, f"{task}/config.yaml")
+    if config["access"] != "missing":
+        rows.append(config)
+    incomplete = not datasets.complete or len(datasets.paths) > MAX_RECORDS
+    for value in dict.fromkeys(datasets.paths[:MAX_RECORDS]):
+        relative = PurePosixPath(value)
+        if (
+            not value.strip()
+            or relative.is_absolute()
+            or not relative.parts
+            or ".." in relative.parts
+            or any(char in value for char in "\\:\r\n\x00")
+        ):
+            incomplete = True
+            continue
+        reference = relative.as_posix()
+        if relative.is_relative_to(task):
+            rows.append(_observe_access(model.repo, reference))
+        elif reference in documents:
+            data_bytes, reason = read_selected(model.repo, reference)
+            if data_bytes is not None and sha256(data_bytes).hexdigest() != documents[reference]:
+                data_bytes, reason = None, "source_changed"
+            rows.append(_access_fact(reference, data_bytes, reason))
+        else:
+            rows.append(_access_fact(reference, None, "unresolved"))
+    if incomplete:
+        rows.append(_access_fact(f"{path} (dataset references)", None, "unresolved"))
+    if data.get("components") or config["access"] != "missing":
+        rows.append(_access_fact(f"{path} (component inputs)", None, "unresolved"))
+    return rows
 
 
 def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[dict[str, Any]]:
