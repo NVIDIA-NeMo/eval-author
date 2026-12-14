@@ -384,6 +384,14 @@ better coverage. If task files change, earlier audit measurements need review
 before they can describe the changed tasks. Eval Author retains the original
 findings and explains that limit; it does not automatically repeat the audit.
 
+### Artifact provenance
+
+The Artifact provenance section follows the Task catalog. Audit assesses task artifact access for each selected task.
+Each row shows the score or **Unassessed**, evidence strength, source links,
+and the next action. Expand a task in the HTML report to see its evidence.
+
+Both Audit approaches run these assessments independently of coverage measurement.
+
 ### Identity-aware coverage results
 
 When measurement uses the paired
