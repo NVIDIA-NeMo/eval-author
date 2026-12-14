@@ -783,9 +783,12 @@ the authored inputs. `validate_selection` checks row shape; `selection_current`
 binds the inspected config and input bytes, without inferring example identity
 from row counts.
 
-For a User-sim task, use
-`first_eval_state.bind_user_sim_translation(repo, translation.to_dict())` to bind
-the translator's retained configuration and every consumed input. Merge its
+For a suite with User-sim tasks, pass the result of the
+[suite check](../harbor-user-simulation.md#run-the-suite-as-one-job), or of a
+one-task translation, to
+`first_eval_state.bind_user_sim_translation(repo, result.to_dict())` to bind
+the retained configuration and every consumed input, including one
+scenario per planned User-sim task under `user_sim.scenarios`. Merge its
 `config`, `inputs`, and `user_sim` fields into the existing selection. The helper
 requires the translator's original `input_digests` receipt and rejects changed
 sources or generated files. Regenerate the translation after any input change.
@@ -806,11 +809,11 @@ fidelity, session continuity, participant identity, and the required information
 visibility. Translated files, interface declarations, and synthetic controls do
 not establish this proof. Missing settings or proof keeps execution blocked.
 
-This release executes one approved task per User-sim suite. A suite with multiple
-User-sim tasks or a mix of User-sim and other task types may still be authored and
-reviewed, but it cannot become an execution selection. Explain this limit and
-use a separate or explicitly revised one-task suite. Do not silently omit tasks
-from the approved plan or convert their interaction types to fit the runtime.
+One selection and one Harbor job cover every approved task of a suite with
+User-sim tasks, following the
+[per-task rules](../harbor-user-simulation.md#run-the-suite-as-one-job). The selection is current only
+when every planned User-sim task has its scenario bound. Do not silently omit
+tasks from the approved plan or convert their interaction types to fit the runtime.
 
 Retain native `runs` with their stable IDs, selected task revisions, native
 attempt identities, statuses, rewards, and evidence. Explicitly save

@@ -20,7 +20,8 @@ from harbor.models.agent.context import AgentContext
 from litellm import ModelResponse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/eval-author/scripts"))
-from harbor_structured_user import CustomerAction, StructuredACPUser, target_reply  # noqa: E402
+from harbor_structured_user import CustomerAction, StructuredACPUser, load_script, target_reply  # noqa: E402
+from user_sim import UserSimError  # noqa: E402
 
 
 class LocalEnvironment:
@@ -260,3 +261,84 @@ def test_delivery_parses_acp_stdout_apart_from_warnings_mixed_into_exec_output(t
     reply = asyncio.run(user._deliver("hello", cast(BaseEnvironment, environment), 1))
     assert reply == "Hi"
     assert (user.logs_dir / "target-turn-1.stderr").read_text() == "level=warning msg=compose\n"
+
+
+SCENARIO_YAML = "schema_version: 1\ntask_id: {name}\ngoal: Ask about an order\nstart_prompt: Opening for {name}\n"
+
+
+SCRIPT_YAML = "schema_version: 1\ntask_id: {name}\nmessages:\n  - Add a mouse to my cart\n  - Now remove it\n"
+
+
+def suite_customer(tmp_path: Path, name: str, *, scenario: bool, script: bool = False) -> StructuredACPUser:
+    """A customer with no bound config, in a trial whose native config names its task."""
+    task = tmp_path / "tasks" / name
+    task.mkdir(parents=True)
+    (task / "instruction.md").write_text("  Where is order R31?\n")
+    if scenario:
+        (task / "user-sim.yaml").write_text(SCENARIO_YAML.format(name=name))
+    if script:
+        (task / "user-script.yaml").write_text(SCRIPT_YAML.format(name=name))
+    (tmp_path / "config.json").write_text(json.dumps({"task": {"path": str(task)}}))
+    logs = tmp_path / "user-agent"
+    logs.mkdir()
+    return StructuredACPUser(
+        logs_dir=logs, environment_logs_dir=PurePosixPath(str(logs)), model_name="selected/customer-model"
+    )
+
+
+@pytest.mark.parametrize("kind", ["user_sim", "single_turn", "scripted_multi_step"])
+def test_unbound_customer_follows_the_trial_task(tmp_path: Path, monkeypatch, kind: str) -> None:
+    scenario = kind == "user_sim"
+    user = suite_customer(tmp_path, "track-order", scenario=scenario, script=kind == "scripted_multi_step")
+    deliveries: list[str] = []
+    model_calls: list[int] = []
+
+    async def deliver(text: str, environment: object, index: int) -> str:
+        deliveries.append(text)
+        return "It ships tomorrow. Anything else?"
+
+    async def choose(messages: list[dict[str, str]]) -> ModelResponse:
+        model_calls.append(len(messages))
+        return ModelResponse(choices=[{"message": {"content": '{"action":"stop","message":""}'}}])
+
+    monkeypatch.setattr(user, "_deliver", deliver)
+    monkeypatch.setattr(user, "_choose", choose)
+    asyncio.run(user.run("Rendered simulator prompt", cast(BaseEnvironment, None), AgentContext()))
+    status = json.loads((user.logs_dir / "simulation.json").read_text())
+    # Each attempt records its interaction type, so one job's attempts group by type.
+    assert (status["task_id"], status["interaction_type"]) == ("track-order", kind)
+    if kind == "scripted_multi_step":
+        # A fixed script is delivered in order whatever the target replies, with no model call.
+        assert deliveries == ["Add a mouse to my cart", "Now remove it"]
+        assert (status["termination"], len(model_calls)) == ("script_completed", 0)
+    elif scenario:
+        # The task's own user-sim.yaml supplies the opening and the model chooses what follows.
+        assert deliveries == ["Opening for track-order"]
+        assert (status["termination"], len(model_calls)) == ("customer_stopped", 1)
+    else:
+        # Without a scenario the task's instruction is the only message and no model is called.
+        assert deliveries == ["  Where is order R31?\n"]
+        assert (status["termination"], len(model_calls)) == ("single_message", 0)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "schema_version: 2\ntask_id: a\nmessages: [hi]\n",
+        "schema_version: 1\ntask_id: a\nmessages: []\n",
+        "schema_version: 1\ntask_id: a\nmessages: [hi, '']\n",
+        "schema_version: 1\ntask_id: a\nmessages: [hi]\ngoal: extra\n",
+        "- hi\n",
+    ],
+)
+def test_script_loader_rejects_anything_but_fixed_messages(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "user-script.yaml"
+    path.write_text(text)
+    with pytest.raises(UserSimError):
+        load_script(path)
+
+
+def test_task_with_both_a_scenario_and_a_script_is_refused(tmp_path: Path) -> None:
+    user = suite_customer(tmp_path, "track-order", scenario=True, script=True)
+    with pytest.raises(ValueError, match="not both"):
+        asyncio.run(user.run("Rendered simulator prompt", cast(BaseEnvironment, None), AgentContext()))

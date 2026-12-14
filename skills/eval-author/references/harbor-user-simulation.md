@@ -1,12 +1,69 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Translate a scenario for Harbor
+# Run user simulation with Harbor
 
 Apply the selected suite's [simulation opt-in gate](coverage-planning.md#enable-experimental-user-simulation) before translation or execution.
 
 Read the [scenario contract](../../eval-author-user-sim/references/scenario-contract.md)
 for the input format, neutral behavior, and information boundaries.
+
+## Run the suite as one job
+
+A suite with User-sim tasks runs like any other suite: `.eval-author/run.yaml`
+lists every selected task and is started directly as one job, so one job
+directory holds every attempt. The only addition is a `user_agent` block that
+selects the [structured customer](#check-the-integration-before-execution)
+without `kwargs.config`. Nothing is generated. Harbor applies that one block to
+every task, and the customer reads each trial's task from the trial's native
+`config.json`:
+
+- A User Simulation task has `user-sim.yaml` in its directory and gets that
+  scenario.
+- A Scripted Multi-step task has `user-script.yaml` in its directory. The
+  customer sends its messages in order, whatever the target replies, with no
+  customer-model call:
+
+  ```yaml
+  schema_version: 1
+  task_id: CART-02
+  messages:
+    - Add the wireless mouse to my cart.
+    - Remove the mouse from my cart.
+  ```
+
+  The whole script is one conversation in one attempt, so the verifier checks
+  each prerequisite from the transcript and the final state. A task holds a
+  scenario or a script, not both. A task that uses Harbor's native `[[steps]]`
+  can't join the job, because Harbor rejects a user agent on those tasks.
+- A Single Turn task has neither file and receives its `instruction.md` as the
+  only customer message, with no customer-model call.
+
+Each attempt's `user-agent/simulation.json` records its `interaction_type`
+(`user_sim`, `scripted_multi_step` or `single_turn`), so reports group one job's
+attempts by type. Every task's target answers through the same ACP adapter, so
+verify that adapter gives single-turn requests the intended policy and tools.
+
+Check and bind the config from the target repository root before execution:
+
+```bash
+python <eval-author>/scripts/harbor_user_sim.py check --config .eval-author/run.yaml
+```
+
+`check` applies the [translation checks](#translate-one-scenario-for-a-terminal-simulator)
+to every selected task and writes no files. Its JSON result has the same shape
+as a translation result: the config path, the working directory, each task ID's
+scenario path under `scenarios`, and the translation-time SHA-256 digests of the
+config, every scenario, and declared external inputs. It rejects any simulator
+other than the structured customer, a bound `kwargs.config`, a selection with no
+scenario, and scenarios that share a task ID. Run it again after any scenario,
+task-set, or setting change. Then [preflight](#check-the-integration-before-execution)
+the same `run.yaml`.
+
+## Translate one scenario for a terminal simulator
+
+A terminal simulator such as Codex receives one job-level persona from Harbor,
+so it runs one User-sim task per job and needs generated prompt files.
 
 Use `harbor_user_sim.py` in the selected Python environment with the
 [supported Harbor runtime](runtime-prerequisites.md). The installed runtime must
@@ -52,7 +109,8 @@ behavior. Scenario text is inserted as data rather than parsed as a Jinja
 template. These files belong to the simulator and host runtime, not the target's
 starting environment. Never copy the output directory into the task image.
 
-The JSON result lists the native config path, required working directory, and
+The JSON result lists the native config path, required working directory, the
+task ID's scenario path under `scenarios`, and
 input paths with their translation-time SHA-256 digests for evidence binding.
 Binding must compare those saved digests with current bytes. Rehashing changed
 sources must not authorize an older generated bundle. Translation checks source
@@ -80,14 +138,14 @@ overrides, and existing output directories. Agent `skills` entries are also
 deferred because local directories and remote sources need tree bindings that
 this translator doesn't supply. Declared external files must be regular files.
 Resolve a conflict in the selected configuration rather than hiding it with an
-override. Harbor applies one user-agent configuration to every task in a job,
-so translate different scenarios into separate jobs. Disabled native verification
+override. Disabled native verification
 remains disabled and doesn't become a grading or execution-readiness claim.
 
 ## Check the integration before execution
 
 Native schema validation is configuration compatibility, not runtime readiness.
-Preflight the exact emitted config with the selected Harbor interpreter:
+Preflight the suite's `run.yaml`, or the exact emitted config of a translation,
+with the selected Harbor interpreter:
 
 ```bash
 python <eval-author-discover>/scripts/check_harbor_config.py \
@@ -107,7 +165,8 @@ The target must declare ACP support and implement Harbor's `ACPAgentMixin`.
 [Runner creation](runner-creation.md#build-after-approval) covers building one.
 For a structured customer, select `harbor_structured_user:StructuredACPUser`
 and put the bundled `eval-author/scripts` directory on the host's `PYTHONPATH`.
-Translation binds its `kwargs.config` to the generated private scenario. It sends
+In a suite job it reads the scenario from the trial's task directory; translation
+instead binds its `kwargs.config` to the generated private scenario. It sends
 the exact opening itself, then uses the selected model to choose a customer
 message or a stop action. Code delivers JSON content blocks through ACPX and
 waits for each turn. No model generates shell commands or polling requests.

@@ -948,8 +948,8 @@ def results(record: dict, progress: dict, facts: dict, journey: str) -> str:
         settings = first_eval_state.execution_settings(record)["user_sim"]
         parts.append(
             copy.RESULT_USER_SIM.format(
-                task_id=literal(simulation["task_id"], "scenario task ID"),
-                path=literal(simulation["scenario"]["path"], "scenario path"),
+                task_id=literal(attempt["task_id"], "scenario task ID"),
+                path=literal(simulation["scenarios"][attempt["task_id"]]["path"], "scenario path"),
                 agent_model=literal(settings["agent_model"], "simulator agent and model"),
                 limits=literal(settings["conversation_limits"], "conversation limits"),
             )

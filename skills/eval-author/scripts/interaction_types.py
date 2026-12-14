@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from typing import Final, Literal, Required, TypedDict, cast
 
 USER_SIM_SCENARIO_FILENAME: Final = "user-sim.yaml"
+USER_SCRIPT_FILENAME: Final = "user-script.yaml"
 
 InteractionType = Literal["single_turn", "scripted_multi_step", "user_sim"]
 
