@@ -202,6 +202,8 @@ ATTEMPT_SCHEMA = obj(
         "route": NULL_TEXT,
     }
 )
+# Optional: recorded by the customer that delivers every task's requests in a mixed job.
+ATTEMPT_SCHEMA["properties"]["interaction_type"] = {"enum": list(INTERACTION_TYPE_LABELS)}
 RUN_SCHEMA = obj(
     {
         "id": TEXT,
@@ -247,6 +249,7 @@ REPORT_SCHEMA = obj(
 REPORT_SCHEMA["properties"]["readiness_labels"] = obj(
     {key: {"type": "array", "items": TEXT, "minItems": 2, "maxItems": 2} for key in READINESS_LABELS}
 )
+REPORT_SCHEMA["properties"]["interaction_labels"] = obj(dict.fromkeys(INTERACTION_TYPE_LABELS, TEXT))
 REPORT_SCHEMA["properties"]["plan_counts"] = obj({key: {"type": "integer", "minimum": 0} for key in PLAN_COUNT_FIELDS})
 # Optional so earlier version-1 snapshots, which had no audit tab, still load.
 REPORT_SCHEMA["properties"]["audit"] = {
@@ -1088,7 +1091,15 @@ def collect_runs(repo: Path, metadata: dict, max_depth: int, max_entries: int) -
         if path in jobs:
             continue
         owner = next((p.as_posix() for p in PurePosixPath(path).parents if p.as_posix() in jobs), None)
-        groups.setdefault(owner or path, []).append(trial_record(path, record["result"], record["config"]))
+        attempt = trial_record(path, record["result"], record["config"])
+        try:
+            # The job's own record of how the request was delivered; task folders are not read.
+            simulation = decode_json(read_bytes(local(repo, path + "/user-agent/simulation.json")))
+            if mapping(simulation).get("interaction_type") in INTERACTION_TYPE_LABELS:
+                attempt["interaction_type"] = simulation["interaction_type"]
+        except (OSError, ReportError):
+            pass
+        groups.setdefault(owner or path, []).append(attempt)
         if owner:
             folders[owner]["issues"].extend(record["issues"])
     runs = []
@@ -1351,6 +1362,10 @@ def render_runs_markdown(data: dict) -> str:
     lines.extend(markdown_runs(data["runs"], "Job"))
     if not data["runs"]:
         lines.append("No recorded evaluation jobs.")
+    results = markdown_task_results(data["runs"])
+    if results:
+        lines.extend(["", "## Task results by job", "", "One row per task and one score per trial."])
+        lines.extend(results)
     if data["standalone_trials"]:
         lines.extend(["", "## Individual attempts", "", "Standalone trials are not evaluation jobs.", ""])
         lines.extend(markdown_runs(data["standalone_trials"], "Trial"))
@@ -1425,6 +1440,7 @@ def render_readme_section() -> str:
         "read why. **Task README** opens the full case documentation, and **View task** opens it in Harbor's task "
         "viewer.",
         "- **Runs** lists each evaluation job, newest first, with its role, completion, and combined reward. "
+        "Select a row to open that run's page, with one row per task and a score for each trial. "
         "Agent runs measure the agent under test; control runs (such as Oracle and NOP) show whether a task and "
         "its verifier behave as intended. The job name opens its trials, logs, and trajectories in Harbor's job "
         "viewer.",
@@ -1701,6 +1717,44 @@ def markdown_runs(runs: list[dict], identity: str) -> list[str]:
     return lines
 
 
+def task_results(run: dict) -> list[dict]:
+    """Group one run's retained attempts by task, in start order, for the per-run results table."""
+    tasks: dict[str, list[dict]] = {}
+    for attempt in sorted(run["attempts"], key=lambda a: (a["started_at"] or "", a["path"])):
+        tasks.setdefault(attempt["task_name"] or attempt["task_path"] or "Task not recorded", []).append(attempt)
+    return [{"task": name, "attempts": attempts} for name, attempts in sorted(tasks.items())]
+
+
+def attempt_score(attempt: dict, reward_key: str) -> str:
+    if attempt["execution"] == "error":
+        return "error"
+    if attempt["invalid_reason"] is not None:
+        return "invalid"
+    if attempt["execution"] != "completed":
+        return "pending"
+    return f"{attempt['rewards'][reward_key]:.6g}" if reward_key in attempt["rewards"] else "unscored"
+
+
+def markdown_task_results(runs: list[dict]) -> list[str]:
+    """Mirror each HTML run page: one row per task and one score per trial."""
+    lines: list[str] = []
+    for run in runs:
+        rows = task_results(run)
+        if not rows:
+            continue
+        trials = max(len(row["attempts"]) for row in rows)
+        header = ["Task", "Interaction", *(f"Trial {index}" for index in range(1, trials + 1))]
+        lines.extend(["", f"### {markdown_text(run['name'])}", "", markdown_text(run["path"]), ""])
+        lines.extend(["| " + " | ".join(header) + " |", "| " + " | ".join("---" for _ in header) + " |"])
+        for row in rows:
+            kinds = {a["interaction_type"] for a in row["attempts"] if "interaction_type" in a}
+            kind = interaction_type_label(next(iter(kinds))) if len(kinds) == 1 else "Not recorded"
+            scores = [attempt_score(a, run["reward_key"]) for a in row["attempts"]]
+            cells = [markdown_text(row["task"]), kind, *scores, *([""] * (trials - len(scores)))]
+            lines.append("| " + " | ".join(cells) + " |")
+    return lines
+
+
 def refresh(
     repo: Path,
     *,
@@ -1793,6 +1847,7 @@ def refresh(
             if plan_counts is not None:
                 data["plan_counts"] = plan_counts
             data["readiness_labels"] = {key: list(value) for key, value in READINESS_LABELS.items()}
+            data["interaction_labels"] = dict(INTERACTION_TYPE_LABELS)
             data["audit"], audit_warnings = collect_audit(repo, tasks, runs)
             warnings.extend(audit_warnings)
             validate(data, REPORT_SCHEMA)
