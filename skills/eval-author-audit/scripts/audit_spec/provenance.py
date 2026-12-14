@@ -196,16 +196,21 @@ def _scaffold_gym_manifests(repo: Path, task: str) -> tuple[list[str], bool]:
 
 
 def _gym_task_files(model: Content, task: str) -> list[dict[str, Any]]:
-    path = f"{task}/manifest.yaml"
-    raw, problem = read_selected(model.repo, path)
-    if problem == "artifact_missing":
+    task_path = PurePosixPath(task)
+    catalog = next((parent for parent in task_path.parents if parent.name in _GYM_CATALOGS), None)
+    manifest_path = task_path / "manifest.yaml"
+    raw, problem = read_selected(model.repo, manifest_path.as_posix())
+    if catalog is None or problem == "artifact_missing":
         candidates, complete = _scaffold_gym_manifests(model.repo, task)
-        if not complete or len(candidates) > 1:
+        if not complete or len(candidates) > 1 or (candidates and problem != "artifact_missing"):
             return [_access_fact(f"{task} (Gym manifest selection)", None, "unresolved")]
-        if not candidates:
+        if candidates:
+            manifest_path = PurePosixPath(candidates[0])
+            catalog = manifest_path.parent.parent
+            raw, problem = read_selected(model.repo, candidates[0])
+        elif problem == "artifact_missing":
             return []
-        path = candidates[0]
-        raw, problem = read_selected(model.repo, path)
+    path = manifest_path.as_posix()
     manifest = _access_fact(path, raw, problem)
     if raw is None:
         return [manifest]
@@ -216,8 +221,6 @@ def _gym_task_files(model: Content, task: str) -> list[dict[str, Any]]:
     if not isinstance(data, dict):
         return [manifest, _access_fact(f"{path} (configuration)", None, "unresolved")]
     kind = data.get("kind")
-    manifest_path = PurePosixPath(path)
-    catalog = next((part for part in manifest_path.parents if part.name in _GYM_CATALOGS), None)
     if not has_native_gym_identity(data.get("name"), kind) or (catalog and _GYM_CATALOGS[catalog.name] != kind):
         return [manifest, _access_fact(f"{path} (Gym identity)", None, "unresolved")]
 

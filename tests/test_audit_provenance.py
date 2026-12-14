@@ -207,6 +207,7 @@ def test_native_gym_manifest_inventories_declared_datasets(task_review, monkeypa
         ("bound-sibling", 2),
         ("missing", 0),
         ("ambiguous", None),
+        ("root-and-catalog", None),
     ],
 )
 def test_native_gym_catalog_uses_the_selected_provider_root(task_review, monkeypatch, layout, score):
@@ -222,7 +223,7 @@ def test_native_gym_catalog_uses_the_selected_provider_root(task_review, monkeyp
     provider_path = dataset.relative_to(task).as_posix()
     reference = dataset.relative_to(root).as_posix()
     manifest.write_text(f"name: example\nkind: {kind}\ndatasets:\n  - jsonl_fpath: {provider_path}\n")
-    if layout != "missing":
+    if layout not in {"missing", "root-and-catalog"}:
         dataset.parent.mkdir()
         dataset.write_text('{"input":"example"}\n')
     if layout in {"scaffold", "catalog-entry"}:
@@ -238,12 +239,18 @@ def test_native_gym_catalog_uses_the_selected_provider_root(task_review, monkeyp
         other = task / "environments" / "other"
         other.mkdir()
         (other / "manifest.yaml").write_text("name: other\nkind: environment\ndatasets: []\n")
+    elif layout == "root-and-catalog":
+        root_dataset = task / "root.jsonl"
+        root_dataset.write_text('{"input":"a different example"}\n')
+        (task / "manifest.yaml").write_text(
+            f"name: root\nkind: environment\ndatasets:\n  - jsonl_fpath: {root_dataset.relative_to(root).as_posix()}\n"
+        )
     provenance = importlib.import_module("provenance")
     read = provenance.read_selected
 
     def selected_read(repo, path, *args):
         assert path != provider_path
-        if layout == "ambiguous":
+        if layout in {"ambiguous", "root-and-catalog"}:
             assert not path.endswith("/manifest.yaml") or path == f"{task.relative_to(root)}/manifest.yaml"
         return read(repo, path, *args)
 
@@ -251,7 +258,7 @@ def test_native_gym_catalog_uses_the_selected_provider_root(task_review, monkeyp
     _bind_task(content, root, data)
     report = _assessment(load(fixture, data))[ACCESS]
     assert report["score"] == score
-    if layout == "ambiguous":
+    if layout in {"ambiguous", "root-and-catalog"}:
         assert "(Gym manifest selection)" in report["reason"]
         assert len(report["sources"]) == 1
     else:
