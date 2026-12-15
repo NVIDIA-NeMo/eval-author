@@ -19,7 +19,7 @@ from metric_benchmark.config import (
     file_manifest,
 )
 from metric_benchmark.evidence import evidence_exists, validation_results
-from metric_benchmark.io import read_json
+from metric_benchmark.io import check_file_tree, read_json
 from metric_benchmark.models import ExecutionManifest, RawResults, Score, resolve_evidence, unique
 
 
@@ -120,6 +120,25 @@ def validate_results(
     This validates structural consistency, not whether a mutation actually changed
     behavior, the verifier is correct, or a model judgment is scientifically sound.
     """
+    summary = _validate_result_summary(raw, case, root, input_root, allow_unsigned=allow_unsigned)
+    manifest = file_manifest(root)
+    # The index is hashed separately and may be published after validation.
+    manifest.pop("results.json", None)
+    return {**summary, "files": manifest}
+
+
+def validate_source_results(
+    raw: RawResults, case: Case, root: Path, input_root: Path, *, allow_unsigned: bool = False
+) -> None:
+    """Validate native results without constructing a discarded file-manifest report."""
+    _validate_result_summary(raw, case, root, input_root, allow_unsigned=allow_unsigned)
+    check_file_tree(root)
+
+
+def _validate_result_summary(
+    raw: RawResults, case: Case, root: Path, input_root: Path, *, allow_unsigned: bool
+) -> dict:
+    selected = RawResults.model_validate(raw.model_dump())
     raw = validation_results(root, raw, case.case_id)
     # Revalidate callers' mutable model instances as well as file inputs.
     raw = RawResults.model_validate(raw.model_dump())
@@ -183,18 +202,6 @@ def validate_results(
                 status, observed = native_measurements(trial)
                 if status != row.status or row.metrics != observed:
                     raise ValueError("native status or measurement differs from index")
-            for metric, score in row.metrics.items():
-                if score.value is None:
-                    unavailable.append(
-                        {
-                            "agent": row.agent_bundle_id,
-                            "task": key[1],
-                            "attempt": row.evaluation.execution,
-                            "repetition": row.evaluation.repetition,
-                            "metric": metric,
-                            "missing_score_reason": score.missing_score_reason,
-                        }
-                    )
         except (OSError, ValueError) as error:
             raise ValueError(
                 f"case {case.case_id}, agent {row.agent_bundle_id}, task {row.evaluation.task.task_id}, "
@@ -205,17 +212,25 @@ def validate_results(
     for rows in groups.values():
         if len({r.evaluation.evaluation_id for r in rows}) != 1:
             raise ValueError("ambiguous evaluations for agent/task repetition")
-    manifest = file_manifest(root)
-    # Derived reports are outside this root. The index is hashed separately by
-    # consumers, so it may be published after validation by an execution backend.
-    manifest.pop("results.json", None)
+    for row in selected.execution_results:
+        for metric, score in row.metrics.items():
+            if score.value is None:
+                unavailable.append(
+                    {
+                        "agent": row.agent_bundle_id,
+                        "task": row.evaluation.task.task_id,
+                        "attempt": row.evaluation.execution,
+                        "repetition": row.evaluation.repetition,
+                        "metric": metric,
+                        "missing_score_reason": score.missing_score_reason,
+                    }
+                )
     return {
         "case_id": case.case_id,
         "run_id": raw.run_id,
         "expected_pairs": len(expected),
-        "observations": len(raw.execution_results),
+        "observations": len(selected.execution_results),
         "unavailable": unavailable,
-        "files": manifest,
     }
 
 

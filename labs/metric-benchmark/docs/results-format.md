@@ -305,6 +305,8 @@ settings digest. `results.json` projects one row per observation. Its native pat
 `attempts/<sha256 hex>` resolves directly through the record to retained native
 evidence. A missing attempt has no native directory. Unselected attempts remain
 in the selection history and are validated alongside selected attempts.
+The validation report counts selected observations and their unavailable metrics;
+failed attempts retained in history do not make a repaired observation unavailable.
 
 The selection always chooses the earliest admissible attempt, not the best
 reward. Explicit invalidations retain a reason and pinned supporting evidence.

@@ -22,7 +22,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eval-author/scripts"))
 from eval_author_shared.task_evidence import loads  # noqa: E402
-from measure import measure  # noqa: E402
+from measure import RUBRIC_GUIDANCE, measure  # noqa: E402
 from rubric_evidence_scoring import canonical_definitions, definitions_digest, method_definitions  # noqa: E402
 
 SCOPES = {
@@ -128,7 +128,7 @@ def assess(root: Path, selection: dict[str, Any]) -> dict[str, Any]:
     report = measure(root, selection)
     return {
         "schema": "rubric-table-v2",
-        "definitions_sha256": definitions_digest(),
+        "definitions_sha256": definitions_digest(guidance=RUBRIC_GUIDANCE),
         "selection": selection,
         "report": report,
     }

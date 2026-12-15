@@ -166,10 +166,33 @@ def prose(model: content.Content, value: str) -> str:
     return " ".join("".join([*parts, literal(value[start:])]).splitlines())
 
 
+def superseded_controls(model: content.Content, row: dict, task_id: str | None = None) -> tuple[set[str], bool]:
+    if row["basis"] != "executed_control" or row["category"] not in layout.VERIFIER_CATEGORIES:
+        return set(), False
+    controls = content.finding_controls(model, row)
+    if task_id is not None:
+        task_path = model.sources[model.tasks[task_id]["source"]]["path"]
+        controls = [control for control in controls if control.get("task") == task_path]
+    superseded = [control for control in controls if control.get("provenance_excluded")]
+    if not superseded:
+        return set(), False
+    qualifying = {
+        "verifier_cheating": {"failed_control"},
+        "false_rejection": {"false_rejection"},
+    }.get(row["category"], {"passed", "failed_control", "false_rejection"})
+    current = [control for control in controls if control["classification"] in qualifying]
+    current_results = {control.get("result") for control in current}
+    receipts = {control["path"] for control in superseded}
+    results = {control["result"] for control in superseded if control.get("result")}
+    return receipts | (results - current_results), not current
+
+
 def advisory_status(model: content.Content, row: dict) -> str:
     if row["status"] == "resolved":
         return " (resolved)"
-    if any(ref["revision"] != model.tasks[ref["task_id"]]["revision"] for ref in row["tasks"]):
+    if superseded_controls(model, row)[1] or any(
+        ref["revision"] != model.tasks[ref["task_id"]]["revision"] for ref in row["tasks"]
+    ):
         return " (historical, unresolved)"
     return ""
 
@@ -308,14 +331,7 @@ def table(kind: str, rows: list[list[str]]) -> list[str]:
 
 
 def measurements(model: content.Content) -> tuple[set[str], set[str], list[dict]]:
-    report = model.aggregate
-    if report is None:
-        return set(), set(), []
-    # Only inputs explicitly labeled as the agent under test establish coverage. The aggregate's
-    # agent bucket also folds in unlabeled inputs, so coverage is recomputed from the labeled ones.
-    if "agent_under_test" not in report.get("coverage_by_evidence_class", {}):
-        return set(), set(), []
-    inputs = [row for row in report["input_reports"] if row["subject"].get("evidence_class") == "agent_under_test"]
+    inputs = content.agent_measurement_inputs(model)
     covered = {name for row in inputs for name in row["covered"]}
     return covered, {row["item_kind"] for row in inputs}, inputs
 
@@ -440,14 +456,17 @@ def history_lines(model: content.Content, covered: set[str], measured: set[str],
 
 def verifier_summary(model: content.Content) -> str:
     findings = [row for row in model.data["findings"] if row["category"] in layout.VERIFIER_CATEGORIES]
-    if any(row["category"] == "verifier_cheating" and row["status"] == "confirmed" for row in findings):
+    current = [row for row in findings if not superseded_controls(model, row)[1]]
+    if any(row["category"] == "verifier_cheating" and row["status"] == "confirmed" for row in current):
         return layout.COPY["summary_cheating"]
-    if any(row["status"] == "confirmed" for row in findings):
+    if any(row["status"] == "confirmed" for row in current):
         return layout.COPY["summary_verifier_issues"]
-    if any(row["status"] == "unproven" for row in findings):
+    if any(row["status"] == "unproven" for row in current):
         return layout.COPY["summary_verifier_unproven"]
-    if findings:
+    if current:
         return layout.COPY["summary_verifier_resolved"]
+    if findings:
+        return layout.COPY["summary_verifier_historical"]
     if any(
         row["classification"] in {"failed_control", "false_rejection"}
         or row.get("historical_classification") in {"failed_control", "false_rejection"}
@@ -467,6 +486,19 @@ def finding_paragraph(model: content.Content, row: dict) -> str:
         for identifier in dict.fromkeys(row["evidence"])
         if identifier not in named and model.sources[identifier]["kind"] not in SCOPE_SOURCES
     ]
+    superseded, historical_only = superseded_controls(model, row)
+    earlier = [identifier for identifier in cited if model.sources[identifier]["path"] in superseded]
+    history = (
+        layout.COPY["historical_verifier_evidence"].format(
+            evidence=", ".join(link(model, identifier) for identifier in earlier)
+        )
+        if earlier
+        else ""
+    )
+    explanation = finding_explanation(model, row)
+    if historical_only and row["status"] != "resolved":
+        return explanation + " " + history
+    cited = [identifier for identifier in cited if identifier not in earlier]
     own_task_cited = any(identifier in named for identifier in row["evidence"])
     sentences = layout.FINDING_SENTENCES if cited or own_task_cited else layout.FINDING_SENTENCES_UNCITED
     citation = sentences[row["status"]].format(
@@ -475,7 +507,7 @@ def finding_paragraph(model: content.Content, row: dict) -> str:
         category=layout.FINDING_CATEGORIES[row["category"]],
         evidence=evidence(model, cited) if cited else layout.COPY["task_files"],
     )
-    return finding_explanation(model, row) + " " + citation
+    return " ".join(filter(None, (explanation, citation, history)))
 
 
 def detail_parts(model: content.Content, row: dict) -> list[str]:
@@ -746,7 +778,8 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
             + row["status"]
             + (
                 ", historical"
-                if any(ref["task_id"] == task["id"] and ref["revision"] != task["revision"] for ref in row["tasks"])
+                if superseded_controls(model, row, task["id"])[1]
+                or any(ref["task_id"] == task["id"] and ref["revision"] != task["revision"] for ref in row["tasks"])
                 else ""
             )
             + ")"
@@ -771,6 +804,23 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
             ]
         )
     add(table("tasks", task_rows) if task_rows else [layout.COPY["no_tasks"], ""], "tasks")
+    if model.provenance:
+        add(["## " + layout.PROVENANCE_HEADING, "", layout.PROVENANCE_SCOPE, ""], "provenance")
+        for task_id, assessments in model.provenance.items():
+            add(["### " + task_link(model, task_id), ""], "provenance")
+            rows = []
+            for assessment in assessments:
+                score = assessment["score"]
+                refs = ", ".join(md_link(posixpath.basename(path), path_target(path)) for path in assessment["sources"])
+                rows.append(
+                    [
+                        cell(assessment["title"]),
+                        "Unassessed" if score is None else f"{score} / 3",
+                        layout.PROVENANCE_STRENGTH[assessment["strength"]],
+                        f"{cell(assessment['reason'])} **Sources** {refs}. **Next** {cell(assessment['next_action'])}",
+                    ]
+                )
+            add(table("provenance", rows), "provenance")
     section(5, "task_mappings")
     add([layout.COPY["coverage"], "", layout.COPY["coverage_evidence"], ""], "task_mappings")
     for kind, _ in layout.KINDS:
@@ -993,10 +1043,15 @@ def refresh(model: content.Content, *, convert_legacy: str | None = None, discar
                     [
                         {
                             **content.issue(
-                                "content." + field,
+                                "report.provenance" if field == "provenance" else "content." + field,
                                 "generated_output_modified",
-                                "Edit report-content.json at this field and preserve the generated output. "
-                                "To discard the edits instead, rerun with --discard-edits " + content.sha(previous),
+                                (
+                                    "Artifact provenance is generated from the selected evidence. "
+                                    if field == "provenance"
+                                    else "Edit report-content.json at this field and preserve the generated output. "
+                                )
+                                + "To discard the edits, rerun with --discard-edits "
+                                + content.sha(previous),
                             ),
                             "diff": "\n".join(diff),
                         }
@@ -1005,7 +1060,7 @@ def refresh(model: content.Content, *, convert_legacy: str | None = None, discar
                 )
     if previous == rendered:
         current = content.load(model.path, model.repo)
-        if current.digest != model.digest:
+        if current.digest != model.digest or current.provenance != model.provenance:
             raise content.ContentError(
                 [content.issue("content", "concurrent_change", "Reload content before rendering")]
             )
@@ -1018,7 +1073,7 @@ def refresh(model: content.Content, *, convert_legacy: str | None = None, discar
         }
     # Revalidate input bytes immediately before publication, including source bindings.
     current = content.load(model.path, model.repo)
-    if current.digest != model.digest:
+    if current.digest != model.digest or current.provenance != model.provenance:
         raise content.ContentError([content.issue("content", "concurrent_change", "Reload content before rendering")])
     output.parent.mkdir(parents=True, exist_ok=True)
     if backup_kind:

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import shutil
+import sys
 from uuid import uuid4
 
 import pytest
@@ -62,11 +63,12 @@ def add(case, row, native):
     return Addition(case_id=case.case_id, evaluation_id=row.evaluation.evaluation_id, native_path=str(native))
 
 
-def test_repair_keeps_attempts_and_valid_zero_without_predecessor(tmp_path):
+@pytest.mark.parametrize("reward", [0.0, -0.5])
+def test_repair_keeps_attempts_and_valid_reward_without_predecessor(tmp_path, reward):
     loaded, case, raw, root, first = campaign(tmp_path)
     row = raw.execution_results[0]
     failed = replacement(tmp_path, root, row, None)
-    zero = replacement(tmp_path, root, row, 0.0)
+    zero = replacement(tmp_path, root, row, reward)
     second = tmp_path / "cohort-2"
     repair_results(loaded, first, second, plan=RepairPlan(additions=[add(case, row, failed), add(case, row, zero)]))
     checked = verified_attempts(second)
@@ -76,10 +78,12 @@ def test_repair_keeps_attempts_and_valid_zero_without_predecessor(tmp_path):
     assert selected_id is not None
     chosen = attempts[selected_id]
     assert chosen.observation.evaluation.execution == 3
-    assert chosen.observation.metrics["reward"].value == 0.0
+    assert chosen.observation.metrics["reward"].value == reward
     assert len(attempts) == len(raw.execution_results) + 2
     shutil.rmtree(first)
-    validate_experiment_results(loaded, second)
+    report = validate_experiment_results(loaded, second)["cases"][case.case_id]
+    assert report["observations"] == len(raw.execution_results)
+    assert report["unavailable"] == []
     third = tmp_path / "cohort-3"
     passing = replacement(tmp_path, root, row, 1.0)
     repair_results(loaded, second, third, plan=RepairPlan(additions=[add(case, row, passing)]))
@@ -130,9 +134,84 @@ def test_repair_keeps_attempts_and_valid_zero_without_predecessor(tmp_path):
     )
     assert len(selected_raw.execution_results) == len(raw.execution_results)
     compute_mutant_scores(selected_raw, subsets, scoring)
+    from metric_benchmark.coverage import CoverageConfig, invoke_coverage
+
+    adapter = tmp_path / "coverage.py"
+    adapter.write_text(
+        "import argparse, json\n"
+        "from pathlib import Path\n"
+        "p = argparse.ArgumentParser()\n"
+        "p.add_argument('--request'); p.add_argument('--output')\n"
+        "a = p.parse_args(); request = json.loads(Path(a.request).read_text())\n"
+        "for evidence in request['baseline_evidence']:\n"
+        "    trial = json.loads((Path(evidence['path']) / 'result.json').read_text())\n"
+        "    if evidence['task']['task_id'] == request['case_description']['task']:\n"
+        "        assert trial['id'] == request['case_description']['trial_id']\n"
+        "Path(a.output).write_text(json.dumps({'value': 1.0}))\n"
+    )
+    coverage = invoke_coverage(
+        selected_raw,
+        subsets,
+        scoring,
+        CoverageConfig(system_id="synthetic", system_revision="v1", command=[sys.executable, str(adapter)]),
+        {
+            "task": row.evaluation.task.task_id,
+            "trial_id": str(TrialResult.model_validate(read_json(passing / "result.json")).id),
+        },
+        fourth,
+        tmp_path / "coverage-work",
+    )
+    assert coverage.scores and all(score.value == 1.0 for score in coverage.scores.values())
     proof.write_text("changed")
     with pytest.raises(ValueError, match="digest differs"):
         validate_experiment_results(loaded, fourth)
+
+
+def test_invalidation_without_replacement_reports_missing_selected_reward(tmp_path):
+    loaded, case, raw, _, first = campaign(tmp_path)
+    row = raw.execution_results[1]
+    checked = verified_attempts(first)
+    assert checked is not None
+    selection, _ = checked
+    identity = selection.selected[row.evaluation.evaluation_id]
+    assert identity is not None
+    proof = tmp_path / "diagnosis.txt"
+    proof.write_text("The verifier did not check its required prerequisite.")
+    second = tmp_path / "cohort-2"
+    repair_results(
+        loaded,
+        first,
+        second,
+        plan=RepairPlan(
+            invalidations=[
+                Rejection(
+                    case_id=case.case_id,
+                    attempt_id=identity,
+                    reason="invalid verifier setup",
+                    evidence=Evidence(path=str(proof), sha256=input_digest(proof)),
+                )
+            ]
+        ),
+    )
+    report = validate_experiment_results(loaded, second)["cases"][case.case_id]
+    assert report["observations"] == len(raw.execution_results)
+    assert len(report["unavailable"]) == 2
+    assert any(item["missing_score_reason"] == "no admissible attempt" for item in report["unavailable"])
+
+
+def test_source_validation_checks_unselected_attempts(tmp_path):
+    from metric_benchmark.validation import validate_source_results
+
+    loaded, case, raw, root, first = campaign(tmp_path)
+    row = raw.execution_results[0]
+    native = replacement(tmp_path, root, row, 0.0)
+    second = tmp_path / "cohort-2"
+    repair_results(loaded, first, second, plan=RepairPlan(additions=[add(case, row, native)]))
+    selected = RawResults.model_validate(read_json(second / "results.json"))
+    validate_source_results(selected, case, second, loaded.case(case.case_id).root)
+    (root / row.native_results_path / "extra.txt").write_text("changed failed attempt")
+    with pytest.raises(ValueError, match="digest differs"):
+        validate_source_results(selected, case, second, loaded.case(case.case_id).root)
 
 
 @pytest.mark.parametrize("problem", ["settings", "duplicate", "task", "agent"])

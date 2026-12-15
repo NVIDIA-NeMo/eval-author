@@ -39,6 +39,10 @@ metadata:
 **Experimental.** Label the assessment and its table as experimental. Read
 `eval-author` for the shared evidence standard.
 
+Ordinary Audit owns automatic assessment of the four integrated provenance
+criteria. This workflow uses the
+same shared scorer and definitions for its standalone assessment.
+
 ## Opt-in gate
 
 Run this skill only when the user explicitly asks for `eval-author-rubric`, or
@@ -70,7 +74,7 @@ blind, and whether that is disclosed and qualified. It is not part of the
 
 ## How a score is derived
 
-`scripts/rubric_evidence_scoring.py` is the only scorer. `FACT_POLICIES` names the
+[The shared scorer](../eval-author/scripts/rubric_evidence_scoring.py) applies the canonical anchors. `FACT_POLICIES` names the
 facts each criterion needs and their fields. The scorer applies that criterion's
 canonical anchors to the facts:
 
@@ -97,7 +101,8 @@ Simulated evidence has strength E1.
    do not call it independent or blind unless it is. That record is METHOD-J1's
    fact. Write one fact source (`rubric-fact-source-v1`) and one
    criterion evidence packet (`rubric-criterion-evidence-v1`) as described in the
-   `rubric_evidence_scoring.py` module docstring. Use scope
+   [packet contract](../eval-author/scripts/rubric_evidence_scoring.py). Pass
+   this skill's `references/` directory to `definitions_digest(guidance=...)`. Use scope
    `recorded-evidence-assessment` for real evidence.
 4. **Score.** Run
    `python scripts/rubric_table.py --root <evidence root> --selection <selection.json> --output <new directory>`.

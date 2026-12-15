@@ -310,6 +310,57 @@ def test_repetition_means_and_counts_preserve_fractional_rewards_and_negative_ef
     assert reordered.task_scores == result.task_scores
 
 
+@pytest.mark.parametrize("direction", ["higher_is_better", "lower_is_better"])
+@pytest.mark.parametrize("scope", ["tasks", "mutants"])
+def test_repeated_binary_rewards_preserve_exact_zero_effects(direction: str, scope: str) -> None:
+    raw, subsets, config = repeated_example()
+    config.direction = direction
+    tasks = [task.task_id for task in raw.task_inventory]
+    subsets.eval_subsets = [Subset(eval_subset_id="all", task_ids=tasks)]
+    counts = {"baseline": [3, 0, 0], "mutant": [1, 1, 1] if scope == "tasks" else [0, 0, 0]}
+    if scope == "mutants":
+        originals = [row for row in raw.execution_results if row.agent_bundle_id == "mutant"]
+        for name, passes in {"mutant-b": [5, 0, 0], "mutant-c": [4, 0, 0]}.items():
+            config.mutant_bundle_ids.append(name)
+            config.run_ids[name] = "run-" + name
+            counts[name] = passes
+            for original in originals:
+                row = original.model_copy(deep=True)
+                row.agent_bundle_id = name
+                row.agent_run_id = config.run_ids[name]
+                row.evaluation.evaluation_id = name + "/" + row.evaluation.evaluation_id
+                row.native_results_path = name + "/" + row.native_results_path
+                raw.execution_results.append(row)
+    for row in raw.execution_results:
+        passes = counts[row.agent_bundle_id][tasks.index(row.evaluation.task.task_id)]
+        row.metrics["reward"].value = float(row.evaluation.repetition <= passes)
+    result = compute_mutant_scores(raw, subsets, config)
+    assert result.scores["all"].value == 0.0
+    assert not any(diagnostic.mutant_bundle_id is None for diagnostic in result.diagnostics)
+    if scope == "tasks":
+        assert result.mutant_effects["all"]["mutant"].value == 0.0
+        assert result.diagnostics == []
+    else:
+        sign = 1 if direction == "higher_is_better" else -1
+        assert {name: score.value for name, score in result.mutant_effects["all"].items()} == {
+            "mutant": sign * (3 / 15),
+            "mutant-b": sign * (-2 / 15),
+            "mutant-c": sign * (-1 / 15),
+        }
+
+
+@pytest.mark.parametrize("reward", [-1e-15, 1e-15])
+def test_repetition_scoring_retains_small_nonzero_effects(reward: float) -> None:
+    raw, subsets, config = repeated_example()
+    subsets.eval_subsets = [Subset(eval_subset_id="all", task_ids=[task.task_id for task in raw.task_inventory])]
+    for row in raw.execution_results:
+        row.metrics["reward"].value = 0.0
+    next(row for row in raw.execution_results if row.agent_bundle_id == "mutant").metrics["reward"].value = reward
+    result = compute_mutant_scores(raw, subsets, config)
+    assert result.scores["all"].value == -reward / 15
+    assert bool(result.diagnostics) == (reward > 0)
+
+
 def test_repetition_missing_and_retry_do_not_shrink_denominator_or_replace_other_repetitions():
     raw, subsets, config = repeated_example()
     raw.execution_results.pop(0)

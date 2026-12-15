@@ -542,7 +542,7 @@ def inspect_build_parent(tag, platform):
     return image
 
 
-def check_prepared_image(identity, record, platform, *, probe=False, binary=None):
+def check_prepared_image(identity, record, platform, *, probe=False, binary=None, retail_validator=False):
     image = inspect_image(record["tag"])
     if (
         image["Id"] != record["image_id"]
@@ -553,8 +553,13 @@ def check_prepared_image(identity, record, platform, *, probe=False, binary=None
     if probe:
         command = DEPENDENCY_CHECK + " && node --version >/dev/null && npm --version >/dev/null && " + PACKAGE_QUERY
         mounts = []
+        if retail_validator:
+            # Keep the known-good answer outside the image and the agent's workspace.
+            fixture = regular_file(Path(__file__).resolve().parents[1] / "tests/fixtures/user-sim/retail-return.yaml")
+            mounts.extend(["--mount", f"type=bind,src={fixture},dst=/ea-control.yaml,readonly"])
+            command += " && python -B /workspace/input/user_sim.py validate --path /ea-control.yaml >/dev/null"
         if binary is not None:
-            mounts = ["--mount", "type=bind,src=" + binary["binary_path"] + ",dst=/ea-binary,readonly"]
+            mounts.extend(["--mount", "type=bind,src=" + binary["binary_path"] + ",dst=/ea-binary,readonly"])
             command += " && /ea-binary --version && sha256sum /ea-binary"
         versions = _docker(
             [
@@ -893,7 +898,14 @@ def _prepare_chain(identity, row, output, platform, bound, dependency_image):
     image = inspect_image(tag)
     record = dict(tag=tag, image_id=image["Id"], source_image_id=source["Id"])
     _preparation_phase("offline_probe")
-    check_prepared_image(identity, record, platform, probe=True, binary=bound)
+    check_prepared_image(
+        identity,
+        record,
+        platform,
+        probe=True,
+        binary=bound,
+        retail_validator=task.name == "user-sim-author-retail-confirmation",
+    )
     if identity != prepared_task_identity(task, platform, bound["sha256"]):
         raise ValueError("prepared task changed during build")
     preparation_timeout(1)

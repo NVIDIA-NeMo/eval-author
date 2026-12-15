@@ -52,7 +52,7 @@
       "on_gap": "Qualify or replace the corroborating method, or state the limitation beside each score it supports.",
       "boundary": "Scores the corroboration behind the rubric, not the task. It does not change any of the 23 criterion scores. Missing evidence is NOT_ASSESSED, not 0.",
       "code_references": [
-        "skills/eval-author-rubric/scripts/rubric_evidence_scoring.py"
+        "skills/eval-author/scripts/rubric_evidence_scoring.py"
       ],
       "source_ids": [],
       "implementation_task": "Record each corroborating actor and method in the criterion evidence."

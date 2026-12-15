@@ -1,7 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import hashlib
 import json
+import os
 import shutil
 from datetime import date
 from pathlib import Path
@@ -9,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 from metric_benchmark.config import input_digest, load_analysis, load_benchmark, load_execution
-from metric_benchmark.io import read_json, write_json
+from metric_benchmark.io import file_manifest, read_json, write_json
 from metric_benchmark.models import Score, Subsets, Tasks
 
 LAB = Path(__file__).resolve().parents[1] / "labs/metric-benchmark"
@@ -19,6 +21,47 @@ TASK_DIR = Path("tasks/workspace")
 SUBSETS_PATH = Path("tasks/workspace/subsets.json")
 DESCRIPTION_PATH = Path("agents/rho-agent/description.json")
 TASK_IDS = ["inspect-files", "read-config", "search-workspace"]
+
+
+def test_file_manifest_hashes_nested_hidden_files_in_stable_order(tmp_path: Path) -> None:
+    contents = {"a/child": b"child", "a.txt": b"sibling", ".hidden": b"\x00\xff"}
+    (tmp_path / "empty").mkdir()
+    for name, data in contents.items():
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(data)
+    expected = {name: "sha256:" + hashlib.sha256(data).hexdigest() for name, data in sorted(contents.items())}
+    manifest = file_manifest(tmp_path)
+    assert manifest == expected and list(manifest) == [".hidden", "a/child", "a.txt"]
+    (tmp_path / "a/child").write_bytes(b"changed")
+    expected["a/child"] = "sha256:" + hashlib.sha256(b"changed").hexdigest()
+    assert file_manifest(tmp_path) == expected
+
+
+@pytest.mark.parametrize("kind", ["file-link", "directory-link", "dangling-link", "fifo", "root-link", "file-root"])
+def test_file_manifest_rejects_nonordinary_entries(tmp_path: Path, kind: str) -> None:
+    root = tmp_path / "evidence"
+    root.mkdir()
+    target = tmp_path / "target"
+    entry = root / "entry"
+    if kind == "fifo":
+        if not hasattr(os, "mkfifo"):
+            pytest.skip("FIFO creation is unavailable")
+        os.mkfifo(entry)
+    elif kind == "file-root":
+        target.write_bytes(b"data")
+        root = target
+    else:
+        if kind == "file-link":
+            target.write_bytes(b"data")
+        elif kind in {"directory-link", "root-link"}:
+            target.mkdir()
+        if kind == "root-link":
+            root.rmdir()
+            entry = root
+        entry.symlink_to(target, target_is_directory=kind in {"directory-link", "root-link"})
+    with pytest.raises(ValueError, match="ordinary"):
+        file_manifest(root)
 
 
 def inventory(n=3):

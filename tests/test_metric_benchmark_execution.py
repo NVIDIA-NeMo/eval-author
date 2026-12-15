@@ -597,3 +597,19 @@ def test_repetition_matrix_requires_distinct_complete_evidence(tmp_path: Path, c
         raw.execution_results[1].native_results_path = raw.execution_results[0].native_results_path
     with pytest.raises(ValueError, match=message):
         validate_results(raw, loaded.inputs.case("rho-agent").case, root, loaded.inputs.root)
+
+
+def test_execution_skips_unused_case_manifest_for_fresh_and_saved_jobs(tmp_path, monkeypatch):
+    path, _ = prepared_benchmark(tmp_path / "inputs")
+    loaded = load_execution(path.parent / "cases.yml", path.parent / "execution.yml")
+    output = tmp_path / "out"
+
+    def forbidden(_):
+        raise AssertionError("execution must not build an unused validation report")
+
+    monkeypatch.setattr("metric_benchmark.validation.file_manifest", forbidden)
+    execute_benchmark(loaded, "run", output, runner=fake_harbor)
+    assert (output / "execution.json").is_file()
+    execute_benchmark(
+        loaded, "run", output, runner=lambda _: pytest.fail("existing job directories must not invoke the runner")
+    )

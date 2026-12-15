@@ -19,11 +19,15 @@ differently:
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from providers.harbor._explore import ConfigCandidate
+
+sys.path.append(str(Path(__file__).resolve().parents[4] / "eval-author/scripts"))
+from eval_author_shared.gym_manifest import gym_dataset_references, has_native_gym_identity  # noqa: E402
 
 PYTHON_VERIFIER = "gym-python-verifier"
 PARAMETERIZED = "gym-parameterized"
@@ -69,13 +73,8 @@ def manifest(candidate: ConfigCandidate, repo_root: Path) -> GymManifest:
     NeMo Gym resolves each ``jsonl_fpath`` against the repository root.
     """
     data: dict[str, Any] = candidate.data
-    datasets = data.get("datasets")
-    declared = [
-        item["jsonl_fpath"]
-        for item in (datasets if isinstance(datasets, list) else [])
-        if isinstance(item, dict) and isinstance(item.get("jsonl_fpath"), str)
-    ]
-    present = [path for path in declared if (repo_root / path).is_file()]
+    datasets = gym_dataset_references(data)
+    present = [path for path in datasets.paths if (repo_root / path).is_file()]
 
     def text(key: str) -> str | None:
         value = data.get(key)
@@ -86,9 +85,9 @@ def manifest(candidate: ConfigCandidate, repo_root: Path) -> GymManifest:
         name=text("name"),
         kind=text("kind"),
         domain=text("domain"),
-        dataset_count=len(datasets) if isinstance(datasets, list) else 0,
+        dataset_count=datasets.dataset_count,
         task_count=sum(jsonl_rows(repo_root / path) for path in present),
-        missing_data=tuple(path for path in declared if path not in present),
+        missing_data=tuple(path for path in datasets.paths if path not in present),
     )
 
 
@@ -107,7 +106,7 @@ def is_cataloged(item: GymManifest) -> bool:
     directory that matches their kind. A manifest elsewhere, such as a documentation
     example, is not a workload NeMo Gym can test by name.
     """
-    if not item.name or item.kind not in {"environment", "benchmark"} or item.path.name != "manifest.yaml":
+    if not has_native_gym_identity(item.name, item.kind) or item.path.name != "manifest.yaml":
         return False
     return any(parent.name == "{}s".format(item.kind) for parent in item.path.parents)
 
