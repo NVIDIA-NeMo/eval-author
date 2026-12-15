@@ -744,6 +744,8 @@ def test_markdown_lists_each_task_and_trial_score_from_the_job_alone(tmp_path):
     write(tmp_path, path + "/three/result.json", {**other, "task_name": "org/track"})
     write(tmp_path, path + "/three/user-agent/simulation.json", {"interaction_type": "single_turn"})
     write(tmp_path, path + "/one/user-agent/simulation.json", {"interaction_type": "not-a-type"})
+    # Malformed optional metadata is left unrecorded and does not stop the refresh.
+    write(tmp_path, path + "/two/user-agent/simulation.json", {"interaction_type": []})
     # No task folder exists: the table comes from the job directory.
     assert not (tmp_path / ".eval-author/tasks").exists()
     data = report.refresh(tmp_path, patch=rule(path))

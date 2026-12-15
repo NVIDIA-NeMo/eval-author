@@ -602,7 +602,11 @@ def test_target_environment_fallback_is_not_dropped_by_translation(inputs: tuple
     assert not output.exists()
 
 
-STRUCTURED_USER = {"import_path": "harbor_structured_user:StructuredACPUser", "model_name": "selected-customer"}
+STRUCTURED_USER = {
+    "import_path": "harbor_structured_user:StructuredACPUser",
+    "model_name": "selected-customer",
+    "bridge": {"kind": "acp"},
+}
 
 
 def suite(inputs: tuple, *names: str, user: dict | None = None) -> Path:
@@ -642,6 +646,7 @@ def test_suite_check_binds_one_config_for_every_task_without_writing_files(input
     [
         ("terminal", "StructuredACPUser"),
         ("bound_config", "kwargs.config"),
+        ("no_bridge", "user_agent.bridge"),
         ("no_scenario", "user-sim.yaml"),
         ("duplicate_id", "distinct task IDs"),
         ("multistep", "multi-step"),
@@ -652,6 +657,7 @@ def test_suite_check_rejects_configs_one_job_cannot_run(inputs: tuple, case: str
     user = {
         "terminal": {"name": "codex", "model_name": "selected-simulator"},
         "bound_config": {**STRUCTURED_USER, "kwargs": {"config": "persona.txt"}},
+        "no_bridge": {k: v for k, v in STRUCTURED_USER.items() if k != "bridge"},
     }.get(case)
     config = suite(inputs, "track-order", user=user)
     if case == "no_scenario":

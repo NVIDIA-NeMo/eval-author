@@ -21,6 +21,7 @@ from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.options import AgentOptions
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
+from harbor.models.task.task import Task
 from interaction_types import (
     SCRIPTED_MULTI_STEP,
     SINGLE_TURN,
@@ -215,11 +216,10 @@ class StructuredACPUser(BaseAgent):
             raise RuntimeError("ACP delivery failed. Retained output may contain a partial target turn.")
         return target_reply(events.read_text(encoding="utf-8"))
 
-    def _trial_task(self) -> Path:
+    def _trial_config(self) -> dict[str, Any]:
         # Harbor applies one user-agent configuration to every task in a job, so the
         # trial's own config, written beside this role's logs before the run, names the task.
-        trial = json.loads((self.logs_dir.parent / "config.json").read_text(encoding="utf-8"))
-        return Path(trial["task"]["path"]).expanduser()
+        return json.loads((self.logs_dir.parent / "config.json").read_text(encoding="utf-8"))
 
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         assert isinstance(self.options, StructuredUserOptions)
@@ -232,7 +232,8 @@ class StructuredACPUser(BaseAgent):
             scenario = validate_scenario(json.loads(self.options.config.read_text(encoding="utf-8")))
             task_id = scenario.task_id
         else:
-            task = self._trial_task()
+            trial = self._trial_config()
+            task = Path(trial["task"]["path"]).expanduser()
             path, script_path = task / USER_SIM_SCENARIO_FILENAME, task / USER_SCRIPT_FILENAME
             if path.exists() and script_path.exists():
                 raise ValueError(f"A task holds {USER_SIM_SCENARIO_FILENAME} or {USER_SCRIPT_FILENAME}, not both")
@@ -244,8 +245,15 @@ class StructuredACPUser(BaseAgent):
                 if len(fixed) > self.options.max_messages:
                     raise ValueError("The script has more messages than max_messages")
             elif scenario is None:
-                # The rendered user prompt wraps the instruction, so read the task's file.
-                fixed, interaction_type = ((task / "instruction.md").read_text(encoding="utf-8"),), SINGLE_TURN
+                # The rendered user prompt wraps the instruction, so rebuild what Harbor sends
+                # a target directly: the task's file plus the job's extra instructions.
+                instruction = Task(
+                    task,
+                    extra_instruction_paths=[Path(item) for item in trial.get("extra_instruction_paths") or []],
+                    extra_instructions=trial.get("extra_instructions"),
+                    disable_verification=True,
+                ).instruction
+                fixed, interaction_type = (instruction,), SINGLE_TURN
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         history: list[dict[str, str]] = []
         if scenario is None:

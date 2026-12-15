@@ -1095,8 +1095,9 @@ def collect_runs(repo: Path, metadata: dict, max_depth: int, max_entries: int) -
         try:
             # The job's own record of how the request was delivered; task folders are not read.
             simulation = decode_json(read_bytes(local(repo, path + "/user-agent/simulation.json")))
-            if mapping(simulation).get("interaction_type") in INTERACTION_TYPE_LABELS:
-                attempt["interaction_type"] = simulation["interaction_type"]
+            kind = mapping(simulation).get("interaction_type")
+            if isinstance(kind, str) and kind in INTERACTION_TYPE_LABELS:
+                attempt["interaction_type"] = kind
         except (OSError, ReportError):
             pass
         groups.setdefault(owner or path, []).append(attempt)

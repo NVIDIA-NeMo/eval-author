@@ -278,7 +278,11 @@ def suite_customer(tmp_path: Path, name: str, *, scenario: bool, script: bool = 
         (task / "user-sim.yaml").write_text(SCENARIO_YAML.format(name=name))
     if script:
         (task / "user-script.yaml").write_text(SCRIPT_YAML.format(name=name))
-    (tmp_path / "config.json").write_text(json.dumps({"task": {"path": str(task)}}))
+    (task / "task.toml").write_text("")
+    extra = tmp_path / "extra.md"
+    extra.write_text("Answer in one sentence.")
+    trial = {"task": {"path": str(task)}, "extra_instruction_paths": [str(extra)], "extra_instructions": ["Be brief."]}
+    (tmp_path / "config.json").write_text(json.dumps(trial))
     logs = tmp_path / "user-agent"
     logs.mkdir()
     return StructuredACPUser(
@@ -316,8 +320,9 @@ def test_unbound_customer_follows_the_trial_task(tmp_path: Path, monkeypatch, ki
         assert deliveries == ["Opening for track-order"]
         assert (status["termination"], len(model_calls)) == ("customer_stopped", 1)
     else:
-        # Without a scenario the task's instruction is the only message and no model is called.
-        assert deliveries == ["  Where is order R31?\n"]
+        # Without a scenario the only message is the instruction Harbor would send the target
+        # directly, with the job's extra instructions appended, and no model is called.
+        assert deliveries == ["  Where is order R31?\n\n\nAnswer in one sentence.\n\nBe brief."]
         assert (status["termination"], len(model_calls)) == ("single_message", 0)
 
 

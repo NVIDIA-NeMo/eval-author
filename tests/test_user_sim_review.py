@@ -8,6 +8,7 @@ import hashlib
 import importlib
 import json
 from pathlib import Path
+from typing import cast
 
 import pytest
 import test_first_eval_rendering as conversations
@@ -105,7 +106,7 @@ def test_native_namespaced_task_translates_and_binds_to_agreed_plan_id(modules, 
     }
     creation.select(modules, tmp_path, value, user_sim_bindings=binding, user_sim_settings=SIMULATOR_SETTINGS.copy())
     assert report.user_sim_identity(tmp_path, "refund", path)["task_id"] == "refund"
-    assert list(receipt["scenarios"]) == ["refund"]
+    assert list(cast(dict, receipt["scenarios"])) == ["refund"]
     assert 'name = "org/refund"' in (tmp_path / path / "task.toml").read_text()
     assert creation.facts(modules, tmp_path)["execution_authorized"]
 

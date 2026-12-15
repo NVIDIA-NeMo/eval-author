@@ -165,7 +165,8 @@ The target must declare ACP support and implement Harbor's `ACPAgentMixin`.
 [Runner creation](runner-creation.md#build-after-approval) covers building one.
 For a structured customer, select `harbor_structured_user:StructuredACPUser`
 and put the bundled `eval-author/scripts` directory on the host's `PYTHONPATH`.
-In a suite job it reads the scenario from the trial's task directory; translation
+In a suite job it reads the scenario from the trial's task directory, and the
+config names `user_agent.bridge` with `kind: acp` itself; translation
 instead binds its `kwargs.config` to the generated private scenario. It sends
 the exact opening itself, then uses the selected model to choose a customer
 message or a stop action. Code delivers JSON content blocks through ACPX and

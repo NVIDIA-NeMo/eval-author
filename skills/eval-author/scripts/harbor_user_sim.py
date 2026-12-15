@@ -149,6 +149,7 @@ def _configure_user(data: dict[str, Any], output_dir: Path | None) -> None:
         raise HarborTranslationError("Existing simulator persona or prompt overrides require explicit reconciliation")
     if isinstance(user.get("kwargs"), dict) and user["kwargs"].get("prompt_template_path") is not None:
         raise HarborTranslationError("Existing simulator prompt overrides require explicit reconciliation")
+    named_bridge = "bridge" in user
     bridge = user.setdefault("bridge", {"kind": "acp"})
     if not isinstance(bridge, dict) or bridge.get("kind") != "acp":
         raise HarborTranslationError("This translator supports the native ACP bridge only")
@@ -164,6 +165,9 @@ def _configure_user(data: dict[str, Any], output_dir: Path | None) -> None:
             raise HarborTranslationError(
                 "A suite's structured customer reads each task's scenario; remove kwargs.config"
             )
+        if not named_bridge:
+            # The checked file is started as written, and Harbor requires the bridge there.
+            raise HarborTranslationError("A suite config names its bridge: add user_agent.bridge with kind acp")
         return
     user["user_persona_path"] = str(output_dir / PERSONA_FILENAME)
     user["user_prompt_template_path"] = str(output_dir / USER_PROMPT_FILENAME)
