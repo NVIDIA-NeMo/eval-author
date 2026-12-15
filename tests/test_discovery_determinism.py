@@ -21,6 +21,27 @@ def capture(tmp_path, report, index, code=1, **identity):
     return determinism.capture(path, provenance, code)
 
 
+@pytest.mark.parametrize(
+    ("data", "paths", "dataset_count", "complete"),
+    [
+        ({}, (), 0, False),
+        ({"datasets": {"jsonl_fpath": "not-a-list.jsonl"}}, (), 0, False),
+        ({"datasets": []}, (), 0, False),
+        ({"datasets": [{"jsonl_fpath": "a.jsonl"}, {"jsonl_fpath": "b.jsonl"}]}, ("a.jsonl", "b.jsonl"), 2, True),
+        ({"datasets": [{"jsonl_fpath": "a.jsonl"}, {"jsonl_fpath": 7}, "invalid"]}, ("a.jsonl",), 3, False),
+        ({"datasets": [{"jsonl_fpath": " "}]}, (" ",), 1, False),
+    ],
+)
+def test_gym_dataset_references_preserve_partial_declarations(monkeypatch, data, paths, dataset_count, complete):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "skills/eval-author/scripts"))
+    from eval_author_shared.gym_manifest import gym_dataset_references
+
+    references = gym_dataset_references(data)
+    assert references.paths == paths
+    assert references.dataset_count == dataset_count
+    assert references.complete is complete
+
+
 @pytest.mark.parametrize("case", ["harbor", "gym", "mixed", "empty", "malformed", "ignored", "dropped", "missing-env"])
 def test_actual_discovery_repeats(tmp_path, monkeypatch, capsys, case):
     """Run real Explore/Judge with installed Harbor and fixed host readiness; no Solve tasks."""

@@ -661,6 +661,9 @@ class EvidenceReader:
 MAX_FACT_ROWS = 256
 
 
+MAX_FACT_ROWS = 256
+
+
 def _validate_fact(value: Any, policy: FactPolicy) -> None:
     if value is None:
         return

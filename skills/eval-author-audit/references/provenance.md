@@ -10,11 +10,23 @@ criterion definitions](../../eval-author/references/rubric/artifact-configuratio
 and scorer. The Markdown and HTML reports show each task's four rows after the
 Task catalog. A task review can complete with no selected runs or fresh controls.
 
-The inventory checks the selected native task's configuration, instructions
-or parameterization inputs, and verifier entry point. A readable entry point
-can identify part of the grading path. Dynamic selection and incomplete
-references remain unresolved. An ordinary Audit reads existing sources without
-launching controls.
+For Harbor-format tasks, the inventory checks the configuration, instructions
+or parameterization inputs, verifier entry point, and local file sources
+declared by the environment Dockerfile. A missing environment definition or
+unresolved build inputs, such as dynamic Dockerfile sources or a Compose
+build context, keep the score partial.
+
+For a selected native NeMo Gym environment or scaffold root, Audit reads the
+selected `manifest.yaml` or the single manifest in its native catalog.
+Dataset paths are relative to the Gym repository or scaffold root. Select
+any dataset outside the selected task directory as a bound document. Multiple
+manifests, unselected dataset paths, and unresolved component inputs remain
+evidence gaps. A missing adjacent `config.yaml` leaves the component
+configuration unresolved.
+
+The inventory reads existing sources without launching builds or controls. A
+readable native Harbor verifier launcher can identify part of the grading path.
+Dynamic selection and incomplete references remain unresolved.
 
 ## Reuse selected route and dependencies
 
