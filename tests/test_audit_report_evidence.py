@@ -6,6 +6,8 @@ from __future__ import annotations
 import importlib
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -302,6 +304,7 @@ def test_private_control_requirements_are_linked_instead_of_copied(native_report
         (0, "historical-result"),
         (0, "historical-result-mismatch"),
         (0, "unbound-selected-run"),
+        (0, "unbound-measured-run"),
     ],
 )
 def test_provenance_invalidates_material_authority_without_rewriting_retained_bindings(
@@ -367,7 +370,8 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     results = list(receipts)
     historical_task = result_binding in {"historical-task", "historical-task-mismatch"}
     historical_result = result_binding in {"historical-result", "historical-result-mismatch"}
-    native_result_binding = result_binding and external is None and result_binding != "unbound-selected-run"
+    unbound_run = result_binding in {"unbound-selected-run", "unbound-measured-run"}
+    native_result_binding = result_binding and external is None and not unbound_run
     if native_result_binding and not historical_task:
         result = next(
             row["result"] for row in baseline.controls if row.get("result") and row["classification"] == "passed"
@@ -457,7 +461,7 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     assert renderer.refresh(current)["written"]
     assert not renderer.refresh(content.load(current.path, root))["written"]
 
-    if result_binding == "unbound-selected-run":
+    if unbound_run:
         run_path = root / "selected-agent.atif.json"
         run_path.write_text(
             json.dumps(
@@ -472,8 +476,42 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
         data["sources"].append(
             {"id": "S95", "kind": "run", "path": run_path.name, "sha256": content.sha(run_path.read_bytes())}
         )
-        data["runs"].append({"id": "selected-agent", "task_id": "T1", "source": "S95"})
-        data["tasks"][0]["run_ids"] = ["selected-agent"]
+        if result_binding == "unbound-measured-run":
+            audit = current.source(data["inputs"]["audit"])
+            measured = root / "agent-measurements"
+            aggregate = root / "agent-coverage.json"
+            for script, args in [
+                (
+                    "measure.py",
+                    [
+                        "--trace",
+                        run_path,
+                        "--task-id",
+                        panel.task.name,
+                        "--evidence-class",
+                        "agent_under_test",
+                        "--out-dir",
+                        measured,
+                    ],
+                ),
+                ("report.py", ["--coverage-dir", measured, "--out", aggregate]),
+            ]:
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPTS / script), "--audit", str(audit), *map(str, args)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                assert result.returncode == 0, result.stdout + result.stderr
+            _bind_source(content, root, data, aggregate.name, "S100")
+            data["sources"][-1]["kind"] = "measurement"
+            for index, path in enumerate(sorted(measured.rglob("coverage.json")), 101):
+                _bind_source(content, root, data, path.relative_to(root).as_posix(), f"S{index}")
+            data["inputs"]["measurement"] = "S100"
+            assert not data["runs"]
+        else:
+            data["runs"].append({"id": "selected-agent", "task_id": "T1", "source": "S95"})
+            data["tasks"][0]["run_ids"] = ["selected-agent"]
         save(root, data)
         updated = content.load(current.path, root)
         revision_row = updated.provenance["T1"][-1]
@@ -484,6 +522,7 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
         )
         assert run_path.name in revision_row["sources"]
         assert updated.controls == current.controls
+        assert "1 selected agent run" in renderer.run_roots(updated)
         assert "Evidence revision consistency | 1 / 3 | E2 · Recorded" in renderer.render(updated)[0].decode()
         return
 

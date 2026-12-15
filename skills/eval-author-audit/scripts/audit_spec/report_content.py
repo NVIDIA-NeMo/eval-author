@@ -346,6 +346,14 @@ def _measurement(model: Content, identifier: str):
         )
 
 
+def agent_measurement_inputs(model: Content) -> list[dict]:
+    report = model.aggregate
+    if report is None or "agent_under_test" not in report.get("coverage_by_evidence_class", {}):
+        return []
+    # The aggregate's agent bucket also folds in unlabeled inputs.
+    return [row for row in report["input_reports"] if row["subject"].get("evidence_class") == "agent_under_test"]
+
+
 def trace_path(model: Content, entry: dict) -> Path:
     """Resolve a measured input's trace through the aggregate's artifact map."""
     if model.aggregate is None:

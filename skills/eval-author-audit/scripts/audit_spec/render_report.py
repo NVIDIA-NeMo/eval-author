@@ -308,14 +308,7 @@ def table(kind: str, rows: list[list[str]]) -> list[str]:
 
 
 def measurements(model: content.Content) -> tuple[set[str], set[str], list[dict]]:
-    report = model.aggregate
-    if report is None:
-        return set(), set(), []
-    # Only inputs explicitly labeled as the agent under test establish coverage. The aggregate's
-    # agent bucket also folds in unlabeled inputs, so coverage is recomputed from the labeled ones.
-    if "agent_under_test" not in report.get("coverage_by_evidence_class", {}):
-        return set(), set(), []
-    inputs = [row for row in report["input_reports"] if row["subject"].get("evidence_class") == "agent_under_test"]
+    inputs = content.agent_measurement_inputs(model)
     covered = {name for row in inputs for name in row["covered"]}
     return covered, {row["item_kind"] for row in inputs}, inputs
 

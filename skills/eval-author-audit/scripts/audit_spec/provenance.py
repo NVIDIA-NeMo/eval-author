@@ -706,6 +706,30 @@ def _route_observations(
     return grading, dependencies, material
 
 
+def _selected_run_paths(model: Content, task: dict[str, Any]) -> dict[str, None]:
+    from report_content import agent_measurement_inputs, trace_path
+
+    authored = {run["id"]: (run["task_id"], model.sources[run["source"]]["path"]) for run in model.data["runs"]}
+    paths = dict.fromkeys(path for task_id, path in authored.values() if task_id == task["id"])
+    measured = agent_measurement_inputs(model)
+    if not measured:
+        return paths
+    task_name = model.source(task["source"]).name
+    if any(
+        task_id != task["id"] and model.source(other["source"]).name == task_name
+        for task_id, other in model.tasks.items()
+    ):
+        return paths
+    authored_paths = {path for _, path in authored.values()}
+    for entry in measured:
+        subject = entry["subject"]
+        if subject["task_id"] == task_name and subject["run_id"] not in authored:
+            path = trace_path(model, entry).relative_to(model.repo).as_posix()
+            if path not in authored_paths:
+                paths[path] = None
+    return paths
+
+
 def _revision_observation(
     model: Content,
     task: dict[str, Any],
@@ -806,9 +830,7 @@ def _revision_observation(
             }
         )
 
-    run_paths = dict.fromkeys(
-        model.sources[run["source"]]["path"] for run in model.data["runs"] if run["task_id"] == task["id"]
-    )
+    run_paths = _selected_run_paths(model, task)
     for path in run_paths:
         if path in observed_paths:
             continue
