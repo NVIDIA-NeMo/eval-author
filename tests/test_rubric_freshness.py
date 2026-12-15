@@ -142,6 +142,31 @@ def test_freshness_hashes_and_parses_only_bounded_snapshots(tmp_path, monkeypatc
     assert report["status"] == "pass"
 
 
+def test_task_tree_freshness_checks_declared_file_evidence(tmp_path):
+    from eval_author_shared.task_evidence import task_digest
+
+    directory = tmp_path / "task"
+    directory.mkdir()
+    (directory / "instruction.md").write_text("Read the record.\n")
+    revision = task_digest(directory)
+    support = artifact(tmp_path, "support", {"origin": "approved"}, role="evidence")
+    task = {**support, "id": "task", "role": "task", "path": directory.name, "digest": revision, "revision": revision}
+    result = artifact(tmp_path, "result", {}, role="result")
+    source, choice = binding_source(tmp_path, result, [task])
+    artifacts = [task, support, result, source]
+    tree = (directory.name, revision)
+    module = checker()
+
+    current = module.check_freshness(tmp_path, artifacts, [choice], task_tree=tree)
+    assert current["records"][0]["usable"] is True
+
+    (tmp_path / support["path"]).write_text('{"origin": "changed"}')
+    assert task_digest(directory) == revision
+    changed = module.check_freshness(tmp_path, artifacts, [choice], task_tree=tree)
+    assert changed["records"][0]["usable"] is False
+    assert changed["diagnostics"] == [{"code": "freshness.binding_invalid", "subject": "result", "status": "fail"}]
+
+
 def test_native_result_over_source_limit_is_rejected(native_panel):
     module = checker()
     result = native_panel.runs / "reference.json"

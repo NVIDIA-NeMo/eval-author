@@ -32,6 +32,8 @@ from rubric_overlap import check_overlap  # noqa: E402
 from rubric_reconstruction import project_reconstruction  # noqa: E402
 from rubric_reuse import check_reuse  # noqa: E402
 
+RUBRIC_GUIDANCE = Path(__file__).resolve().parents[1] / "references"
+
 
 def measure(root, selection, ethos_validator=None):
     root = Path(root).resolve(strict=True)
@@ -132,8 +134,8 @@ def measure(root, selection, ethos_validator=None):
         if not all(isinstance(ids, list) and all(text(ident) for ident in ids) for ids in selected_native.values()):
             raise ValueError("invalid native selection")
         measurements["native"] = project_native(root, identity, **selected_native)
-    items = assess_evidence(root, selection)
-    if assess_evidence(root, selection) != items or identify(root, artifacts) != identity:
+    items = assess_evidence(root, selection, guidance=RUBRIC_GUIDANCE)
+    if assess_evidence(root, selection, guidance=RUBRIC_GUIDANCE) != items or identify(root, artifacts) != identity:
         raise ValueError("selected evidence changed during assessment")
     return {
         "schema": "rubric-measurements-v4",
