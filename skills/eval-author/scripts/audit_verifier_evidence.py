@@ -553,6 +553,7 @@ def check(
         if tasks and requested != selected:
             raise ValueError("Selected tasks differ from the validated report content")
         links = {model.source(identifier) for finding in model.data["findings"] for identifier in finding["evidence"]}
+        links.update(model.repo / row["path"] for row in model.controls if row.get("provenance_excluded"))
         evidence = model.evidence
         return {**_account(model.repo, selected, model.controls, links, evidence), "mode": "content"}
     review = Review(repo, [*tasks, *evidence_dirs, *source_roots], identity=identity)

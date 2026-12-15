@@ -351,6 +351,8 @@ cheat-control results before recording findings. Findings distinguish verifier
 defects, agent failures, rejected valid solutions, and ungraded execution.
 Failed controls remain relevant even when a task has no usable agent trajectory.
 A later passing control doesn't erase a failure on the same task revision.
+If a bound grading authority changes, the report retains the superseded control
+as historical evidence. Current findings use controls that still apply.
 Missing or stale evidence leaves screening unproven. These verifier checks do
 not establish agent coverage. Planned control definitions and expected rejection
 stay in the task README's **Verifier** section. Legacy **Grading** and **Grader**
@@ -386,14 +388,21 @@ findings and explains that limit; it does not automatically repeat the audit.
 
 ### Artifact provenance
 
-The Artifact provenance section follows the Task catalog. Audit assesses task artifact access, grading-path identification, and grading dependency access for each selected task.
-Each row shows the score or **Unassessed**, evidence strength, source links,
-and the next action. Expand a task in the HTML report to see its evidence.
+After the Task catalog, each selected task has four assessments covering artifact
+access, grading-path identification, grading dependency access, and evidence
+revision consistency. Each row shows the score or **Unassessed**, evidence
+strength, supporting sources, and the next action. Expand a task in the HTML
+report to see its evidence.
 
-Audit can give full grading-path credit when the task's `task.toml` names the
-selected dispatch under `metadata.grading_dispatch` and the selected evidence
-resolves its scorer and dependencies. Both Audit approaches assess provenance
-independently of coverage measurement.
+A zero records a confirmed defect under the criterion's rules. Unassessed means
+the selected evidence cannot establish a score. Audit can give full grading-path
+credit when the task's `task.toml` names the selected dispatch under
+`metadata.grading_dispatch` and the selected evidence resolves its scorer and
+dependencies. A selected agent run with incomplete revision bindings prevents
+full credit for evidence revision consistency. Retained corroboration must
+agree with the current observations to affect the score. A row can link to
+earlier evidence and say why it was invalidated. Both Audit approaches assess
+provenance independently of coverage measurement.
 
 ### Identity-aware coverage results
 
