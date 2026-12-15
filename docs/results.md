@@ -386,11 +386,14 @@ findings and explains that limit; it does not automatically repeat the audit.
 
 ### Artifact provenance
 
-The Artifact provenance section follows the Task catalog. Audit assesses task artifact access for each selected task.
+The Artifact provenance section follows the Task catalog. Audit assesses task artifact access, grading-path identification, and grading dependency access for each selected task.
 Each row shows the score or **Unassessed**, evidence strength, source links,
 and the next action. Expand a task in the HTML report to see its evidence.
 
-Both Audit approaches run these assessments independently of coverage measurement.
+Audit can give full grading-path credit when the task's `task.toml` names the
+selected dispatch under `metadata.grading_dispatch` and the selected evidence
+resolves its scorer and dependencies. Both Audit approaches assess provenance
+independently of coverage measurement.
 
 ### Identity-aware coverage results
 

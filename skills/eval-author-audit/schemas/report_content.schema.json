@@ -321,6 +321,11 @@
           "$ref": "#/$defs/digest",
           "x-authored": false
         },
+        "provenance_selection": {
+          "$ref": "#/$defs/source_id",
+          "description": "Optional bound document with artifacts and an optional route. See references/provenance.md.",
+          "x-authored": true
+        },
         "title": {
           "type": "string",
           "minLength": 1,

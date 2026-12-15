@@ -15,10 +15,7 @@ SECTIONS = (
 EVAL_AUTHOR_URL = "https://github.com/NVIDIA-NeMo/eval-author"
 SUBHEADINGS = {"advisory": "ADVISORY"}
 PROVENANCE_HEADING = "Artifact provenance"
-PROVENANCE_SCOPE = (
-    "Audit assesses task artifact access for each selected task. "
-    "Additional provenance criteria are pending integration."
-)
+PROVENANCE_SCOPE = "Audit assesses task artifact access, grading-path identification, and grading dependency access for each selected task."
 PROVENANCE_STRENGTH = {
     None: "Unavailable",
     "E2": "E2 · Recorded",

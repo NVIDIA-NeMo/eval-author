@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import tomllib
+from collections.abc import Callable
 from contextlib import ExitStack
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
@@ -13,6 +14,7 @@ from typing import TYPE_CHECKING, Any, TypedDict
 import yaml
 from eval_author_shared.gym_manifest import gym_dataset_references, has_native_gym_identity
 from eval_author_shared.retained_runs import SAFE_DIRECTORY_READS, DirectoryChain, open_directory, validate_chain
+from eval_author_shared.task_evidence import loads
 from harbor_inputs import declared_inputs
 from rubric_evidence_scoring import (
     MAX_FACT_ROWS,
@@ -20,8 +22,12 @@ from rubric_evidence_scoring import (
     score_criterion,
 )
 from rubric_identity import (
+    FIELDS,
     MAX_RECORDS,
+    SelectedAccess,
+    identify,
     read_selected,
+    resolve_route,
     text,
 )
 
@@ -29,7 +35,10 @@ if TYPE_CHECKING:
     from report_content import Content
 
 ARTIFACT_ACCESS = "provenance.task-artifact-access"
-CRITERIA = (ARTIFACT_ACCESS,)
+GRADING_PATH = "provenance.grading-path"
+DEPENDENCY_ACCESS = "provenance.grading-dependency-access"
+CRITERIA = (ARTIFACT_ACCESS, GRADING_PATH, DEPENDENCY_ACCESS)
+InputReader = Callable[[str], tuple[bytes | None, str | None]]
 
 ACCESS_FAILURES = {
     "artifact_missing": "missing",
@@ -95,12 +104,63 @@ def _access_observation(fact: str, rows: list[dict[str, Any]], sources: list[str
     return Observation(fact=fact, rows=rows, reason=reason, sources=sources, next_action=action)
 
 
-def _task_inventory(model: Content, task: dict[str, Any]) -> Observation:
+def _selected_access_rows(root: Path, records: list[dict[str, Any]], ids: set[str]) -> list[dict[str, Any]]:
+    by_id = {row["id"]: row for row in records}
+    access = SelectedAccess(records)
+    known = identify(root, [by_id[key] for key in sorted(ids & by_id.keys())], access=access)
+    issues: dict[str, set[str]] = {}
+    for diagnostic in known["diagnostics"]:
+        issues.setdefault(diagnostic["subject"], set()).add(diagnostic["code"])
+    rows = []
+    for key in sorted(ids):
+        record = by_id.get(key)
+        problems = issues.get(key, set())
+        row = {"id": key, "access": "unresolved", "revision": None, "inspection_effect": "unknown"}
+        if record is not None:
+            if not problems:
+                row.update(access="accessible", revision=record["digest"], inspection_effect="none")
+            elif access.reason(record["path"]):
+                if problems <= {"identity.access_missing", "identity.access_denied"} and _bound_access_report(
+                    root, access, record
+                ):
+                    row.update(access=record["access"], inspection_effect="blocks")
+            elif problems & {"identity.artifact_missing", "identity.access_denied"}:
+                observation = _observe_access(root, record["path"])
+                if observation["inspection_effect"] == "blocks":
+                    row.update(access=observation["access"], inspection_effect="blocks")
+        rows.append(row)
+    return rows
+
+
+def _bound_access_report(root: Path, access: SelectedAccess, record: dict[str, Any]) -> bool:
+    for ref in record["evidence"]:
+        if ref["path"] != record["path"] and not access.reason(ref["path"]):
+            raw, _ = read_selected(root, ref["path"])
+            if raw is not None and sha256(raw).hexdigest() == ref["digest"]:
+                return True
+    return False
+
+
+def _task_inventory(
+    model: Content, task: dict[str, Any], selection: dict[str, Any]
+) -> tuple[Observation, tuple[str, ...]]:
     source = model.sources[task["source"]]["path"]
     path = f"{source}/task.toml"
+    entries = selection.get("artifacts", [])
+    access = SelectedAccess(entries)
+
+    def read_input(path: str) -> tuple[bytes | None, str | None]:
+        if access.reason(path):
+            return None, "reference_invalid"
+        return read_selected(model.repo, path)
+
     raw, problem = read_selected(model.repo, path)
+    native_entries = ()
+    inputs = []
     if raw is None:
-        required = _gym_task_files(model, source) if problem == "artifact_missing" else []
+        required = []
+        if problem == "artifact_missing":
+            inputs = _gym_task_files(model, source, read_input)
     else:
         try:
             parsed = tomllib.loads(raw.decode())
@@ -108,10 +168,32 @@ def _task_inventory(model: Content, task: dict[str, Any]) -> Observation:
             parsed = None
         required = [_access_fact(path, raw, problem)]
         if parsed is not None:
-            required.extend(_native_task_files(model.repo, source, parsed))
-            required.extend(_harbor_task_inputs(model.repo, source, parsed))
+            instructions, verifier_groups = _native_task_files(model.repo, source, parsed)
+            required.extend(instructions)
+            required.extend(row for group in verifier_groups for row in group)
+            inputs = _harbor_task_inputs(source, parsed, read_input)
+            native_entries = tuple(
+                dict.fromkeys(
+                    group[0]["id"]
+                    for group in verifier_groups
+                    if len(group) == 1 and group[0]["access"] == "accessible"
+                )
+            )
         else:
             required.append(_access_fact(f"{path} (configuration)", None, "unresolved"))
+    required.extend(inputs)
+    native_paths = {path, *(row["id"] for row in required)}
+    restricted_paths = {row["id"] for row in inputs if access.reason(row["id"])}
+    selected = {
+        row["id"]: row["path"]
+        for row in entries
+        if row["path"] in restricted_paths or (row["role"] == "task_artifact" and row["path"] not in native_paths)
+    }
+    if not required and selected:
+        required.append(_access_fact(path, None, "unresolved"))
+    for row in _selected_access_rows(model.repo, entries, set(selected)) if selected else ():
+        row["id"] = selected[row["id"]]
+        required.append(row)
     required = list({row["id"]: row for row in required}.values())
     if len(required) > MAX_FACT_ROWS:
         required.sort(key=lambda row: row["inspection_effect"] != "blocks")
@@ -120,23 +202,25 @@ def _task_inventory(model: Content, task: dict[str, Any]) -> Observation:
             _access_fact(f"{source} (additional artifact references)", None, "unresolved"),
         ]
     sources = [source, *(row["id"] for row in required if row["access"] == "accessible")]
-    return _access_observation(
+    inventory = _access_observation(
         "task_artifacts",
         required,
         sources,
         complete=bool(required) and all(row["access"] == "accessible" for row in required),
     )
+    return inventory, native_entries
 
 
-def _harbor_task_inputs(root: Path, task: str, config: dict[str, Any]) -> list[dict[str, Any]]:
+def _harbor_task_inputs(task: str, config: dict[str, Any], read_input: InputReader) -> list[dict[str, Any]]:
     context = f"{task}/environment"
-    compose = _observe_access(root, f"{context}/docker-compose.yaml")
+    compose_path = f"{context}/docker-compose.yaml"
+    compose = _access_fact(compose_path, *read_input(compose_path))
     if compose["access"] != "missing":
         return [compose, _access_fact(f"{context}/docker-compose.yaml (build inputs)", None, "unresolved")]
     if _config_table(config, "environment").get("docker_image"):
         return []
     path = f"{context}/Dockerfile"
-    raw, problem = read_selected(root, path)
+    raw, problem = read_input(path)
     if problem == "artifact_missing":
         return [_access_fact(f"{context} (build definition)", None, "unresolved")]
     if raw is None:
@@ -144,10 +228,13 @@ def _harbor_task_inputs(root: Path, task: str, config: dict[str, Any]) -> list[d
 
     declarations, incomplete = declared_inputs(raw)
     rows = [_access_fact(path, raw, None)]
-    rows.extend(_observe_access(root, f"{context}/{name}") for name in declarations[:MAX_RECORDS])
+    for name in declarations[:MAX_RECORDS]:
+        path_name = f"{context}/{name}"
+        rows.append(_access_fact(path_name, *read_input(path_name)))
     if declarations:
         for name in (".dockerignore", "Dockerfile.dockerignore"):
-            ignore = _observe_access(root, f"{context}/{name}")
+            ignore_path = f"{context}/{name}"
+            ignore = _access_fact(ignore_path, *read_input(ignore_path))
             if ignore["access"] != "missing":
                 rows.append(ignore)
                 incomplete = True
@@ -195,11 +282,11 @@ def _scaffold_gym_manifests(repo: Path, task: str) -> tuple[list[str], bool]:
     return manifests, True
 
 
-def _gym_task_files(model: Content, task: str) -> list[dict[str, Any]]:
+def _gym_task_files(model: Content, task: str, read_input: InputReader) -> list[dict[str, Any]]:
     task_path = PurePosixPath(task)
     catalog = next((parent for parent in task_path.parents if parent.name in _GYM_CATALOGS), None)
     manifest_path = task_path / "manifest.yaml"
-    raw, problem = read_selected(model.repo, manifest_path.as_posix())
+    raw, problem = read_input(manifest_path.as_posix())
     if catalog is None or problem == "artifact_missing":
         candidates, complete = _scaffold_gym_manifests(model.repo, task)
         if not complete or len(candidates) > 1 or (candidates and problem != "artifact_missing"):
@@ -207,7 +294,7 @@ def _gym_task_files(model: Content, task: str) -> list[dict[str, Any]]:
         if candidates:
             manifest_path = PurePosixPath(candidates[0])
             catalog = manifest_path.parent.parent
-            raw, problem = read_selected(model.repo, candidates[0])
+            raw, problem = read_input(candidates[0])
         elif problem == "artifact_missing":
             return []
     path = manifest_path.as_posix()
@@ -227,7 +314,7 @@ def _gym_task_files(model: Content, task: str) -> list[dict[str, Any]]:
     datasets = gym_dataset_references(data)
     documents = {row["path"]: row["sha256"] for row in model.sources.values() if row["kind"] == "document"}
     config_path = manifest_path.with_name("config.yaml").as_posix()
-    config = _observe_access(model.repo, config_path)
+    config = _access_fact(config_path, *read_input(config_path))
     if config["access"] == "missing":
         rows = [manifest, _access_fact(f"{config_path} (component configuration)", None, "unresolved")]
     else:
@@ -247,9 +334,9 @@ def _gym_task_files(model: Content, task: str) -> list[dict[str, Any]]:
         actual = catalog.parent / relative if catalog else relative
         reference = actual.as_posix()
         if actual.is_relative_to(task):
-            rows.append(_observe_access(model.repo, reference))
+            rows.append(_access_fact(reference, *read_input(reference)))
         elif reference in documents:
-            data_bytes, reason = read_selected(model.repo, reference)
+            data_bytes, reason = read_input(reference)
             if data_bytes is not None and sha256(data_bytes).hexdigest() != documents[reference]:
                 data_bytes, reason = None, "source_changed"
             rows.append(_access_fact(reference, data_bytes, reason))
@@ -260,7 +347,9 @@ def _gym_task_files(model: Content, task: str) -> list[dict[str, Any]]:
     return rows
 
 
-def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[dict[str, Any]]:
+def _native_task_files(
+    root: Path, task: str, config: dict[str, Any]
+) -> tuple[list[dict[str, Any]], list[list[dict[str, Any]]]]:
     steps = config.get("steps")
     if steps is None or steps == []:
         parameterization = [
@@ -271,7 +360,7 @@ def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[di
             if all(row["access"] != "missing" for row in parameterization)
             else [_observe_access(root, f"{task}/instruction.md")]
         )
-        return [*instructions, *_native_entries(root, task, config)]
+        return instructions, [_native_entries(root, task, config)]
     names = [step.get("name") for step in steps if isinstance(step, dict)] if isinstance(steps, list) else []
     if (
         not names
@@ -280,16 +369,10 @@ def _native_task_files(root: Path, task: str, config: dict[str, Any]) -> list[di
         or not all(text(name) and PurePosixPath(name).parts == (name,) and name not in {".", ".."} for name in names)
         or len(set(names)) != len(names)
     ):
-        return [_access_fact(f"{task}/steps", None, "unresolved")]
-    return list(
-        {
-            row["id"]: row
-            for step in steps
-            for row in (
-                _observe_access(root, f"{task}/steps/{step['name']}/instruction.md"),
-                *_native_entries(root, task, config, step=step),
-            )
-        }.values()
+        return [_access_fact(f"{task}/steps", None, "unresolved")], []
+    return (
+        [_observe_access(root, f"{task}/steps/{step['name']}/instruction.md") for step in steps],
+        [_native_entries(root, task, config, step=step) for step in steps],
     )
 
 
@@ -336,9 +419,256 @@ def _native_entries(
     return inspected or [_access_fact(f"{directory}/tests/{name}", None, "unresolved")]
 
 
+def _scope_selection(model: Content, task: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    identifier = task.get("provenance_selection")
+    if identifier is None:
+        return {}, None
+    if identifier not in model.sources or model.sources[identifier]["kind"] != "document":
+        raise ValueError("Select the provenance inputs as a bound document")
+    source_path = model.sources[identifier]["path"]
+    raw, problem = read_selected(model.repo, source_path)
+    if problem or raw is None or sha256(raw).hexdigest() != model.sources[identifier]["sha256"]:
+        raise ValueError("Selected provenance inputs changed or are unavailable")
+    selection = loads(raw)
+    if not isinstance(selection, dict) or selection.keys() - {"artifacts", "route"}:
+        raise ValueError("Expected shared artifact and declared route inputs")
+    records = selection.get("artifacts")
+    if not isinstance(records, list) or len(records) > MAX_RECORDS:
+        raise ValueError("Select a bounded provenance artifact list")
+    task_path = model.source(task["source"]).relative_to(model.repo)
+    other_tasks = {
+        model.source(other["source"]).relative_to(model.repo)
+        for other in model.tasks.values()
+        if other["id"] != task["id"]
+    }
+    selected = {row["path"] for row in model.sources.values() if row["kind"] in {"audit", "ethos", "document"}}
+    protected = {row["path"] for row in model.sources.values() if row["kind"] in {"run", "receipt", "manifest"}}
+    protected.update(row["result"] for row in model.controls if row.get("result"))
+
+    def check_path(path: str, *, unavailable: bool = False) -> None:
+        if not text(path):
+            raise ValueError("Invalid provenance source path")
+        relative = PurePosixPath(path)
+        if (
+            relative.is_absolute()
+            or relative.as_posix() != path
+            or ".." in relative.parts
+            or path == "."
+            or any(char in path for char in ("\\", "\n", "\r", "\x00"))
+        ):
+            raise ValueError("Invalid provenance source path")
+        if any(relative.is_relative_to(other) for other in other_tasks):
+            raise ValueError("Provenance evidence belongs to a different selected task")
+        if path in protected:
+            raise ValueError("Retained runs and controls are outside artifact and route selection")
+        if path in selected:
+            return
+        if not unavailable and not relative.is_relative_to(task_path):
+            raise ValueError("Select each external provenance source for this task before reading it")
+
+    by_id = {}
+    for record in records:
+        if not isinstance(record, dict) or set(record) != FIELDS or not text(record["id"]) or record["id"] in by_id:
+            raise ValueError("Invalid or ambiguous provenance artifact identity")
+        unavailable = record["access"] in ("missing", "denied", "unresolved") and record["digest"] is None
+        check_path(record["path"], unavailable=unavailable)
+        if record["path"] == task_path.as_posix():
+            raise ValueError("Select a file within this task")
+        if not isinstance(record["evidence"], list):
+            raise ValueError("Expected selected provenance source references")
+        for ref in record["evidence"]:
+            if not isinstance(ref, dict) or set(ref) != {"path", "digest"}:
+                raise ValueError("Invalid provenance source reference")
+            check_path(ref["path"])
+        by_id[record["id"]] = record
+    if len({record["path"] for record in records}) != len(records):
+        raise ValueError("A provenance source must have one artifact identity per task")
+    route = selection.get("route")
+    if route is not None:
+        if not isinstance(route, dict) or not text(route.get("entrypoint")):
+            raise ValueError("Select a declared grading entry point")
+        entry = by_id.get(route["entrypoint"])
+        if (
+            entry is None
+            or not PurePosixPath(entry["path"]).is_relative_to(task_path)
+            or entry["path"] == task_path.as_posix()
+        ):
+            raise ValueError("Declared grading entry point must belong to this task")
+        dependency = route.get("dependency_source")
+        if isinstance(dependency, dict) and text(dependency.get("artifact_id")):
+            graph = by_id.get(dependency["artifact_id"])
+            if graph is not None and (
+                not PurePosixPath(graph["path"]).is_relative_to(task_path) or graph["path"] == source_path
+            ):
+                raise ValueError("Declared grading dependency graph must belong to the approved task files")
+    return selection, source_path
+
+
+def _declares_dispatch(root: Path, task_path: str, config_digest: str | None, dispatch: str) -> bool:
+    if config_digest is None:
+        return False
+    raw, problem = read_selected(root, f"{task_path}/task.toml")
+    if problem or raw is None or sha256(raw).hexdigest() != config_digest:
+        return False
+    try:
+        metadata = tomllib.loads(raw.decode()).get("metadata")
+    except (UnicodeError, tomllib.TOMLDecodeError, RecursionError):
+        return False
+    return (
+        isinstance(metadata, dict)
+        and isinstance(metadata.get("grading_dispatch"), str)
+        and PurePosixPath(metadata["grading_dispatch"]) == PurePosixPath(dispatch).relative_to(task_path)
+    )
+
+
+def _route_observations(
+    model: Content,
+    selection: dict[str, Any],
+    sources: list[str],
+    inventory: Observation,
+    native_entries: tuple[str, ...],
+) -> tuple[Observation, Observation]:
+    grading = Observation(
+        fact="grading_routes",
+        rows=[],
+        sources=sources,
+        reason="The approved sources do not establish the grading selector and configuration.",
+        next_action="Select the verifier entry point, configuration, and resolved selection rules.",
+    )
+    dependencies = Observation(
+        fact="grading_dependencies",
+        rows=[],
+        sources=sources,
+        reason="The selected evidence does not establish the grading dependency graph.",
+        next_action="Select the declared dispatch and its revision-bound dependencies.",
+    )
+    request = selection.get("route")
+    task_path = sources[0]
+    config_path = f"{task_path}/task.toml"
+    paths = {row["id"]: row["revision"] for row in inventory["rows"] if row["access"] == "accessible"}
+    if native_entries:
+        grading["rows"].extend(
+            dict(id=entry, selected_scorer=entry, declared_scorer=entry, configuration=None, branch="ambiguous")
+            for entry in native_entries
+        )
+        grading["reason"] = (
+            "The task's verifier entry point is readable. Its downstream selection is unresolved."
+            if len(native_entries) == 1
+            else "The task's verifier entry points are readable. Their downstream selection is unresolved."
+        )
+        grading["sources"] = [*sources, *native_entries, config_path]
+    if request is None:
+        return grading, dependencies
+
+    records = [row for row in selection["artifacts"] if row["path"] != task_path]
+    by_id = {row["id"]: row for row in records}
+    entry = by_id[request["entrypoint"]]
+    entry_path = entry["path"]
+    if not _declares_dispatch(model.repo, task_path, paths.get(config_path), entry_path):
+        grading["reason"] = "The task configuration does not declare the selected grading dispatch."
+        grading["next_action"] = (
+            "Select the dispatch named by metadata.grading_dispatch in task.toml, or declare the intended dispatch there."
+        )
+        if config_path in paths and config_path not in grading["sources"]:
+            grading["sources"] = [*grading["sources"], config_path]
+        return grading, dependencies
+
+    result = resolve_route(model.repo, records, request, include_declared_expectation=True)
+    if result["scorer"] is None:
+        grading["rows"].clear()
+        grading["reason"] = "The declared dispatch does not establish which scorer is selected."
+        grading["sources"] = [*sources, config_path]
+        if any(row["code"] in {"route.dynamic_unresolved", "route.selection_missing"} for row in result["diagnostics"]):
+            grading["sources"].append(entry_path)
+        return grading, dependencies
+    scorer = result["scorer"]
+    grading["rows"].clear()
+    mismatched = any(row["code"] == "route.scorer_mismatch" for row in result["diagnostics"])
+    retained_expectation = result.get("declared_expected_scorer")
+    expectation_conflicts = retained_expectation is not None and retained_expectation != request["expected_scorer"]
+    wrong_confirmed = mismatched and retained_expectation == request["expected_scorer"]
+    route_complete = result["status"] == "pass" and result["bound_dependency"] and not expectation_conflicts
+    if scorer is not None:
+        grading["sources"] = [*sources, config_path, entry_path]
+        scorer_record = by_id.get(scorer)
+        scorer_bound = (
+            scorer_record is not None
+            and scorer in result["selected"]
+            and not any(
+                row["subject"] == scorer
+                and (row["code"].startswith("identity.") or row["code"] == "route.scorer_role_invalid")
+                for row in result["diagnostics"]
+            )
+        )
+        if scorer_bound:
+            grading["sources"].append(scorer_record["path"])
+        grading["rows"].append(
+            {
+                "id": entry["id"],
+                "declared_scorer": request["expected_scorer"] if wrong_confirmed else scorer,
+                "selected_scorer": scorer,
+                "configuration": entry["digest"],
+                "branch": "resolved" if scorer_bound and route_complete else "ambiguous",
+            }
+        )
+        if wrong_confirmed:
+            grading["reason"] = (
+                f"The declared selector resolves to {scorer}, but the expected verifier is {request['expected_scorer']}."
+            )
+            grading["next_action"] = "Correct the selector or update the expected verifier using its authority."
+        elif expectation_conflicts:
+            grading["reason"] = "The selected verifier expectation disagrees with the retained dispatch."
+            grading["next_action"] = "Reconcile the verifier expectation with the retained dispatch."
+        elif mismatched:
+            grading["reason"] = f"The declared selector names {scorer}. The expected verifier is unconfirmed."
+            grading["next_action"] = "Select retained dispatch evidence that establishes the expected verifier."
+        elif scorer_bound and route_complete:
+            grading["reason"] = f"The declared selector resolves to {scorer} at the inspected configuration revision."
+            grading["next_action"] = "Retain an independent reconstruction of the selector and configuration."
+        elif scorer_bound:
+            grading["reason"] = f"The declared selector names {scorer}. Its dependency closure is unresolved."
+            grading["next_action"] = "Bind the material dependency graph to the approved task files."
+        else:
+            grading["reason"] = (
+                f"The declared selector names {scorer}. The selected sources cannot verify its identity."
+            )
+            grading["next_action"] = "Select and bind the verifier implementation."
+
+    proof = result["dependency_source"]
+    component_ids = set(result["selected"]) - {scorer}
+    if proof is None or mismatched or expectation_conflicts:
+        return grading, dependencies
+
+    rows = _selected_access_rows(model.repo, records, component_ids)
+    links = [*sources, config_path, by_id[proof["artifact_id"]]["path"]]
+    for row in rows:
+        row["reference_review"] = "resolved" if result["bound_dependency"] else "unresolved"
+        if row["access"] == "accessible":
+            links.append(by_id[row["id"]]["path"])
+    if result["bound_dependency"] and not rows:
+        # The bound graph itself is the revisioned evidence for an empty dependency inventory.
+        rows.append(
+            {
+                "id": proof["artifact_id"],
+                "access": "accessible",
+                "revision": proof["digest"],
+                "inspection_effect": "none",
+                "reference_review": "resolved",
+            }
+        )
+    dependencies = _access_observation("grading_dependencies", rows, links, complete=result["bound_dependency"])
+    return grading, dependencies
+
+
 def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
-    inventory = _task_inventory(model, task)
-    observations = (inventory,)
+    task_source = model.sources[task["source"]]["path"]
+    selection, selection_path = _scope_selection(model, task)
+    sources = [task_source, *([selection_path] if selection_path else [])]
+    inventory, native_entries = _task_inventory(model, task, selection)
+    if selection_path:
+        inventory["sources"].append(selection_path)
+    route, dependencies = _route_observations(model, selection, sources, inventory, native_entries)
+    observations = (inventory, route, dependencies)
     definitions = canonical_definitions()
     results = []
     for ident, observation in zip(CRITERIA, observations, strict=True):
