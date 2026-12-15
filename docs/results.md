@@ -351,6 +351,8 @@ cheat-control results before recording findings. Findings distinguish verifier
 defects, agent failures, rejected valid solutions, and ungraded execution.
 Failed controls remain relevant even when a task has no usable agent trajectory.
 A later passing control doesn't erase a failure on the same task revision.
+If a bound grading authority changes, the report retains the superseded control
+as historical evidence. Current findings use controls that still apply.
 Missing or stale evidence leaves screening unproven. These verifier checks do
 not establish agent coverage. Planned control definitions and expected rejection
 stay in the task README's **Verifier** section. Legacy **Grading** and **Grader**

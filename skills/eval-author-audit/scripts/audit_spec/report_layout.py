@@ -121,6 +121,11 @@ COPY = {
     "summary_verifier_issues": "The audit identified verifier issues in the reviewed tasks.",
     "summary_verifier_unproven": "The audit recorded verifier concerns that remain unproven.",
     "summary_verifier_resolved": "The audit retains resolved verifier findings for reference.",
+    "summary_verifier_historical": "The audit retains verifier findings from superseded evidence for reference.",
+    "historical_verifier_evidence": (
+        "Material sources changed after the controls documented in {evidence} ran. "
+        "The audit retains those records as historical evidence."
+    ),
     "summary_coverage_unmeasured": "Coverage was not measured for this audit because the audit measurement step was not run.",
     "summary_coverage_empty": "Coverage was not measured because this audit declares no coverage items.",
     "summary_coverage_measured": "Coverage was measured for {measured} in the selected agent evaluation runs.",

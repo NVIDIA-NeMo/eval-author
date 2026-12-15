@@ -43,7 +43,9 @@ identifies the route without attesting which verifier ran.
 
 The selection accepts task files and exact bound Audit, Ethos, and document
 sources. Select retained runs or controls only for their bound task and run
-or validated receipt. Use [the shared freshness contract](../../eval-author/scripts/rubric_freshness.py)
+or validated receipt. For an agent trace selected through measurements, use the
+report task ID or a unique task directory name as the measurement task ID.
+Use [the shared freshness contract](../../eval-author/scripts/rubric_freshness.py)
 for their revision bindings. A current validated receipt can supply its task
 revision. For other evidence, bind the task directory's tree digest. If a
 validated receipt identifies the result, the recorded tree digest must agree
@@ -60,7 +62,8 @@ required controls and actor identities. The validator derives the primary
 observations from selected sources. To apply a robustness fact, the packet's
 primary observations must match the current ones. The fact's `support` must
 also reference the external sources used by the assessment, excluding the
-selection document. Use whole-file support for sources such as `ETHOS.md`.
+selection document. Include the result-to-revision binding document when it is
+an external source. Use whole-file support for sources such as `ETHOS.md`.
 Reusing an observation or passing a structural validator does not establish
 independent corroboration.
 

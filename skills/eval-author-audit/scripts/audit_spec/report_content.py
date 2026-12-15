@@ -507,14 +507,14 @@ def _references(model: Content) -> list[dict]:
     if not errors:
         check("content.verifier_review", lambda: _controls(model))
     if not errors and model.tasks:
-        core_module()
-        from provenance import assess_task
-
+        excluded_by_task: dict[str, set[str]] = {}
         for index, row in enumerate(data["tasks"]):
             check(
                 f"content.tasks[{index}].provenance_selection",
-                lambda row=row: model.provenance.update({row["id"]: assess_task(model, row)}),
+                lambda row=row: _task_provenance(model, row, excluded_by_task),
             )
+        if not errors:
+            _retain_excluded_controls(model, excluded_by_task)
     for path, value in prose_fields(data, visible_only=True):
         for match in FINDING_REFERENCE.finditer(value):
             if match[1] not in findings:
@@ -528,6 +528,30 @@ def _references(model: Content) -> list[dict]:
     return errors
 
 
+def _task_provenance(model: Content, task: dict, excluded_by_task: dict[str, set[str]]) -> None:
+    from provenance import assess_task
+
+    task_path = model.sources[task["source"]]["path"]
+    excluded = excluded_by_task.setdefault(task_path, set())
+    model.provenance[task["id"]] = assess_task(model, task, excluded_controls=excluded)
+
+
+def _retain_excluded_controls(model: Content, excluded_by_task: dict[str, set[str]]) -> None:
+    for row in model.controls:
+        excluded = excluded_by_task.get(row.get("task"))
+        if (
+            excluded
+            and row["classification"] in {"passed", "failed_control", "false_rejection"}
+            and (row["path"] in excluded or row.get("result") in excluded)
+        ):
+            row.update(
+                classification="stale",
+                historical_classification=row["classification"],
+                reason="Material sources changed after this control ran",
+                provenance_excluded=True,
+            )
+
+
 def _manifest_task(model: Content, value: dict) -> Path | None:
     name = value.get("task_dir")
     if not isinstance(name, str):
@@ -537,6 +561,22 @@ def _manifest_task(model: Content, value: dict) -> Path | None:
         # A manifest saved before the repository was copied or moved names the earlier location.
         return core_module().Review(model.repo, []).relocated(path).resolve()
     return (model.repo / path).resolve()
+
+
+def finding_controls(model: Content, finding: dict) -> list[dict]:
+    receipts = {
+        model.sources[identifier]["path"]
+        for identifier in finding["evidence"]
+        if model.sources[identifier]["kind"] == "receipt"
+    }
+    task_revisions = {
+        (model.sources[model.tasks[ref["task_id"]]["source"]]["path"], ref["revision"]) for ref in finding["tasks"]
+    }
+    return [
+        row
+        for row in model.controls
+        if row["path"] in receipts and (row.get("task"), row.get("task_revision")) in task_revisions
+    ]
 
 
 def _controls(model: Content):
@@ -599,26 +639,11 @@ def _controls(model: Content):
             or finding["status"] == "unproven"
         ):
             continue
-        receipts = {
-            model.sources[identifier]["path"]
-            for identifier in finding["evidence"]
-            if model.sources[identifier]["kind"] == "receipt"
-        }
-        matching = [
-            row
-            for row in model.controls
-            if row.get("path") in receipts
-            and any(
-                model.sources[model.tasks[ref["task_id"]]["source"]]["path"] == row.get("task")
-                and ref["revision"] == row.get("task_revision")
-                for ref in finding["tasks"]
-            )
-        ]
         if not any(
             row["classification"] == "failed_control"
             or row["classification"] == "stale"
             and row.get("historical_classification") == "failed_control"
-            for row in matching
+            for row in finding_controls(model, finding)
         ):
             raise ValueError(f"Finding {finding['id']} needs failed cheat-control evidence for its task revision")
 

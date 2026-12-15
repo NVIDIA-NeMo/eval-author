@@ -23,6 +23,43 @@ def _assessment(model):
     return {entry["criterion"]: entry for entry in model.provenance["T1"]}
 
 
+@pytest.mark.parametrize(
+    ("second_task", "second_trace", "verified"),
+    [
+        ("source-answer", "report-sources/run.json", True),
+        ("T2", "report-sources/run.json", False),
+        ("T1", "other-run.json", False),
+    ],
+)
+def test_measured_run_revision_identity_must_agree_across_methods(
+    audit_report, monkeypatch, second_task, second_trace, verified
+):
+    content, _, root = audit_report
+    model = load(audit_report)
+    original = model.sources[model.data["runs"][0]["source"]]["path"]
+    model.data["runs"] = []
+    model.aggregate = {
+        "input_reports": [
+            {
+                "subject": {
+                    "task_id": task,
+                    "run_id": "example-run",
+                    "trace": trace,
+                    "evidence_class": "agent_under_test",
+                }
+            }
+            for task, trace in (("T1", original), (second_task, second_trace))
+        ]
+    }
+    monkeypatch.setattr(content, "trace_path", lambda _model, entry: root / entry["subject"]["trace"])
+
+    provenance = importlib.import_module("provenance")
+    selected, bindings = provenance._selected_run_paths(model, model.tasks["T1"])
+    expected = {original, second_trace} if second_task == "T1" else {original}
+    assert selected == expected
+    assert bindings == ({original} if verified else set())
+
+
 def _bind_task(content, root, data):
     task_source = next(row for row in data["sources"] if row["kind"] == "task")
     task_path = root / task_source["path"]

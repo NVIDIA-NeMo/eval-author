@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import tomllib
+from collections import defaultdict
 from collections.abc import Callable
 from contextlib import ExitStack
 from hashlib import sha256
@@ -428,7 +429,7 @@ def _native_entries(
 
 
 def _scope_selection(
-    model: Content, task: dict[str, Any], receipts: dict[str, dict[str, Any]]
+    model: Content, task: dict[str, Any], receipts: dict[str, dict[str, Any]], run_sources: set[str]
 ) -> tuple[dict[str, Any], str | None]:
     identifier = task.get("provenance_selection")
     if identifier is None:
@@ -456,21 +457,6 @@ def _scope_selection(
         ref
         for control in receipts.values()
         for ref in (control.get("path"), control.get("manifest"), control.get("result"))
-    }
-    from report_content import trace_path
-
-    run_sources = {
-        model.sources[run["source"]]["path"]
-        for run in model.data["runs"]
-        if run["task_id"] == task["id"]
-        and all(other.name != task_path.name for other in other_tasks)
-        and model.aggregate is not None
-        and any(
-            item["subject"]["run_id"] == run["id"]
-            and item["subject"]["task_id"] == task_path.name
-            and trace_path(model, item) == model.source(run["source"])
-            for item in model.aggregate["input_reports"]
-        )
     }
     selected.update(row["path"] for row in model.sources.values() if row["path"] in retained | run_sources)
 
@@ -706,28 +692,42 @@ def _route_observations(
     return grading, dependencies, material
 
 
-def _selected_run_paths(model: Content, task: dict[str, Any]) -> dict[str, None]:
-    from report_content import agent_measurement_inputs, trace_path
+def _selected_run_paths(model: Content, task: dict[str, Any]) -> tuple[set[str], set[str]]:
+    from report_content import trace_path
 
+    task_id = task["id"]
     authored = {run["id"]: (run["task_id"], model.sources[run["source"]]["path"]) for run in model.data["runs"]}
-    paths = dict.fromkeys(path for task_id, path in authored.values() if task_id == task["id"])
-    measured = agent_measurement_inputs(model)
-    if not measured:
-        return paths
+    selected = {path for owner, path in authored.values() if owner == task_id}
+    if model.aggregate is None:
+        return selected, set()
+
     task_name = model.source(task["source"]).name
-    if any(
-        task_id != task["id"] and model.source(other["source"]).name == task_name
-        for task_id, other in model.tasks.items()
+    aliases = {task_id}
+    if task_name not in model.tasks and all(
+        model.source(other["source"]).name != task_name
+        for other_id, other in model.tasks.items()
+        if other_id != task_id
     ):
-        return paths
+        aliases.add(task_name)
     authored_paths = {path for _, path in authored.values()}
-    for entry in measured:
+    paths_by_run: dict[str, set[str]] = defaultdict(set)
+    competing_paths = {path for owner, path in authored.values() if owner != task_id}
+    matching: set[tuple[str, str]] = set()
+    for entry in model.aggregate["input_reports"]:
         subject = entry["subject"]
-        if subject["task_id"] == task_name and subject["run_id"] not in authored:
-            path = trace_path(model, entry).relative_to(model.repo).as_posix()
-            if path not in authored_paths:
-                paths[path] = None
-    return paths
+        path = trace_path(model, entry).relative_to(model.repo).as_posix()
+        run_id = subject["run_id"]
+        paths_by_run[run_id].add(path)
+        if subject["task_id"] not in aliases:
+            competing_paths.add(path)
+            continue
+        owner = authored.get(run_id)
+        if owner == (task_id, path) or (
+            owner is None and path not in authored_paths and subject.get("evidence_class") == "agent_under_test"
+        ):
+            matching.add((run_id, path))
+    verified = {path for run_id, path in matching if path not in competing_paths and paths_by_run[run_id] == {path}}
+    return selected | {path for _, path in matching}, verified
 
 
 def _revision_observation(
@@ -737,6 +737,8 @@ def _revision_observation(
     sources: list[str],
     receipts: dict[str, dict[str, Any]],
     material: set[str],
+    run_paths: set[str],
+    excluded_controls: set[str] | None,
 ) -> Observation:
     observation = Observation(
         fact="result_revisions",
@@ -745,11 +747,17 @@ def _revision_observation(
         reason="The selected evidence does not establish compatible retained result revisions.",
         next_action="Select retained results with bindings for the task, verifier, and applicable authority and dependencies.",
     )
-    by_id = {row["id"]: row for row in selection.get("artifacts", [])}
     freshness = selection.get("freshness", [])
     observed_paths = set()
+    invalidated_controls = set()
     if freshness:
+        selected_ethos = model.data["inputs"]["ethos"]
+        ethos_path = model.sources[selected_ethos]["path"] if selected_ethos is not None else None
+        by_id = {
+            row["id"]: dict(row, role="ethos") if row["path"] == ethos_path else row for row in selection["artifacts"]
+        }
         records = list(by_id.values())
+        bindings = {entry["id"]: entry for entry in freshness}
         task_path = model.sources[task["source"]]["path"]
         task_revision = task["revision"]
         native_result_revisions: dict[str, set[str]] = {}
@@ -761,8 +769,12 @@ def _revision_observation(
             if row["role"] in {"ethos", "authority"}
             or (row["role"] == "task_artifact" and not PurePosixPath(row["path"]).is_relative_to(task_path))
         }
-        selected_ethos = model.data["inputs"]["ethos"]
         assessed = check_freshness(model.repo, records, freshness, task_tree=(task_path, task_revision))
+        invalid_bindings = {
+            diagnostic["subject"]
+            for diagnostic in assessed["diagnostics"]
+            if diagnostic["code"] == "freshness.binding_invalid"
+        }
         for record in assessed["records"]:
             source = by_id[record["id"]]["path"]
             if source in observed_paths:
@@ -783,21 +795,27 @@ def _revision_observation(
                 revision_bound = (
                     revision_bound and task_link is not None and native_revisions == {task_link["old"]["digest"]}
                 )
-            ethos_bound = selected_ethos is None or any(
-                by_id[key]["path"] == model.sources[selected_ethos]["path"] for key in links
-            )
+            ethos_bound = ethos_path is None or any(by_id[key]["path"] == ethos_path for key in links)
             complete = bool(material) and required <= links and ethos_bound and revision_bound
             observation["sources"].append(source)
             observed_paths.add(source)
-            changed = bool(record["changed_dependencies"])
+            changed = set(record["changed_dependencies"])
             settled = (
                 complete
                 and record["status"] in {"current", "stale"}
                 and all(line["new"]["digest"] is not None for line in lineage)
             )
-            excluded = changed and record["status"] == "stale"
-            if native_revisions and task_revision not in native_revisions:
-                excluded = True
+            native_stale = (receipt is not None and receipt["classification"] == "stale") or (
+                native_revisions is not None and task_revision not in native_revisions
+            )
+            material_changed = record["id"] not in invalid_bindings and any(
+                line["id"] in changed and line["impact"] == "material" and by_id[line["id"]]["role"] != "ethos"
+                for line in lineage
+            )
+            excluded = native_stale or (revision_bound and material_changed)
+            if excluded and (receipt is not None or native_revisions is not None):
+                invalidated_controls.add(source)
+            change = "material" if excluded else "unchanged" if settled else "unknown"
             observation["rows"].append(
                 {
                     "id": source,
@@ -807,31 +825,38 @@ def _revision_observation(
                     "current_revision": value_digest({line["id"]: line["new"] for line in lineage})
                     if settled
                     else None,
-                    "change": "material" if changed and settled else "unchanged" if settled else "unknown",
+                    "change": change,
                     "disposition": "invalidated" if excluded else "current" if settled else "stale",
                     "lineage": source if settled else None,
                 }
             )
+            if lineage:
+                observation["sources"].append(by_id[bindings[record["id"]]["source"]]["path"])
             observation["sources"].extend(by_id[line["id"]]["path"] for line in lineage)
+
+    for row in observation["rows"]:
+        receipt = receipts.get(row["id"])
+        if receipt is not None and receipt["result"] in invalidated_controls:
+            row.update(change="material", disposition="invalidated")
 
     for path, receipt in receipts.items():
         if path in observed_paths:
             continue
         observed_paths.add(path)
         observation["sources"].append(path)
+        excluded = receipt["classification"] == "stale" or receipt["result"] in invalidated_controls
         observation["rows"].append(
             {
                 "id": path,
                 "recorded_revision": receipt["task_revision"],
                 "current_revision": task["revision"],
-                "change": "material" if receipt["classification"] == "stale" else "unchanged",
-                "disposition": "invalidated" if receipt["classification"] == "stale" else "current",
+                "change": "material" if excluded else "unchanged",
+                "disposition": "invalidated" if excluded else "current",
                 "lineage": None,  # Native task identity by itself does not bind external material.
             }
         )
 
-    run_paths = _selected_run_paths(model, task)
-    for path in run_paths:
+    for path in sorted(run_paths):
         if path in observed_paths:
             continue
         observation["sources"].append(path)
@@ -846,19 +871,32 @@ def _revision_observation(
             }
         )
 
+    if excluded_controls is not None:
+        excluded_controls.update(invalidated_controls)
+    excluded_reason = "Earlier evidence was excluded after its material sources changed."
+    has_exclusions = any(row["disposition"] == "invalidated" for row in observation["rows"])
     if len(observation["rows"]) > MAX_FACT_ROWS:
         observation["rows"] = []
         observation["reason"] = f"The selected evidence exceeds the {MAX_FACT_ROWS}-result scoring limit."
+        if has_exclusions:
+            observation["reason"] += f" {excluded_reason}"
         observation["next_action"] = "Narrow the retained results to the evidence needed for this audit."
         return observation
 
-    if any(row["disposition"] == "invalidated" for row in observation["rows"]):
-        observation["reason"] = "Earlier evidence was excluded after its material sources changed."
-    elif observation["rows"] and all(row["lineage"] for row in observation["rows"]):
-        observation["reason"] = "The selected results match their bound task, verifier, and material source revisions."
-        observation["next_action"] = "Retain corroboration of changed, unchanged, and historical evidence handling."
+    complete_lineage = all(row["lineage"] for row in observation["rows"])
+    incomplete_reason = "The available lineage is incomplete for one or more retained results."
+    if has_exclusions:
+        observation["reason"] = excluded_reason
+        if not complete_lineage:
+            observation["reason"] += f" {incomplete_reason}"
     elif observation["rows"]:
-        observation["reason"] = "The available lineage is incomplete for one or more retained results."
+        if complete_lineage:
+            observation["reason"] = (
+                "The selected results match their bound task, verifier, and material source revisions."
+            )
+            observation["next_action"] = "Retain corroboration of changed, unchanged, and historical evidence handling."
+        else:
+            observation["reason"] = incomplete_reason
     unbound_runs = [row["id"] for row in observation["rows"] if row["id"] in run_paths and not row["lineage"]]
     if unbound_runs:
         observation["reason"] += (
@@ -867,7 +905,7 @@ def _revision_observation(
     return observation
 
 
-def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
+def assess_task(model: Content, task: dict[str, Any], *, excluded_controls: set[str] | None = None) -> list[Assessment]:
     task_source = model.sources[task["source"]]["path"]
     receipts = {
         row["path"]: row
@@ -877,13 +915,14 @@ def assess_task(model: Content, task: dict[str, Any]) -> list[Assessment]:
         and row.get("result")
         and row["classification"] in {"passed", "false_rejection", "failed_control", "stale"}
     }
-    selection, selection_path = _scope_selection(model, task, receipts)
+    run_paths, run_sources = _selected_run_paths(model, task)
+    selection, selection_path = _scope_selection(model, task, receipts, run_sources)
     sources = [task_source, *([selection_path] if selection_path else [])]
     inventory, native_entries = _task_inventory(model, task, selection)
     if selection_path:
         inventory["sources"].append(selection_path)
     route, dependencies, material = _route_observations(model, selection, sources, inventory, native_entries)
-    revisions = _revision_observation(model, task, selection, sources, receipts, material)
+    revisions = _revision_observation(model, task, selection, sources, receipts, material, run_paths, excluded_controls)
     corroboration = {}
     if "criterion_evidence" in selection:
         try:
