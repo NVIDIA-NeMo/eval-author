@@ -301,6 +301,7 @@ def test_private_control_requirements_are_linked_instead_of_copied(native_report
         (0, "historical-task-mismatch"),
         (0, "historical-result"),
         (0, "historical-result-mismatch"),
+        (0, "unbound-selected-run"),
     ],
 )
 def test_provenance_invalidates_material_authority_without_rewriting_retained_bindings(
@@ -366,13 +367,14 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     results = list(receipts)
     historical_task = result_binding in {"historical-task", "historical-task-mismatch"}
     historical_result = result_binding in {"historical-result", "historical-result-mismatch"}
-    if result_binding and external is None and not historical_task:
+    native_result_binding = result_binding and external is None and result_binding != "unbound-selected-run"
+    if native_result_binding and not historical_task:
         result = next(
             row["result"] for row in baseline.controls if row.get("result") and row["classification"] == "passed"
         )
         result_id = results.pop()["path"] if result_binding == "receipt-id-collision" else "result"
         results.append(_record(content, root, result, result_id, "evidence"))
-    if result_binding and external is None:
+    if native_result_binding:
         revision = data["tasks"][0]["revision"]
         if result_binding != "unrelated-file":
             subject = _record(content, root, dispatch, "subject", "task")
@@ -454,6 +456,36 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     assert "match their bound" in current.provenance["T1"][-1]["reason"]
     assert renderer.refresh(current)["written"]
     assert not renderer.refresh(content.load(current.path, root))["written"]
+
+    if result_binding == "unbound-selected-run":
+        run_path = root / "selected-agent.atif.json"
+        run_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": "ATIF-v1.7",
+                    "session_id": "selected-agent",
+                    "agent": {"name": "fixture", "version": "1"},
+                    "steps": [{"step_id": 1, "source": "user", "message": "Read the record."}],
+                }
+            )
+        )
+        data["sources"].append(
+            {"id": "S95", "kind": "run", "path": run_path.name, "sha256": content.sha(run_path.read_bytes())}
+        )
+        data["runs"].append({"id": "selected-agent", "task_id": "T1", "source": "S95"})
+        data["tasks"][0]["run_ids"] = ["selected-agent"]
+        save(root, data)
+        updated = content.load(current.path, root)
+        revision_row = updated.provenance["T1"][-1]
+        assert (revision_row["score"], revision_row["strength"]) == (1, "E2")
+        assert "available lineage is incomplete" in revision_row["reason"]
+        assert (
+            f"Selected agent runs without verified revision bindings include {run_path.name}." in revision_row["reason"]
+        )
+        assert run_path.name in revision_row["sources"]
+        assert updated.controls == current.controls
+        assert "Evidence revision consistency | 1 / 3 | E2 · Recorded" in renderer.render(updated)[0].decode()
+        return
 
     old_bindings = (root / bindings).read_bytes()
     if historical_task or historical_result:

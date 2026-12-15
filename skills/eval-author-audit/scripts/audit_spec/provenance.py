@@ -723,7 +723,7 @@ def _revision_observation(
     )
     by_id = {row["id"]: row for row in selection.get("artifacts", [])}
     freshness = selection.get("freshness", [])
-    current_keys = set()
+    observed_paths = set()
     if freshness:
         records = list(by_id.values())
         task_path = model.sources[task["source"]]["path"]
@@ -741,7 +741,7 @@ def _revision_observation(
         assessed = check_freshness(model.repo, records, freshness, task_tree=(task_path, task_revision))
         for record in assessed["records"]:
             source = by_id[record["id"]]["path"]
-            if source in current_keys:
+            if source in observed_paths:
                 continue
             lineage = record["lineage"]
             links = {line["id"] for line in lineage}
@@ -764,7 +764,7 @@ def _revision_observation(
             )
             complete = bool(material) and required <= links and ethos_bound and revision_bound
             observation["sources"].append(source)
-            current_keys.add(source)
+            observed_paths.add(source)
             changed = bool(record["changed_dependencies"])
             settled = (
                 complete
@@ -791,8 +791,9 @@ def _revision_observation(
             observation["sources"].extend(by_id[line["id"]]["path"] for line in lineage)
 
     for path, receipt in receipts.items():
-        if path in current_keys:
+        if path in observed_paths:
             continue
+        observed_paths.add(path)
         observation["sources"].append(path)
         observation["rows"].append(
             {
@@ -802,6 +803,24 @@ def _revision_observation(
                 "change": "material" if receipt["classification"] == "stale" else "unchanged",
                 "disposition": "invalidated" if receipt["classification"] == "stale" else "current",
                 "lineage": None,  # Native task identity by itself does not bind external material.
+            }
+        )
+
+    run_paths = dict.fromkeys(
+        model.sources[run["source"]]["path"] for run in model.data["runs"] if run["task_id"] == task["id"]
+    )
+    for path in run_paths:
+        if path in observed_paths:
+            continue
+        observation["sources"].append(path)
+        observation["rows"].append(
+            {
+                "id": path,
+                "recorded_revision": None,
+                "current_revision": None,
+                "change": "unknown",
+                "disposition": "stale",
+                "lineage": None,
             }
         )
 
@@ -818,6 +837,11 @@ def _revision_observation(
         observation["next_action"] = "Retain corroboration of changed, unchanged, and historical evidence handling."
     elif observation["rows"]:
         observation["reason"] = "The available lineage is incomplete for one or more retained results."
+    unbound_runs = [row["id"] for row in observation["rows"] if row["id"] in run_paths and not row["lineage"]]
+    if unbound_runs:
+        observation["reason"] += (
+            " Selected agent runs without verified revision bindings include " + ", ".join(unbound_runs) + "."
+        )
     return observation
 
 
