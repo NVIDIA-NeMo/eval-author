@@ -2211,17 +2211,23 @@ def test_audit_evidence_opens_exact_task_files(tmp_path, generated, section):
     assert f'href="{row}">this task</a>' in html
 
 
-def test_catalog_rubric_disclosure_navigation(tmp_path):
+@pytest.fixture
+def chrome():
     chrome = shutil.which("chrome-headless-shell") or shutil.which("chromium") or shutil.which("google-chrome")
     if not chrome:
         pytest.skip("Chromium is required for the rendered catalog interaction")
+    return chrome
+
+
+def test_catalog_rubric_disclosure_navigation(tmp_path, chrome):
+    evidence = "Additional recorded evidence.\n\n" * 48
     body = (
         "## Task catalog\n\n| Task | Findings | Rubric |\n| --- | --- | --- |\n"
         "| A | [First](#finding-f1) (confirmed); [Second](#finding-f2) (unproven) | "
         "[1 of 3 requirements met · 1 failed · 3 provenance criteria Unassessed](#rubric-41) |\n"
         "| B | [First](#finding-f1) (confirmed); [Second](#finding-f2) (extra context) | "
         "[3 requirements Unassessed · 1 provenance criterion Unassessed](#rubric-42) |\n\n"
-        '### <a name="rubric-41"></a>A\n\n#### Task requirements\n\nFirst rubric\n\n'
+        f'### <a name="rubric-41"></a>A\n\n#### Task requirements\n\nFirst required action.\n\n{evidence}'
         '### <a name="rubric-42"></a>B\n\n#### Task requirements\n\nSecond rubric\n\n'
     )
     write(tmp_path, report.AUDIT_MARKDOWN, generated_audit(body))
@@ -2234,6 +2240,8 @@ def test_catalog_rubric_disclosure_navigation(tmp_path):
     const status=document.createElement('output');document.body.append(status);
     const assert=(condition,message)=>{if(!condition){status.textContent=message;throw Error(message);}};
     assert(open(a)&&panel(b).hidden,'initial deep link');
+    const firstAction=panel(a).querySelector('p').getBoundingClientRect();
+    assert(panel(a).offsetHeight>innerHeight&&firstAction.top>=0&&firstAction.bottom<=innerHeight,'first action in viewport');
     assert(a.querySelector('small').textContent==='3 provenance criteria Unassessed','provenance summary');
     const [known,unknown]=document.querySelectorAll('td[data-label="Findings"]');
     assert(known.querySelector('summary').textContent==='1 confirmed · 1 unproven','finding counts');
@@ -2252,6 +2260,7 @@ def test_catalog_rubric_disclosure_navigation(tmp_path):
             chrome,
             "--headless",
             "--disable-gpu",
+            "--window-size=390,800",
             f"--user-data-dir={tmp_path}/chrome",
             "--dump-dom",
             page.as_uri() + "#audit-rubric-41",
@@ -2262,6 +2271,39 @@ def test_catalog_rubric_disclosure_navigation(tmp_path):
         check=True,
     )
     assert "<output>passed</output>" in result.stdout, re.findall(r"<output>.*?</output>", result.stdout)
+
+
+def test_printed_catalog_includes_findings_and_rubric_actions(tmp_path, chrome):
+    pdftotext = shutil.which("pdftotext")
+    if not pdftotext:
+        pytest.skip("Poppler is required to inspect the printed report")
+    example = (Path(__file__).parent / "fixtures/audit-report/example.md").read_text().split("\n\n", 1)[1]
+    write(tmp_path, report.AUDIT_MARKDOWN, example)
+    report.refresh(tmp_path)
+    pdf = tmp_path / "report.pdf"
+    subprocess.run(
+        [
+            chrome,
+            "--headless",
+            "--disable-gpu",
+            f"--user-data-dir={tmp_path}/chrome",
+            f"--print-to-pdf={pdf}",
+            "--no-pdf-header-footer",
+            (tmp_path / ".eval-author/report.html").as_uri(),
+        ],
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    printed = subprocess.check_output([pdftotext, "-raw", pdf, "-"], text=True)
+    catalog = "".join(printed.split()).split("Taskcatalog", 1)[1].split("Coveragereport", 1)[0]
+    for text in (
+        "The verifier accepts an unchecked success response (confirmed)",
+        "Retained controls are unavailable (unproven)",
+        "Quotation accuracy is unchecked (confirmed)",
+        "Select the verifier entry point, configuration, and resolved selection rules.",
+    ):
+        assert "".join(text.split()) in catalog
 
 
 def test_missing_markdown_renderer_is_a_report_error(monkeypatch):

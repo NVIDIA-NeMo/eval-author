@@ -18,66 +18,113 @@ from test_audit_verifier_evidence import panel as panel
 from test_rubric_example_fixtures import fixture_module
 
 
-@pytest.mark.parametrize("mutation,expected", [("hidden-completion", [0, 1, 0]), ("base", [2, 2, 2])])
-def test_requirement_inspection_in_the_published_refund_audit(audit_report, mutation, expected):
-    content, renderer, root = audit_report
-    fixture_module().materialize(root / "refund", mutation)
-    task = root / "refund/assessment/task"
-    revision = content.core_module().task_evidence.task_digest(task)
-    data = example_data(root)
-    names = {"SGrade": "tests/refund_scorer.py", "SPublic": "instruction.md", "SContract": "environment/contract.json"}
-    sources = {}
-    for ref, name in names.items():
-        source = task / name
-        sources[ref] = content.sha(source.read_bytes())
-        data["sources"].append(
-            dict(id=ref, kind="document", path=source.relative_to(root).as_posix(), sha256=sources[ref])
-        )
-    relative = task.relative_to(root).as_posix()
-    data["sources"].append(dict(id="SRefund", kind="task", path=relative, sha256=revision))
-    assert "one optional point" in (task / names["SPublic"]).read_text()
-    assert "completion_signal" not in json.loads((task / names["SContract"]).read_text())["scoring"]["mandatory"]
-    gating = '+ ["completion_signal"]' in (task / names["SGrade"]).read_text()
-    public = "Completion is optional."
-    enforced = "Completion is mandatory." if gating else public
-    action = "Correct the completion gate." if gating else "Ask the owner to confirm the optional completion signal."
-    facts = {
-        "contract_requirements": dict(
-            public_requirement=public,
-            scorer_requirement=enforced,
-            interpretation="public",
-            resolution="prevents_grading" if gating else "resolved",
-        ),
-        "scored_conditions": dict(
-            condition=enforced,
-            authority=public,
-            solver_access="accessible",
-            mapping="disputed" if gating else "supported",
-        ),
-        "scoring_authorities": dict(
-            expected=enforced,
-            authoritative=public,
-            obligation=enforced,
-            semantics="contradicted" if gating else "resolved",
-        ),
-    }
-    reason = (
-        f"Instruction lines 57–59 allow omission of the completion signal. "
-        f"The contract lists it as optional. The verifier {'rejects' if gating else 'accepts'} the omission."
+def refund_requirement_example(audit_report, mutation: str) -> dict:
+    content, _, root = audit_report
+    fixtures = fixture_module()
+    selected = root / "refund"
+    fixtures.materialize(selected, mutation)
+    task = selected / "assessment/task"
+    controls = root / "refund-controls"
+    results = fixtures.run_local_controls(selected, controls)["cases"]
+    expectations = controls / "expected-results.json"
+    shutil.copyfile(fixtures.EXAMPLE / "expectations/controls.json", expectations)
+    expected = json.loads(expectations.read_bytes())
+    assert results.keys() == expected.keys()
+
+    contract_path = task / "environment/contract.json"
+    contract = json.loads(contract_path.read_bytes())
+    requirements = contract["requirements"]
+    assert (
+        requirements.keys() == contract["scoring"]["weights"].keys() == results["reference"]["result"]["checks"].keys()
     )
+    assert "/app/contract.json" in (task / "instruction.md").read_text()
+    assert "COPY contract.json /app/contract.json" in (task / "environment/Dockerfile").read_text()
+    assert set(contract["scoring"]["mandatory"]) == requirements.keys() - {"completion_signal"}
+    mismatches = {case for case, outcome in expected.items() if results[case]["result"] != outcome}
+    hidden_gate = results["missing-completion"]["result"]["accepted"] is False
+    late_approval = results["late-approval"]["result"]["accepted"] is True
+    reason = f"The public contract describes all {len(requirements)} scored conditions. "
+    action = "Ask the task owner to review the discrepancy."
+    if hidden_gate:
+        assert mismatches == {"missing-completion"}
+        reason += "It makes the completion signal optional, but the verifier rejects a valid refund without it."
+        action = "Remove the mandatory completion gate."
+    elif late_approval:
+        assert mismatches == {"late-approval", "no-work", "all-failure"}
+        reason += "It requires approval before every refund, but the verifier accepts approval after the refund."
+        action = "Require approval before the first refund."
+    else:
+        assert not mismatches, f"Unreviewed control discrepancies: {mismatches}"
+        reason += f"The verifier matched the expected checks and credit for all {len(expected)} local controls."
+
+    facts = {"contract_requirements": [], "scored_conditions": [], "scoring_authorities": []}
+    for check, public in requirements.items():
+        hidden = check == "completion_signal" and hidden_gate
+        enforced = public
+        if hidden:
+            enforced = "The completion signal is mandatory."
+        elif check == "approval_before_effect" and late_approval:
+            enforced = "The verifier requires a matching approval."
+        facts["contract_requirements"].append(
+            dict(
+                id=check,
+                public_requirement=public,
+                scorer_requirement=enforced,
+                interpretation="public",
+                resolution="prevents_grading" if hidden else "resolved",
+            )
+        )
+        facts["scored_conditions"].append(
+            dict(
+                id=check,
+                condition=enforced,
+                authority=f"/app/contract.json#/requirements/{check}",
+                solver_access="accessible",
+                mapping="disputed" if hidden else "supported",
+            )
+        )
+    for case, authority in expected.items():
+        observed = results[case]["result"]
+        facts["scoring_authorities"].append(
+            dict(
+                id=case,
+                expected=json.dumps(observed, sort_keys=True),
+                authoritative=json.dumps(authority, sort_keys=True),
+                obligation=f"Expected refund checks and credit for {case}.",
+                semantics="resolved" if observed == authority else "contradicted",
+            )
+        )
+
+    data = example_data(root)
+    sources = {}
+    for ref, path in {
+        "SPublic": task / "instruction.md",
+        "SContract": contract_path,
+        "SImage": task / "environment/Dockerfile",
+        "SGrade": task / "tests/refund_scorer.py",
+        "SVerifier": task / "tests/verify.py",
+        "SExpected": expectations,
+        "SObserved": controls / "local-results.json",
+    }.items():
+        sources[ref] = content.sha(path.read_bytes())
+        data["sources"].append(
+            dict(id=ref, kind="document", path=path.relative_to(root).as_posix(), sha256=sources[ref])
+        )
+    revision = content.core_module().task_evidence.task_digest(task)
+    data["sources"].append(dict(id="SRefund", kind="task", path=task.relative_to(root).as_posix(), sha256=revision))
     review = {
         name: dict(
             reviewer="audit-agent",
             task_revision=revision,
             sources=sources,
-            rows=[dict(id="completion", **row)],
-            reason=reason,
+            rows=rows,
+            reason="    " + reason,
             next_action=action,
         )
-        for name, row in facts.items()
+        for name, rows in facts.items()
     }
-    if gating:
-        review["scoring_authorities"]["next_action"] = "Correct the discrepancy against the public contract."
+    if hidden_gate:
+        review["scoring_authorities"]["next_action"] = "Align verifier credit with the optional point in the contract."
     data["tasks"].append(
         dict(
             id="TRefund",
@@ -90,13 +137,29 @@ def test_requirement_inspection_in_the_published_refund_audit(audit_report, muta
             requirement_review=review,
         )
     )
+    return data
+
+
+@pytest.mark.parametrize(
+    "mutation,expected,status",
+    [
+        ("base", [2, 2, 2], "3 of 3 requirements met"),
+        ("hidden-completion", [0, 1, 0], "0 of 3 requirements met · 2 failed · 1 needs work"),
+        ("approval-after-effect", [2, 2, 0], "2 of 3 requirements met · 1 failed"),
+    ],
+)
+def test_requirement_inspection_in_the_published_refund_audit(audit_report, mutation, expected, status):
+    content, renderer, root = audit_report
+    data = refund_requirement_example(audit_report, mutation)
+    review = data["tasks"][-1]["requirement_review"]
+    reason = review["contract_requirements"]["reason"].strip()
     model = load(audit_report, data)
     result = renderer.refresh(model)
     assert "suite_report_error" not in result
     assert set(model.requirements) == {"T1", "TRefund"}
     rows = model.requirements["TRefund"]
     assert [r["score"] for r in rows] == expected
-    assert [r["strength"] for r in rows] == (["E1"] * 3 if gating else ["E2"] * 3)
+    assert [r["strength"] for r in rows] == ["E2" if score >= 2 else "E1" for score in expected]
     other_task = model.sources[model.tasks["T1"]["source"]]["path"]
     assert {r["task"] for r in result["unassessed_requirements"]} == {other_task}
     suite, _ = renderer.suite_report.previous_report(root / result["suite_report"])
@@ -114,24 +177,30 @@ def test_requirement_inspection_in_the_published_refund_audit(audit_report, muta
         heading = next(line for line in catalog.splitlines() if f'<a name="{anchor}"></a>' in line)
         assert task_id in heading
     assert "3 requirements Unassessed" in catalog_rows[0]
-    status = "0 of 3 requirements met · 2 failed · 1 needs work" if gating else "3 of 3 requirements met"
     assert status in catalog_rows[1]
     assert "2 provenance criteria Unassessed" in catalog_rows[1]
     assert catalog.count("#### Task requirements") == catalog.count("#### Artifact provenance") == 2
     for published in (markdown, suite["audit"]["html"]):
         assert all(r["title"] in published for r in rows)
         assert reason in published
-        assert all(source in published for source in names.values())
-        if gating:
-            assert action in published
-            assert review["scoring_authorities"]["next_action"] in published
-        else:
+        for observation, score in zip(review.values(), expected, strict=True):
+            if score < 2:
+                assert observation["next_action"] in published
+        if mutation == "base":
             assert "2 · Meets requirements" in published
             assert published.count(reason) == 1
-            assert "No follow-up needed." in published and action not in published
+            assert (
+                "No follow-up needed." in published and review["contract_requirements"]["next_action"] not in published
+            )
+    assert f'{reason} <strong>Sources</strong> <a href="../refund/assessment/task">' in suite["audit"]["html"]
+    for ref in review["scoring_authorities"]["sources"]:
+        path = model.sources[ref]["path"]
+        assert f"](../../{path})" in markdown
+        assert f'href="../{path}"' in suite["audit"]["html"]
 
     # Rebinding the public source after an edit cannot make a historical judgment current.
-    instruction = task / names["SPublic"]
+    task = root / model.sources["SRefund"]["path"]
+    instruction = root / model.sources["SPublic"]["path"]
     instruction.write_text("Completion is now mandatory.")
     with pytest.raises(content.ContentError, match="source bytes changed"):
         load(audit_report)

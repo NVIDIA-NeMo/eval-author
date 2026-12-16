@@ -389,7 +389,7 @@ def assessment_table(model: content.Content, assessments: list[Assessment], *, r
         for indices in groups.values():
             criteria = ", ".join(rows[i][0] for i in indices) if len(groups) > 1 else f"all {len(rows)} criteria"
             _, _, strength, detail = rows[indices[0]]
-            lines.extend([f"**Evidence for {criteria} · {strength}**", "", detail, ""])
+            lines.extend([f"**Evidence for {criteria} · {strength}** — {detail.lstrip()}", ""])
         return lines
     return table("assessments", rows)
 
@@ -772,13 +772,14 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
     add([coverage_summary(model) + " " + prose(model, limits), ""], "summary[1]")
     unassessed = list(model.unassessed_requirements())
     if unassessed:
-        count = len({identifier for identifier, _ in unassessed})
-        total = len(model.tasks)
+        affected = {task_id for task_id, _ in unassessed}
+        count = len({model.tasks[task_id]["source"] for task_id in affected})
+        total = len({task["source"] for task in model.tasks.values()})
         example, row = unassessed[0]
         label = " ".join(display_text(model, model.tasks[example]["title"]).splitlines())
         link_to_example = md_link(label, "#" + rubric_anchor(example))
         catalog = layout.SECTIONS[4][1]
-        more = " · " + md_link(f"All actions in the {catalog}", anchor_target(catalog)) if count > 1 else ""
+        more = " · " + md_link(f"All actions in the {catalog}", anchor_target(catalog)) if len(affected) > 1 else ""
         add(
             [
                 f"**{count} of {total} {'task' if total == 1 else 'tasks'} {'has' if count == 1 else 'have'} Unassessed requirements.** "

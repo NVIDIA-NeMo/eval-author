@@ -44,9 +44,13 @@ tr.highlight td{background:#f6fbe9;transition:background .6s}tr.highlight td:fir
 #audit-body .audit-rubric-detail>td{border-left:3px solid #76b900;background:#f7faf4;padding:8px 20px 16px}
 #audit-body .audit-rubric-detail table{display:table}#audit-body .audit-rubric-detail th,#audit-body .audit-rubric-detail td{min-width:0}
 #audit-body .audit-rubric-detail :is(th,td):is(:nth-child(2),:nth-child(3)){min-width:15ch;overflow-wrap:normal}
-@media(max-width:760px){#audit-body .audit-task-catalog,#audit-body .audit-task-catalog>tbody,#audit-body .audit-task-catalog>tbody>tr,#audit-body .audit-task-catalog>tbody>tr>td{display:block}#audit-body .audit-task-catalog>thead{display:none}#audit-body .audit-task-catalog td[data-label]{border-bottom:0;padding:5px 10px}#audit-body .audit-task-catalog td[data-label]::before{content:attr(data-label);display:block;font-size:12px;font-weight:600;color:#65736b}}
-@media(max-width:760px){#audit-body .audit-rubric-detail table{display:block}#audit-body .audit-rubric-detail :is(th,td):first-child{min-width:17ch}#audit-body .audit-rubric-detail :is(th,td):last-child{min-width:32ch}}
-@media print{#audit-body .audit-task-catalog>tbody>.audit-rubric-detail[hidden]{display:table-row!important}}
+@media screen and (max-width:760px){#audit-body .audit-task-catalog,#audit-body .audit-task-catalog>tbody,#audit-body .audit-task-catalog>tbody>tr,#audit-body .audit-task-catalog>tbody>tr>td{display:block}#audit-body .audit-task-catalog>thead{display:none}#audit-body .audit-task-catalog td[data-label]{border-bottom:0;padding:5px 10px}#audit-body .audit-task-catalog td[data-label]::before{content:attr(data-label);display:block;font-size:12px;font-weight:600;color:#65736b}}
+@media screen and (max-width:760px){#audit-body .audit-rubric-detail table{display:block}#audit-body .audit-rubric-detail :is(th,td):first-child{min-width:17ch}#audit-body .audit-rubric-detail :is(th,td):last-child{min-width:32ch}}
+@media print{
+  #audit-body .audit-task-catalog>tbody>.audit-rubric-detail[hidden]{display:table-row!important}
+  #audit-body .audit-task-catalog details::details-content{content-visibility:visible}
+  #audit-body .audit-rubric-detail :is(th,td):first-child{overflow-wrap:normal}
+}
 #audit-body h1:target,#audit-body h2:target,#audit-body h3:target,#audit-body h4:target{background:#f6fbe9}
 @media(max-width:1100px){header{flex-wrap:wrap}nav{width:100%;flex-wrap:wrap;gap:12px}}@media(max-width:650px){header,main{padding:18px}h1{font-size:26px}.section-header{align-items:stretch;flex-direction:column}#search{width:100%}}
 @media print{nav,#search,#settings,dialog{display:none!important}[role=tabpanel]{display:block!important}body{background:white}}
@@ -74,13 +78,13 @@ const byId=id=>document.getElementById(id);
 function element(tag,text,className){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node;}
 const tabs=[...document.querySelectorAll('[role=tab]')];let lastContentTab=tabs[0];
 function activate(tab,focus=false,updateURL=true){if(tab.id!=='tab-settings')lastContentTab=tab;for(const item of tabs){const active=item===tab;item.setAttribute('aria-selected',String(active));item.tabIndex=active?0:-1;byId(item.getAttribute('aria-controls')).hidden=!active;}const hash='#'+tab.getAttribute('aria-controls');if(updateURL&&location.hash!==hash)history.pushState(null,'',hash);if(focus)tab.focus();}
-function reveal(target){if(!target)return;target.scrollIntoView({block:'center'});if(target.tagName==='TR'){target.classList.add('highlight');setTimeout(()=>target.classList.remove('highlight'),2400);}}
+function reveal(target,block='center'){if(!target)return;target.scrollIntoView({block});if(target.tagName==='TR'){target.classList.add('highlight');setTimeout(()=>target.classList.remove('highlight'),2400);}}
 // Deep links from the Audit tab: #task:<id>, #run:<path>, and #audit-<heading>.
 function fromURL(){
   const hash=location.hash;let key='';try{key=decodeURIComponent(hash.slice(hash.indexOf(':')+1));}catch(_){}
   if(hash.startsWith('#task:')){activate(byId('tab-cases'),false,false);if(byId('search').value){byId('search').value='';drawCases();}reveal([...document.querySelectorAll('#case-tables tr[data-task]')].find(row=>row.dataset.task===key));return;}
   if(hash.startsWith('#run:')){activate(byId('tab-runs'),false,false);const row=[...document.querySelectorAll('#runs tr[data-path]')].find(item=>item.dataset.path===key);if(row&&row.closest('details'))row.closest('details').open=true;reveal(row);return;}
-  if(hash.startsWith('#audit-')){activate(byId('tab-audit'),false,false);let id=hash.slice(1);try{id=decodeURIComponent(id);}catch(_){}const target=byId(id);const panel=target?.closest('tr.audit-rubric-detail');if(panel)showAuditRubric(panel);reveal(target);return;}
+  if(hash.startsWith('#audit-')){activate(byId('tab-audit'),false,false);let id=hash.slice(1);try{id=decodeURIComponent(id);}catch(_){}const target=byId(id);const panel=target?.closest('tr.audit-rubric-detail');if(panel)showAuditRubric(panel);reveal(target,panel?'start':'center');return;}
   activate(tabs.find(t=>'#'+t.getAttribute('aria-controls')===hash)||tabs[0],false,false);
 }
 addEventListener('hashchange',fromURL);

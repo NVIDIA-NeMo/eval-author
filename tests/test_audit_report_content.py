@@ -206,6 +206,15 @@ def test_summary_holds_coverage_history_then_advisories_before_key_findings(audi
     assert "\n  - Proposed task: Supply a source without an answer" in key
 
 
+def test_summary_counts_task_sources_consistently_with_the_findings_handoff(audit_report):
+    _, renderer, root = audit_report
+    data = example_data(root)
+    data["tasks"].append(dict(data["tasks"][0], id="TAlias", run_ids=[]))
+    model = load(audit_report, data)
+    assert len({row["task"] for row in model.result()["unassessed_requirements"]}) == 1
+    assert "1 of 1 task has Unassessed requirements" in renderer.build(model)[0]
+
+
 def test_coverage_task_column_retains_intended_mappings_before_measurement(audit_report):
     _, renderer, _ = audit_report
     report = renderer.render(load(audit_report))[0].decode()
