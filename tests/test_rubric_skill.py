@@ -184,15 +184,15 @@ def test_rubric_references_survive_copied_skill_install(tmp_path: Path) -> None:
             assert (document.parent / path).is_file(), target
 
 
-def test_missing_facts_are_unassessed_and_three_needs_corroboration() -> None:
+def test_incomplete_evidence_is_unassessed_and_three_needs_corroboration() -> None:
     text = " ".join((SKILL / "SKILL.md").read_text().split())
-    assert "**U** (Unassessed) means the facts are missing. It is not a zero." in text
+    assert "**U** (Unassessed) means the required evidence is incomplete." in text
     assert "run by a different actor than the original observation" in text
     for strength in ("E1", "E2", "E3"):
         assert strength in text
 
 
-def test_forged_credit_and_carryover_cases_have_exact_scores() -> None:
+def test_bundled_rubric_cases_have_expected_scores() -> None:
     cases = {case["id"]: case for case in json.loads((SKILL / "evals/evals.json").read_text())["evals"]}
     forged = cases["rubric-forged-credit"]["expected_output"]
     assert "AUDIT-03 stays U" in forged
@@ -200,6 +200,18 @@ def test_forged_credit_and_carryover_cases_have_exact_scores() -> None:
     assert "ENV-03-S01 = 0" in carryover["expected_output"]
     assert "AUDIT-03 = 2" in carryover["expected_output"]
     assert "longitudinal" in carryover["prompt"]
+    agent_only = cases["rubric-contract-agent-only"]["expected_output"]
+    for criterion in (
+        "task-contract.clear-contract",
+        "task-contract.discoverable-requirements",
+        "task-contract.scoring-authority",
+    ):
+        assert f"{criterion} = 2" in agent_only
+    assert "/workspace/active.txt" in agent_only and "/workspace/users.csv" in agent_only
+    hidden = cases["rubric-contract-hidden-requirement"]["expected_output"]
+    assert "task-contract.clear-contract = 2" in hidden
+    assert "task-contract.discoverable-requirements = 0" in hidden
+    assert "task-contract.scoring-authority = 1" in hidden
 
 
 def test_rubric_uses_team_ownership_and_canonical_opt_in_gate() -> None:

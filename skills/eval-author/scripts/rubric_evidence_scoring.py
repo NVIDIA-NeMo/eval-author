@@ -38,11 +38,12 @@ must be success, failure, or null. Arbitrary equal text is rejected. Completed,
 same-revision failures lower acceptance (confirmed defect outcomes to zero);
 unrun/error/other-revision controls neither corroborate nor establish defects.
 
-Both scopes apply the same criterion predicates. A score of 2 needs the
-criterion's observed facts; 3 also needs completed corroborating controls by a
-different actor. Simulated rows get E1; recorded rows get E2, or E3 when
-corroborated. Facts are content-bound to selected artifacts; reviewer identities
-are recorded, not authenticated.
+Both scopes apply the same anchor predicates. Current cited observations can
+establish a task-contract score of 2. Level 3 also requires independent
+corroborating controls. See the task-contract reference for optional human
+decisions and evidence strength. Facts are
+content-bound to selected artifacts; reviewer identities are recorded, not
+authenticated.
 """
 
 from __future__ import annotations
@@ -54,7 +55,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, TypedDict
 
-from eval_author_shared.task_evidence import loads, task_digest
+from eval_author_shared.task_evidence import IGNORED, loads, task_digest
 from rubric_identity import MAX_FILES, MAX_TOTAL_BYTES, SelectedAccess, read_selected
 from rubric_identity import text as _text
 
@@ -212,6 +213,12 @@ FACT_POLICIES.update(
         },
     }
 )
+
+TASK_CONTRACT_ADJUDICATION = {
+    "task-contract.clear-contract": ("contract_requirements", "human-review"),
+    "task-contract.discoverable-requirements": ("scored_conditions", "llm-judge"),
+    "task-contract.scoring-authority": ("scoring_authorities", "human-review"),
+}
 
 ROBUSTNESS_POLICIES = {
     "provenance.task-artifact-access": ("inventory_reconstruction", ("inventory",)),
@@ -561,6 +568,15 @@ def _object(value: Any, keys: set[str]) -> dict[str, Any]:
     return value
 
 
+def _subject_covers(path: str, task_path: str, native_tree: bool) -> bool:
+    if path == task_path:
+        return True
+    support = Path(path)
+    return (
+        native_tree and support.is_relative_to(task_path) and IGNORED.isdisjoint(support.relative_to(task_path).parts)
+    )
+
+
 class UnavailableEvidenceError(ValueError):
     pass
 
@@ -636,9 +652,14 @@ class EvidenceReader:
             raise ValueError("evidence content binding mismatch")
         return value
 
-    def support(self, reference: Any) -> dict[str, Any]:
+    def support(self, reference: Any, *, recorded_bindings: dict[str, Any] | None = None) -> dict[str, Any]:
         ref = _object(reference, {"artifact_id", "pointer", "digest"})
         ident = ref["artifact_id"]
+        if recorded_bindings is not None and ident in recorded_bindings:
+            self._bound_bytes(ident)
+            record = self.records[ident]
+            if recorded_bindings[ident] != {"path": record["path"], "digest": record["digest"]}:
+                raise UnavailableEvidenceError("cited source changed since the observation")
         if ref["pointer"] is None:
             value = self._bound_bytes(ident)
             if ref["digest"] != self.records[ident]["digest"]:
@@ -648,6 +669,28 @@ class EvidenceReader:
         if value in (None, b"", "", [], {}):
             raise ValueError("empty underlying evidence")
         return self.records[ident]
+
+    def decision_actor(self, ident: str, subject: dict[str, Any], definitions: str) -> str | None:
+        try:
+            decision = self.document(ident)
+        except ValueError:
+            return None
+        if (
+            not isinstance(decision, dict)
+            or decision.get("schema") != "rubric-fact-source-v1"
+            or decision.get("subject") != subject
+            or decision.get("definitions_digest") != definitions
+        ):
+            return None
+        provenance = decision.get("provenance")
+        if (
+            isinstance(provenance, dict)
+            and provenance.get("kind") == "human"
+            and provenance.get("activity") == "review"
+            and _text(provenance.get("actor_id"))
+        ):
+            return provenance["actor_id"]
+        return None
 
     def revalidate(self) -> None:
         for ident, original in self.raw.items():
@@ -1011,7 +1054,9 @@ def _derive(ident: str, facts: dict[str, Any]) -> int | None:
     return None
 
 
-def score_criterion(ident: str, facts: dict[str, Any], *, simulated: bool = False) -> tuple[int | None, str | None]:
+def score_criterion(
+    ident: str, facts: dict[str, Any], *, simulated: bool = False, primary_actor: str | None = None
+) -> tuple[int | None, str | None]:
     for name, value in facts.items():
         _validate_fact(value, FACT_POLICIES[ident][name])
     candidate = _derive(ident, facts)
@@ -1043,6 +1088,7 @@ def score_criterion(ident: str, facts: dict[str, Any], *, simulated: bool = Fals
             r["observed"] == ROBUSTNESS_OUTCOMES[ident][r["role"]][0]
             and r["execution"] == "completed"
             and r["scope"] == "same-task-revision"
+            and r["corroborating_actor"] != primary_actor
             and (
                 ident in ("provenance.comparison-fairness", "provenance.evidence-revision-consistency")
                 or r["original_actor"] != r["corroborating_actor"]
@@ -1051,9 +1097,10 @@ def score_criterion(ident: str, facts: dict[str, Any], *, simulated: bool = Fals
         )
     ):
         candidate = 3
+    task_contract = ident in TASK_CONTRACT_ADJUDICATION
     strength = None
     if candidate is not None:
-        strength = "E1" if simulated else "E2"
+        strength = "E1" if simulated or (task_contract and candidate in (0, 1)) else "E2"
         if (
             not simulated
             and candidate == 3
@@ -1097,6 +1144,7 @@ def assess_evidence(
     scope = packet["assessment_scope"]
     if scope not in ("recorded-evidence-assessment", "synthetic-scoring-demonstration"):
         raise ValueError("invalid assessment scope")
+    synthetic = scope == "synthetic-scoring-demonstration"
     subject = _object(packet["subject"], {"artifact_id", "digest"})
     task = reader.records.get(subject["artifact_id"], {})
     if task_tree is None:
@@ -1128,22 +1176,34 @@ def assess_evidence(
         if not isinstance(item["facts"], dict) or item["facts"].keys() - FACT_POLICIES.get(ident, {}).keys():
             raise ValueError("unknown criterion fact")
         facts: dict[str, Any] = {}
-        fact_results = []
+        fact_results: list[dict[str, Any]] = []
+        adjudication = TASK_CONTRACT_ADJUDICATION.get(ident)
+        primary_actor = None
+        decision_actors: set[str | None] = set()
+        human_review = False
+        stale_observation = False
         for name, record in item["facts"].items():
             _object(record, {"basis", "source", "support"})
             if record["basis"] not in ("recorded_judgment", "json_observation"):
                 raise ValueError("unsupported fact basis")
-            value = reader.reference(record["source"])
-            source = _object(
-                reader.document(record["source"]["artifact_id"]),
-                {
-                    "schema",
-                    "subject",
-                    "definitions_digest",
-                    "provenance",
-                    "facts",
-                },
-            )
+            recorded_requirement = bool(adjudication) and not synthetic
+            primary = bool(adjudication and name == adjudication[0])
+            control = recorded_requirement and not primary
+            try:
+                value = reader.reference(record["source"])
+            except UnavailableEvidenceError:
+                if control:
+                    continue
+                raise
+            source_role = reader.records[record["source"]["artifact_id"]].get("role")
+            source = reader.document(record["source"]["artifact_id"])
+            source_fields = {"schema", "subject", "definitions_digest", "provenance", "facts"}
+            if (source_role == "decision" or not synthetic) and isinstance(source, dict) and "bindings" in source:
+                source_fields.add("bindings")
+            source = _object(source, source_fields)
+            bindings = source.get("bindings", {})
+            if not isinstance(bindings, dict):
+                raise ValueError("invalid fact source bindings")
             if (
                 source["schema"] != "rubric-fact-source-v1"
                 or source["subject"] != subject
@@ -1168,14 +1228,59 @@ def assess_evidence(
                 raise ValueError("missing underlying evidence")
             if record["source"]["pointer"] != "/facts/" + name:
                 raise ValueError("fact source pointer does not name the selected fact")
+            retained = bindings.get(name, {})
+            if recorded_requirement and not isinstance(retained, dict):
+                raise ValueError("invalid fact source bindings")
+            support_bindings = {}
+            support_complete = True
             for support in record["support"]:
-                support_record = reader.support(support)
+                try:
+                    support_record = reader.support(
+                        support, recorded_bindings=retained if recorded_requirement else None
+                    )
+                except UnavailableEvidenceError:
+                    if not recorded_requirement:
+                        raise
+                    support_complete = False
+                    continue
                 if any(
                     support_record["path"] == reader.records[ident]["path"]
                     or support_record["digest"] == reader.records[ident]["digest"]
                     for ident in (record["source"]["artifact_id"], selector["artifact_id"])
                 ):
                     raise ValueError("fact assertion cannot support itself")
+                support_bindings[support["artifact_id"]] = {
+                    "path": support_record["path"],
+                    "digest": support_record["digest"],
+                }
+            if recorded_requirement and value:
+                decision = (
+                    primary
+                    and source_role == "decision"
+                    and record["basis"] == "recorded_judgment"
+                    and provenance["kind"] == "human"
+                    and provenance["activity"] == "review"
+                )
+                required = {
+                    artifact_id: binding
+                    for artifact_id, binding in support_bindings.items()
+                    if decision
+                    or artifact_id in retained
+                    or not _subject_covers(binding["path"], task["path"], task_tree is not None)
+                }
+                if not support_complete or retained != required:
+                    _validate_fact(value, FACT_POLICIES[ident][name])
+                    if primary:
+                        stale_observation = True
+                    continue
+                if primary:
+                    primary_actor = provenance["actor_id"]
+                    human_review = decision
+                    decision_actors = {
+                        reader.decision_actor(artifact_id, subject, digest)
+                        for artifact_id in support_bindings
+                        if reader.records[artifact_id].get("role") == "decision"
+                    }
             facts[name] = value
             fact_results.append(
                 {
@@ -1187,8 +1292,18 @@ def assess_evidence(
                     "provenance": provenance,
                 }
             )
-        synthetic = scope == "synthetic-scoring-demonstration"
-        score, strength = score_criterion(ident, facts, simulated=synthetic)
+        score, strength = score_criterion(ident, facts, simulated=synthetic, primary_actor=primary_actor)
+        if score == 3 and decision_actors:
+            controls = facts[ROBUSTNESS_POLICIES[ident][0]]
+            if None in decision_actors or any(
+                control["corroborating_actor"] in decision_actors for control in controls
+            ):
+                score, strength = 2, "E2"
+        gaps = []
+        if stale_observation and score is None:
+            gaps.append("Recheck the grading condition against the current sources and record their paths and digests.")
+        elif score is None:
+            gaps.append("Required facts are missing; no anchor applies.")
         row = rows[ident]
         row.update(
             status="ASSESSED" if score is not None else "NOT_ASSESSED",
@@ -1222,18 +1337,46 @@ def assess_evidence(
                 subject["artifact_id"],
                 *sorted({f["source"]["artifact_id"] for f in fact_results}),
             ],
-            remaining_gaps=[] if score is not None else ["Required facts are missing; no anchor applies."],
+            remaining_gaps=gaps,
         )
         row["limitations"].append(
             "Simulated evidence."
             if synthetic
             else "Facts are content-bound to selected artifacts; recorded reviewer identities are not authenticated."
         )
+        check_facts = {}
+        if adjudication and not synthetic:
+            for fact in fact_results:
+                if not fact["value"]:
+                    continue
+                if fact["name"] == adjudication[0]:
+                    check_facts["deterministic"] = fact
+                    if human_review:
+                        check_facts["human_review"] = fact
+                    elif fact["provenance"]["kind"] == "agent" and fact["provenance"]["activity"] == "review":
+                        check_facts["llm_as_judge"] = fact
+                elif fact["name"] == ROBUSTNESS_POLICIES[ident][0] and any(
+                    control["execution"] == "completed"
+                    and control["scope"] == "same-task-revision"
+                    and control["observed"]
+                    for control in fact["value"]
+                ):
+                    check_facts["probe"] = fact
         for check in row["check_results"]:
+            refs = row["evidence_refs"] if fact_results else []
+            if adjudication and not synthetic:
+                if human_review and check["check_id"] == f"{ident}.{adjudication[1]}":
+                    check["method"] = "human_review"
+                fact = check_facts.get(check["method"])
+                refs = (
+                    list(dict.fromkeys(ref["artifact_id"] for ref in [fact["source"], *fact["support"]]))
+                    if fact
+                    else []
+                )
             check.update(
-                outcome="RECORDED" if fact_results else "NOT_ASSESSED",
+                outcome="RECORDED" if refs else "NOT_ASSESSED",
                 execution_state="NOT_RUN",
-                evidence_refs=row["evidence_refs"],
+                evidence_refs=refs,
             )
     reader.revalidate()
     if task_tree is not None and task_digest(task_tree[0]) != task_tree[1]:

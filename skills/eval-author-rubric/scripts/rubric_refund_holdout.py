@@ -314,7 +314,6 @@ def validate(
             "Accept actual procedural separation and disclosed prior exposure for the exact criterion scope.",
             "Retain and resolve any expected/actual disagreement without rewriting the frozen expectation.",
             "Establish all lower-anchor checks with their own admitted sources.",
-            "Obtain canonical human adjudication for contract criteria.",
             "Integrate this owning validator through the ordinary combined selection and replay path.",
         ],
         "evidence_refs": [{"path": p, "digest": d} for p, d in sorted(panel.evidence.items())],
