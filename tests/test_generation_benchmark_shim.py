@@ -142,6 +142,7 @@ def test_shim_refuses_a_harbor_version_other_than_0_24_0(capsys, monkeypatch, fo
         ["--version"],
         ["--help"],
         ["version"],
+        ["trial", "--help"],
         ["trial", "start", "--help"],
         ["run", "-h"],
         ["jobs", "start", "--help"],
@@ -149,6 +150,7 @@ def test_shim_refuses_a_harbor_version_other_than_0_24_0(capsys, monkeypatch, fo
         ["check", "x", "-h"],
         ["version", "tag", "--help"],
         ["task", "init", "demo/x"],
+        ["task", "init", "--help"],
         ["tasks", "init", "demo/x"],
         ["init", "x"],
     ],
@@ -156,6 +158,24 @@ def test_shim_refuses_a_harbor_version_other_than_0_24_0(capsys, monkeypatch, fo
 def test_help_version_and_local_task_commands_pass_through(capsys, args: list[str], harbor_0_24_0) -> None:
     assert harbor_shim.main(args) == 0
     assert harbor_0_24_0 == [args]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["run", "-p", "t", "-a", "claude-code", "--mounts-json", "[...]", "--job-name", "--help"],
+        ["trial", "start", "-p", "t", "-a", "x", "--allow-environment-host", "--trial-name", "-h"],
+        ["run", "-p", "t", "-a", "oracle", "--job-name", "--help"],
+        ["run", "--help", "--mounts-json", "[...]"],
+        ["check", "--model", "--help"],
+    ],
+)
+def test_help_as_option_value_or_after_disallowed_flag_does_not_passthrough(
+    capsys, args: list[str], harbor_0_24_0
+) -> None:
+    code, _err = run_shim(capsys, *args)
+    assert code == 2
+    assert harbor_0_24_0 == []
 
 
 @pytest.mark.parametrize(
@@ -254,35 +274,125 @@ def test_shim_runs_a_job_and_reports_a_failed_run(capsys, sidecar, tmp_path: Pat
     assert code == 1 and "failed" in err
 
 
-def test_script_control_sends_the_private_script_as_control_script(capsys, sidecar, tmp_path: Path) -> None:
+def test_script_control_sends_the_private_script_from_flat_and_workspace_layouts(
+    capsys, sidecar, tmp_path: Path
+) -> None:
     _server, runner = sidecar
-    task = make_task(tmp_path / "client")
-    (task / "private").mkdir()
-    (task / "private" / "incorrect.sh").write_bytes(CONTROL_SCRIPT)
-    trials = tmp_path / "client" / "trials"
+    # Flat layout: <task>/private/incorrect.sh
+    flat_task = make_task(tmp_path / "client-flat")
+    (flat_task / "private").mkdir()
+    (flat_task / "private" / "incorrect.sh").write_bytes(CONTROL_SCRIPT)
+    trials = tmp_path / "client-flat" / "trials"
     code, err = run_shim(
         capsys,
         "trial",
         "start",
         "-p",
-        str(task),
+        str(flat_task),
         "-a",
         SCRIPT_CONTROL_IMPORT_PATH,
         "--trial-name",
-        "s",
+        "s-flat",
         "--trials-dir",
         str(trials),
     )
     assert code == 0, err
     assert Path(runner.runs[0].agent_config.kwargs["script_path"]).read_bytes() == CONTROL_SCRIPT
 
+    # Workspace layout: <dir>/task + <dir>/private/incorrect.sh
+    workspace_root = tmp_path / "client-workspace" / "ws-task"
+    ws_task = make_task(workspace_root, "task")
+    ws_script = b"#!/bin/sh\necho workspace-wrong\n"
+    (workspace_root / "private").mkdir()
+    (workspace_root / "private" / "incorrect.sh").write_bytes(ws_script)
+    ws_jobs = tmp_path / "client-workspace" / "jobs"
+    code, err = run_shim(
+        capsys,
+        "run",
+        "-p",
+        str(ws_task),
+        "-a",
+        SCRIPT_CONTROL_IMPORT_PATH,
+        "--job-name",
+        "s-ws",
+        "-o",
+        str(ws_jobs),
+    )
+    assert code == 0, err
+    assert Path(runner.runs[1].agent_config.kwargs["script_path"]).read_bytes() == ws_script
+    assert not (runner.runs[1].task_dir / "private").exists()
 
-def test_script_control_without_a_private_script_fails_before_the_sidecar(capsys, sidecar, tmp_path: Path) -> None:
+
+def test_script_control_rejects_missing_empty_and_symlink_scripts(capsys, sidecar, tmp_path: Path) -> None:
     _server, runner = sidecar
-    task = make_task(tmp_path / "client")
+    task = make_task(tmp_path / "missing")
     code, err = run_shim(capsys, "trial", "start", "-p", str(task), "-a", SCRIPT_CONTROL_IMPORT_PATH)
     assert code == 2 and "needs a nonempty regular file" in err
+
+    # Empty file and symlink in flat layout.
+    (task / "private").mkdir()
+    (task / "private" / "incorrect.sh").write_bytes(b"")
+    code, err = run_shim(capsys, "trial", "start", "-p", str(task), "-a", SCRIPT_CONTROL_IMPORT_PATH)
+    assert code == 2 and "needs a nonempty regular file" in err
+    (task / "private" / "incorrect.sh").unlink()
+    real_script = tmp_path / "real.sh"
+    real_script.write_bytes(CONTROL_SCRIPT)
+    (task / "private" / "incorrect.sh").symlink_to(real_script)
+    code, err = run_shim(capsys, "trial", "start", "-p", str(task), "-a", SCRIPT_CONTROL_IMPORT_PATH)
+    assert code == 2 and "needs a nonempty regular file" in err
+
+    # Empty file and symlink in workspace layout (<dir>/task + <dir>/private/incorrect.sh).
+    ws_root = tmp_path / "ws-bad"
+    ws_task = make_task(ws_root, "task")
+    (ws_root / "private").mkdir()
+    (ws_root / "private" / "incorrect.sh").write_bytes(b"")
+    code, err = run_shim(capsys, "trial", "start", "-p", str(ws_task), "-a", SCRIPT_CONTROL_IMPORT_PATH)
+    assert code == 2 and "needs a nonempty regular file" in err
+    (ws_root / "private" / "incorrect.sh").unlink()
+    (ws_root / "private" / "incorrect.sh").symlink_to(real_script)
+    code, err = run_shim(capsys, "trial", "start", "-p", str(ws_task), "-a", SCRIPT_CONTROL_IMPORT_PATH)
+    assert code == 2 and "needs a nonempty regular file" in err
     assert runner.runs == []
+
+
+class SymlinkArtifactHarbor(FakeHarbor):
+    """Creates a symlink under agent/ so artifact packaging fails and /artifacts returns 404."""
+
+    def __call__(self, run) -> int:
+        exit_code = super().__call__(run)
+        (run.output_dir / run.name / "agent" / "bad-link").symlink_to("/etc/passwd")
+        return exit_code
+
+
+def test_shim_prints_sidecar_error_when_failed_job_has_no_artifacts(
+    capsys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent, config = smoke_agent()
+    server = HarborSidecar(
+        agent, config, host="127.0.0.1", harbor_runner=SymlinkArtifactHarbor(), work_root=tmp_path
+    ).start()
+    try:
+        monkeypatch.setenv(harbor_shim.URL_ENV, server.url)
+        monkeypatch.setenv(harbor_shim.TOKEN_ENV, server.token)
+        task = make_task(tmp_path / "client")
+        trials = tmp_path / "client" / "trials"
+        code, err = run_shim(
+            capsys,
+            "trial",
+            "start",
+            "-p",
+            str(task),
+            "-a",
+            "oracle",
+            "--trial-name",
+            "bad",
+            "--trials-dir",
+            str(trials),
+        )
+        assert code == 1
+        assert "sidecar error:" in err and "cannot package artifacts" in err and "symlinks" in err
+    finally:
+        server.stop(timeout=5)
 
 
 def test_shim_reports_a_sidecar_rejection(capsys, sidecar, tmp_path: Path) -> None:
