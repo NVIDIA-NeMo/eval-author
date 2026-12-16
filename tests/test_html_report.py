@@ -701,6 +701,13 @@ assert.deepEqual(taskRows.map(row=>row.dataset.task),['org/refund']);
 const cells=taskRows[0].children.map(cell=>cell.children[0]?cell.children[0].textContent:cell.textContent);
 assert.deepEqual(cells,['org/refund','User Simulation','1','0','0.65','0.55']);
 assert.equal(taskRows[0].children[4].children[0].route,'jobs/baseline/trials/two');
+// Two tasks that share a name stay separate rows, and an unverified run shows no scores or mean.
+const twin=structuredClone(input.data.runs[0]);
+twin.attempts[2].task_path='tasks/second/refund';twin.status='unverified';
+context.twin=twin;vm.runInContext('showRun(twin);',context);
+const twinRows=descendants(ids['run-detail']).filter(n=>n.tag==='tr'&&n.dataset.task);
+assert.deepEqual(twinRows.map(row=>row.dataset.task),['org/refund (.eval-author/tasks/refund synthetic-ch)','org/refund (tasks/second/refund synthetic-ch)']);
+assert.deepEqual(twinRows[1].children.map(cell=>cell.textContent).slice(2),['Inventory unverified','','—']);
 vm.runInContext('showRun(null);',context);
 assert.equal(ids['run-list'].hidden,false);
 assert.equal(ids['run-detail'].children.length,0);
@@ -755,6 +762,17 @@ def test_markdown_lists_each_task_and_trial_score_from_the_job_alone(tmp_path):
     assert "| Task | Interaction | Trial 1 | Trial 2 |" in results
     assert "| org/refund | Not recorded | 1 | error |" in results
     assert "| org/track | Single Turn | 0 |  |" in results
+    # Two tasks that share a name stay separate rows, labelled by their retained path.
+    write(tmp_path, path + "/two/result.json", {**other, "task_id": {"path": "tasks/second/refund"}})
+    report.refresh(tmp_path)
+    results = markdown_report(tmp_path, "runs").split("## Task results by job")[1]
+    assert r"| org/refund \(.eval-author/tasks/refund synthetic-ch\) | Not recorded | 1 |" in results
+    assert r"| org/refund \(tasks/second/refund synthetic-ch\) | Not recorded | 0 |" in results
+    # A run the latest scan could not verify keeps its rows but shows no retained score.
+    report.refresh(tmp_path, max_entries=1)
+    results = markdown_report(tmp_path, "runs").split("## Task results by job")[1]
+    assert "| org/track | Single Turn | Inventory unverified |" in results
+    assert "| 1 |" not in results and "| 0 |" not in results
 
 
 def test_markdown_individual_attempts_mirrors_the_separate_html_section(tmp_path):

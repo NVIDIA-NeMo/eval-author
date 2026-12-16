@@ -141,7 +141,7 @@ def _selected_job(config_path: Path, *, suite: bool = False) -> dict[str, Any]:
 
 
 def _configure_user(data: dict[str, Any], output_dir: Path | None) -> None:
-    """Reject existing simulator overrides, then bind the generated inputs when there is an output directory."""
+    # Rejects existing simulator overrides, then binds the generated inputs when there is an output directory.
     from harbor.bridges.acp import ACPBridgeKwargs
 
     user = data["user_agent"]
@@ -240,7 +240,7 @@ def _snapshot_input(path: Path, snapshots: dict[str, str]) -> None:
 
 
 def _validate_task(native: JobConfig, selected: TaskConfig) -> Path:
-    """Check one selected task against the bridge's limits and return its directory."""
+    # Checks one selected task against the bridge's limits and returns its directory.
     from harbor.agents.factory import AgentFactory
     from harbor.models.task.task import Task
 
@@ -267,11 +267,9 @@ def _validate_task(native: JobConfig, selected: TaskConfig) -> Path:
 
 
 def check(config_path: Path) -> TranslationResult:
-    """Bind a suite config that the structured customer runs as one job, without generating files.
-
-    Harbor applies one user-agent configuration to every task in a job. The structured
-    customer reads each trial's own user-sim.yaml, so the config needs no per-task inputs.
-    """
+    # Binds a suite config that the structured customer runs as one job, without generating files.
+    # Harbor applies one user-agent configuration to every task in a job. The structured
+    # customer reads each trial's own user-sim.yaml, so the config needs no per-task inputs.
     try:
         require_supported("harbor", "authoring", version("harbor"))
     except RuntimePolicyError as error:

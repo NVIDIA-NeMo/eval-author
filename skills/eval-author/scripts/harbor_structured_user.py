@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""A Harbor customer that sends a task's request, its fixed script, or model-chosen scenario messages."""
+"""Harbor customer for a task's request, fixed script, or scenario messages."""
 
 from __future__ import annotations
 
@@ -72,7 +72,7 @@ class UserScript:
 
 
 def load_script(path: Path) -> UserScript:
-    """Load a Scripted Multi-step task's fixed customer messages."""
+    # A Scripted Multi-step task's fixed customer messages.
     with path.open("rb") as source:
         data = source.read(MAX_SCENARIO_BYTES + 1)
     if len(data) > MAX_SCENARIO_BYTES:

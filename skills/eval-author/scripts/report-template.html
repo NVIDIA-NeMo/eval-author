@@ -295,20 +295,28 @@ function attemptScore(attempt,key){
   if(attempt.execution!=='completed')return 'pending';
   return key in attempt.rewards?String(Number(attempt.rewards[key].toPrecision(6))):'unscored';
 }
-// One row per task from the run's retained attempts, in start order. Task folders are not consulted.
+// One row per retained task identity, attempts in start order. Task folders are not consulted.
+// A name is a display label that distinct tasks can share, so the path and checksum join the key.
 function taskResults(run){
-  const tasks=new Map();
+  const tasks=new Map(),shared=new Map();
   const attempts=[...run.attempts].sort((a,b)=>(a.started_at||'').localeCompare(b.started_at||'')||a.path.localeCompare(b.path));
-  for(const attempt of attempts){const name=attempt.task_name||attempt.task_path||'Task not recorded';if(!tasks.has(name))tasks.set(name,[]);tasks.get(name).push(attempt);}
-  return [...tasks].sort((a,b)=>a[0].localeCompare(b[0]));
+  for(const attempt of attempts){
+    const name=attempt.task_name||attempt.task_path||'Task not recorded',source=[attempt.task_path,(attempt.task_checksum||'').slice(0,12)].filter(Boolean).join(' ');
+    const key=JSON.stringify([name,attempt.task_path,attempt.task_checksum]);
+    if(!tasks.has(key)){tasks.set(key,{name,source,attempts:[]});shared.set(name,(shared.get(name)||0)+1);}
+    tasks.get(key).attempts.push(attempt);
+  }
+  return [...tasks.values()].map(task=>[shared.get(task.name)>1&&task.source?task.name+' ('+task.source+')':task.name,task.attempts]).sort((a,b)=>a[0].localeCompare(b[0]));
 }
 function showRun(run){
   const page=byId('run-detail');byId('run-list').hidden=Boolean(run);page.hidden=!run;page.replaceChildren();
   if(!run)return;
+  // Retained scores of a run the latest scan could not verify are not shown as results.
+  const unverified=run.status==='unverified';
   const back=element('button','← All runs','text-link');back.type='button';back.addEventListener('click',()=>{location.hash='#runs';});
   const heading=element('div',undefined,'run-heading');
   heading.append(element('h2',run.name),viewerAction('Harbor viewer','jobs',run.viewer_root,run.route,run.status!=='unverified',run));
-  page.append(back,heading,element('span',run.path,'run-path'),element('p',[run.date?run.date.replace('T',' '):'Date not recorded',runLabels(run),run.score_label].join(' · '),'muted'));
+  page.append(back,heading,element('span',run.path,'run-path'),element('p',[run.date?run.date.replace('T',' '):'Date not recorded',runLabels(run),unverified?'Inventory unverified':run.score_label].join(' · '),'muted'));
   for(const issue of run.issues)page.append(element('p',issue,'notice'));
   const rows=taskResults(run);
   if(!rows.length){page.append(element('p','No trials were retained for this run.','empty muted'));return;}
@@ -323,10 +331,10 @@ function showRun(run){
     for(let index=0;index<trials;index++){
       const cell=element('td'),attempt=attempts[index];
       if(attempt){
-        const score=attemptScore(attempt,run.reward_key);
+        const score=unverified?'Inventory unverified':attemptScore(attempt,run.reward_key);
         if(!Number.isNaN(Number(score)))values.push(Number(score));
         // A score opens that trial in Harbor's viewer when the run has a viewer route.
-        if(run.kind==='job'&&run.route&&attempt.route&&run.status!=='unverified')cell.append(viewerAction(score,'jobs',run.viewer_root,run.route+'/'+attempt.route,true,attempt));
+        if(run.kind==='job'&&run.route&&attempt.route&&!unverified)cell.append(viewerAction(score,'jobs',run.viewer_root,run.route+'/'+attempt.route,true,attempt));
         else cell.textContent=score;
       }
       row.append(cell);

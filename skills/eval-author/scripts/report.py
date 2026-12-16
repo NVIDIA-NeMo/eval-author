@@ -26,6 +26,7 @@ import stat
 import sys
 import tempfile
 import tomllib
+from collections import Counter
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -1731,11 +1732,19 @@ def markdown_runs(runs: list[dict], identity: str) -> list[str]:
 
 
 def task_results(run: dict) -> list[dict]:
-    """Group one run's retained attempts by task, in start order, for the per-run results table."""
-    tasks: dict[str, list[dict]] = {}
+    # One row per retained task identity, attempts in start order. A name is a display
+    # label that distinct tasks can share, so the path and checksum join the key.
+    tasks: dict[tuple[str, str, str], list[dict]] = {}
     for attempt in sorted(run["attempts"], key=lambda a: (a["started_at"] or "", a["path"])):
-        tasks.setdefault(attempt["task_name"] or attempt["task_path"] or "Task not recorded", []).append(attempt)
-    return [{"task": name, "attempts": attempts} for name, attempts in sorted(tasks.items())]
+        name = attempt["task_name"] or attempt["task_path"] or "Task not recorded"
+        tasks.setdefault((name, attempt["task_path"] or "", attempt["task_checksum"] or ""), []).append(attempt)
+    shared = Counter(name for name, _, _ in tasks)
+    rows = []
+    for (name, path, checksum), attempts in sorted(tasks.items()):
+        source = " ".join(part for part in (path, checksum[:12]) if part)
+        label = f"{name} ({source})" if shared[name] > 1 and source else name
+        rows.append({"task": label, "attempts": attempts})
+    return rows
 
 
 def attempt_score(attempt: dict, reward_key: str) -> str:
@@ -1749,7 +1758,7 @@ def attempt_score(attempt: dict, reward_key: str) -> str:
 
 
 def markdown_task_results(runs: list[dict]) -> list[str]:
-    """Mirror each HTML run page: one row per task and one score per trial."""
+    # Mirrors each HTML run page.
     lines: list[str] = []
     for run in runs:
         rows = task_results(run)
@@ -1762,7 +1771,11 @@ def markdown_task_results(runs: list[dict]) -> list[str]:
         for row in rows:
             kinds = {a["interaction_type"] for a in row["attempts"] if "interaction_type" in a}
             kind = interaction_type_label(next(iter(kinds))) if len(kinds) == 1 else "Not recorded"
-            scores = [attempt_score(a, run["reward_key"]) for a in row["attempts"]]
+            # Retained scores of a run the latest scan could not verify are not shown as results.
+            unverified = run["status"] == "unverified"
+            scores = [
+                "Inventory unverified" if unverified else attempt_score(a, run["reward_key"]) for a in row["attempts"]
+            ]
             cells = [markdown_text(row["task"]), kind, *scores, *([""] * (trials - len(scores)))]
             lines.append("| " + " | ".join(cells) + " |")
     return lines
