@@ -1,0 +1,83 @@
+{
+  "schema": "trace-graph-tools/1",
+  "status": "proposed",
+  "ethos": "ETHOS.md",
+  "tools": {
+    "find_user_id_by_email": {
+      "family": "auth",
+      "reason": "purpose says: authenticate the customer"
+    },
+    "find_user_id_by_name_zip": {
+      "family": "auth",
+      "reason": "purpose says: authenticate the customer"
+    },
+    "get_user_details": {
+      "family": "read",
+      "reason": "no side effects listed (none)"
+    },
+    "get_order_details": {
+      "family": "read",
+      "reason": "no side effects listed (none)"
+    },
+    "get_product_details": {
+      "family": "read",
+      "reason": "no side effects listed (none)"
+    },
+    "get_item_details": {
+      "family": "read",
+      "reason": "no side effects listed (none)"
+    },
+    "list_all_product_types": {
+      "family": "read",
+      "reason": "no side effects listed (none)"
+    },
+    "cancel_pending_order": {
+      "family": "write",
+      "reason": "side effects say: writes to the retail database; item modify and exchange can be called only once per order",
+      "workflow": "cancel_pending_order"
+    },
+    "modify_pending_order_address": {
+      "family": "write",
+      "reason": "side effects say: writes to the retail database; item modify and exchange can be called only once per order",
+      "workflow": "modify_pending_order_address"
+    },
+    "modify_pending_order_items": {
+      "family": "write",
+      "reason": "side effects say: writes to the retail database; item modify and exchange can be called only once per order",
+      "workflow": "modify_pending_order_items"
+    },
+    "modify_pending_order_payment": {
+      "family": "write",
+      "reason": "side effects say: writes to the retail database; item modify and exchange can be called only once per order",
+      "workflow": "modify_pending_order_payment"
+    },
+    "modify_user_address": {
+      "family": "write",
+      "reason": "side effects say: writes to the retail database; item modify and exchange can be called only once per order",
+      "workflow": "modify_user_address"
+    },
+    "return_delivered_order_items": {
+      "family": "write",
+      "reason": "side effects say: writes to the retail database; item modify and exchange can be called only once per order",
+      "workflow": "return_delivered_order_items"
+    },
+    "exchange_delivered_order_items": {
+      "family": "write",
+      "reason": "side effects say: writes to the retail database; item modify and exchange can be called only once per order",
+      "workflow": "exchange_delivered_order_items"
+    },
+    "calculate": {
+      "family": "compute",
+      "reason": "purpose says: arithmetic"
+    },
+    "transfer_to_human_agents": {
+      "family": "handoff",
+      "reason": "side effects say: ends the agent's handling of the request",
+      "workflow": "transfer_to_human_agents"
+    },
+    "think": {
+      "family": "think",
+      "reason": "purpose says: scratch reasoning tool provided by the retail environment"
+    }
+  }
+}
