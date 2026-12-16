@@ -210,12 +210,15 @@ def check_freshness(root, artifacts, evidence, *, task_tree: tuple[str, str] | N
         _require(checked["status"] != "fail" and len(checked["records"]) == 1)
         if record["access"] != "available":
             return record, "unknown"
+        refs = record["evidence"]
+        _require(len(refs) <= MAX_FILES)
         if task_tree is not None and record["path"] == task_tree[0]:
             _require(dependency and record["role"] == "task" and record["digest"] == task_tree[1])
-            return record, "pass"
-        _require(len(record["evidence"]) <= MAX_FILES)
-        status = "pass" if record["digest"] and record["evidence"] else "unknown"
-        for ref in [{"path": record["path"], "digest": record["digest"]}, *record["evidence"]]:
+            status = "pass"
+        else:
+            status = "pass" if record["digest"] and refs else "unknown"
+            refs = [{"path": record["path"], "digest": record["digest"]}, *refs]
+        for ref in refs:
             data, reason = snapshots.read(ref["path"])
             if reason in ("artifact_missing", "access_denied"):
                 status = "unknown"

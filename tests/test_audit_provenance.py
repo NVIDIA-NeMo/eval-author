@@ -23,6 +23,43 @@ def _assessment(model):
     return {entry["criterion"]: entry for entry in model.provenance["T1"]}
 
 
+@pytest.mark.parametrize(
+    ("second_task", "second_trace", "verified"),
+    [
+        ("source-answer", "report-sources/run.json", True),
+        ("T2", "report-sources/run.json", False),
+        ("T1", "other-run.json", False),
+    ],
+)
+def test_measured_run_revision_identity_must_agree_across_methods(
+    audit_report, monkeypatch, second_task, second_trace, verified
+):
+    content, _, root = audit_report
+    model = load(audit_report)
+    original = model.sources[model.data["runs"][0]["source"]]["path"]
+    model.data["runs"] = []
+    model.aggregate = {
+        "input_reports": [
+            {
+                "subject": {
+                    "task_id": task,
+                    "run_id": "example-run",
+                    "trace": trace,
+                    "evidence_class": "agent_under_test",
+                }
+            }
+            for task, trace in (("T1", original), (second_task, second_trace))
+        ]
+    }
+    monkeypatch.setattr(content, "trace_path", lambda _model, entry: root / entry["subject"]["trace"])
+
+    provenance = importlib.import_module("provenance")
+    selected, bindings = provenance._selected_run_paths(model, model.tasks["T1"])
+    expected = {original, second_trace} if second_task == "T1" else {original}
+    assert selected == expected
+    assert bindings == ({original} if verified else set())
+
+
 def _bind_task(content, root, data):
     task_source = next(row for row in data["sources"] if row["kind"] == "task")
     task_path = root / task_source["path"]
@@ -84,6 +121,8 @@ def task_review(audit_report):
     data["scope_notes"][0]["evidence"].remove("S5")
     data["sources"] = [row for row in data["sources"] if row["kind"] != "run"]
     task = root / next(row["path"] for row in data["sources"] if row["kind"] == "task")
+    (task / "environment").mkdir()
+    (task / "environment/Dockerfile").write_text("FROM scratch\n")
     (task / "tests").mkdir()
     (task / "tests/test.sh").write_text("# verifier fixture\n")
     _bind_task(content, root, data)
@@ -110,6 +149,7 @@ def test_ordinary_task_review_publishes_four_assessments_and_resumes(task_review
     assert "| Evidence revision consistency | Unassessed | Unavailable |" in markdown
     assert "Coverage was not measured" in markdown
     assert "audit-artifact-provenance" in html
+    assert "Task artifact access" in html
     assert "Evidence revision consistency" in html
     assert "2 / 3" in html
     assert set(binding["path"] for binding in result["bindings"]) == {row["path"] for row in model.sources.values()}
@@ -220,10 +260,23 @@ def test_audit_scores_declared_routes_using_approved_inputs(task_review, monkeyp
         assert f"rules ({variant})" in rows[DEPENDENCIES]["reason"]
 
 
-def test_audit_preserves_denied_task_artifact_without_opening_it(task_review, monkeypatch):
+@pytest.mark.parametrize("layout", ["external", "harbor-build", "gym-dataset"])
+def test_audit_preserves_denied_task_artifact_without_opening_it(task_review, monkeypatch, layout):
     fixture, data, task = task_review
     content, _, root = fixture
-    denied = "private/required.json"
+    denied = "private/required.jsonl"
+    if layout != "external":
+        required = task / "environment/required.jsonl"
+        required.write_text('{"input":"example"}\n')
+        denied = required.relative_to(root).as_posix()
+        if layout == "harbor-build":
+            (task / "environment/Dockerfile").write_text("FROM scratch\nCOPY required.jsonl /inputs/required.jsonl\n")
+        else:
+            (task / "task.toml").unlink()
+            (task / "manifest.yaml").write_text(
+                f"name: example\nkind: environment\ndatasets:\n  - jsonl_fpath: {denied}\n"
+            )
+        _bind_task(content, root, data)
     instruction = _record(
         content, root, (task / "instruction.md").relative_to(root).as_posix(), "instructions", "document"
     )
@@ -249,6 +302,7 @@ def test_audit_preserves_denied_task_artifact_without_opening_it(task_review, mo
     row = _assessment(load(fixture))[ACCESS]
     assert row["score"] == 0 and row["strength"] == "E2"
     assert f"{denied} (denied)" in row["reason"]
+    assert denied not in row["sources"]
 
 
 def test_audit_rejects_unselected_external_artifact_before_reading(task_review, monkeypatch):
@@ -294,7 +348,10 @@ def test_audit_corroboration_requires_matching_current_facts(task_review, same_a
     fixture, data, task = task_review
     content, _, root = fixture
     scorer = importlib.import_module("rubric_evidence_scoring")
-    paths = [(task / name).relative_to(root).as_posix() for name in ("task.toml", "instruction.md", "tests/test.sh")]
+    paths = [
+        (task / name).relative_to(root).as_posix()
+        for name in ("task.toml", "instruction.md", "tests/test.sh", "environment/Dockerfile")
+    ]
     inventory = [
         {
             "id": path,
@@ -522,30 +579,39 @@ def test_missing_requirement_evidence_preserves_other_owner_decisions(task_revie
     [
         ("owner", 2),
         ("corroborated", 3),
+        ("agent-corroborated", 3),
         ("same-reviewer", 2),
         ("unbound-control", 2),
         ("unbound-missing-control", 2),
         ("unbound-failed-control", 2),
         ("unbound-ambiguous", 1),
-        ("unbound-agent-failure", None),
-        ("different-facts", None),
-        ("missing-support", None),
+        ("unbound-agent-failure", 2),
+        ("different-facts", 2),
+        ("missing-support", 2),
     ],
 )
-def test_task_requirement_decision_applies_to_matching_inspection(task_review, case, expected):
+def test_task_requirement_corroboration_applies_to_matching_inspection(task_review, case, expected):
     fixture, data, task = task_review
     content, _, root = fixture
     scorer = importlib.import_module("rubric_evidence_scoring")
     criterion, name = "task-contract.clear-contract", "contract_requirements"
     facts = facts_for(criterion, 1 if case == "unbound-ambiguous" else 2)
     unbound_control = case.startswith("unbound-")
-    if case in {"corroborated", "same-reviewer"} or unbound_control:
+    if case in {"corroborated", "agent-corroborated", "same-reviewer"} or unbound_control:
         facts.update(robustness_for(criterion))
     if case in {"unbound-failed-control", "unbound-ambiguous", "unbound-agent-failure"}:
         control = facts["boundary_solutions"][0]
         control["observed"] = scorer.ROBUSTNESS_OUTCOMES[criterion][control["role"]][1]
-    kind = "agent" if case == "unbound-agent-failure" else "human"
-    selection = packet(root, scorer, criterion, facts, synthetic=False, kind=kind, role="decision")
+    agent = case in {"agent-corroborated", "unbound-agent-failure"}
+    selection = packet(
+        root,
+        scorer,
+        criterion,
+        facts,
+        synthetic=False,
+        kind="agent" if agent else "human",
+        role="evidence" if agent else "decision",
+    )
     revision = data["tasks"][0]["revision"]
     _native_subject(selection, root, task, revision)
     rule = add_artifact(root, selection, "grading-rule", {"required_format": "JSON"}, "specification")
@@ -569,16 +635,18 @@ def test_task_requirement_decision_applies_to_matching_inspection(task_review, c
     data["tasks"][0]["requirement_review"] = {name: review}
     if case == "owner":
         agent_only = next(row for row in load(fixture, data).requirements["T1"] if row["criterion"] == criterion)
-        assert agent_only["score"] is None and agent_only["next_action"] == action
+        assert (agent_only["score"], agent_only["strength"]) == (2, "E2")
+        assert agent_only["next_action"] != action
     elif case == "different-facts":
-        review["rows"][0].update(public_requirement="CSV", scorer_requirement="CSV")
+        review["rows"][0]["id"] = "a-different-condition"
     elif case == "missing-support":
         ethos = next(row for row in data["sources"] if row["kind"] == "ethos")
         review["sources"][ethos["id"]] = ethos["sha256"]
 
     def bind_decision(document):
         document["subject"]["digest"] = revision
-        document["bindings"][name] = {rule["id"]: {"path": rule["path"], "digest": rule["digest"]}}
+        if not agent:
+            document["bindings"][name] = {rule["id"]: {"path": rule["path"], "digest": rule["digest"]}}
 
     def bind_packet(document):
         document["subject"]["digest"] = revision
@@ -595,12 +663,246 @@ def test_task_requirement_decision_applies_to_matching_inspection(task_review, c
     _save_selection(content, root, data, selection)
     assessed = next(row for row in load(fixture).requirements["T1"] if row["criterion"] == criterion)
     assert (assessed["score"], assessed["strength"]) == (expected, {1: "E1", 2: "E2", 3: "E3", None: None}[expected])
-    if expected is not None and expected >= 2:
+    assert review["reason"] in assessed["reason"]
+    if expected >= 2:
         assert assessed["next_action"] != action
-        assert {"facts.json", rule["path"]} <= set(assessed["sources"])
     else:
         assert assessed["next_action"] == action
+    assert rule["path"] in assessed["sources"]
+    assert ("facts.json" in assessed["sources"]) == (case not in {"different-facts", "missing-support"})
     assert "control-output.json" not in assessed["sources"]
+
+
+@pytest.mark.parametrize(
+    ("layout", "score"),
+    [
+        ("local", 2),
+        ("missing", 0),
+        ("dynamic", 1),
+        ("compose", 1),
+        ("filtered", 1),
+        ("unused-stage", 1),
+        ("prebuilt", 2),
+        ("missing-definition", 1),
+    ],
+)
+def test_harbor_environment_inputs_affect_artifact_score(task_review, layout, score):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    environment = task / "environment"
+    (task / "instruction.md").write_text("Sum the values in /workspace/orders.csv.\n")
+    source = "${DATA}" if layout == "dynamic" else "orders.csv"
+    dockerfile = environment / "Dockerfile"
+    unused_stage = "FROM scratch AS unused\nCOPY absent.csv /absent.csv\n" if layout == "unused-stage" else ""
+    dockerfile.write_text(f"{unused_stage}FROM scratch\nCOPY {source} /workspace/orders.csv\n")
+    orders = environment / "orders.csv"
+    if layout in {"local", "filtered", "unused-stage", "missing-definition"}:
+        orders.write_text("amount\n12.30\n")
+        if layout == "filtered":
+            (environment / ".dockerignore").write_text("orders.csv\n")
+        elif layout == "missing-definition":
+            dockerfile.unlink()
+    elif layout == "compose":
+        (environment / "docker-compose.yaml").write_text("services: {}\n")
+    elif layout == "prebuilt":
+        (task / "task.toml").write_text('[environment]\ndocker_image = "task-image:latest"\n')
+    _bind_task(content, root, data)
+    report = _assessment(load(fixture, data))[ACCESS]
+    relative_orders = orders.relative_to(root).as_posix()
+    assert report["score"] == score
+    assert (relative_orders in report["sources"]) == (layout in {"local", "filtered", "unused-stage"})
+    if layout == "missing":
+        assert f"{relative_orders} (missing)" in report["reason"]
+    elif layout in {"compose", "dynamic", "filtered", "unused-stage"}:
+        assert "(build inputs)" in report["reason"]
+        assert "absent.csv (missing)" not in report["reason"]
+    elif layout == "prebuilt":
+        assert dockerfile.relative_to(root).as_posix() not in report["sources"]
+    elif layout == "missing-definition":
+        assert f"{environment.relative_to(root).as_posix()} (build definition)" in report["reason"]
+
+
+@pytest.mark.parametrize("missing", [False, True], ids=["complete", "missing"])
+def test_inventory_limit_keeps_confirmed_blockers(task_review, monkeypatch, missing):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    environment = task / "environment"
+    (environment / "Dockerfile").write_text("FROM scratch\nCOPY first.csv last.csv /inputs/\n")
+    (environment / "first.csv").write_text("value\n1\n")
+    last = environment / "last.csv"
+    if not missing:
+        last.write_text("value\n2\n")
+    _bind_task(content, root, data)
+    monkeypatch.setattr(importlib.import_module("provenance"), "MAX_FACT_ROWS", 5)
+
+    row = _assessment(load(fixture, data))[ACCESS]
+    assert row["score"] == (0 if missing else 1)
+    gap = f"{last.relative_to(root).as_posix()} (missing)" if missing else "(additional artifact references)"
+    assert gap in row["reason"]
+
+
+@pytest.mark.parametrize(
+    ("layout", "score"),
+    [
+        ("local", 1),
+        ("missing", 0),
+        ("external-unselected", 1),
+        ("external-bound", 1),
+        ("invalid", 1),
+        ("config-scope", 1),
+        ("unknown-kind", 1),
+    ],
+)
+def test_native_gym_manifest_inventories_declared_datasets(task_review, monkeypatch, layout, score):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    (task / "task.toml").unlink()
+    (task / "instruction.md").unlink()
+    (task / "tests/test.sh").unlink()
+    dataset = (root if layout.startswith("external") else task) / "data/examples.jsonl"
+    reference = dataset.relative_to(root).as_posix()
+    if layout != "missing":
+        dataset.parent.mkdir()
+        dataset.write_text('{"input":"example"}\n')
+    dataset_path = "../data/examples.jsonl" if layout == "invalid" else reference
+    manifest = task / "manifest.yaml"
+    kind = "dataset-index" if layout == "unknown-kind" else "environment"
+    manifest.write_text(f"name: example\nkind: {kind}\ndatasets:\n  - jsonl_fpath: {dataset_path}\n")
+    config = task / "config.yaml"
+    if layout == "config-scope":
+        config.write_text("resources_servers:\n  example: {}\n")
+    if layout == "external-bound":
+        data["sources"].append(
+            {"id": "S99", "path": reference, "kind": "document", "sha256": content.sha(dataset.read_bytes())}
+        )
+    if layout in {"external-unselected", "invalid", "unknown-kind"}:
+        provenance = importlib.import_module("provenance")
+        read = provenance.read_selected
+
+        def selected_read(repo, path, *args):
+            assert path not in {dataset_path, reference}
+            return read(repo, path, *args)
+
+        monkeypatch.setattr(provenance, "read_selected", selected_read)
+    _bind_task(content, root, data)
+    report = _assessment(load(fixture, data))[ACCESS]
+    assert report["score"] == score
+    assert manifest.relative_to(root).as_posix() in report["sources"]
+    assert (reference in report["sources"]) == (layout in {"local", "external-bound", "config-scope"})
+    if layout == "missing":
+        assert f"{reference} (missing)" in report["reason"]
+    if layout == "external-unselected":
+        assert reference in report["reason"]
+    if layout == "local":
+        assert f"{config.relative_to(root).as_posix()} (component configuration)" in report["reason"]
+    elif layout == "config-scope":
+        assert config.relative_to(root).as_posix() in report["sources"]
+        assert "(component inputs)" in report["reason"]
+
+
+@pytest.mark.parametrize(
+    ("layout", "score"),
+    [
+        ("scaffold", 1),
+        ("catalog-entry", 1),
+        ("benchmark", 1),
+        ("bound-sibling", 1),
+        ("missing", 0),
+        ("ambiguous", None),
+        ("root-and-catalog", None),
+    ],
+)
+def test_native_gym_catalog_uses_the_selected_provider_root(task_review, monkeypatch, layout, score):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    (task / "task.toml").unlink()
+    (task / "tests/test.sh").unlink()
+    catalog, kind = ("benchmarks", "benchmark") if layout == "benchmark" else ("environments", "environment")
+    environment = task / catalog / "example"
+    environment.mkdir(parents=True)
+    manifest = environment / "manifest.yaml"
+    dataset = (task if layout == "bound-sibling" else environment) / "data" / "examples.jsonl"
+    provider_path = dataset.relative_to(task).as_posix()
+    reference = dataset.relative_to(root).as_posix()
+    manifest.write_text(f"name: example\nkind: {kind}\ndatasets:\n  - jsonl_fpath: {provider_path}\n")
+    if layout not in {"missing", "root-and-catalog"}:
+        dataset.parent.mkdir()
+        dataset.write_text('{"input":"example"}\n')
+    if layout in {"scaffold", "catalog-entry"}:
+        (environment / "config.yaml").write_text("resources_servers:\n  example: {}\n")
+    if layout in {"catalog-entry", "bound-sibling"}:
+        source = next(row for row in data["sources"] if row["kind"] == "task")
+        source["path"] = environment.relative_to(root).as_posix()
+    if layout == "bound-sibling":
+        data["sources"].append(
+            {"id": "S99", "path": reference, "kind": "document", "sha256": content.sha(dataset.read_bytes())}
+        )
+    if layout == "ambiguous":
+        other = task / "environments" / "other"
+        other.mkdir()
+        (other / "manifest.yaml").write_text("name: other\nkind: environment\ndatasets: []\n")
+    elif layout == "root-and-catalog":
+        root_dataset = task / "root.jsonl"
+        root_dataset.write_text('{"input":"a different example"}\n')
+        (task / "manifest.yaml").write_text(
+            f"name: root\nkind: environment\ndatasets:\n  - jsonl_fpath: {root_dataset.relative_to(root).as_posix()}\n"
+        )
+    provenance = importlib.import_module("provenance")
+    read = provenance.read_selected
+
+    def selected_read(repo, path, *args):
+        assert path != provider_path
+        if layout in {"ambiguous", "root-and-catalog"}:
+            assert not path.endswith("/manifest.yaml") or path == f"{task.relative_to(root)}/manifest.yaml"
+        return read(repo, path, *args)
+
+    monkeypatch.setattr(provenance, "read_selected", selected_read)
+    _bind_task(content, root, data)
+    report = _assessment(load(fixture, data))[ACCESS]
+    assert report["score"] == score
+    if layout in {"ambiguous", "root-and-catalog"}:
+        assert "(Gym manifest selection)" in report["reason"]
+        assert len(report["sources"]) == 1
+    else:
+        assert manifest.relative_to(root).as_posix() in report["sources"]
+        if layout == "missing":
+            assert f"{reference} (missing)" in report["reason"]
+        else:
+            assert reference in report["sources"]
+
+
+@pytest.mark.parametrize(
+    "config",
+    ["invalid = TOML", "nested = " + "[" * 1500 + "0" + "]" * 1500],
+    ids=["invalid", "too-deep"],
+)
+@pytest.mark.parametrize("selected_route", [False, True], ids=["native", "selected-route"])
+def test_unparseable_harbor_config_leaves_provenance_unresolved(task_review, config, selected_route):
+    fixture, data, task = task_review
+    content, _, root = fixture
+    (task / "task.toml").write_text(config)
+    dispatch = task / "dispatch.json"
+    if selected_route:
+        dispatch.write_text("{}")
+    _bind_task(content, root, data)
+    if selected_route:
+        dispatch_path = dispatch.relative_to(root).as_posix()
+        _save_selection(
+            content,
+            root,
+            data,
+            {
+                "artifacts": [_record(content, root, dispatch_path, "dispatch", "config")],
+                "route": {"entrypoint": "dispatch", "expected_scorer": "verifier"},
+            },
+        )
+    else:
+        save(root, data)
+    rows = _assessment(load(fixture))
+    assert rows[ACCESS]["score"] == 1
+    assert "task.toml (configuration)" in rows[ACCESS]["reason"]
+    assert rows[ROUTE]["score"] is None
+    assert rows[DEPENDENCIES]["score"] is None
 
 
 @pytest.mark.parametrize(
@@ -708,7 +1010,7 @@ def test_native_route_is_independent_of_selected_extras(task_review, os, missing
         (False, False, set()),
     ],
 )
-def test_multistep_route_uses_step_launchers_before_shared_fallback(
+def test_multistep_provenance_uses_step_launchers_before_shared_fallback(
     task_review, step_launchers, shared_launcher, expected
 ):
     fixture, data, task = task_review
@@ -724,10 +1026,15 @@ def test_multistep_route_uses_step_launchers_before_shared_fallback(
         if step_launchers:
             (directory / "tests/test.sh").write_text("# step verifier fixture\n")
     _bind_task(content, root, data)
-    row = _assessment(load(fixture, data))[ROUTE]
-    assert row["score"] == (1 if expected else None)
-    actual = {path for path in row["sources"] if "/tests/" in path}
-    assert actual == {(task / path).relative_to(root).as_posix() for path in expected}
+    rows = _assessment(load(fixture, data))
+    assert rows[ROUTE]["score"] == (1 if expected else None)
+    assert rows[ACCESS]["score"] == (2 if expected else 1)
+    launcher_paths = {(task / path).relative_to(root).as_posix() for path in expected}
+    for criterion in (ROUTE, ACCESS):
+        assert {path for path in rows[criterion]["sources"] if "/tests/" in path} == launcher_paths
+    if not expected:
+        for name in ("start", "finish"):
+            assert f"steps/{name}/tests/test.sh" in rows[ACCESS]["reason"]
 
 
 def test_edited_derived_provenance_points_to_evidence(task_review):

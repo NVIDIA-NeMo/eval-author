@@ -11,7 +11,7 @@ Eval Author normally saves reports and evaluation artifacts in the repository yo
 
 ## Rubric table
 
-`rubric_table.py` writes one table with all 23 rubric criteria in `results.md`, `results.html` and `assessment.json`. Each row has its level (task or suite), score, evidence strength and the anchor its evidence met. Simulated evidence and cited task-contract defects have strength E1. Other recorded scores have E2, or E3 when a different actor corroborates. `U` means Unassessed. For a task-contract criterion eligible for level 2 or 3, the report flags when a task owner or user still needs to adjudicate the grading conditions.
+`rubric_table.py` writes one table with all 23 rubric criteria in `results.md`, `results.html` and `assessment.json`. Each row has its level (task or suite), score, evidence strength and the anchor its evidence met. In the CLI, Markdown and HTML, the three task-contract scores include a short label, such as **2 · Meets requirements**. Simulated evidence and cited task-contract defects have strength E1. Other recorded scores have E2, or E3 when a different actor corroborates. `U` means Unassessed. For a task-contract criterion eligible for level 2 or 3, the report flags when a task owner or user still needs to adjudicate the grading conditions.
 
 The [rubric base simulation](determinism-checks.md#rubric-base-simulation) writes this table for the refund base and each mutation under `<case>/table/`. Its `summary.html` shows the base table, what each mutation lowered and every score side by side; `summary.md` and `summary.json` hold the same scores. Each case's `simulated-premises.json` lists its simulated inputs.
 
@@ -351,6 +351,8 @@ cheat-control results before recording findings. Findings distinguish verifier
 defects, agent failures, rejected valid solutions, and ungraded execution.
 Failed controls remain relevant even when a task has no usable agent trajectory.
 A later passing control doesn't erase a failure on the same task revision.
+If a bound grading authority changes, the report retains the superseded control
+as historical evidence. Current findings use controls that still apply.
 Missing or stale evidence leaves screening unproven. These verifier checks do
 not establish agent coverage. Planned control definitions and expected rejection
 stay in the task README's **Verifier** section. Legacy **Grading** and **Grader**
@@ -396,18 +398,21 @@ A zero records a confirmed defect under the criterion's rules. Unassessed means
 the selected evidence cannot establish a score. Audit can give full grading-path
 credit when the task's `task.toml` names the selected dispatch under
 `metadata.grading_dispatch` and the selected evidence resolves its scorer and
-dependencies. Retained corroboration must agree with the current observations
-to affect the score. A row can link to earlier evidence and say why it was
-invalidated. Both Audit approaches assess provenance independently of coverage
-measurement.
+dependencies. A selected agent run with incomplete revision bindings prevents
+full credit for evidence revision consistency. Retained corroboration must
+agree with the current observations to affect the score. A row can link to
+earlier evidence and say why it was invalidated. Both Audit approaches assess
+provenance independently of coverage measurement.
 
 ### Task requirements
 
 Audit scores each selected task for clarity, discoverability of its requirements,
 and agreement between its verifier and the source of its expected results.
-Each **Unassessed** row names the missing evidence or owner decision. The findings
-message gives the number of affected tasks and a concrete next action. You can
-reply after Audit finishes.
+A **2 · Meets requirements** shows what the verifier checks, how it agrees with
+the task, and where to verify that comparison. If Audit cannot score a criterion,
+the **Unassessed** row names the missing evidence or asks the specific question
+that would resolve it. The findings message gives the number of affected tasks
+and a concrete next action. You can reply after Audit finishes.
 
 ### Identity-aware coverage results
 

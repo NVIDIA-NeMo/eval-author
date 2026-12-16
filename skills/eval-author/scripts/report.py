@@ -1528,7 +1528,9 @@ def task_directory(repo: Path, task: dict) -> str:
     return PurePosixPath(task["path"]).parent.as_posix()
 
 
-def render_audit_html(source: str, path: str, tasks: list[dict], runs: list[dict], repo: Path) -> str:
+def render_audit_html(
+    source: str, path: str, tasks: list[dict], runs: list[dict], repo: Path, *, generated: bool = False
+) -> str:
     """Render the generated audit Markdown for the Audit tab, linking tasks and runs to their report rows."""
     renderer = markdown_renderer()
     renderer.inline.ruler.before("html_inline", "audit_finding_anchor", parse_audit_finding_anchor)
@@ -1548,6 +1550,8 @@ def render_audit_html(source: str, path: str, tasks: list[dict], runs: list[dict
             targets[task["readme_path"]] = anchor
     tokens = renderer.parse(source)
     used: dict[str, int] = {}
+    evidence_section = False
+    evidence_table = False
     for index, token in enumerate(tokens):
         if token.type == "heading_open":
             inline = tokens[index + 1]
@@ -1558,9 +1562,20 @@ def render_audit_html(source: str, path: str, tasks: list[dict], runs: list[dict
                 count = used.get(slug, 0)
                 used[slug] = count + 1
                 token.attrSet("id", "audit-" + slug + (f"-{count}" if count else ""))
+            if token.level == 0 and token.tag in ("h1", "h2"):
+                evidence_section = generated and token.attrGet("id") in {
+                    "audit-artifact-provenance",
+                    "audit-task-requirements",
+                }
+        elif token.type == "table_open":
+            evidence_table = evidence_section
+        elif token.type == "table_close":
+            evidence_table = False
         for child in token.children or []:
             if child.type == "link_open":
-                href, external = audit_link(str(child.attrGet("href") or ""), posixpath.dirname(path), targets)
+                href, external = audit_link(
+                    str(child.attrGet("href") or ""), posixpath.dirname(path), {} if evidence_table else targets
+                )
                 child.attrSet("href", href)
                 if external:
                     child.attrSet("target", "_blank")
@@ -1605,7 +1620,7 @@ def collect_audit(repo: Path, tasks: list[dict], runs: list[dict]) -> tuple[dict
             "edited": edited,
             "legacy_location": legacy,
             "revision": hashlib.sha256(raw).hexdigest(),
-            "html": render_audit_html(body, path, tasks, runs, repo),
+            "html": render_audit_html(body, path, tasks, runs, repo, generated=generated),
         }, []
     return None, []
 

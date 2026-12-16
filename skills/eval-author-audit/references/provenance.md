@@ -10,11 +10,23 @@ criterion definitions](../../eval-author/references/rubric/artifact-configuratio
 and scorer. The Markdown and HTML reports show each task's four rows after the
 Task catalog. A task review can complete with no selected runs or fresh controls.
 
-The inventory checks the selected native task's configuration, instructions
-or parameterization inputs, and verifier entry point. A readable entry point
-can identify part of the grading path. Dynamic selection and incomplete
-references remain unresolved. An ordinary Audit reads existing sources without
-launching controls.
+For Harbor-format tasks, the inventory checks the configuration, instructions
+or parameterization inputs, verifier entry point, and local file sources
+declared by the environment Dockerfile. A missing environment definition or
+unresolved build inputs, such as dynamic Dockerfile sources or a Compose
+build context, keep the score partial.
+
+For a selected native NeMo Gym environment or scaffold root, Audit reads the
+selected `manifest.yaml` or the single manifest in its native catalog.
+Dataset paths are relative to the Gym repository or scaffold root. Select
+any dataset outside the selected task directory as a bound document. Multiple
+manifests, unselected dataset paths, and unresolved component inputs remain
+evidence gaps. A missing adjacent `config.yaml` leaves the component
+configuration unresolved.
+
+The inventory reads existing sources without launching builds or controls. A
+readable native Harbor verifier launcher can identify part of the grading path.
+Dynamic selection and incomplete references remain unresolved.
 
 ## Reuse selected route and dependencies
 
@@ -31,7 +43,9 @@ identifies the route without attesting which verifier ran.
 
 The selection accepts task files and exact bound Audit, Ethos, and document
 sources. Select retained runs or controls only for their bound task and run
-or validated receipt. Use [the shared freshness contract](../../eval-author/scripts/rubric_freshness.py)
+or validated receipt. For an agent trace selected through measurements, use the
+report task ID or a unique task directory name as the measurement task ID.
+Use [the shared freshness contract](../../eval-author/scripts/rubric_freshness.py)
 for their revision bindings. A current validated receipt can supply its task
 revision. For other evidence, bind the task directory's tree digest. If a
 validated receipt identifies the result, the recorded tree digest must agree
@@ -48,7 +62,8 @@ required controls and actor identities. The validator derives the primary
 observations from selected sources. To apply a robustness fact, the packet's
 primary observations must match the current ones. The fact's `support` must
 also reference the external sources used by the assessment, excluding the
-selection document. Use whole-file support for sources such as `ETHOS.md`.
+selection document. Include the result-to-revision binding document when it is
+an external source. Use whole-file support for sources such as `ETHOS.md`.
 Reusing an observation or passing a structural validator does not establish
 independent corroboration.
 

@@ -357,6 +357,14 @@ def _measurement(model: Content, identifier: str):
         )
 
 
+def agent_measurement_inputs(model: Content) -> list[dict]:
+    report = model.aggregate
+    if report is None or "agent_under_test" not in report.get("coverage_by_evidence_class", {}):
+        return []
+    # The aggregate's agent bucket also folds in unlabeled inputs.
+    return [row for row in report["input_reports"] if row["subject"].get("evidence_class") == "agent_under_test"]
+
+
 def trace_path(model: Content, entry: dict) -> Path:
     """Resolve a measured input's trace through the aggregate's artifact map."""
     if model.aggregate is None:
@@ -510,15 +518,17 @@ def _references(model: Content) -> list[dict]:
     if not errors:
         check("content.verifier_review", lambda: _controls(model))
     if not errors and model.tasks:
-        core_module()
         from provenance import assess_provenance, assess_requirements
         from rubric_evidence_scoring import canonical_definitions
 
         definitions = canonical_definitions()
+        excluded_by_task: dict[str, set[str]] = {}
         for index, row in enumerate(data["tasks"]):
+            task_path = model.sources[row["source"]]["path"]
+            excluded = excluded_by_task.setdefault(task_path, set())
             provenance = check(
                 f"content.tasks[{index}].provenance_selection",
-                lambda row=row: assess_provenance(model, row, definitions),
+                lambda row=row, excluded=excluded: assess_provenance(model, row, definitions, excluded),
             )
             if provenance is not None:
                 model.provenance[row["id"]], selection, corroboration = provenance
@@ -530,6 +540,8 @@ def _references(model: Content) -> list[dict]:
                 )
                 if requirements is not None:
                     model.requirements[row["id"]] = requirements
+        if not errors:
+            _retain_excluded_controls(model, excluded_by_task)
     for path, value in prose_fields(data, visible_only=True):
         for match in FINDING_REFERENCE.finditer(value):
             if match[1] not in findings:
@@ -543,6 +555,22 @@ def _references(model: Content) -> list[dict]:
     return errors
 
 
+def _retain_excluded_controls(model: Content, excluded_by_task: dict[str, set[str]]) -> None:
+    for row in model.controls:
+        excluded = excluded_by_task.get(row.get("task"))
+        if (
+            excluded
+            and row["classification"] in {"passed", "failed_control", "false_rejection"}
+            and (row["path"] in excluded or row.get("result") in excluded)
+        ):
+            row.update(
+                classification="stale",
+                historical_classification=row["classification"],
+                reason="Material sources changed after this control ran",
+                provenance_excluded=True,
+            )
+
+
 def _manifest_task(model: Content, value: dict) -> Path | None:
     name = value.get("task_dir")
     if not isinstance(name, str):
@@ -552,6 +580,22 @@ def _manifest_task(model: Content, value: dict) -> Path | None:
         # A manifest saved before the repository was copied or moved names the earlier location.
         return core_module().Review(model.repo, []).relocated(path).resolve()
     return (model.repo / path).resolve()
+
+
+def finding_controls(model: Content, finding: dict) -> list[dict]:
+    receipts = {
+        model.sources[identifier]["path"]
+        for identifier in finding["evidence"]
+        if model.sources[identifier]["kind"] == "receipt"
+    }
+    task_revisions = {
+        (model.sources[model.tasks[ref["task_id"]]["source"]]["path"], ref["revision"]) for ref in finding["tasks"]
+    }
+    return [
+        row
+        for row in model.controls
+        if row["path"] in receipts and (row.get("task"), row.get("task_revision")) in task_revisions
+    ]
 
 
 def _controls(model: Content):
@@ -614,26 +658,11 @@ def _controls(model: Content):
             or finding["status"] == "unproven"
         ):
             continue
-        receipts = {
-            model.sources[identifier]["path"]
-            for identifier in finding["evidence"]
-            if model.sources[identifier]["kind"] == "receipt"
-        }
-        matching = [
-            row
-            for row in model.controls
-            if row.get("path") in receipts
-            and any(
-                model.sources[model.tasks[ref["task_id"]]["source"]]["path"] == row.get("task")
-                and ref["revision"] == row.get("task_revision")
-                for ref in finding["tasks"]
-            )
-        ]
         if not any(
             row["classification"] == "failed_control"
             or row["classification"] == "stale"
             and row.get("historical_classification") == "failed_control"
-            for row in matching
+            for row in finding_controls(model, finding)
         ):
             raise ValueError(f"Finding {finding['id']} needs failed cheat-control evidence for its task revision")
 

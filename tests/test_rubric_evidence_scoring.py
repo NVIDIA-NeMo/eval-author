@@ -3,6 +3,7 @@
 
 import importlib.util
 import json
+import subprocess
 import sys
 from copy import deepcopy
 from hashlib import sha256
@@ -296,26 +297,59 @@ def packet(root, scorer, item_id, facts, *, synthetic=True, kind="agent", role="
     return selection
 
 
-def measure_cli(root: Path, selection: dict, *, expected_exit: int = 1) -> dict:
-    import subprocess
-
+def rubric_cli(root: Path, selection: dict, script: str, *args: str) -> subprocess.CompletedProcess[str]:
     request = root / "selection.json"
     request.write_text(json.dumps(selection))
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "skills/eval-author-rubric/scripts/measure.py"),
-            "--root",
-            str(root),
-            "--selection",
-            str(request),
-        ],
+    script_path = GUIDANCE.parent / "scripts" / script
+    return subprocess.run(
+        [sys.executable, str(script_path), "--root", str(root), "--selection", str(request), *args],
         capture_output=True,
         text=True,
         timeout=30,
     )
+
+
+def measure_cli(root: Path, selection: dict, *, expected_exit: int = 1) -> dict:
+    result = rubric_cli(root, selection, "measure.py")
     assert result.returncode == expected_exit, (result.stdout, result.stderr)
     return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize(
+    "ident,score,display",
+    [
+        ("task-contract.clear-contract", 0, "0 · Fails criterion"),
+        ("task-contract.discoverable-requirements", 2, "2 · Meets requirements"),
+        ("task-contract.clear-contract", 3, "3 · Independently confirmed"),
+        ("task-contract.discoverable-requirements", None, "U · Unassessed"),
+        ("provenance.grading-path", 2, "2"),
+        ("METHOD-J1", 1, "1"),
+    ],
+)
+def test_rubric_table_formats_scores(monkeypatch, ident, score, display):
+    monkeypatch.syspath_prepend(str(GUIDANCE.parent / "scripts"))
+    assert importlib.import_module("rubric_table").format_score(ident, score) == display
+
+
+def test_rubric_table_publishes_labels_and_retains_numeric_scores(tmp_path):
+    ident = "task-contract.scoring-authority"
+    selection = packet(tmp_path, module(), ident, facts_for(ident, 1), synthetic=False, guidance=GUIDANCE)
+    output = tmp_path / "table"
+    result = rubric_cli(tmp_path, selection, "rubric_table.py", "--output", str(output))
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert result.stdout == (output / "results.md").read_text()
+    html = (output / "results.html").read_text()
+    items = json.loads((output / "assessment.json").read_text())["report"]["items"]
+    for row_id, display, score in [
+        (ident, "1 · Needs work", 1),
+        ("provenance.grading-path", "U", None),
+        ("METHOD-J1", "U", None),
+    ]:
+        markdown_row = next(line for line in result.stdout.splitlines() if line.startswith(f"| {row_id} |"))
+        assert markdown_row.split(" | ")[3] == display
+        html_row = html.split(f"<tr><td>{row_id}</td>")[1].split("</tr>")[0]
+        assert f"<td>{display}</td>" in html_row
+        assert items[row_id]["score"] == score
 
 
 def assert_cli_score_boundary(report: dict, ident: str, synthetic: bool, expected: int | None) -> None:

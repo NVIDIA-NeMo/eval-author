@@ -361,7 +361,9 @@ those as the content to review; do not ask the user to reapprove intended checks
 
 Record the findings in state, set `journey_status.audit` to `complete` if
 `audit.complete` is true, then run the history snapshot once. Finish this work
-before rendering `audit_findings`. When `unassessed_requirements` is nonempty,
+before rendering `audit_findings`. When presenting a task-requirement score, name the
+task and the condition checked, explain what the comparison showed, and identify
+the supporting sources in the report. When `unassessed_requirements` is nonempty,
 use `conclusion` to say how many distinct tasks have Unassessed requirements.
 Name one affected task and its concrete next action, then point to **Task
 requirements** in the linked report for all outstanding actions. Keep the

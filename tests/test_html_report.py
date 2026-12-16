@@ -2173,6 +2173,35 @@ def test_audit_links_map_a_dotted_task_folder_to_its_own_row(tmp_path):
     assert f'href="#task:{row}">suite</a>' not in html
 
 
+@pytest.mark.parametrize("generated", [True, False])
+@pytest.mark.parametrize("section", ["Artifact provenance", "Task requirements"])
+def test_audit_evidence_opens_exact_task_files(tmp_path, generated, section):
+    from urllib.parse import quote
+
+    path = task(tmp_path, name="refund#policy")
+    body = (
+        "## Task catalog\n\n"
+        "[Task](../tasks/refund%23policy/instruction.md)\n\n"
+        f"## {section}\n\n"
+        "### [Task](../tasks/refund%23policy/instruction.md)\n\n"
+        "| Criterion | Evidence |\n"
+        "| --- | --- |\n"
+        "| Access | [task.toml](../tasks/refund%23policy/task.toml), "
+        "[instruction.md](../tasks/refund%23policy/instruction.md) |\n\n"
+        "## Coverage report\n\n"
+        "[Task](../tasks/refund%23policy/task.toml)\n"
+    )
+    write(tmp_path, report.AUDIT_MARKDOWN, generated_audit(body) if generated else body)
+    audit = report.refresh(tmp_path)["audit"]
+    assert audit["generated"] == generated
+    html = audit["html"]
+    row = "#task:" + quote("harbor:" + path, safe="")
+    assert html.count(f'href="{row}">Task</a>') == 3
+    for name in ("task.toml", "instruction.md"):
+        target = f"tasks/refund%23policy/{name}" if generated else row
+        assert f'href="{target}">{name}</a>' in html
+
+
 def test_missing_markdown_renderer_is_a_report_error(monkeypatch):
     import builtins
 
