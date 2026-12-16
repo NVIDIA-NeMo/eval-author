@@ -18,6 +18,7 @@ from metric_benchmark.config import (
     ScoringPolicy,
     file_manifest,
 )
+from metric_benchmark.evidence import evidence_exists, validation_results
 from metric_benchmark.io import check_file_tree, read_json
 from metric_benchmark.models import ExecutionManifest, RawResults, Score, resolve_evidence, unique
 
@@ -137,6 +138,8 @@ def validate_source_results(
 def _validate_result_summary(
     raw: RawResults, case: Case, root: Path, input_root: Path, *, allow_unsigned: bool
 ) -> dict:
+    selected = RawResults.model_validate(raw.model_dump())
+    raw = validation_results(root, raw, case.case_id)
     # Revalidate callers' mutable model instances as well as file inputs.
     raw = RawResults.model_validate(raw.model_dump())
     validate_matrix_run_ids(case, raw)
@@ -169,13 +172,13 @@ def _validate_result_summary(
                     or not row.unavailable_evidence.get("native_results")
                 ):
                     raise ValueError("missing execution needs unavailable score and evidence reason")
-                if (root / row.native_results_path).exists():
+                if evidence_exists(root, row.native_results_path):
                     raise ValueError("missing execution unexpectedly has native evidence")
             else:
-                if row.native_results_path in paths:
-                    raise ValueError("native trial evidence reused by multiple observations")
-                paths.add(row.native_results_path)
                 native = resolve_evidence(root, row.native_results_path)
+                if native in paths:
+                    raise ValueError("native trial evidence reused by multiple observations")
+                paths.add(native)
                 if row.native_results_format != "directory" or not native.is_dir():
                     raise ValueError("native validation currently requires a Harbor trial directory")
                 trial = TrialResult.model_validate(read_json(resolve_evidence(native, "result.json")))
@@ -199,18 +202,6 @@ def _validate_result_summary(
                 status, observed = native_measurements(trial)
                 if status != row.status or row.metrics != observed:
                     raise ValueError("native status or measurement differs from index")
-            for metric, score in row.metrics.items():
-                if score.value is None:
-                    unavailable.append(
-                        {
-                            "agent": row.agent_bundle_id,
-                            "task": key[1],
-                            "attempt": row.evaluation.execution,
-                            "repetition": row.evaluation.repetition,
-                            "metric": metric,
-                            "missing_score_reason": score.missing_score_reason,
-                        }
-                    )
         except (OSError, ValueError) as error:
             raise ValueError(
                 f"case {case.case_id}, agent {row.agent_bundle_id}, task {row.evaluation.task.task_id}, "
@@ -221,11 +212,24 @@ def _validate_result_summary(
     for rows in groups.values():
         if len({r.evaluation.evaluation_id for r in rows}) != 1:
             raise ValueError("ambiguous evaluations for agent/task repetition")
+    for row in selected.execution_results:
+        for metric, score in row.metrics.items():
+            if score.value is None:
+                unavailable.append(
+                    {
+                        "agent": row.agent_bundle_id,
+                        "task": row.evaluation.task.task_id,
+                        "attempt": row.evaluation.execution,
+                        "repetition": row.evaluation.repetition,
+                        "metric": metric,
+                        "missing_score_reason": score.missing_score_reason,
+                    }
+                )
     return {
         "case_id": case.case_id,
         "run_id": raw.run_id,
         "expected_pairs": len(expected),
-        "observations": len(raw.execution_results),
+        "observations": len(selected.execution_results),
         "unavailable": unavailable,
     }
 

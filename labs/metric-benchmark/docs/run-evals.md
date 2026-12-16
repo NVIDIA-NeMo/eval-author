@@ -251,3 +251,65 @@ can produce the same [results contract](results-format.md).
 The optional `METRIC_BENCHMARK_DOCKER_TEST=1` execution test runs nine local
 Oracle/NOP trials and checks CLI-to-library resume. It requires Docker and the
 `python:3.12-slim` image; it does not call a model or a benchmark service.
+
+## Repair observations without copying traces
+
+Import a completed native Harbor campaign once (including OpenSandbox results):
+
+```bash
+uv run --locked python labs/metric-benchmark/repair_results.py \
+  --cases /absolute/path/prepared/cases.yml \
+  --source /absolute/path/completed-results \
+  --store /absolute/path/attempt-records \
+  --output /absolute/path/cohort-1
+```
+
+Each agent × task × repetition is one observation, with attempts numbered 1…N.
+Native traces stay where collected. The store contains immutable, hashed attempt
+records; the cohort contains a flat selection and the ordinary results index.
+No trace tree is recreated, and later cohorts do not reference earlier cohorts.
+
+Repair becomes possible after another native attempt has finished. Use the
+existing execution backend to collect it, then describe it in `repair-plan.json`:
+
+```json
+{
+  "additions": [{
+    "case_id": "my-case",
+    "evaluation_id": "existing-evaluation-id",
+    "native_path": "/absolute/path/new-harbor-trial"
+  }]
+}
+```
+
+Append those attempts and publish a new selection:
+
+```bash
+uv run --locked python labs/metric-benchmark/repair_results.py \
+  --cases /absolute/path/prepared/cases.yml \
+  --source /absolute/path/cohort-1 \
+  --plan repair-plan.json \
+  --output /absolute/path/cohort-2
+```
+
+The earliest successful attempt with an available reward remains selected,
+including zero and negative rewards. An unsuccessful replacement remains in
+history; it does not displace a valid result. Multiple additions for one
+observation are numbered in plan order. Missing observations must already be
+accounted for in the initial matrix.
+
+For a result found invalid after collection, add an `invalidations` entry with
+`case_id`, `attempt_id` (from `selection.json`), `reason`, and `evidence` containing
+an absolute `path` and its `sha256` input digest. The assessment and its evidence
+are retained; the next admissible attempt is selected. If none exists, the
+observation remains unavailable. Do not invalidate a result merely because its
+reward is low. Native identity, task checksum, agent configuration, and execution
+settings must still match; changed experimental conditions require a new experiment.
+
+Use the new cohort as `--results-root` for validation, scoring, and coverage.
+Keep output/report directories outside retained evidence. Output must be new;
+failed validation does not publish a cohort, though unselected immutable records
+may remain in the store. Perform repairs serially against the latest cohort;
+this command does not coordinate concurrent writers or merge divergent histories.
+It assembles already-collected attempts, not scheduling or launching retries.
+See the [retention contract](results-format.md#native-attempts-and-selections).

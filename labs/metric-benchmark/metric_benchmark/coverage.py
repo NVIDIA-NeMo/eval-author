@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Literal
 
 from metric_benchmark.config import CoverageConfig, file_manifest
+from metric_benchmark.evidence import validate_evidence_sources
 from metric_benchmark.io import digest_bytes, digest_file, json_bytes, read_json, write_json
 from metric_benchmark.models import Digest, Model, RawResults, Score, Subsets, Tasks, Text, resolve_evidence
 from metric_benchmark.scoring import Context, ScoringConfig, context, identity, mean_over_repetitions, select_executions
@@ -75,6 +76,7 @@ def invoke_coverage(
     subsets = Subsets.model_validate(subsets.model_dump())
     selection = ScoringConfig.model_validate(selection.model_dump())
     configuration = CoverageConfig.model_validate(configuration.model_dump(warnings="error"))
+    validate_evidence_sources(record_root)
     ctx = context(raw, subsets, selection)
     selected = select_executions(raw, selection)
     memberships = subsets.resolve_tasks(Tasks(tasks=raw.task_inventory))

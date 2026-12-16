@@ -290,3 +290,37 @@ native fields with default values are omitted. Recorded `/mock/metric-benchmark/
 paths illustrate the producer's original location; validation does not open them.
 See the separate [example validation output](validation-report.md#example-validation-output)
 for the report produced by checking these results.
+
+## Native attempts and selections
+
+A repair cohort adds two files beside each case's `results.json`:
+
+- `.attempt-store.json`: canonical absolute `root` of an append-only record store.
+- `selection.json`: a flat list of attempt digests, evidence-backed invalidations,
+  and the selected digest (or null) for each evaluation ID.
+
+Each store file is named `<sha256 hex>.json`. It binds the case, campaign, original
+observation, numbered execution, native directory path and digest, and execution
+settings digest. `results.json` projects one row per observation. Its native path
+`attempts/<sha256 hex>` resolves directly through the record to retained native
+evidence. A missing attempt has no native directory. Unselected attempts remain
+in the selection history and are validated alongside selected attempts.
+The validation report counts selected observations and their unavailable metrics;
+failed attempts retained in history do not make a repaired observation unavailable.
+
+The selection always chooses the earliest admissible attempt, not the best
+reward. Explicit invalidations retain a reason and pinned supporting evidence.
+Validation rejects changed evidence or records, duplicate native trial IDs,
+noncontiguous attempt numbers, inconsistent identities/settings, and altered
+selection or results indexes. Evidence and store paths must be canonical; native
+file manifests reject symlinks and special files.
+
+Retain the store, every referenced native trial directory, and invalidation
+evidence at their recorded paths. Earlier **selection directories** can be
+deleted without affecting later cohorts; original directories containing native
+payloads cannot. No predecessor chain is needed. This is a local reference
+format, not a portable standalone archive, and it does not reclaim existing
+copies. Validation still hashes retained payloads; coverage workspace staging
+retains its existing behavior.
+
+See [repair commands](run-evals.md#repair-observations-without-copying-traces).
