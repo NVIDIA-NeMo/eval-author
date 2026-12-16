@@ -14,7 +14,11 @@ import sys
 import tempfile
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import quote, unquote
+
+if TYPE_CHECKING:
+    from provenance import Assessment
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import history  # noqa: E402
@@ -330,6 +334,64 @@ def table(kind: str, rows: list[list[str]]) -> list[str]:
         *("| " + " | ".join(row) + " |" for row in rows),
         "",
     ]
+
+
+def rubric_anchor(task_id: str) -> str:
+    # Preserve case and punctuation in task IDs across Markdown and HTML anchors.
+    return "rubric-" + task_id.encode("ascii").hex()
+
+
+def rubric_summary(requirements: list[Assessment], provenance: list[Assessment]) -> str:
+    scores = [row["score"] for row in requirements]
+    unknown = scores.count(None)
+    if unknown == len(scores):
+        parts = [f"{unknown} requirements Unassessed"]
+    else:
+        met = sum(score is not None and score >= 2 for score in scores)
+        parts = [f"{met} of {len(scores)} requirements met"]
+        if failed := scores.count(0):
+            parts.append(f"{failed} failed")
+        if gaps := scores.count(1):
+            parts.append(f"{gaps} {'needs' if gaps == 1 else 'need'} work")
+        if unknown:
+            parts.append(f"{unknown} Unassessed")
+    missing = sum(row["score"] is None for row in provenance)
+    if missing:
+        parts.append(f"{missing} provenance {'criterion' if missing == 1 else 'criteria'} Unassessed")
+    else:
+        parts.append(f"{len(provenance)} of {len(provenance)} provenance criteria assessed")
+    return " · ".join(parts)
+
+
+def assessment_table(model: content.Content, assessments: list[Assessment], *, requirements: bool) -> list[str]:
+    render_text = partial(prose, model) if requirements else cell
+    rows = []
+    groups: dict[tuple[str | None, str, frozenset[str], str], list[int]] = {}
+    for i, assessment in enumerate(assessments):
+        score = assessment["score"]
+        display = "Unassessed" if score is None else f"{score} / 3"
+        if requirements:
+            display = format_task_contract_score(score)
+        reason, sources, action = assessment["reason"], assessment["sources"], assessment["next_action"]
+        refs = ", ".join(md_link(posixpath.basename(path), path_target(path)) for path in sources)
+        rows.append(
+            [
+                cell(assessment["title"]),
+                display,
+                layout.EVIDENCE_STRENGTH[assessment["strength"]],
+                f"{render_text(reason)} **Sources** {refs}. **Next** {render_text(action)}",
+            ]
+        )
+        if requirements:
+            groups.setdefault((assessment["strength"], reason, frozenset(sources), action), []).append(i)
+    if requirements and len(groups) < len(rows):
+        lines = table("rubric_scores", [row[:2] for row in rows])
+        for indices in groups.values():
+            criteria = ", ".join(rows[i][0] for i in indices) if len(groups) > 1 else f"all {len(rows)} criteria"
+            _, _, strength, detail = rows[indices[0]]
+            lines.extend([f"**Evidence for {criteria} · {strength}**", "", detail, ""])
+        return lines
+    return table("assessments", rows)
 
 
 def measurements(model: content.Content) -> tuple[set[str], set[str], list[dict]]:
@@ -708,6 +770,23 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
     ratio = capability_ratio(model, covered, measured)
     add([" ".join(filter(None, [counts, ratio, verifier_summary(model), prose(model, found)])), ""], "summary[0]")
     add([coverage_summary(model) + " " + prose(model, limits), ""], "summary[1]")
+    unassessed = list(model.unassessed_requirements())
+    if unassessed:
+        count = len({identifier for identifier, _ in unassessed})
+        total = len(model.tasks)
+        example, row = unassessed[0]
+        label = " ".join(display_text(model, model.tasks[example]["title"]).splitlines())
+        link_to_example = md_link(label, "#" + rubric_anchor(example))
+        catalog = layout.SECTIONS[4][1]
+        more = " · " + md_link(f"All actions in the {catalog}", anchor_target(catalog)) if count > 1 else ""
+        add(
+            [
+                f"**{count} of {total} {'task' if total == 1 else 'tasks'} {'has' if count == 1 else 'have'} Unassessed requirements.** "
+                f"{link_to_example}: {prose(model, row['next_action'])}{more}",
+                "",
+            ],
+            "tasks",
+        )
     section(1, "inputs.measurement")
     add(history_lines(model, covered, measured, inputs), "inputs.measurement")
     if cheats:
@@ -755,7 +834,7 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
     section(4, "tasks")
     add([layout.COPY["catalog"], ""], "tasks")
     task_rows = []
-    for index, task in enumerate(data["tasks"]):
+    for task in data["tasks"]:
         capabilities = []
         for mapping in data["task_mappings"]:
             if next(item["kind"] for item in items if item["name"] == mapping["item"]) != "capability":
@@ -803,34 +882,31 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
                 + tools
                 + (". " + " ".join(prose(model, note) for note in task["notes"]) if task["notes"] else ""),
                 issues or (layout.COPY["no_issues"] if assessed else "Not assessed"),
+                md_link(
+                    rubric_summary(model.requirements[task["id"]], model.provenance[task["id"]]),
+                    "#" + rubric_anchor(task["id"]),
+                ),
             ]
         )
     add(table("tasks", task_rows) if task_rows else [layout.COPY["no_tasks"], ""], "tasks")
-    for heading, scope, field, tasks, render_text in (
-        (layout.PROVENANCE_HEADING, layout.PROVENANCE_SCOPE, "provenance", model.provenance, cell),
-        (layout.REQUIREMENTS_HEADING, layout.REQUIREMENTS_SCOPE, "tasks", model.requirements, partial(prose, model)),
-    ):
-        if not tasks:
-            continue
-        add(["## " + heading, "", scope, ""], field)
-        for task_id, assessments in tasks.items():
-            add(["### " + task_link(model, task_id), ""], field)
-            rows = []
-            for assessment in assessments:
-                score = assessment["score"]
-                display = "Unassessed" if score is None else f"{score} / 3"
-                if field == "tasks":
-                    display = format_task_contract_score(score)
-                refs = ", ".join(md_link(posixpath.basename(path), path_target(path)) for path in assessment["sources"])
-                rows.append(
-                    [
-                        cell(assessment["title"]),
-                        display,
-                        layout.EVIDENCE_STRENGTH[assessment["strength"]],
-                        f"{render_text(assessment['reason'])} **Sources** {refs}. **Next** {render_text(assessment['next_action'])}",
-                    ]
-                )
-            add(table("assessments", rows), field)
+    for task_id in model.tasks:
+        add([f'### <a name="{rubric_anchor(task_id)}"></a>{task_link(model, task_id)}', ""], "tasks")
+        add(
+            [
+                "#### " + layout.REQUIREMENTS_HEADING,
+                "",
+                *assessment_table(model, model.requirements[task_id], requirements=True),
+            ],
+            "tasks",
+        )
+        add(
+            [
+                "#### " + layout.PROVENANCE_HEADING,
+                "",
+                *assessment_table(model, model.provenance[task_id], requirements=False),
+            ],
+            "provenance",
+        )
     section(5, "task_mappings")
     add([layout.COPY["coverage"], "", layout.COPY["coverage_evidence"], ""], "task_mappings")
     for kind, _ in layout.KINDS:

@@ -9,6 +9,7 @@ import importlib.util
 import json
 import re
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -195,6 +196,9 @@ class Content:
             raise ValueError(f"Unknown saved source {identifier!r}")
         return self.paths[identifier]
 
+    def unassessed_requirements(self) -> Iterator[tuple[str, Assessment]]:
+        return ((task_id, row) for task_id, rows in self.requirements.items() for row in rows if row["score"] is None)
+
     def result(self) -> dict:
         return {
             "valid": True,
@@ -207,9 +211,7 @@ class Content:
                     "criterion": row["title"],
                     "next_action": row["next_action"],
                 }
-                for task_id, rows in self.requirements.items()
-                for row in rows
-                if row["score"] is None
+                for task_id, row in self.unassessed_requirements()
             ],
             "bindings": [
                 {"path": row["path"], "digest": row["sha256"], "kind": "task" if row["kind"] == "task" else "file"}

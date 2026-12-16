@@ -76,6 +76,8 @@ def test_requirement_inspection_in_the_published_refund_audit(audit_report, muta
         )
         for name, row in facts.items()
     }
+    if gating:
+        review["scoring_authorities"]["next_action"] = "Correct the discrepancy against the public contract."
     data["tasks"].append(
         dict(
             id="TRefund",
@@ -98,14 +100,34 @@ def test_requirement_inspection_in_the_published_refund_audit(audit_report, muta
     other_task = model.sources[model.tasks["T1"]["source"]]["path"]
     assert {r["task"] for r in result["unassessed_requirements"]} == {other_task}
     suite, _ = renderer.suite_report.previous_report(root / result["suite_report"])
-    for published in ((root / result["report"]).read_text(), suite["audit"]["html"]):
+    markdown = (root / result["report"]).read_text()
+    assert_markdown_links(markdown, renderer)
+    summary = markdown.split("## Summary\n", 1)[1].split("### Evaluation coverage", 1)[0]
+    assert "1 of 2 tasks has Unassessed requirements" in summary
+    assert "Compare the solver's instructions" in summary
+    catalog = markdown.split("## Task catalog\n", 1)[1].split("## Coverage report\n", 1)[0]
+    catalog_rows = [line for line in catalog.splitlines() if line.startswith("| [T")]
+    assert len(catalog_rows) == 2
+    for task_id, line in zip(("T1-source-answer", "TRefund-task"), catalog_rows, strict=True):
+        rubric_link = line.removesuffix(" |").rsplit(" | ", 1)[1]
+        anchor = rubric_link.split("](#", 1)[1].rstrip(")")
+        heading = next(line for line in catalog.splitlines() if f'<a name="{anchor}"></a>' in line)
+        assert task_id in heading
+    assert "3 requirements Unassessed" in catalog_rows[0]
+    status = "0 of 3 requirements met · 2 failed · 1 needs work" if gating else "3 of 3 requirements met"
+    assert status in catalog_rows[1]
+    assert "2 provenance criteria Unassessed" in catalog_rows[1]
+    assert catalog.count("#### Task requirements") == catalog.count("#### Artifact provenance") == 2
+    for published in (markdown, suite["audit"]["html"]):
         assert all(r["title"] in published for r in rows)
         assert reason in published
         assert all(source in published for source in names.values())
         if gating:
             assert action in published
+            assert review["scoring_authorities"]["next_action"] in published
         else:
             assert "2 · Meets requirements" in published
+            assert published.count(reason) == 1
             assert "No follow-up needed." in published and action not in published
 
     # Rebinding the public source after an edit cannot make a historical judgment current.
@@ -118,8 +140,10 @@ def test_requirement_inspection_in_the_published_refund_audit(audit_report, muta
             source["sha256"] = content.sha(instruction.read_bytes())
         if source["id"] == "SRefund":
             source["sha256"] = data["tasks"][-1]["revision"] = content.core_module().task_evidence.task_digest(task)
-    stale = load(audit_report, data).requirements["TRefund"]
+    rebound = load(audit_report, data)
+    stale = rebound.requirements["TRefund"]
     assert all(r["score"] is None and "changed" in r["reason"] for r in stale)
+    assert "2 of 2 tasks have Unassessed requirements" in renderer.build(rebound)[0]
 
 
 @pytest.fixture
@@ -399,7 +423,7 @@ def test_bound_measurements_compute_coverage_and_stale_evidence_blocks_render(
     save(tmp_path, data)
     model = content.load(Path("report-content.json"), tmp_path)
     report = renderer.render(model)[0].decode()
-    assert "## Task requirements" in report
+    assert "#### Task requirements" in report
     assert len(model.requirements["T1"]) == 3
     assert "Not demonstrated" in report
     assert "Coverage of tools is unmeasured." not in report

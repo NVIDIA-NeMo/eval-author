@@ -15,12 +15,7 @@ SECTIONS = (
 EVAL_AUTHOR_URL = "https://github.com/NVIDIA-NeMo/eval-author"
 SUBHEADINGS = {"advisory": "ADVISORY"}
 PROVENANCE_HEADING = "Artifact provenance"
-PROVENANCE_SCOPE = (
-    "Audit assesses task artifact access, grading-path identification, grading dependency access, "
-    "and evidence revision consistency for each selected task."
-)
 REQUIREMENTS_HEADING = "Task requirements"
-REQUIREMENTS_SCOPE = "Audit compares the task instructions, verifier conditions, and sources of the expected results."
 EVIDENCE_STRENGTH = {
     None: "Unavailable",
     "E1": "E1 · Inspected",
@@ -50,8 +45,9 @@ FOLLOW_THROUGH = {
 FOLLOW_THROUGH_NOTE = "Follow-through does not update audit measurements. Changed tasks require review before earlier measurements can be treated as current."
 KIND_NAMES = {"capability": "capability", "tool": "tool", "failure_case": "failure case"}
 TABLES = {
-    "tasks": ("Task", "Behavior", "Capabilities and tools", "Findings"),
+    "tasks": ("Task", "Behavior", "Capabilities and tools", "Findings", "Rubric"),
     "assessments": ("Criterion", "Score", "Evidence strength", "Evidence and next action"),
+    "rubric_scores": ("Criterion", "Score"),
     "coverage": ("Functionality", "Intended check and required evidence", "Tasks", "Run evidence"),
     "recommendations": ("Priority", "Finding / Advisory", "Affected coverage", "Description"),
     "history": ("", "Current audit", "Previous audit", "Change"),

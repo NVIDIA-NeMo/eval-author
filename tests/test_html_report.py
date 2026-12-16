@@ -2174,20 +2174,27 @@ def test_audit_links_map_a_dotted_task_folder_to_its_own_row(tmp_path):
 
 
 @pytest.mark.parametrize("generated", [True, False])
-@pytest.mark.parametrize("section", ["Artifact provenance", "Task requirements"])
+@pytest.mark.parametrize("section", ["Artifact provenance", "Task requirements", "Catalog rubric"])
 def test_audit_evidence_opens_exact_task_files(tmp_path, generated, section):
     from urllib.parse import quote
 
     path = task(tmp_path, name="refund#policy")
+    detail_heading = f"## {section}\n\n### [Task](../tasks/refund%23policy/instruction.md)"
+    if section == "Catalog rubric":
+        detail_heading = (
+            '### <a name="rubric-5431"></a>[Task](../tasks/refund%23policy/instruction.md)\n\n#### Task requirements'
+        )
+    evidence = (
+        "[task.toml](../tasks/refund%23policy/task.toml), [instruction.md](../tasks/refund%23policy/instruction.md)"
+    )
     body = (
         "## Task catalog\n\n"
         "[Task](../tasks/refund%23policy/instruction.md)\n\n"
-        f"## {section}\n\n"
-        "### [Task](../tasks/refund%23policy/instruction.md)\n\n"
+        f"{detail_heading}\n\n"
         "| Criterion | Evidence |\n"
         "| --- | --- |\n"
-        "| Access | [task.toml](../tasks/refund%23policy/task.toml), "
-        "[instruction.md](../tasks/refund%23policy/instruction.md) |\n\n"
+        f"| Access | **Sources** {evidence} |\n\n"
+        f"**Sources** {evidence}. **Next** Inspect [this task](../tasks/refund%23policy/instruction.md).\n\n"
         "## Coverage report\n\n"
         "[Task](../tasks/refund%23policy/task.toml)\n"
     )
@@ -2199,7 +2206,62 @@ def test_audit_evidence_opens_exact_task_files(tmp_path, generated, section):
     assert html.count(f'href="{row}">Task</a>') == 3
     for name in ("task.toml", "instruction.md"):
         target = f"tasks/refund%23policy/{name}" if generated else row
-        assert f'href="{target}">{name}</a>' in html
+        references = html.count(f'href="{target}">{name}</a>')
+        assert references == (2 if not generated or section == "Catalog rubric" else 1)
+    assert f'href="{row}">this task</a>' in html
+
+
+def test_catalog_rubric_disclosure_navigation(tmp_path):
+    chrome = shutil.which("chrome-headless-shell") or shutil.which("chromium") or shutil.which("google-chrome")
+    if not chrome:
+        pytest.skip("Chromium is required for the rendered catalog interaction")
+    body = (
+        "## Task catalog\n\n| Task | Findings | Rubric |\n| --- | --- | --- |\n"
+        "| A | [First](#finding-f1) (confirmed); [Second](#finding-f2) (unproven) | "
+        "[1 of 3 requirements met · 1 failed · 3 provenance criteria Unassessed](#rubric-41) |\n"
+        "| B | [First](#finding-f1) (confirmed); [Second](#finding-f2) (extra context) | "
+        "[3 requirements Unassessed · 1 provenance criterion Unassessed](#rubric-42) |\n\n"
+        '### <a name="rubric-41"></a>A\n\n#### Task requirements\n\nFirst rubric\n\n'
+        '### <a name="rubric-42"></a>B\n\n#### Task requirements\n\nSecond rubric\n\n'
+    )
+    write(tmp_path, report.AUDIT_MARKDOWN, generated_audit(body))
+    report.refresh(tmp_path)
+    page = tmp_path / ".eval-author/report.html"
+    checks = """<script>
+    const [a,b]=document.querySelectorAll('button.audit-rubric-toggle');
+    const panel=button=>document.getElementById(button.getAttribute('aria-controls'));
+    const open=button=>button.getAttribute('aria-expanded')==='true'&&!panel(button).hidden;
+    const status=document.createElement('output');document.body.append(status);
+    const assert=(condition,message)=>{if(!condition){status.textContent=message;throw Error(message);}};
+    assert(open(a)&&panel(b).hidden,'initial deep link');
+    assert(a.querySelector('small').textContent==='3 provenance criteria Unassessed','provenance summary');
+    const [known,unknown]=document.querySelectorAll('td[data-label="Findings"]');
+    assert(known.querySelector('summary').textContent==='1 confirmed · 1 unproven','finding counts');
+    assert([...known.querySelectorAll('details a')].map(a=>a.hash).join()==='#audit-finding-f1,#audit-finding-f2','finding links');
+    assert(!unknown.querySelector('details')&&unknown.textContent.includes('extra context'),'unrecognized format');
+    b.click();
+    assert(open(b)&&panel(a).hidden&&location.hash==='#audit-rubric-42','switch task');
+    b.click();
+    assert(panel(b).hidden&&location.hash==='#audit','collapse rubric');
+    status.textContent='passed';
+    </script>"""
+    html, end = page.read_text().rsplit("</body>", 1)
+    page.write_text(html + checks + "</body>" + end)
+    result = subprocess.run(
+        [
+            chrome,
+            "--headless",
+            "--disable-gpu",
+            f"--user-data-dir={tmp_path}/chrome",
+            "--dump-dom",
+            page.as_uri() + "#audit-rubric-41",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    assert "<output>passed</output>" in result.stdout, re.findall(r"<output>.*?</output>", result.stdout)
 
 
 def test_missing_markdown_renderer_is_a_report_error(monkeypatch):

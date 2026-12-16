@@ -365,9 +365,9 @@ before rendering `audit_findings`. When presenting a task-requirement score, nam
 task and the condition checked, explain what the comparison showed, and identify
 the supporting sources in the report. When `unassessed_requirements` is nonempty,
 use `conclusion` to say how many distinct tasks have Unassessed requirements.
-Name one affected task and its concrete next action, then point to **Task
-requirements** in the linked report for all outstanding actions. Keep the
-per-criterion list in the report. Owner decisions are optional follow-up after
+Name one affected task and its concrete next action, then point to the
+**Rubric** column in the linked report’s **Task catalog** for all outstanding
+actions. Keep the per-criterion list in the report. Owner decisions are optional follow-up after
 completion. Send the returned Markdown as the entire
 final response under the [unchanged-output contract](../../eval-author/references/conversation-rendering.md),
 then end the turn; do not replace it with a separately written summary.

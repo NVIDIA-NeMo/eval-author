@@ -43,8 +43,10 @@ renderer writes and, where the section has any, the fields you author, with an e
 
 ## Summary
 
-The Summary is always two paragraphs. You complete them with `summary[0]` and `summary[1]`. Each entry is appended to the renderer's
-sentences in the same paragraph, so it must read as their continuation.
+Complete the two summary paragraphs with `summary[0]` and `summary[1]`. Each entry
+continues the renderer's sentences in that paragraph. The renderer also reports
+how many tasks have Unassessed requirements and gives one affected task's next
+action when follow-up is needed.
 
 | Paragraph | The renderer writes | You append |
 |---|---|---|
@@ -258,17 +260,11 @@ selection. Leave it out for every other recommendation, and never set it without
 "notes": []
 ```
 
-## Artifact provenance
-
-The renderer shows the [automatic assessments](provenance.md) for each
-selected task. Each row includes the score or Unassessed, evidence strength,
-a reason, source links, and the next action.
-
-## Task requirements
-
-For each selected task, the report shows the rubric scores computed from the
-[verifier inspection](coverage-report.md#inspect-verifier-behavior-and-retained-controls).
-Each Unassessed row names the evidence or decision needed to resolve it.
+The task’s Rubric cell opens its scores under Task requirements and Artifact
+provenance. The renderer derives them from the [verifier
+inspection](coverage-report.md#inspect-verifier-behavior-and-retained-controls)
+and [provenance assessment](provenance.md). For each Unassessed requirement,
+record what evidence or decision would resolve it in the verifier inspection.
 
 ## Coverage report
 

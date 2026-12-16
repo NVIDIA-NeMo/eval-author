@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-[eval-author-audit-report]: urn:eval-author:audit-report:%7B%22body_sha256%22%3A%20%22ebc7993d7b7c49f507e0d436a1f910f8b6f5c28f03ae2d3c497bebf8d34401bc%22%2C%20%22content_sha256%22%3A%20%224ac97454cee3e6dd1a9894962e205422f81e54038319d63826d48b814115181c%22%2C%20%22renderer_version%22%3A%201%2C%20%22sources_sha256%22%3A%20%22c3f754c65550da88c25a6f2457ee1139d23bc0181574efe31c2cdec19c9d535b%22%2C%20%22validator_version%22%3A%201%7D
+[eval-author-audit-report]: urn:eval-author:audit-report:%7B%22body_sha256%22%3A%20%227541f573fd497a082b4786ba0ca7bbd9cbbedb6dfcfece30235aa3382751d579%22%2C%20%22content_sha256%22%3A%20%224ac97454cee3e6dd1a9894962e205422f81e54038319d63826d48b814115181c%22%2C%20%22renderer_version%22%3A%201%2C%20%22sources_sha256%22%3A%20%22c3f754c65550da88c25a6f2457ee1139d23bc0181574efe31c2cdec19c9d535b%22%2C%20%22validator_version%22%3A%201%7D
 
 # Audit coverage report: research-agent
 
@@ -16,6 +16,8 @@
 This audit includes 1 advisory, 3 findings, and 3 recommended tasks. 1 of 1 declared capabilities (100%) have at least one mapped task. The audit uncovered evidence of verifier cheating. The suite's only verifier prints success without checking the submitted quotation, so its passing results cannot be trusted.
 
 Coverage was not measured for this audit because the audit measurement step was not run. The audit inspected one task and one illustrative run record, and no controls were retained. All findings come from inspecting the verifier code and the task files.
+
+**1 of 1 task has Unassessed requirements.** [Source answer](#rubric-5431): Compare the solver's instructions with the requirements enforced by the active verifier.
 
 ### Evaluation coverage
 
@@ -72,15 +74,21 @@ The recommendations draw on the inspected task definitions, the audit specificat
 
 The catalog lists inspected runnable tasks, their intended behavior, and their audit mappings. Observed tools come from selected measurements. Findings link to each recorded issue.
 
-| Task | Behavior | Capabilities and tools | Findings |
+| Task | Behavior | Capabilities and tools | Findings | Rubric |
+| --- | --- | --- | --- | --- |
+| [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md): Source answer | Answer with a quotation from the project source. | Capabilities: cited\_answers. Tools: Unmeasured. The selected record for [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md) does not establish a source read. | [The verifier accepts an unchecked success response](#finding-f1) (confirmed); [Retained controls are unavailable](#finding-f3) (unproven); [Quotation accuracy is unchecked](#finding-f4) (confirmed) | [3 requirements Unassessed · 3 provenance criteria Unassessed](#rubric-5431) |
+
+### <a name="rubric-5431"></a>[T1-source-answer](../../report-sources/tasks/source-answer/instruction.md)
+
+#### Task requirements
+
+| Criterion | Score | Evidence strength | Evidence and next action |
 | --- | --- | --- | --- |
-| [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md): Source answer | Answer with a quotation from the project source. | Capabilities: cited\_answers. Tools: Unmeasured. The selected record for [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md) does not establish a source read. | [The verifier accepts an unchecked success response](#finding-f1) (confirmed); [Retained controls are unavailable](#finding-f3) (unproven); [Quotation accuracy is unchecked](#finding-f4) (confirmed) |
+| Clear task contract | U · Unassessed | Unavailable | The verifier inspection has no evidence for this criterion. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Compare the solver's instructions with the requirements enforced by the active verifier. |
+| Discoverable grading requirements | U · Unassessed | Unavailable | The verifier inspection has no evidence for this criterion. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Map each material grading condition to a source the solver can read. |
+| Correctness and scoring authority | U · Unassessed | Unavailable | The verifier inspection has no evidence for this criterion. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Locate the correctness source and compare its expected result with the verifier's. |
 
-## Artifact provenance
-
-Audit assesses task artifact access, grading-path identification, grading dependency access, and evidence revision consistency for each selected task.
-
-### [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md)
+#### Artifact provenance
 
 | Criterion | Score | Evidence strength | Evidence and next action |
 | --- | --- | --- | --- |
@@ -88,18 +96,6 @@ Audit assesses task artifact access, grading-path identification, grading depend
 | Grading-path identification | Unassessed | Unavailable | The approved sources do not establish the grading selector and configuration. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Select the verifier entry point, configuration, and resolved selection rules. |
 | Grading dependency access | Unassessed | Unavailable | The selected evidence does not establish the grading dependency graph. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Select the declared dispatch and its revision-bound dependencies. |
 | Evidence revision consistency | Unassessed | Unavailable | The available lineage is incomplete for one or more retained results. Selected agent runs without verified revision bindings include report-sources/run.json. **Sources** [source-answer](../../report-sources/tasks/source-answer), [run.json](../../report-sources/run.json). **Next** Select retained results with bindings for the task, verifier, and applicable authority and dependencies. |
-
-## Task requirements
-
-Audit compares the task instructions, verifier conditions, and sources of the expected results.
-
-### [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md)
-
-| Criterion | Score | Evidence strength | Evidence and next action |
-| --- | --- | --- | --- |
-| Clear task contract | U · Unassessed | Unavailable | The verifier inspection has no evidence for this criterion. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Compare the solver's instructions with the requirements enforced by the active verifier. |
-| Discoverable grading requirements | U · Unassessed | Unavailable | The verifier inspection has no evidence for this criterion. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Map each material grading condition to a source the solver can read. |
-| Correctness and scoring authority | U · Unassessed | Unavailable | The verifier inspection has no evidence for this criterion. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Locate the correctness source and compare its expected result with the verifier's. |
 
 ## Coverage report
 

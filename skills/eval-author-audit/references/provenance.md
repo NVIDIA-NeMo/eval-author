@@ -7,8 +7,9 @@ After task and evidence source selection, the report validator automatically
 assesses artifact access, grading-path identification, grading dependency access,
 and evidence revision consistency for every selected task. It uses the [shared
 criterion definitions](../../eval-author/references/rubric/artifact-configuration-provenance.json)
-and scorer. The Markdown and HTML reports show each task's four rows after the
-Task catalog. A task review can complete with no selected runs or fresh controls.
+and scorer. The [Task catalog](report-sections.md#task-catalog) includes these
+four scores in each task's rubric. A task review can complete with no selected
+runs or fresh controls.
 
 For Harbor-format tasks, the inventory checks the configuration, instructions
 or parameterization inputs, verifier entry point, and local file sources

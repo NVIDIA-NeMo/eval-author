@@ -136,19 +136,21 @@ def test_ordinary_task_review_publishes_four_assessments_and_resumes(task_review
     model = load(fixture)
     result = renderer.refresh(model)
     markdown = (root / result["report"]).read_text()
-    html = (root / ".eval-author/report.html").read_text()
     assert "suite_report_error" not in result
+    suite, _ = renderer.suite_report.previous_report(root / result["suite_report"])
+    html = suite["audit"]["html"]
     assert (
-        markdown.index("## Task catalog")
-        < markdown.index("## Artifact provenance")
-        < markdown.index("## Coverage report")
+        markdown.index("\n## Task catalog\n")
+        < markdown.index("\n#### Task requirements\n")
+        < markdown.index("\n#### Artifact provenance\n")
+        < markdown.index("\n## Coverage report\n")
     )
     assert [row["score"] for row in _assessment(model).values()] == [2, 1, None, None]
     assert "grading dependency graph" in _assessment(model)[DEPENDENCIES]["reason"]
     assert "| Task artifact access | 2 / 3 | E2 · Recorded |" in markdown
     assert "| Evidence revision consistency | Unassessed | Unavailable |" in markdown
     assert "Coverage was not measured" in markdown
-    assert "audit-artifact-provenance" in html
+    assert "Artifact provenance</h4>" in html
     assert "Task artifact access" in html
     assert "Evidence revision consistency" in html
     assert "2 / 3" in html

@@ -21,6 +21,7 @@ SKILL = ROOT / "skills/eval-author-audit"
 SCRIPTS = SKILL / "scripts/audit_spec"
 EXAMPLE = SKILL / "examples"
 FINDING_ANCHOR = re.compile(r'<a name="(finding-(?:f[1-9][0-9]*|coverage-gaps))"></a>')
+RUBRIC_ANCHOR = re.compile(r'<a name="(rubric-[0-9a-f]+)"></a>')
 
 
 @pytest.fixture
@@ -69,8 +70,6 @@ def test_example_schema_layout_and_authored_values_are_consistent(audit_report):
         "Key findings",
         "Recommended next actions",
         "Task catalog",
-        "Artifact provenance",
-        "Task requirements",
         "Coverage report",
         "Verifier cheat screening",
         "Scope and Execution Evidence",
@@ -78,7 +77,7 @@ def test_example_schema_layout_and_authored_values_are_consistent(audit_report):
     ]
     for header in [
         ("Functionality", "Intended check and required evidence"),
-        ("Task", "Behavior", "Capabilities and tools", "Findings"),
+        ("Task", "Behavior", "Capabilities and tools", "Findings", "Rubric"),
         ("Functionality", "Intended check and required evidence", "Tasks", "Run evidence"),
     ]:
         assert "| " + " | ".join(header) + " |" in text
@@ -98,9 +97,9 @@ def markdown_tokens(text):
 
 
 def assert_markdown_links(text, renderer):
-    authored_anchors = FINDING_ANCHOR.findall(text)
+    authored_anchors = FINDING_ANCHOR.findall(text) + RUBRIC_ANCHOR.findall(text)
     assert len(authored_anchors) == len(set(authored_anchors))
-    tokens = list(markdown_tokens(FINDING_ANCHOR.sub("", text)))
+    tokens = list(markdown_tokens(RUBRIC_ANCHOR.sub("", FINDING_ANCHOR.sub("", text))))
     assert not any(token.type in {"html_block", "html_inline"} for token in tokens)
     unlinked_task_ids = []
     task_id = re.compile(r"\bT\d+-[a-z0-9]+(?:-[a-z0-9]+)*\b")
@@ -186,8 +185,11 @@ def test_summary_holds_coverage_history_then_advisories_before_key_findings(audi
     summary, key = report.split("## Summary\n\n", 1)[1].split("## Key findings\n\n", 1)
     key = key.split("## Recommended next actions", 1)[0]
     paragraphs = summary.split("### Evaluation coverage", 1)[0].strip().split("\n\n")
-    assert len(paragraphs) == 2
-    found, limits = paragraphs
+    assert len(paragraphs) == 3
+    required = next(paragraph for paragraph in paragraphs if "Unassessed requirements" in paragraph)
+    found, limits = [paragraph for paragraph in paragraphs if paragraph != required]
+    assert "1 of 1" in required and "(#rubric-" in required
+    assert "Compare the solver's instructions" in required
     assert found.startswith("This audit includes ")
     assert "have at least one mapped task." in found
     assert found.index("The audit uncovered evidence of verifier cheating.") < found.index("The suite's only verifier")
@@ -605,7 +607,10 @@ def test_audit_exceeding_html_read_limit_links_to_markdown(audit_report, monkeyp
     result = renderer.refresh(load(audit_report))
     assert result["suite_report"] is None
     assert result["report"] in result["suite_report_error"]
-    assert "## Task requirements" in (root / result["report"]).read_text()
+    report = (root / result["report"]).read_text()
+    rubric = RUBRIC_ANCHOR.search(report)
+    assert rubric and f"](#{rubric[1]})" in report
+    assert "#### Task requirements" in report and "#### Artifact provenance" in report
     assert (root / renderer.suite_report.REPORT_HTML).is_file()
 
 

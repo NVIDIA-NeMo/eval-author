@@ -196,8 +196,9 @@ Include the relevant file paths, trace IDs, or workspace names in your request.
 
 ### Experimental rubric assessment
 
-Ordinary Audit includes [artifact provenance assessments](docs/results.md#artifact-provenance)
-for selected tasks. The standalone rubric scores 23 criteria in one table:
+During ordinary Audit, the [Task catalog](docs/results.md#task-catalog) shows
+requirement and artifact provenance scores for each selected task. The standalone
+rubric scores 23 criteria in one table:
 artifact, configuration and
 provenance; task contract and scoring authority; and data leakage and forged
 credit. A separate row, METHOD-J1, scores the corroboration behind the 3s. It is
