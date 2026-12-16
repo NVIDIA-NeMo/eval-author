@@ -819,7 +819,7 @@ def _revision_observation(
                 for line in lineage
             )
             excluded = native_stale or (revision_bound and material_changed)
-            if excluded and (receipt is not None or native_revisions is not None):
+            if excluded:
                 invalidated_controls.add(source)
             change = "material" if excluded else "unchanged" if settled else "unknown"
             observation["rows"].append(
@@ -917,6 +917,7 @@ def assess_requirements(
     definitions: dict[str, dict[str, Any]],
     selection: dict[str, Any],
     corroboration: dict[str, dict[str, Any]],
+    stale_sources: set[str],
 ) -> list[Assessment]:
     task_path = model.sources[task["source"]]["path"]
     other_tasks = [model.source(other["source"]) for other in model.tasks.values() if other["id"] != task["id"]]
@@ -958,7 +959,7 @@ def assess_requirements(
                 approved is not None and (approved["access"] != "available" or approved["digest"] != digest)
             )
         result["sources"].extend(sorted(cited - {task_path}))
-        if stale:
+        if stale or cited & stale_sources:
             result.update(
                 reason="The task or a cited source changed or is unavailable for this inspection.",
                 next_action="Inspect the current grading condition and refresh its requirement evidence.",
@@ -980,28 +981,23 @@ def assess_requirements(
         support = {artifacts[ref["artifact_id"]] for ref in primary["support"]}
         if task_path in cited and not any(PurePosixPath(path).is_relative_to(task_path) for path in support):
             continue
-        if not (cited - {task_path}) <= support:
+        accepted_paths = support | {artifacts[primary["source"]["artifact_id"]]}
+        if not (cited - {task_path}) <= support or accepted_paths & stale_sources:
             continue
         controls = facts.get(ROBUSTNESS_POLICIES[ident][0])
-        external = {path for path in cited if not PurePosixPath(path).is_relative_to(task_path)}
-        accepted_facts = list(facts.values())
         recorded_score, recorded_strength = retained["score"], retained["evidence_strength"]
-        if controls and (
-            not external <= {artifacts[ref["artifact_id"]] for ref in controls["support"]}
-            or (
-                recorded_score == 3
-                and any(row["corroborating_actor"] == review["reviewer"] for row in controls["value"] or [])
+        if controls:
+            external = {path for path in cited if not PurePosixPath(path).is_relative_to(task_path)}
+            support = {artifacts[ref["artifact_id"]] for ref in controls["support"]}
+            control_paths = support | {artifacts[controls["source"]["artifact_id"]]}
+            self_corroboration = recorded_score == 3 and any(
+                row["corroborating_actor"] == review["reviewer"] for row in controls["value"] or []
             )
-        ):
-            recorded_score, recorded_strength = score, strength
-            accepted_facts = [primary]
-        result["sources"].extend(
-            path
-            for path in sorted(
-                {artifacts[ref["artifact_id"]] for fact in accepted_facts for ref in [fact["source"], *fact["support"]]}
-            )
-            if path not in result["sources"]
-        )
+            if external <= support and not control_paths & stale_sources and not self_corroboration:
+                accepted_paths.update(control_paths)
+            else:
+                recorded_score, recorded_strength = score, strength
+        result["sources"].extend(sorted(accepted_paths - set(result["sources"])))
         result.update(score=recorded_score, strength=recorded_strength)
         if recorded_score is not None and recorded_score != score:
             result["reason"] += f" Retained controls: {definition['scoring'][str(recorded_score)]}."

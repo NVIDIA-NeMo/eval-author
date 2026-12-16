@@ -93,11 +93,11 @@ A citation that resolves to a selected artifact with role `scorer` fails as impl
   it yields the verifier's value. An agent can establish a 2 from this evidence.
   Keep the reviewer's actual identity on the observation.
 - The subject digest covers the selected task file or the files included in
-  its native task revision. For each additional source a primary observation
+  its native task revision. For each additional source an observation or control
   relies on, save its artifact ID and `{path, digest}` under that fact name in
   the fact source's `bindings`. Use the full file's SHA-256 even when citing a
   single JSON field. If a binding is missing or changes, reassess the current
-  evidence before assigning the score.
+  evidence. Score the criterion from the facts that remain current.
 - If available evidence supports no score, mark the criterion Unassessed and
   name the missing evidence. Finish the report. Ask the owner a specific
   question only when their decision would change the assessment.
@@ -115,6 +115,7 @@ A citation that resolves to a selected artifact with role `scorer` fails as impl
   criterion on the same task revision. Authorized `.probe` checks supply
   boundary and blind-discovery evidence. The corroborator must be independent
   of the original observer and anyone whose decision the score relies on.
+  When a cited decision lacks a recorded reviewer, independence remains unproven.
 - The `.deterministic` checks of `task-contract.discoverable-requirements` and
   `task-contract.scoring-authority` count crosswalk rows by status against all
   material scored conditions and expected results. Report the denominators. When

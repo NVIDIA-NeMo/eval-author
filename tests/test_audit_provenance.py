@@ -645,7 +645,11 @@ def test_task_requirement_corroboration_applies_to_matching_inspection(task_revi
 
     def bind_decision(document):
         document["subject"]["digest"] = revision
-        document.setdefault("bindings", {})[name] = {rule["id"]: {"path": rule["path"], "digest": rule["digest"]}}
+        for key in facts:
+            source = rule if key == name else control_support
+            document.setdefault("bindings", {})[key] = {
+                source["id"]: {"path": source["path"], "digest": source["digest"]}
+            }
 
     def bind_packet(document):
         document["subject"]["digest"] = revision

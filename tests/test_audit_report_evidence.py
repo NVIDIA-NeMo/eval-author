@@ -326,7 +326,7 @@ def test_mixed_verifier_finding_uses_only_qualifying_current_controls(native_rep
     save(root, data)
     model = content.load(Path("report-content.json"), root)
     task_path = model.sources[model.tasks["T1"]["source"]]["path"]
-    content._retain_excluded_controls(model, {task_path: {result_path}})
+    assert content._retain_excluded_controls(model, task_path, {result_path}) == {receipt_path, result_path}
 
     report = renderer.render(model)[0].decode()
     finding_id = finding["id"]
@@ -482,7 +482,9 @@ def test_private_control_requirements_are_linked_instead_of_copied(native_report
 def test_provenance_invalidates_material_authority_without_rewriting_retained_bindings(
     native_report, monkeypatch, extra_authorities, result_binding
 ):
+    from rubric_vectors import robustness_for
     from test_audit_provenance import _bind_source, _bind_task, _record, _save_selection
+    from test_rubric_evidence_scoring import facts_for, packet, rewrite
 
     content, renderer, root, data, panel, _ = native_report
     directory = panel.task.relative_to(root).as_posix()
@@ -617,8 +619,9 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     if result_binding == "authority-change-extra-ethos-source":
         data["sources"][-1]["kind"] = "ethos"
     _bind_source(content, root, data, bindings, "S98")
+    artifacts = [*material, *results, _record(content, root, bindings, "bindings", "evidence")]
     selection = {
-        "artifacts": [*material, *results, _record(content, root, bindings, "bindings", "evidence")],
+        "artifacts": artifacts,
         "route": {"entrypoint": "dispatch", "expected_scorer": "verifier", "dependencies": graph},
         "freshness": [
             {
@@ -638,8 +641,59 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
         selection["freshness"].append(dict(selection["freshness"][-1]))
     if external is not None and result_binding == "external-artifact-unbound":
         selection["artifacts"].append(external)
+    packet_subject = {"artifact_id": "subject", "digest": data["tasks"][0]["revision"]}
+
+    def select_packet(review: dict) -> None:
+        for index, record in enumerate(row for row in review["artifacts"] if row["role"] != "task"):
+            _bind_source(content, root, data, record["path"], f"S{90 + index}")
+            artifacts.append(record)
+        selection["criterion_evidence"] = review["criterion_evidence"]
+
+    if result_binding == "task-directory":
+        criterion = "task-contract.clear-contract"
+        primary = "contract_requirements"
+        facts = {**facts_for(criterion, 2), **robustness_for(criterion)}
+        review = packet(root, importlib.import_module("rubric_evidence_scoring"), criterion, facts, synthetic=False)
+        verifier = next(row for row in material if row["id"] == "verifier")
+        witnesses = [row for row in receipts if row["path"].endswith(("/alternative.json", "/reference.json"))]
+        assert len(witnesses) == 2
+        rewrite(
+            root,
+            review,
+            "facts",
+            lambda doc: doc.update(
+                subject=packet_subject,
+                bindings={
+                    "boundary_solutions": {r["id"]: {"path": r["path"], "digest": r["digest"]} for r in witnesses}
+                },
+            ),
+        )
+
+        def bind_witnesses(doc):
+            doc["subject"] = packet_subject
+            for name, fact in doc["items"][0]["facts"].items():
+                fact["support"] = [
+                    {"artifact_id": r["id"], "pointer": None, "digest": r["digest"]}
+                    for r in ([verifier] if name == primary else witnesses)
+                ]
+
+        rewrite(root, review, "packet", bind_witnesses)
+        select_packet(review)
+        data["tasks"][0]["requirement_review"] = {
+            primary: {
+                "reviewer": "audit-agent",
+                "task_revision": packet_subject["digest"],
+                "sources": {"S4": verifier["digest"]},
+                "rows": facts[primary],
+                "reason": "The verifier enforces the public requirement.",
+                "next_action": "Review the format.",
+            }
+        }
     _save_selection(content, root, data, selection)
     current = content.load(Path("report-content.json"), root)
+    if result_binding == "task-directory":
+        requirement = current.requirements["T1"][0]
+        assert (requirement["score"], requirement["strength"]) == (3, "E3")
     if current_result_mismatch:
         revision_row = current.provenance["T1"][-1]
         assert revision_row["score"] == 1
@@ -682,9 +736,6 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     assert not renderer.refresh(content.load(current.path, root))["written"]
 
     if result_binding == "corroboration-binding-source":
-        from rubric_vectors import robustness_for
-        from test_rubric_evidence_scoring import packet, rewrite
-
         ident = "provenance.evidence-revision-consistency"
         scorer = importlib.import_module("rubric_evidence_scoring")
         facts = robustness_for(ident)
@@ -707,7 +758,6 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
             )
         facts["result_revisions"] = result_revisions
         review = packet(root, scorer, ident, facts, synthetic=False)
-        packet_subject = {"artifact_id": "subject", "digest": data["tasks"][0]["revision"]}
         support = [
             {"artifact_id": row["id"], "pointer": None, "digest": row["digest"]}
             for row in [*material, *results]
@@ -721,10 +771,7 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
 
         rewrite(root, review, "facts", lambda document: document.update(subject=packet_subject))
         rewrite(root, review, "packet", bind_packet)
-        for index, record in enumerate(row for row in review["artifacts"] if row["role"] != "task"):
-            _bind_source(content, root, data, record["path"], f"S{90 + index}")
-            selection["artifacts"].append(record)
-        selection["criterion_evidence"] = review["criterion_evidence"]
+        select_packet(review)
         data["sources"] = [source for source in data["sources"] if source["id"] != "S99"]
         _save_selection(content, root, data, selection)
         omitted = content.load(current.path, root).provenance["T1"][-1]
@@ -923,6 +970,12 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     if score_limited:
         assert "result scoring limit" in revision_row["reason"]
     historical = next(row for row in updated.controls if row["path"] == failed["path"])
+    if result_binding == "task-directory":
+        requirement = updated.requirements["T1"][0]
+        assert (requirement["score"], requirement["strength"]) == (2, "E2")
+        assert not {row["path"] for row in updated.controls if row["classification"] == "stale"} & set(
+            requirement["sources"]
+        )
     assert (historical["classification"], historical["historical_classification"]) == ("stale", "failed_control")
     assert historical["task_revision"] == updated.tasks["T1"]["revision"]
     if authority_native_result:

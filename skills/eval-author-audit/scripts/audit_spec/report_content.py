@@ -522,26 +522,24 @@ def _references(model: Content) -> list[dict]:
         from rubric_evidence_scoring import canonical_definitions
 
         definitions = canonical_definitions()
-        excluded_by_task: dict[str, set[str]] = {}
         for index, row in enumerate(data["tasks"]):
             task_path = model.sources[row["source"]]["path"]
-            excluded = excluded_by_task.setdefault(task_path, set())
+            excluded: set[str] = set()
             provenance = check(
                 f"content.tasks[{index}].provenance_selection",
                 lambda row=row, excluded=excluded: assess_provenance(model, row, definitions, excluded),
             )
             if provenance is not None:
                 model.provenance[row["id"]], selection, corroboration = provenance
+                stale_sources = _retain_excluded_controls(model, task_path, excluded)
                 requirements = check(
                     f"content.tasks[{index}].requirement_review",
-                    lambda row=row, selection=selection, corroboration=corroboration: assess_requirements(
-                        model, row, definitions, selection, corroboration
+                    lambda row=row, selection=selection, corroboration=corroboration, stale_sources=stale_sources: (
+                        assess_requirements(model, row, definitions, selection, corroboration, stale_sources)
                     ),
                 )
                 if requirements is not None:
                     model.requirements[row["id"]] = requirements
-        if not errors:
-            _retain_excluded_controls(model, excluded_by_task)
     for path, value in prose_fields(data, visible_only=True):
         for match in FINDING_REFERENCE.finditer(value):
             if match[1] not in findings:
@@ -555,13 +553,13 @@ def _references(model: Content) -> list[dict]:
     return errors
 
 
-def _retain_excluded_controls(model: Content, excluded_by_task: dict[str, set[str]]) -> None:
+def _retain_excluded_controls(model: Content, task_path: str, excluded: set[str]) -> set[str]:
+    stale_sources = excluded.copy()
     for row in model.controls:
-        excluded = excluded_by_task.get(row.get("task"))
-        if (
-            excluded
-            and row["classification"] in {"passed", "failed_control", "false_rejection"}
-            and (row["path"] in excluded or row.get("result") in excluded)
+        if row.get("task") != task_path:
+            continue
+        if row["classification"] in {"passed", "failed_control", "false_rejection"} and (
+            row["path"] in excluded or row.get("result") in excluded
         ):
             row.update(
                 classification="stale",
@@ -569,6 +567,11 @@ def _retain_excluded_controls(model: Content, excluded_by_task: dict[str, set[st
                 reason="Material sources changed after this control ran",
                 provenance_excluded=True,
             )
+        if row["classification"] == "stale":
+            stale_sources.add(row["path"])
+            if row.get("result"):
+                stale_sources.add(row["result"])
+    return stale_sources
 
 
 def _manifest_task(model: Content, value: dict) -> Path | None:
