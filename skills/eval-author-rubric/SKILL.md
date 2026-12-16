@@ -111,7 +111,8 @@ Cited task-contract defects and simulated evidence have strength E1.
    It writes `results.md`, `results.html` and `assessment.json`. Exit 1 means some
    criteria are Unassessed.
 5. **Present the table.** Show all 23 rows with level, score, evidence strength
-   and reason, then METHOD-J1. For each U row, name the missing facts and the check that would
+   and reason, then METHOD-J1. Include the table's short labels beside the three
+   task-contract scores. For each U row, name the missing facts and the check that would
    supply them. For each row below 3, name the corroboration or fix that would
    raise it.
 

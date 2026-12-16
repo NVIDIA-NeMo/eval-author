@@ -30,6 +30,20 @@ SCOPES = {
     "recorded-evidence-assessment": "recorded",
     None: "none",
 }
+TASK_CONTRACT_SCORE_LABELS = {
+    0: "Fails criterion",
+    1: "Needs work",
+    2: "Meets requirements",
+    3: "Independently confirmed",
+    None: "Unassessed",
+}
+
+
+def format_score(criterion: str, score: int | None) -> str:
+    value = "U" if score is None else str(score)
+    if criterion.startswith("task-contract."):
+        return f"{value} · {TASK_CONTRACT_SCORE_LABELS[score]}"
+    return value
 
 
 def reason(row: dict[str, Any], definition: dict[str, Any]) -> str:
@@ -84,7 +98,7 @@ def render(report: dict[str, Any], title: str) -> str:
 
 
 def line(row: dict[str, Any]) -> str:
-    score = "U" if row["score"] is None else str(row["score"])
+    score = format_score(row["id"], row["score"])
     cells = [row["id"], row["title"], row["level"], score, row["strength"] or "", row["evidence"], row["reason"]]
     return "| " + " | ".join(str(cell).replace("|", "\\|") for cell in cells) + " |"
 
@@ -98,7 +112,7 @@ def render_html(report: dict[str, Any], title: str) -> str:
                 row["id"],
                 row["title"],
                 row["level"],
-                "U" if row["score"] is None else row["score"],
+                format_score(row["id"], row["score"]),
                 row["strength"] or "",
                 row["evidence"],
                 row["reason"],
