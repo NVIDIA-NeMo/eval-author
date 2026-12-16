@@ -70,7 +70,7 @@ they are review notes, not a new file format.
 
 Carry each authority measurement row with `prose`, `unresolved`, or `unselected` status into the review packet with its emitted `question`. Retain the requirement ID, reference, and fixed `decision_needed` line. The fixed wording is in `rubric_authority.py`. Do not rewrite it in the packet builder. These rows are valid unknowns. They do not represent broken references or approvals.
 
-Report agent crosswalk rows marked `ambiguous` or `contradicted` the same way. Retain the requirement ID and cited reference. State the decision needed. Keep the ambiguity or contradiction visible until adjudicated. The authority resolver does not infer these semantic statuses from prose. It does not overwrite a contradiction.
+For crosswalk rows marked `ambiguous` or `contradicted`, retain the requirement ID and cite the conflicting passages. State what would resolve the finding. The authority resolver does not infer these semantic statuses from prose. It does not overwrite a contradiction.
 
 When a native result is selected, the authority measurement checks whether each `success.pointer` exists. An observed field shows that the scorer emitted an observation. It does not establish that the value is correct. Whether the requirement statement itself is observable remains an agent crosswalk or review-packet decision.
 
@@ -87,29 +87,34 @@ A citation that resolves to a selected artifact with role `scorer` fails as impl
   establish the anchor, so a reader can check it without trusting the review.
   Confirming an unsupported condition requires inspecting the full declared
   solver-visible material; an incomplete search cannot establish absence.
-- Level 2 requires human adjudication of the crosswalk by the user or task owner,
-  recorded as `human_review` with its source. Use the `.human-review` check of
-  `task-contract.clear-contract` and `task-contract.scoring-authority`. For
-  `task-contract.discoverable-requirements`, use a human decision on its `.llm-judge`
-  mapping as the qualified alternative to the unqualified judge. Without this
-  adjudication, an agent-only crosswalk with no defect leaves the item `NOT_ASSESSED`.
-  Report its measurements and name the review that would complete it.
-- In a recorded criterion packet, select the adjudicated inventory as a
+- Award level 2 when the current sources establish the criterion for every
+  material condition. In the report, cite what the solver sees and what the
+  verifier enforces. For an expected result, cite its authority and show how
+  it yields the verifier's value. An agent can establish a 2 from this evidence.
+  Keep the reviewer's actual identity on the observation.
+- The subject digest covers the selected task file or the files included in
+  its native task revision. For each additional source a primary observation
+  relies on, save its artifact ID and `{path, digest}` under that fact name in
+  the fact source's `bindings`. Use the full file's SHA-256 even when citing a
+  single JSON field. If a binding is missing or changes, reassess the current
+  evidence before assigning the score.
+- If available evidence supports no score, mark the criterion Unassessed and
+  name the missing evidence. Finish the report. Ask the owner a specific
+  question only when their decision would change the assessment.
+- If the owner resolves a grading question, select their decision as a
   `recorded_judgment` from a `rubric-fact-source-v1` artifact with role
   `decision`, provenance kind `human`, activity `review`, and the reviewer's
   actor ID. The fact source binds the decision to the selected task revision.
   Its fact support cites the selected grading conditions and authority. The
-  fact source's `bindings` maps each adjudicated fact name to a map from
-  supporting artifact ID to its `{path, digest}` record. Use the artifact's full
-  SHA-256 digest. If the set of supporting artifacts, their paths, or their bytes
-  change, record a new decision for the current sources.
+  decision's `bindings` must cover every supporting artifact, including cited
+  task files. If any binding changes, record a new decision for the current sources.
   The workflow recording the decision establishes who made it and their
   authority to decide. Evidence validation checks the retained record and citations.
   Simulated packets can still demonstrate all anchors at E1.
-- Authorized `.probe` checks through the native scorer supply the boundary and
-  blind-discovery evidence for the level-3 anchors. They do not replace level-2
-  adjudication. Level 3 also requires corroboration independent of the
-  original observation and the human adjudicator.
+- Level 3 requires level-2 evidence and independent corroboration for the
+  criterion on the same task revision. Authorized `.probe` checks supply
+  boundary and blind-discovery evidence. The corroborator must be independent
+  of the original observer and anyone whose decision the score relies on.
 - The `.deterministic` checks of `task-contract.discoverable-requirements` and
   `task-contract.scoring-authority` count crosswalk rows by status against all
   material scored conditions and expected results. Report the denominators. When
@@ -157,9 +162,8 @@ Canonical definition: the `task-contract.scoring-authority` entry in
 
 **Methods and evidence:** Record a correctness source for each expected result and
 each partial-credit, guardrail, entity-linkage, and protected-state rule.
-Recompute fixture-derived values when the computation is exact. Human review
-justifies results and resolves contradictory authority; agent comparison proposes
-it.
+Recompute fixture-derived values when the computation is exact. If two sources
+disagree, show the competing values and identify whose decision can resolve them.
 
 **Assessment limit:** A gold file, recorded answer, reference solution, or source
 agent's output is not authority because it exists. An expected result with no

@@ -55,7 +55,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, TypedDict
 
-from eval_author_shared.task_evidence import loads, task_digest
+from eval_author_shared.task_evidence import IGNORED, loads, task_digest
 from rubric_identity import MAX_FILES, MAX_TOTAL_BYTES, SelectedAccess, read_selected
 from rubric_identity import text as _text
 
@@ -566,6 +566,15 @@ def _object(value: Any, keys: set[str]) -> dict[str, Any]:
     if not isinstance(value, dict) or set(value) != keys:
         raise ValueError("malformed criterion evidence object")
     return value
+
+
+def _subject_covers(path: str, task_path: str, native_tree: bool) -> bool:
+    if path == task_path:
+        return True
+    support = Path(path)
+    return (
+        native_tree and support.is_relative_to(task_path) and IGNORED.isdisjoint(support.relative_to(task_path).parts)
+    )
 
 
 class UnavailableEvidenceError(ValueError):
@@ -1145,7 +1154,7 @@ def assess_evidence(
         audit_requirement = task_tree is not None and adjudication is not None
         primary_actor = None
         human_review = False
-        stale_decision = False
+        stale_observation = False
         for name, record in item["facts"].items():
             _object(record, {"basis", "source", "support"})
             if record["basis"] not in ("recorded_judgment", "json_observation"):
@@ -1159,12 +1168,12 @@ def assess_evidence(
             source_role = reader.records[record["source"]["artifact_id"]].get("role")
             source = reader.document(record["source"]["artifact_id"])
             source_fields = {"schema", "subject", "definitions_digest", "provenance", "facts"}
-            if source_role == "decision" and isinstance(source, dict) and "bindings" in source:
+            if (source_role == "decision" or not synthetic) and isinstance(source, dict) and "bindings" in source:
                 source_fields.add("bindings")
             source = _object(source, source_fields)
             bindings = source.get("bindings", {})
             if not isinstance(bindings, dict):
-                raise ValueError("invalid decision source bindings")
+                raise ValueError("invalid fact source bindings")
             if (
                 source["schema"] != "rubric-fact-source-v1"
                 or source["subject"] != subject
@@ -1213,17 +1222,27 @@ def assess_evidence(
                 _validate_fact(value, FACT_POLICIES[ident][name])
                 continue
             if adjudication and name == adjudication[0] and value and not synthetic:
-                if (
+                human_review = (
                     source_role == "decision"
                     and record["basis"] == "recorded_judgment"
                     and provenance["kind"] == "human"
                     and provenance["activity"] == "review"
-                ):
-                    stale_decision = bindings.get(name) != support_bindings
-                    if stale_decision:
-                        _validate_fact(value, FACT_POLICIES[ident][name])
-                        continue
-                    human_review = True
+                )
+                retained = bindings.get(name, {})
+                if not isinstance(retained, dict):
+                    raise ValueError("invalid fact source bindings")
+                required = {
+                    artifact_id: binding
+                    for artifact_id, binding in support_bindings.items()
+                    if human_review
+                    or artifact_id in retained
+                    or not _subject_covers(binding["path"], task["path"], task_tree is not None)
+                }
+                if retained != required:
+                    _validate_fact(value, FACT_POLICIES[ident][name])
+                    stale_observation = True
+                    human_review = False
+                    continue
                 primary_actor = provenance["actor_id"]
             facts[name] = value
             fact_results.append(
@@ -1238,8 +1257,8 @@ def assess_evidence(
             )
         score, strength = score_criterion(ident, facts, simulated=synthetic, primary_actor=primary_actor)
         gaps = []
-        if stale_decision and score is None:
-            gaps.append("Recheck the grading condition. The saved decision cites missing or outdated evidence.")
+        if stale_observation and score is None:
+            gaps.append("Recheck the grading condition against the current sources and record their paths and digests.")
         elif score is None:
             gaps.append("Required facts are missing; no anchor applies.")
         row = rows[ident]

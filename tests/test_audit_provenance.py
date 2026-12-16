@@ -645,8 +645,7 @@ def test_task_requirement_corroboration_applies_to_matching_inspection(task_revi
 
     def bind_decision(document):
         document["subject"]["digest"] = revision
-        if not agent:
-            document["bindings"][name] = {rule["id"]: {"path": rule["path"], "digest": rule["digest"]}}
+        document.setdefault("bindings", {})[name] = {rule["id"]: {"path": rule["path"], "digest": rule["digest"]}}
 
     def bind_packet(document):
         document["subject"]["digest"] = revision
