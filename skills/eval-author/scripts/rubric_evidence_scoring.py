@@ -1190,11 +1190,10 @@ def assess_evidence(
             recorded_requirement = bool(adjudication) and not synthetic
             primary = bool(adjudication and name == adjudication[0])
             control = recorded_requirement and not primary
-            skip_unavailable = control or audit_requirement
             try:
                 value = reader.reference(record["source"])
             except UnavailableEvidenceError:
-                if skip_unavailable:
+                if control or audit_requirement:
                     continue
                 raise
             source_role = reader.records[record["source"]["artifact_id"]].get("role")
@@ -1237,9 +1236,11 @@ def assess_evidence(
             support_complete = True
             for support in record["support"]:
                 try:
-                    support_record = reader.support(support, recorded_bindings=retained if control else None)
+                    support_record = reader.support(
+                        support, recorded_bindings=retained if recorded_requirement else None
+                    )
                 except UnavailableEvidenceError:
-                    if not skip_unavailable:
+                    if not recorded_requirement:
                         raise
                     support_complete = False
                     continue

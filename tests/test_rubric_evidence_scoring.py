@@ -335,6 +335,7 @@ def test_rubric_table_formats_scores(monkeypatch, ident, score, display):
     "criterion,expected_score,expected_label,detail",
     [
         ("clear-contract", 2, "Meets requirements", "public instruction and verifier both require “JSON”"),
+        ("clear-contract", 1, "Needs work", "which interpretation of the public requirement should the verifier use?"),
         (
             "clear-contract",
             0,
@@ -418,6 +419,11 @@ def test_rubric_table_publishes_labels_and_retains_numeric_scores(
             assert "private answer" not in markdown_row and "private answer" not in html_row
             if criterion == "scoring-authority":
                 assert "obligation “output exact JSON”" in markdown_row and "obligation “output exact JSON”" in html_row
+                if expected_score == 1:
+                    assert (
+                        "Which scoring rule should apply to check" in markdown_row
+                        and "Which scoring rule should apply to check" in html_row
+                    )
             if expected_score is None:
                 assert (
                     "Identify the authoritative source" in markdown_row
@@ -849,19 +855,24 @@ def test_task_contract_scores_observations_and_records_optional_human_review(
 
 
 @pytest.mark.parametrize(
-    "kind,role,anchor",
+    "kind,role,anchor,control_defect",
     [
-        ("agent", "evidence", 2),
-        ("tool", "evidence", 2),
-        ("human", "evidence", 2),
-        ("human", "decision", 0),
-        ("human", "decision", 2),
+        ("agent", "evidence", 2, False),
+        ("agent", "evidence", 2, True),
+        ("tool", "evidence", 2, False),
+        ("human", "evidence", 2, False),
+        ("human", "decision", 0, False),
+        ("human", "decision", 2, False),
     ],
 )
-def test_task_contract_observation_requires_current_external_evidence(tmp_path, kind, role, anchor):
+def test_task_contract_observation_requires_current_external_evidence(tmp_path, kind, role, anchor, control_defect):
     scorer = module()
     ident = "task-contract.scoring-authority"
     facts = facts_for(ident, anchor)
+    if control_defect:
+        facts.update(robustness_for(ident))
+        reference = next(control for control in facts["authority_corroboration"] if control["role"] == "reference")
+        reference["observed"] = "reference_contradicts"
     name = "scoring_authorities"
     selection = packet(tmp_path, scorer, ident, facts, synthetic=False, kind=kind, role=role, guidance=GUIDANCE)
     authority = {"rule": "Use the result field.", "result": facts[name][0]["authoritative"]}
@@ -877,7 +888,8 @@ def test_task_contract_observation_requires_current_external_evidence(tmp_path, 
         "packet",
         lambda doc: doc["items"][0]["facts"]["scoring_authorities"]["support"].append(citation),
     )
-    assert measure_cli(tmp_path, selection)["items"][ident]["score"] is None
+    fallback = 0 if control_defect else None
+    assert measure_cli(tmp_path, selection)["items"][ident]["score"] == fallback
     bindings = {
         row["id"]: {"path": row["path"], "digest": row["digest"]}
         for row in selection["artifacts"]
@@ -886,15 +898,18 @@ def test_task_contract_observation_requires_current_external_evidence(tmp_path, 
     rewrite(
         tmp_path, selection, "facts", lambda doc: doc.setdefault("bindings", {}).update(scoring_authorities=bindings)
     )
-    assert measure_cli(tmp_path, selection)["items"][ident]["score"] == anchor
+    assert measure_cli(tmp_path, selection)["items"][ident]["score"] == (0 if control_defect else anchor)
 
     rewrite(tmp_path, selection, "authority", lambda doc: doc.update(result="99"))
     assert artifact["digest"] != bindings["authority"]["digest"]
     report = measure_cli(tmp_path, selection)
     assert report["measurements"]["identity"]["status"] == "pass"
     row = report["items"][ident]
-    assert row["score"] is None
-    assert "current sources" in row["remaining_gaps"][0]
+    assert row["score"] == fallback
+    if fallback is None:
+        assert "current sources" in row["remaining_gaps"][0]
+    rewrite(tmp_path, selection, "authority", lambda doc: doc.update(rule="Use the corrected total."))
+    assert measure_cli(tmp_path, selection)["items"][ident]["score"] == fallback
 
 
 @pytest.mark.parametrize("primary_score,failed,confirmed", [(2, False, 3), (2, True, 0), (0, False, 0)])
