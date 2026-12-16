@@ -96,6 +96,16 @@ def refund_requirement_example(audit_report, mutation: str) -> dict:
         )
 
     data = example_data(root)
+    data["summary"] = [
+        "T1's verifier prints success without checking the submitted quotation.",
+        f"The audit inspected T1 and TRefund. It retained one illustrative agent run for T1 and results "
+        f"from {len(results)} local verifier controls for TRefund.",
+    ]
+    data["verifier_review"]["notes"] = ["The proposed controls for T1 remain unexecuted."]
+    data["scope_notes"][0].update(
+        explanation="Both tasks and their source records are synthetic. The refund controls ran the verifier locally.",
+        evidence=[*data["scope_notes"][0]["evidence"], "SRefund", "SExpected", "SObserved"],
+    )
     sources = {}
     for ref, path in {
         "SPublic": task / "instruction.md",
@@ -167,6 +177,7 @@ def test_requirement_inspection_in_the_published_refund_audit(audit_report, muta
     assert_markdown_links(markdown, renderer)
     summary = markdown.split("## Summary\n", 1)[1].split("### Evaluation coverage", 1)[0]
     assert "1 of 2 tasks has Unassessed requirements" in summary
+    assert "22 local verifier controls" in summary
     assert "Compare the solver's instructions" in summary
     catalog = markdown.split("## Task catalog\n", 1)[1].split("## Coverage report\n", 1)[0]
     catalog_rows = [line for line in catalog.splitlines() if line.startswith("| [T")]
