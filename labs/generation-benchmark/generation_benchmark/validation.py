@@ -575,10 +575,10 @@ def _inspect_task_toml(path: Path) -> tuple[dict[str, Any] | None, list[_BundleF
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         return None, [_BundleFinding("invalid_task_toml", f"bundle task.toml does not parse: {exc}")]
-    environment = data.get("environment") or {}
+    environment = data.get("environment", {})
     if not isinstance(environment, dict):
         return data, [_BundleFinding("invalid_task_toml", "bundle task.toml [environment] must be a table")]
-    steps = data.get("steps") or []
+    steps = data.get("steps", [])
     if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
         return data, [_BundleFinding("invalid_task_toml", "bundle task.toml [[steps]] must be an array of tables")]
     findings: list[_BundleFinding] = []

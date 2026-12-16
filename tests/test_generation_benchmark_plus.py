@@ -16,8 +16,11 @@ from typing import Any
 import generation_benchmark.scoring as scoring
 import pytest
 import yaml
+from generation_benchmark.measure import measure
 from generation_benchmark.models import (
     STAGE4_OUTCOMES,
+    Stage1Results,
+    Stage3GenerationReceipt,
     Stage4ExecutionRow,
     Stage4Results,
     Stage4SubsetReceipt,
@@ -26,6 +29,7 @@ from generation_benchmark.models import (
 )
 from generation_benchmark.pipeline import run_experiment
 from generation_benchmark.reference_metric import covered_tools
+from generation_benchmark.signing import compute_lock, sign_experiment
 from generation_benchmark.validation import REQUIRED_TASK_FILES, TASK_DIRECTORY_RULES, check_task_directory
 from harbor.models.job.config import JobConfig
 from metric_benchmark.io import digest_file, read_json
@@ -76,7 +80,8 @@ for slug, spec in script.get("tasks", {}).items():
             target = out / "tasks" / slug / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text.replace("__DOLLAR_BRACE__", chr(36) + "{"))
-    attempts.append({"slug": slug, "tool": spec["tool"], "status": "accepted", "task_path": f"tasks/{slug}"})
+    if ":" not in slug:
+        attempts.append({"slug": slug, "tool": spec["tool"], "status": "accepted", "task_path": f"tasks/{slug}"})
 response = {
     "schema": "nemo.eval_author.generation_response.v1",
     "attempts": attempts,
@@ -260,6 +265,12 @@ BREAKERS: list[tuple[str, Callable[[Path], object], list[str]]] = [
         lambda t: _write_toml(t, '[task]\nname = "smoke/cover-x"\n[environment]\ndocker_image = "img:1"\n'),
         ["docker_image"],
     ),
+    (
+        "falsy environment",
+        lambda t: _write_toml(t, 'environment = false\n[task]\nname = "smoke/cover-x"\n'),
+        ["invalid_task_toml"],
+    ),
+    ("falsy steps", lambda t: _write_toml(t, 'steps = ""\n[task]\nname = "smoke/cover-x"\n'), ["invalid_task_toml"]),
 ]
 
 
@@ -493,10 +504,11 @@ def test_task_harbor_cannot_load_is_recorded_without_starting_a_job(tmp_path: Pa
 
 
 @pytest.mark.parametrize(
-    ("extra", "rule"),
+    ("slug", "extra", "rule"),
     [
-        ({"environment/docker-compose.yaml": "services:\n  app:\n    image: alpine\n"}, "compose_file"),
+        ("cover-t", {"environment/docker-compose.yaml": "services:\n  app:\n    image: alpine\n"}, "compose_file"),
         (
+            "cover-t",
             {
                 "task.toml": (
                     'version = "1.0"\n[task]\nname = "smoke/cover-t"\n'
@@ -507,6 +519,7 @@ def test_task_harbor_cannot_load_is_recorded_without_starting_a_job(tmp_path: Pa
             "compose_file",
         ),
         (
+            "cover-t",
             {
                 "task.toml": (
                     'version = "1.0"\n[task]\nname = "smoke/cover-t"\n'
@@ -517,6 +530,7 @@ def test_task_harbor_cannot_load_is_recorded_without_starting_a_job(tmp_path: Pa
             "template",
         ),
         (
+            "cover-t",
             {
                 "task.toml": (
                     'version = "1.0"\n[task]\nname = "smoke/cover-t"\n'
@@ -527,6 +541,7 @@ def test_task_harbor_cannot_load_is_recorded_without_starting_a_job(tmp_path: Pa
             "docker_image",
         ),
         (
+            "cover-t",
             {
                 "task.toml": (
                     'version = "1.0"\n[task]\nname = "smoke/cover-t"\n'
@@ -536,25 +551,92 @@ def test_task_harbor_cannot_load_is_recorded_without_starting_a_job(tmp_path: Pa
             },
             "mcp_servers",
         ),
+        ("cover-t", {"task.toml": "not = [toml"}, "invalid_task_toml"),
+        ("task:1", {}, "unsafe_name"),
+        ("-evil", {}, "unsafe_name"),
+        (".git", {}, "unsafe_name"),
     ],
 )
 def test_sandbox_unsafe_bundle_is_never_run_on_host_and_reuses_cleanly(
-    tmp_path: Path, extra: dict[str, str], rule: str
+    tmp_path: Path, slug: str, extra: dict[str, str], rule: str
 ) -> None:
-    fx = make_fixture(tmp_path, {"default": {"tasks": {"cover-t": _task("gamma", extra=extra)}}})
+    fx = make_fixture(tmp_path, {"default": {"tasks": {slug: _task("gamma", extra=extra)}}})
     fx.run()
 
     assert fx.counter["stage4_calls"] == 0
     results = stage4_results(fx)
     assert results.execution_results == []
-    assert sorted(results.harbor_load_errors) == ["cover-t"]
-    assert rule in results.harbor_load_errors["cover-t"]
+    assert sorted(results.harbor_load_errors) == [slug]
+    assert rule in results.harbor_load_errors[slug]
     receipt = stage4_receipt(fx)
-    assert receipt.structural_rules == {"cover-t": [rule]}
+    assert receipt.generated_tasks == [slug]
+    assert receipt.structural_rules == {slug: [rule]}
+    assert receipt.task_outcomes == {
+        slug: ["structural_failed", "oracle_failed", "nop_no_reward", "agent_error", "agent_no_trace"]
+    }
+    request = read_dict(fx.plus_dir() / "request.json")
+    assert slug not in [t["task_id"] for t in request["trials"]]
+    assert not (fx.plus_dir() / "workspace" / "trials" / slug).exists()
+    fx.run()
+    assert fx.counter["stage4_calls"] == 0
+
+
+def test_non_ordinary_entry_bundle_is_never_run_on_host_and_reuses_cleanly(tmp_path: Path) -> None:
+    fx = make_fixture(tmp_path, {"default": {"tasks": {"cover-t": _task("gamma")}}})
+    fx.run()
+    shutil.rmtree(fx.stage4_dir())
+    shutil.rmtree(fx.plus_dir())
+    gen_dir = fx.case_dir / "generation" / SUBSET_DIR
+    (gen_dir / "output" / "tasks" / "cover-t" / "link").symlink_to(
+        gen_dir / "output" / "tasks" / "cover-t" / "README.md"
+    )
+
+    loaded = load_experiment(fx.exp)
+    computed = compute_lock(fx.exp)
+    verified = computed.lock.entries
+    lc = loaded.cases["smoke_case"]
+    stage1 = Stage1Results.model_validate(read_json(fx.case_dir / "execution" / "results.json"))
+    exec_sha = digest_file(fx.case_dir / "execution" / "receipt.json")
+    gen_receipt = Stage3GenerationReceipt.model_validate(read_json(gen_dir / "receipt.json"))
+    setup_dir = fx.case_dir / "metric-setup" / "output"
+    setup_sha = digest_file(fx.case_dir / "metric-setup" / "receipt.json")
+
+    fx.counter["stage4_calls"] = 0
+    measure(
+        loaded=loaded,
+        computed=computed,
+        verified=verified,
+        lc=lc,
+        case_dir=fx.case_dir,
+        stage1=stage1,
+        execution_receipt_sha256=exec_sha,
+        generation_receipts={"s1": gen_receipt},
+        metric_setup_dir=setup_dir,
+        metric_setup_sha256=setup_sha,
+        runner=fx.runner,
+    )
+    assert fx.counter["stage4_calls"] == 0
+    results = stage4_results(fx)
+    assert results.execution_results == []
+    assert "non_ordinary_entry" in results.harbor_load_errors["cover-t"]
+    receipt = stage4_receipt(fx)
+    assert receipt.structural_rules == {"cover-t": ["non_ordinary_entry"]}
     assert receipt.task_outcomes == {
         "cover-t": ["structural_failed", "oracle_failed", "nop_no_reward", "agent_error", "agent_no_trace"]
     }
-    fx.run()
+    measure(
+        loaded=loaded,
+        computed=computed,
+        verified=verified,
+        lc=lc,
+        case_dir=fx.case_dir,
+        stage1=stage1,
+        execution_receipt_sha256=exec_sha,
+        generation_receipts={"s1": gen_receipt},
+        metric_setup_dir=setup_dir,
+        metric_setup_sha256=setup_sha,
+        runner=fx.runner,
+    )
     assert fx.counter["stage4_calls"] == 0
 
 
@@ -731,6 +813,12 @@ def _append_newline(path: Path) -> None:
             lambda fx: (fx.plus_dir() / "output" / "extra.txt").write_text("x"),
             id="metric-plus-output",
         ),
+        pytest.param(
+            lambda fx: (_trial_file(fx, "agent", "result.json").parent / "verifier" / "reward.json").write_text(
+                '{"reward": 1.0}\n', encoding="utf-8"
+            ),
+            id="planted-reward-json",
+        ),
     ],
 )
 def test_changed_published_output_is_a_stage_error_naming_invalidate_measure(
@@ -802,6 +890,167 @@ def test_case_filter_runs_stages_4_and_5_for_that_case(tmp_path: Path) -> None:
     assert summary["cases"]["smoke_case"]["analysis"]["case_id"] == "smoke_case"
     assert (fx.stage4_dir() / "receipt.json").is_file()
     assert (fx.case_dir / "generation-analysis.json").is_file()
+
+
+def test_container_symlink_in_verifier_reward_is_not_hashed_and_reuses_cleanly(tmp_path: Path) -> None:
+    host_secret = tmp_path / "host-secret.txt"
+    host_secret.write_text("TOP_SECRET_HOST_CONTENT\n", encoding="utf-8")
+    fx = make_fixture(tmp_path, {"default": {"tasks": {"cover-gamma": _task("gamma")}}})
+    real_runner = fx.runner
+
+    def planting_runner(job_config: JobConfig) -> None:
+        real_runner(job_config)
+        if job_config.jobs_dir.name == "agent" and "execution-gen" in job_config.jobs_dir.parts:
+            trial_dir = next((job_config.jobs_dir / job_config.job_name).glob("cover-gamma__*"))
+            reward = trial_dir / "verifier" / "reward.txt"
+            reward.unlink()
+            reward.symlink_to(host_secret)
+
+    fx.runner = planting_runner
+    fx.run()
+
+    receipt = stage4_receipt(fx)
+    agent_digests = receipt.job_receipts["agent"]
+    assert not any(key.endswith("/verifier/reward.txt") for key in agent_digests)
+    assert digest_file(host_secret) not in agent_digests.values()
+    calls = dict(fx.counter)
+    fx.run()
+    assert fx.counter == calls
+
+
+def test_container_symlink_in_agent_logs_does_not_crash_or_leak_into_metric_workspace(tmp_path: Path) -> None:
+    host_secret = tmp_path / "host-secret.txt"
+    host_secret.write_text("TOP_SECRET_HOST_CONTENT\n", encoding="utf-8")
+    host_dir = tmp_path / "host-dir"
+    host_dir.mkdir()
+    (host_dir / "inside.txt").write_text("SECRET_DIR_FILE\n", encoding="utf-8")
+
+    fx = make_fixture(tmp_path, {"default": {"tasks": {"cover-gamma": _task("gamma")}}})
+    real_runner = fx.runner
+
+    def planting_runner(job_config: JobConfig) -> None:
+        real_runner(job_config)
+        if job_config.jobs_dir.name == "agent" and "execution-gen" in job_config.jobs_dir.parts:
+            trial_dir = next((job_config.jobs_dir / job_config.job_name).glob("cover-gamma__*"))
+            (trial_dir / "agent" / "leak").symlink_to(host_secret)
+            (trial_dir / "agent" / "dir-leak").symlink_to(host_dir)
+
+    fx.runner = planting_runner
+    fx.run()
+
+    staged_agent = fx.plus_dir() / "workspace" / "trials" / "cover-gamma" / "agent"
+    assert not (staged_agent / "leak").exists() and not (staged_agent / "leak").is_symlink()
+    assert not (staged_agent / "dir-leak").exists() and not (staged_agent / "dir-leak").is_symlink()
+    assert (staged_agent / "trajectory.json").is_file()
+    assert plus_score(fx) == pytest.approx(0.75)
+
+
+def test_multistep_generated_trial_records_agent_error_outcome(tmp_path: Path) -> None:
+    fx = make_fixture(tmp_path, {"default": {"tasks": {"cover-gamma": _task("gamma")}}})
+    real_runner = fx.runner
+
+    def multistep_runner(job_config: JobConfig) -> None:
+        real_runner(job_config)
+        if job_config.jobs_dir.name == "agent" and "execution-gen" in job_config.jobs_dir.parts:
+            result_path = next((job_config.jobs_dir / job_config.job_name).glob("cover-gamma__*/result.json"))
+            data = read_dict(result_path)
+            data["step_results"] = [{"step_name": "step-1"}]
+            result_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    fx.runner = multistep_runner
+    summary = fx.run()
+
+    (row,) = stage4_results(fx).execution_results
+    assert row.status == "error"
+    assert row.outcomes == ["agent_error"]
+    assert stage4_receipt(fx).task_outcomes == {"cover-gamma": ["agent_error"]}
+    assert summary["cases"]["smoke_case"]["analysis"]["outcome_counts"]["agent_error"] == 1
+
+
+def _reconfigure_custom_metric(exp: Path, script_path: Path) -> None:
+    raw = yaml.safe_load(exp.read_text(encoding="utf-8"))
+    raw["metric"] = {
+        "score": {
+            "command": [sys.executable, str(script_path)],
+            "timeout_seconds": 60,
+        }
+    }
+    exp.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    sign_experiment(exp, resign=True)
+
+
+def test_stage4_and_stage5_work_without_metric_setup_using_default_score_output(tmp_path: Path) -> None:
+    score_script = tmp_path / "count_score.py"
+    score_script.write_text(
+        "import argparse, json\n"
+        "from pathlib import Path\n"
+        "p = argparse.ArgumentParser()\n"
+        "p.add_argument('--request', required=True)\n"
+        "p.add_argument('--workspace', required=True)\n"
+        "p.add_argument('--output-dir', required=True)\n"
+        "a = p.parse_args()\n"
+        "req = json.loads(Path(a.request).read_text())\n"
+        "assert req['metric_setup_dir'] is None\n"
+        "out = Path(a.output_dir)\n"
+        "out.mkdir(parents=True, exist_ok=True)\n"
+        "(out / 'score.json').write_text(json.dumps({'value': len(req['trials']) / 4.0}))\n",
+        encoding="utf-8",
+    )
+    fx = make_fixture(tmp_path, {"default": {"tasks": {"cover-gamma": _task("gamma")}}})
+    _reconfigure_custom_metric(fx.exp, score_script)
+
+    summary = fx.run()
+    assert not (fx.case_dir / "metric-setup").exists()
+    assert read_dict(fx.plus_dir() / "receipt.json")["metric_setup_sha256"] is None
+    assert read_dict(fx.plus_dir() / "request.json")["metric_setup_dir"] is None
+    subset = summary["cases"]["smoke_case"]["analysis"]["subsets"][0]
+    assert subset["status"] == "included"
+    assert subset["m_before"] == pytest.approx(0.5)
+    assert subset["m_after"] == pytest.approx(0.75)
+    assert subset["r"] == pytest.approx(0.5)
+
+    calls = dict(fx.counter)
+    fx.run()
+    assert fx.counter == calls
+
+
+def test_end_to_end_unavailable_metric_plus_is_recorded_and_reused(tmp_path: Path, metric_runs: list[str]) -> None:
+    score_script = tmp_path / "null_plus_score.py"
+    score_script.write_text(
+        "import argparse, json\n"
+        "from pathlib import Path\n"
+        "p = argparse.ArgumentParser()\n"
+        "p.add_argument('--request', required=True)\n"
+        "p.add_argument('--workspace', required=True)\n"
+        "p.add_argument('--output-dir', required=True)\n"
+        "a = p.parse_args()\n"
+        "req = json.loads(Path(a.request).read_text())\n"
+        "out = Path(a.output_dir)\n"
+        "out.mkdir(parents=True, exist_ok=True)\n"
+        "if req['scope'] == 'plus':\n"
+        "    payload = {'value': None, 'missing_score_reason': 'plus_metric_refused'}\n"
+        "else:\n"
+        "    payload = {'value': len(req['trials']) / 4.0}\n"
+        "(out / 'score.json').write_text(json.dumps(payload))\n",
+        encoding="utf-8",
+    )
+    fx = make_fixture(tmp_path, {"default": {"tasks": {"cover-gamma": _task("gamma")}}})
+    _reconfigure_custom_metric(fx.exp, score_script)
+
+    summary = fx.run()
+    plus_receipt = read_dict(fx.plus_dir() / "receipt.json")
+    assert plus_receipt["status"] == "unavailable"
+    assert plus_receipt["unavailable_reason"] == "plus_metric_refused"
+    subset = summary["cases"]["smoke_case"]["analysis"]["subsets"][0]
+    assert subset["status"] == "unavailable"
+    assert subset["missing_reason"] == "plus_metric_refused"
+    assert subset["r"] is None
+    assert plus_runs(metric_runs) == 1
+
+    calls = dict(fx.counter)
+    fx.run()
+    assert fx.counter == calls
+    assert plus_runs(metric_runs) == 1
 
 
 def _run_cli(experiment: Path, run_id: str, work_root: Path) -> dict[str, Any]:

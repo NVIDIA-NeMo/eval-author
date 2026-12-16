@@ -53,6 +53,7 @@ _UNRUN_OUTCOMES: tuple[Stage4Outcome, ...] = ("oracle_failed", "nop_no_reward", 
 SANDBOX_UNSAFE_RULES = frozenset(
     {
         "invalid_directory",
+        "unsafe_name",
         "non_ordinary_entry",
         "compose_file",
         "invalid_task_toml",
@@ -226,7 +227,7 @@ def _outcomes(
             recorded.add("nop_no_reward")
         elif nop_reward != 0.0:
             recorded.add("nop_passed")
-        if agent.finished_at is None or agent.exception_info is not None:
+        if agent.finished_at is None or agent.exception_info is not None or bool(agent.step_results):
             recorded.add("agent_error")
         if trajectory_path is None:
             recorded.add("agent_no_trace")
@@ -337,6 +338,7 @@ def _plus_trials(
                 status=row.status,
                 source=paths.execution / row.native_results_path,
                 trial_path=f"workspace/trials/{row.task.task_id}",
+                skip_non_regular=True,
             )
         )
     return [row.task for row in base_rows] + results.generated_tasks, trials
@@ -395,20 +397,34 @@ def _measure_plus(
 
 def _job_receipt(job_dir: Path) -> dict[str, str]:
     """Digests of the files stage 4 reads from a finished Harbor job, keyed by path under *job_dir*."""
-    run_dir = job_dir / JOB_NAME
-    paths = [job_dir / "request.json", job_dir / "native-request.json", run_dir / "result.json"]
+    if job_dir.is_symlink() or not job_dir.is_dir():
+        raise ValueError(f"job directory must be a real directory: {job_dir}")
+    digests: dict[str, str] = {}
+    for rel in ("request.json", "native-request.json", f"{JOB_NAME}/result.json"):
+        resolved = resolve_evidence(job_dir, rel)
+        if not resolved.is_file():
+            raise ValueError(f"job file must be a regular file: {resolved}")
+        digests[rel] = digest_file(resolved)
+    run_dir = resolve_evidence(job_dir, JOB_NAME)
     for result_path in sorted(run_dir.glob("*/result.json")):
         trial_dir = result_path.parent
-        paths.extend(trial_dir / rel for rel in JOB_RECEIPT_TRIAL_FILES if (trial_dir / rel).is_file())
-    return {path.relative_to(job_dir).as_posix(): digest_file(path) for path in paths}
+        if trial_dir.is_symlink():
+            raise ValueError(f"trial directory must not be a symlink: {trial_dir}")
+        for rel in JOB_RECEIPT_TRIAL_FILES:
+            try:
+                resolved = resolve_evidence(trial_dir, rel)
+            except (FileNotFoundError, ValueError, OSError):
+                continue
+            if resolved.is_file():
+                digests[f"{JOB_NAME}/{trial_dir.name}/{rel}"] = digest_file(resolved)
+    return digests
 
 
 def _job_receipt_changed(job_dir: Path, receipt: dict[str, str]) -> bool:
-    for rel, digest in receipt.items():
-        path = job_dir / rel
-        if path.is_symlink() or not path.is_file() or digest_file(path) != digest:
-            return True
-    return False
+    try:
+        return _job_receipt(job_dir) != receipt
+    except (OSError, ValueError):
+        return True
 
 
 def _reuse_measured(

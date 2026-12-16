@@ -222,6 +222,8 @@ def _analyze_subset(
     gap = m_full - m_before
     if gap == 0:
         return SubsetAnalysis.model_validate({**base, "status": "zero_gap", "m_after": m_after})
+    if gap < 0:
+        return SubsetAnalysis.model_validate({**base, "status": "unavailable", "missing_reason": "negative_gap"})
     delta_m = m_after - m_before
     return SubsetAnalysis.model_validate(
         {**base, "status": "included", "m_after": m_after, "delta_m": delta_m, "r": delta_m / gap}
