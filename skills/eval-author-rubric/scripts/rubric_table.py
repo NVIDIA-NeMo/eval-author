@@ -16,13 +16,16 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eval-author/scripts"))
+from conversation_formatting import literal  # noqa: E402
+from eval_author_shared.rubric_scores import format_task_contract_score  # noqa: E402
 from eval_author_shared.task_evidence import loads  # noqa: E402
-from measure import measure  # noqa: E402
+from measure import RUBRIC_GUIDANCE, measure  # noqa: E402
 from rubric_evidence_scoring import canonical_definitions, definitions_digest, method_definitions  # noqa: E402
 
 SCOPES = {
@@ -30,18 +33,106 @@ SCOPES = {
     "recorded-evidence-assessment": "recorded",
     None: "none",
 }
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+MISSING_EVIDENCE = {
+    "task-contract.clear-contract": "Identify the public instruction that settles the unresolved verifier condition.",
+    "task-contract.discoverable-requirements": "Identify where the solver can discover the unresolved condition.",
+    "task-contract.scoring-authority": "Identify the authoritative source for each unresolved result and clarify any disputed scoring rule.",
+}
 
 
-def reason(row: dict[str, Any], definition: dict[str, Any]) -> str:
-    if row["score"] is not None:
-        return definition["scoring"][str(row["score"])]
-    return (row.get("remaining_gaps") or ["No evidence selected."])[0]
+def format_score(criterion: str, score: int | None) -> str:
+    if criterion.startswith("task-contract."):
+        return format_task_contract_score(score)
+    return "U" if score is None else str(score)
+
+
+def public_contract_text(items: dict[str, Any]) -> set[str]:
+    public = set()
+    for ident in ("task-contract.clear-contract", "task-contract.discoverable-requirements"):
+        for fact in items[ident].get("fact_results", []):
+            for entry in fact["value"] or []:
+                if fact["name"] == "contract_requirements" and entry["public_requirement"]:
+                    public.add(entry["public_requirement"])
+                if (
+                    fact["name"] == "scored_conditions"
+                    and entry["solver_access"] == "accessible"
+                    and entry["mapping"] == "supported"
+                    and entry["authority"]
+                ):
+                    public.add(entry["condition"])
+    return public
+
+
+def condition_summary(name: str, entry: dict[str, Any], public_text: set[str]) -> str:
+    if name == "contract_requirements":
+        detail = f"{entry['interpretation'].replace('_', ' ')} interpretation, {entry['resolution'].replace('_', ' ')}"
+        public, scorer = entry["public_requirement"], entry["scorer_requirement"]
+        if public == scorer:
+            detail += f", public instruction and verifier both require “{public}”"
+        elif public:
+            detail += f", public instruction requires “{public}”, verifier enforces a different condition"
+        else:
+            detail += ", verifier enforces a condition with no recorded public instruction"
+    elif name == "scored_conditions":
+        detail = f"{entry['mapping']} requirement, solver access {entry['solver_access']}"
+        if entry["solver_access"] == "accessible" and entry["mapping"] != "hidden":
+            if entry["condition"] in public_text:
+                detail += f", checks “{entry['condition']}”"
+            if entry["authority"]:
+                detail += f", authority “{entry['authority']}”"
+    elif name == "scoring_authorities":
+        if entry["authoritative"] is None:
+            comparison = "no authoritative result"
+        elif entry["expected"] == entry["authoritative"]:
+            comparison = "expected result matches the source"
+        else:
+            comparison = "expected result differs from the source"
+        detail = f"{comparison}, interpretation {entry['semantics']}"
+        if entry["obligation"] in public_text:
+            detail += f", obligation “{entry['obligation']}”"
+    else:
+        outcome = (entry["observed"] or "no recorded outcome").replace("_", " ")
+        detail = f"{entry['role'].replace('_', ' ')} control {entry['execution']}, {outcome}"
+    return f"{entry['id']} ({detail})"
+
+
+def reason(row: dict[str, Any], definition: dict[str, Any], paths: dict[str, str], public_text: set[str]) -> str:
+    if row["score"] is None:
+        parts = [(row.get("remaining_gaps") or ["No evidence selected."])[0]]
+    else:
+        parts = [definition["scoring"][str(row["score"])]]
+    if definition["id"] in MISSING_EVIDENCE:
+        for fact in row.get("fact_results", []):
+            if not fact["value"]:
+                continue
+            conditions = ", ".join(condition_summary(fact["name"], entry, public_text) for entry in fact["value"])
+            citations = []
+            for ref in [fact["source"], *fact["support"]]:
+                location = paths.get(ref["artifact_id"], f"artifact {ref['artifact_id']}")
+                citations.append(location + ("#" + ref["pointer"] if ref["pointer"] else ""))
+            parts.append(f"{conditions}. See {', '.join(citations)}.")
+            if row["score"] == 1:
+                for entry in fact["value"]:
+                    if entry.get("resolution") == "ambiguous":
+                        parts.append(
+                            f"For {entry['id']}, which interpretation of the public requirement should the verifier use?"
+                        )
+                    elif entry.get("mapping") in ("disputed", "unmapped"):
+                        parts.append(f"Where can the solver find the requirement checked by {entry['id']}?")
+                    elif entry.get("semantics") == "disputed":
+                        parts.append(f"Which scoring rule should apply to {entry['id']}?")
+        if row["score"] is None and len(parts) > 1:
+            parts.append(MISSING_EVIDENCE[definition["id"]])
+    return " ".join(parts)
 
 
 def rows(report: dict[str, Any], definitions: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     definitions = canonical_definitions() if definitions is None else definitions
     if set(report["items"]) != set(canonical_definitions()) | set(method_definitions()):
         raise ValueError("report does not cover the 23 rubric criteria and METHOD-J1")
+    paths = {record["id"]: record["path"] for record in report["measurements"]["identity"]["records"]}
+    public_text = public_contract_text(report["items"])
     return [
         {
             "id": ident,
@@ -50,7 +141,7 @@ def rows(report: dict[str, Any], definitions: dict[str, dict[str, Any]] | None =
             "score": report["items"][ident]["score"],
             "strength": report["items"][ident]["evidence_strength"],
             "evidence": SCOPES[report["items"][ident]["assessment_scope"]],
-            "reason": reason(report["items"][ident], definition),
+            "reason": CONTROL_CHARACTERS.sub(" ", reason(report["items"][ident], definition, paths, public_text)),
         }
         for ident, definition in definitions.items()
     ]
@@ -60,7 +151,7 @@ def render(report: dict[str, Any], title: str) -> str:
     table = rows(report)
     scored = [row["score"] for row in table if row["score"] is not None]
     lines = [
-        f"# Rubric assessment: {title}",
+        f"# Rubric assessment: {CONTROL_CHARACTERS.sub(' ', title)}",
         "",
         f"Total {sum(scored)}/{3 * len(table)}. Scored {len(scored)} of {len(table)} criteria; "
         f"{len(table) - len(scored)} Unassessed.",
@@ -84,12 +175,16 @@ def render(report: dict[str, Any], title: str) -> str:
 
 
 def line(row: dict[str, Any]) -> str:
-    score = "U" if row["score"] is None else str(row["score"])
-    cells = [row["id"], row["title"], row["level"], score, row["strength"] or "", row["evidence"], row["reason"]]
+    score = format_score(row["id"], row["score"])
+    detail = row["reason"]
+    if row["id"].startswith("task-contract."):
+        detail = literal(detail, "reason", table=True)
+    cells = [row["id"], row["title"], row["level"], score, row["strength"] or "", row["evidence"], detail]
     return "| " + " | ".join(str(cell).replace("|", "\\|") for cell in cells) + " |"
 
 
 def render_html(report: dict[str, Any], title: str) -> str:
+    title = CONTROL_CHARACTERS.sub(" ", title)
     body = "".join(
         "<tr>"
         + "".join(
@@ -98,7 +193,7 @@ def render_html(report: dict[str, Any], title: str) -> str:
                 row["id"],
                 row["title"],
                 row["level"],
-                "U" if row["score"] is None else row["score"],
+                format_score(row["id"], row["score"]),
                 row["strength"] or "",
                 row["evidence"],
                 row["reason"],
@@ -128,7 +223,7 @@ def assess(root: Path, selection: dict[str, Any]) -> dict[str, Any]:
     report = measure(root, selection)
     return {
         "schema": "rubric-table-v2",
-        "definitions_sha256": definitions_digest(),
+        "definitions_sha256": definitions_digest(guidance=RUBRIC_GUIDANCE),
         "selection": selection,
         "report": report,
     }

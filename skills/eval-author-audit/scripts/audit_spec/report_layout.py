@@ -14,6 +14,16 @@ SECTIONS = (
 )
 EVAL_AUTHOR_URL = "https://github.com/NVIDIA-NeMo/eval-author"
 SUBHEADINGS = {"advisory": "ADVISORY"}
+PROVENANCE_HEADING = "Artifact provenance"
+PROVENANCE_SCOPE = (
+    "Audit assesses task artifact access, grading-path identification, grading dependency access, "
+    "and evidence revision consistency for each selected task."
+)
+PROVENANCE_STRENGTH = {
+    None: "Unavailable",
+    "E2": "E2 · Recorded",
+    "E3": "E3 · Independently corroborated",
+}
 ACTIONS = {
     "new_task": "Add a task",
     "revise_task": "Revise a task",
@@ -38,6 +48,7 @@ FOLLOW_THROUGH_NOTE = "Follow-through does not update audit measurements. Change
 KIND_NAMES = {"capability": "capability", "tool": "tool", "failure_case": "failure case"}
 TABLES = {
     "tasks": ("Task", "Behavior", "Capabilities and tools", "Findings"),
+    "provenance": ("Criterion", "Score", "Evidence strength", "Evidence and next action"),
     "coverage": ("Functionality", "Intended check and required evidence", "Tasks", "Run evidence"),
     "recommendations": ("Priority", "Finding / Advisory", "Affected coverage", "Description"),
     "history": ("", "Current audit", "Previous audit", "Change"),
@@ -110,6 +121,11 @@ COPY = {
     "summary_verifier_issues": "The audit identified verifier issues in the reviewed tasks.",
     "summary_verifier_unproven": "The audit recorded verifier concerns that remain unproven.",
     "summary_verifier_resolved": "The audit retains resolved verifier findings for reference.",
+    "summary_verifier_historical": "The audit retains verifier findings from superseded evidence for reference.",
+    "historical_verifier_evidence": (
+        "Material sources changed after the controls documented in {evidence} ran. "
+        "The audit retains those records as historical evidence."
+    ),
     "summary_coverage_unmeasured": "Coverage was not measured for this audit because the audit measurement step was not run.",
     "summary_coverage_empty": "Coverage was not measured because this audit declares no coverage items.",
     "summary_coverage_measured": "Coverage was measured for {measured} in the selected agent evaluation runs.",

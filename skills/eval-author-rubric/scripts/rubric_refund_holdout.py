@@ -50,7 +50,10 @@ def producer_identity() -> dict[str, Any]:
             "rubric_refund_holdout_runtime.py",
         )
     ]
-    result["rules"] = collector.inventory(SCRIPTS.parent / "references")
+    result["rules"] = [
+        *collector.inventory(SCRIPTS.parent / "references"),
+        *collector.inventory(SCRIPTS.parents[1] / "eval-author/references/rubric"),
+    ]
     result["freeze_sha256"] = FREEZE_SHA256
     return result
 
@@ -311,7 +314,6 @@ def validate(
             "Accept actual procedural separation and disclosed prior exposure for the exact criterion scope.",
             "Retain and resolve any expected/actual disagreement without rewriting the frozen expectation.",
             "Establish all lower-anchor checks with their own admitted sources.",
-            "Obtain canonical human adjudication for contract criteria.",
             "Integrate this owning validator through the ordinary combined selection and replay path.",
         ],
         "evidence_refs": [{"path": p, "digest": d} for p, d in sorted(panel.evidence.items())],

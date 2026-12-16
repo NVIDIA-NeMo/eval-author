@@ -258,6 +258,12 @@ selection. Leave it out for every other recommendation, and never set it without
 "notes": []
 ```
 
+## Artifact provenance
+
+The renderer shows the [automatic assessments](provenance.md) for each
+selected task. Each row includes the score or Unassessed, evidence strength,
+a reason, source links, and the next action.
+
 ## Coverage report
 
 Every cell here is computed. You supply only `task_mappings`: the tasks for

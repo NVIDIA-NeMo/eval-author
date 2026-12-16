@@ -39,6 +39,10 @@ metadata:
 **Experimental.** Label the assessment and its table as experimental. Read
 `eval-author` for the shared evidence standard.
 
+Ordinary Audit owns automatic assessment of the four integrated provenance
+criteria. This workflow uses the
+same shared scorer and definitions for its standalone assessment.
+
 ## Opt-in gate
 
 Run this skill only when the user explicitly asks for `eval-author-rubric`, or
@@ -70,19 +74,21 @@ blind, and whether that is disclosed and qualified. It is not part of the
 
 ## How a score is derived
 
-`scripts/rubric_evidence_scoring.py` is the only scorer. `FACT_POLICIES` names the
+[The shared scorer](../eval-author/scripts/rubric_evidence_scoring.py) applies the canonical anchors. `FACT_POLICIES` names the
 facts each criterion needs and their fields. The scorer applies that criterion's
 canonical anchors to the facts:
 
-- **0, 1 or 2** follow from the criterion's observed facts.
+- **0, 1 or 2** follow from the criterion's observed facts. For a 2 on a
+  [task-contract criterion](references/task-contract-authority.md#scoring-rules),
+  show the evidence that satisfies it.
 - **3** also needs completed corroborating controls, run by a different actor
   than the original observation. `ROBUSTNESS_POLICIES` names the required roles.
-- **U** (Unassessed) means the facts are missing. It is not a zero.
+- **U** (Unassessed) means the required evidence is incomplete.
 
 A completed corroborating control that fails lowers the score. Facts are
 content-bound to the selected artifacts. Reviewer identities are recorded, not
 authenticated. Recorded evidence has strength E2, or E3 when corroborated.
-Simulated evidence has strength E1.
+Cited task-contract defects and simulated evidence have strength E1.
 
 ## Instructions
 
@@ -95,16 +101,18 @@ Simulated evidence has strength E1.
    only the controls the user has authorized. Never invent a receipt or a review.
 3. **Write the evidence.** Record each corroborating actor as it is: name it, and
    do not call it independent or blind unless it is. That record is METHOD-J1's
-   fact. Write one fact source (`rubric-fact-source-v1`) and one
+   fact. Write the fact sources (`rubric-fact-source-v1`) and one
    criterion evidence packet (`rubric-criterion-evidence-v1`) as described in the
-   `rubric_evidence_scoring.py` module docstring. Use scope
+   [packet contract](../eval-author/scripts/rubric_evidence_scoring.py). Pass
+   this skill's `references/` directory to `definitions_digest(guidance=...)`. Use scope
    `recorded-evidence-assessment` for real evidence.
 4. **Score.** Run
    `python scripts/rubric_table.py --root <evidence root> --selection <selection.json> --output <new directory>`.
    It writes `results.md`, `results.html` and `assessment.json`. Exit 1 means some
    criteria are Unassessed.
 5. **Present the table.** Show all 23 rows with level, score, evidence strength
-   and reason, then METHOD-J1. For each U row, name the missing facts and the check that would
+   and reason, then METHOD-J1. Include the table's short labels beside the three
+   task-contract scores. For each U row, name the missing facts and the check that would
    supply them. For each row below 3, name the corroboration or fix that would
    raise it.
 

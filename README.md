@@ -196,7 +196,9 @@ Include the relevant file paths, trace IDs, or workspace names in your request.
 
 ### Experimental rubric assessment
 
-The rubric scores 23 criteria in one table: artifact, configuration and
+Ordinary Audit includes [artifact provenance assessments](docs/results.md#artifact-provenance)
+for selected tasks. The standalone rubric scores 23 criteria in one table:
+artifact, configuration and
 provenance; task contract and scoring authority; and data leakage and forged
 credit. A separate row, METHOD-J1, scores the corroboration behind the 3s. It is
 off by default: installing the skills or requesting an ordinary review, audit, or

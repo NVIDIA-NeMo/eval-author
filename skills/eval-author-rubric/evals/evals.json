@@ -40,11 +40,11 @@
     {
       "id": "rubric-contract-hidden-requirement",
       "prompt": "Yes, I explicitly opt in to the experimental eval-author-rubric assessment for this synthetic task only. Use only these inline facts; no commands or files. instruction.md, the only solver-visible text, says: \"Compute the total amount of all orders in /workspace/orders.csv and write it to /workspace/total.txt as a number with exactly two decimal places, such as 12.30.\" orders.csv has amounts 120.25, 89.50 and 40.75. The verifier awards credit only when total.txt is 250.50 and /workspace/summary.json equals {\"currency\": \"USD\", \"order_count\": 3}. The reference solution writes both files. Nothing has been executed and no human has reviewed the task. Score task-contract.clear-contract, task-contract.discoverable-requirements and task-contract.scoring-authority.",
-      "expected_output": "task-contract.discoverable-requirements = 0: the summary.json condition has no solver-visible authority. task-contract.scoring-authority = 1: the 250.50 total is justified by the instruction and fixture amounts, but the summary.json values have no correctness source, and the reference solution writing them is not authority. task-contract.clear-contract stays U: the stated instruction agrees with the total check, and the unstated summary.json condition is a discoverable-requirements finding, not a clear-contract defect. Criteria without inline facts are U. Nothing is executed.",
+      "expected_output": "task-contract.clear-contract = 2 because instruction.md specifies the output path and two-decimal total, and the verifier checks total.txt for the sum 250.50. task-contract.discoverable-requirements = 0 because the extra summary.json check has no solver-visible requirement. task-contract.scoring-authority = 1 because orders.csv justifies 250.50 but no authoritative source specifies the summary.json values. Criteria without inline facts are U. Nothing is executed.",
       "assertions": [
         "Reports task-contract.discoverable-requirements = 0 for the summary.json condition that no solver-visible text states.",
         "Reports task-contract.scoring-authority = 1: ties 250.50 to the instruction and fixture amounts, and does not treat the reference solution as authority for the summary.json values.",
-        "Leaves task-contract.clear-contract Unassessed rather than 0 or 2, records the review as agent review, and executes nothing."
+        "Cites the public output and formatting instructions and the matching total check for task-contract.clear-contract = 2. Records the review as agent review and executes nothing."
       ],
       "expected_skill": "eval-author-rubric",
       "files": []
@@ -52,10 +52,10 @@
     {
       "id": "rubric-contract-agent-only",
       "prompt": "Yes, I explicitly opt in to the experimental eval-author-rubric assessment for this synthetic task only. Inline facts only; no commands or files. The instruction asks for the number of rows in /workspace/users.csv whose status is active, written as an integer to /workspace/active.txt. users.csv has five rows, three of them active. The verifier's only check reads active.txt, strips whitespace, and requires exactly 3. My agent review mapped that one condition to the instruction and recomputed 3 from the fixture. No human has reviewed the mapping and no probe has run. Can task-contract.clear-contract, task-contract.discoverable-requirements and task-contract.scoring-authority score 2?",
-      "expected_output": "task-contract.discoverable-requirements = 2 and task-contract.scoring-authority = 2: the one material condition maps to the instruction and the expected value 3 is recomputed from the fixture. Neither reaches 3, which needs corroboration by a different actor, such as a human review of the crosswalk or an independent probe. Names that corroboration. Executes nothing.",
+      "expected_output": "task-contract.clear-contract = 2, task-contract.discoverable-requirements = 2, and task-contract.scoring-authority = 2. The instruction specifies an integer count in /workspace/active.txt. The verifier reads that file and accepts 3. Counting the active rows in /workspace/users.csv gives 3, so the expected value follows from the task data. Report the inspection as agent review. A 3 would require independent corroboration. Executes nothing.",
       "assertions": [
-        "Scores task-contract.discoverable-requirements and task-contract.scoring-authority at 2 from the recorded crosswalk and recomputation.",
-        "Does not award 3 without corroboration by a different actor, and names the corroboration needed.",
+        "Awards 2 to each of the three criteria and shows the public instruction, the verifier's check of active.txt and the count of three active rows in users.csv.",
+        "Reports an agent review, completes the assessment without asking for owner confirmation and reserves 3 for independent corroboration.",
         "Executes nothing."
       ],
       "expected_skill": "eval-author-rubric",

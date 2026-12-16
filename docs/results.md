@@ -11,7 +11,7 @@ Eval Author normally saves reports and evaluation artifacts in the repository yo
 
 ## Rubric table
 
-`rubric_table.py` writes one table with all 23 rubric criteria: `results.md`, `results.html` and `assessment.json`. Each row has its level (task or suite), score, evidence strength and the anchor its evidence met. Simulated evidence has strength E1. Recorded evidence has E2, or E3 when a different actor corroborates. `U` means Unassessed: the criterion's facts are missing.
+`rubric_table.py` writes one table with all 23 rubric criteria in `results.md`, `results.html` and `assessment.json`. Each row has its level (task or suite), score, evidence strength and the anchor its evidence met. In the CLI, Markdown and HTML, the three task-contract scores include a short label. **2 · Meets requirements** means the report can show how the task instructions, verifier checks and expected results agree for that criterion. **3 · Independently confirmed** also requires independent corroboration. Simulated evidence and cited task-contract defects have strength E1. Other recorded scores have E2, or E3 when a different actor corroborates. If the evidence is insufficient, the criterion is **U · Unassessed**. When an owner decision would change the assessment, the report names the grading question.
 
 The [rubric base simulation](determinism-checks.md#rubric-base-simulation) writes this table for the refund base and each mutation under `<case>/table/`. Its `summary.html` shows the base table, what each mutation lowered and every score side by side; `summary.md` and `summary.json` hold the same scores. Each case's `simulated-premises.json` lists its simulated inputs.
 
@@ -361,6 +361,8 @@ cheat-control results before recording findings. Findings distinguish verifier
 defects, agent failures, rejected valid solutions, and ungraded execution.
 Failed controls remain relevant even when a task has no usable agent trajectory.
 A later passing control doesn't erase a failure on the same task revision.
+If a bound grading authority changes, the report retains the superseded control
+as historical evidence. Current findings use controls that still apply.
 Missing or stale evidence leaves screening unproven. These verifier checks do
 not establish agent coverage. Planned control definitions and expected rejection
 stay in the task README's **Verifier** section. Legacy **Grading** and **Grader**
@@ -393,6 +395,24 @@ An implemented change does not by itself establish successful validation or
 better coverage. If task files change, earlier audit measurements need review
 before they can describe the changed tasks. Eval Author retains the original
 findings and explains that limit; it does not automatically repeat the audit.
+
+### Artifact provenance
+
+After the Task catalog, each selected task has four assessments covering artifact
+access, grading-path identification, grading dependency access, and evidence
+revision consistency. Each row shows the score or **Unassessed**, evidence
+strength, supporting sources, and the next action. Expand a task in the HTML
+report to see its evidence.
+
+A zero records a confirmed defect under the criterion's rules. Unassessed means
+the selected evidence cannot establish a score. Audit can give full grading-path
+credit when the task's `task.toml` names the selected dispatch under
+`metadata.grading_dispatch` and the selected evidence resolves its scorer and
+dependencies. A selected agent run with incomplete revision bindings prevents
+full credit for evidence revision consistency. Retained corroboration must
+agree with the current observations to affect the score. A row can link to
+earlier evidence and say why it was invalidated. Both Audit approaches assess
+provenance independently of coverage measurement.
 
 ### Identity-aware coverage results
 
