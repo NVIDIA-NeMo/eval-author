@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal, Self, get_args
 
-import yaml
+from metric_benchmark.config import read_yaml
 from metric_benchmark.io import digest_bytes, json_bytes, read_json, write_json
 from metric_benchmark.models import (
     Digest,
@@ -109,24 +109,7 @@ __all__ = [
 ]
 
 _OUTPUT_TYPE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$")
-
-
-class StrictYamlLoader(yaml.SafeLoader):
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key_node, value_node in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            if not isinstance(key, str) or key in result:
-                raise ValueError("YAML mapping keys must be unique strings")
-            result[key] = self.construct_object(value_node, deep=deep)
-        return result
-
-
-def read_yaml(path: Path) -> object:
-    try:
-        return yaml.load(path.read_text(encoding="utf-8"), Loader=StrictYamlLoader)
-    except yaml.YAMLError as error:
-        raise ValueError(f"invalid YAML in {path.name}: {error}") from error
+_SAFE_TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 class SchemaModel(Model):
@@ -324,6 +307,13 @@ class GenerationAgent(Model):
 
 class TaskSourceEntry(Task):
     path: Text
+
+    @field_validator("task_id")
+    @classmethod
+    def safe_task_id(cls, value: str) -> str:
+        if not _SAFE_TASK_ID_RE.match(value):
+            raise ValueError(f"task_id must be a safe path component matching ^[A-Za-z0-9][A-Za-z0-9._-]*$: {value!r}")
+        return value
 
 
 class TaskInventoryManifest(Model):
@@ -838,6 +828,11 @@ def extract_settings_refs(settings: dict[str, Any], prefix: str = "") -> list[tu
     for key, value in settings.items():
         dotted = f"{prefix}.{key}" if prefix else str(key)
         refs.extend(_walk_setting_value(value, dotted))
+    seen: set[str] = set()
+    for dotted, _ in refs:
+        if dotted in seen:
+            raise ValueError(f"colliding settings reference key: {dotted!r}")
+        seen.add(dotted)
     return refs
 
 

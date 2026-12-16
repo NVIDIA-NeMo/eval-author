@@ -262,15 +262,15 @@ Each entry has these fields:
 
 Moving a file changes its `path`, and the digest and key stay the same. `--check` reports the changed `path`, and `--resign` rewrites it.
 
-A key for a file follows `path` references from the experiment. For `cases[smoke_case].agent.inputs.script`:
+A key for a file follows `path` references from the experiment. For `cases[smoke_case].agent.inputs.source`:
 
 ```text
-generation-experiment.yml   cases.path                   -> cases.yml                       key: cases
-cases.yml                   [smoke_case].agent.path      -> agents/smoke_case/agent.yml     key: cases[smoke_case].agent
-agent.yml                   inputs.script.path           -> agents/smoke_case/script.py     key: cases[smoke_case].agent.inputs.script
+generation-experiment.yml   cases.path                   -> cases.yml                           key: cases
+cases.yml                   [smoke_case].agent.path      -> agents/smoke_case/agent.yml         key: cases[smoke_case].agent
+agent.yml                   inputs.source.path           -> agents/smoke_case/smoke_agent.py    key: cases[smoke_case].agent.inputs.source
 ```
 
-The entry has `type` `file`, `path` `agents/smoke_case/script.py`, and the digest of `script.py` as `sha256`. Agent input paths resolve from the directory that contains `cases.yml`. When the path is a directory, the entry's `type` is `directory`.
+The entry has `type` `file`, `path` `agents/smoke_case/smoke_agent.py`, and the digest of `smoke_agent.py` as `sha256`. Agent input paths resolve from the directory that contains `cases.yml`. When the path is a directory, the entry's `type` is `directory`. When `agent.yml` declares `source`, the lock also includes `cases[<case_id>].agent.source` with `type` `directory` and the directory digest of that path.
 
 A key for a block names a block in a file. The entry for `generation` has `type` `block`, `path` `generation-experiment.yml`, and `selector` `generation`. Its `sha256` is the identity form of that block, described next. `execution` and `metric` work the same way.
 

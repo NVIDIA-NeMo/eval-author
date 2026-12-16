@@ -7,14 +7,19 @@ from __future__ import annotations
 
 import os
 import shutil
-import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 from metric_benchmark.io import digest_file, json_bytes, read_json
 
-from generation_benchmark.digests import command_digest, directory_digest, glob_digest, path_digest
+from generation_benchmark.digests import (
+    atomic_write_bytes,
+    command_digest,
+    directory_digest,
+    glob_digest,
+    path_digest,
+)
 from generation_benchmark.models import (
     DigestSpec,
     GenerationLock,
@@ -281,18 +286,6 @@ def compute_lock(
     )
 
 
-def _atomic_write_bytes(path: Path, data: bytes) -> None:
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        temporary = Path(stream.name)
-        try:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-            os.replace(temporary, path)
-        finally:
-            temporary.unlink(missing_ok=True)
-
-
 def sign_experiment(
     experiment_path: Path,
     *,
@@ -314,7 +307,7 @@ def sign_experiment(
 
     computed = compute_lock(experiment_path, extra_pythonpath=extra_pythonpath)
     payload = json_bytes(computed.lock.to_payload())
-    _atomic_write_bytes(lock_path, payload)
+    atomic_write_bytes(lock_path, payload)
     return lock_path
 
 
