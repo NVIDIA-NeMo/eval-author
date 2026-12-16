@@ -8,11 +8,22 @@ from __future__ import annotations
 import argparse
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
-from generation_benchmark.digests import GENERATION_BENCHMARK_ROOT, METRIC_BENCHMARK_ROOT, glob_digest, iter_tree_files
-from generation_benchmark.reference_generator import SOURCE_LABEL
+_GEN_ROOT = Path(__file__).resolve().parents[1]
+for _path in (str(_GEN_ROOT), str(_GEN_ROOT.parent / "metric-benchmark")):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from generation_benchmark.digests import (  # noqa: E402
+    GENERATION_BENCHMARK_ROOT,
+    METRIC_BENCHMARK_ROOT,
+    glob_digest,
+    iter_tree_files,
+)
+from generation_benchmark.reference_generator import SOURCE_LABEL  # noqa: E402
 
 REPO_ROOT = GENERATION_BENCHMARK_ROOT.parents[1]
 GENERATOR_DIR = Path(__file__).resolve().parent
@@ -58,7 +69,7 @@ def stage_build_context(repo_root: Path, context: Path) -> None:
     for name, source in GENERATION_FILES.items():
         shutil.copy2(source, generation / name)
     shutil.copy2(GENERATOR_DIR / "Dockerfile", context / "Dockerfile")
-    shutil.copy2(GENERATOR_DIR / "harbor_shim.py", context / "harbor_shim.py")
+    shutil.copy2(repo_root / SHIM_SOURCE_PATH, context / "harbor_shim.py")
 
 
 def build_image(
