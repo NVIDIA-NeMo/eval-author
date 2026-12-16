@@ -148,13 +148,18 @@ def _name_part(value: str) -> str:
 
 
 def container_name(request_path: Path, request: GenerationRequest) -> str:
-    """`eval-gen-<case dir>-<subset dir>-<12 hex of the request digest>`; ids when run outside a work root."""
-    pending = request_path.resolve().parent
+    """`eval-gen-<case dir>-<subset dir>-<12 hex of path and request digest>`; ids when run outside a work root."""
+    resolved = request_path.resolve()
+    pending = resolved.parent
     subset = re.sub(r"\.pending-\d+$", "", pending.name)
     case = pending.parent.parent.name
     if not (re.fullmatch(r"case-\d+", case) and re.fullmatch(r"subset-\d+", subset)):
         case, subset = _name_part(request.case_id), _name_part(request.eval_subset_id)
-    digest = hashlib.sha256(request_path.read_bytes()).hexdigest()[:12]
+    hasher = hashlib.sha256()
+    hasher.update(str(resolved).encode("utf-8"))
+    hasher.update(b"\0")
+    hasher.update(resolved.read_bytes())
+    digest = hasher.hexdigest()[:12]
     return f"eval-gen-{case}-{subset}-{digest}"
 
 
@@ -216,13 +221,17 @@ def host_mounts(
     for mount in mounts:
         if mount.source.is_symlink() or not mount.source.exists():
             raise ValueError(f"mount source for {mount.target} is missing or a symlink: {mount.source}")
-        resolved.append(Mount(mount.source.resolve(), mount.target, mount.readonly))
+        item = Mount(mount.source.resolve(), mount.target, mount.readonly)
+        item.arg()
+        resolved.append(item)
     return resolved
 
 
 def _container_user() -> str | None:
     if hasattr(os, "getuid") and hasattr(os, "getgid"):
-        return f"{os.getuid()}:{os.getgid()}"
+        uid = os.getuid()
+        if uid != 0:
+            return f"{uid}:{os.getgid()}"
     return None
 
 
@@ -304,6 +313,12 @@ def _launch(
 ) -> int:
     sidecar: Sidecar | None = None
     container: subprocess.Popen[bytes] | None = None
+
+    def _cleanup() -> None:
+        if sidecar is not None:
+            sidecar.stop(timeout=10)
+        docker.remove(name)
+
     try:
         try:
             if not image_matches(settings.image_id, generator_source_digest(), docker.inspect):
@@ -324,13 +339,16 @@ def _launch(
             print(f"eval_author_generation: sidecar listening on {sidecar.url}", file=sys.stderr, flush=True)
             env_names = [env_name for env_name in settings.provider_env if env_name in os.environ]
             env = {**os.environ, URL_ENV: sidecar.container_url, TOKEN_ENV: sidecar.token}
+            user = _container_user()
+            if user is None and hasattr(os, "getuid") and os.getuid() == 0:
+                os.chmod(output_dir, 0o777)
             args = docker_run_args(
                 name,
                 settings.image_id,
                 settings.entrypoint,
                 mounts,
                 [URL_ENV, TOKEN_ENV, *env_names],
-                user=_container_user(),
+                user=user,
             )
             docker.remove(name)
             with _sigterm_deferred():
@@ -349,18 +367,12 @@ def _launch(
             _fail(output_dir, "terminated", "SIGTERM: stopped the container")
             return EXIT_TERMINATED
     finally:
-        # The first SIGTERM can interrupt cleanup once; the steps are idempotent, so run them again.
-        interrupted = False
-        for _ in range(2):
-            try:
-                if sidecar is not None:
-                    sidecar.stop(timeout=10)
-                docker.remove(name)
-                break
-            except _Terminated:
-                interrupted = True
-        if interrupted:
-            raise _Terminated
+        # The first SIGTERM can interrupt cleanup once (then SIGTERM is ignored); rerun the idempotent steps.
+        try:
+            _cleanup()
+        except _Terminated:
+            _cleanup()
+            raise
 
 
 def main(argv: list[str] | None = None) -> int:

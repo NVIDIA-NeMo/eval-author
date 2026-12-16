@@ -22,7 +22,7 @@ SOURCE_LABEL = "org.nvidia.eval-author.generator-source-sha256"
 OPERATOR_ANSWERS_SCHEMA = "nemo.eval_author.generation_operator_answers.v1"
 DEFAULT_ENTRYPOINT = ("python3", "/opt/generation/entrypoint.py")
 INTERNAL_NETWORK_ERROR = "internal network requires the relay (Q1)"
-RESERVED_ENV = frozenset({"HARBOR_SIDECAR_URL", "HARBOR_SIDECAR_TOKEN", "CODEX_HOME"})
+RESERVED_ENV = frozenset({"HARBOR_SIDECAR_URL", "HARBOR_SIDECAR_TOKEN", "CODEX_HOME", "HOME"})
 PROMPT_FIELDS = frozenset(
     {
         "tool_name",

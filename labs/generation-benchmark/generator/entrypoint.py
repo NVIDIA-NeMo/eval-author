@@ -84,6 +84,12 @@ class StepFailed(Exception):
         self.code = code
 
 
+class _Terminated(BaseException):
+    def __init__(self, code: int) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 def log(message: str) -> None:
     print(f"entrypoint: {message}", file=sys.stderr, flush=True)
 
@@ -155,14 +161,16 @@ class Generation:
         return cls(request, settings, answers, template)
 
     def run(self) -> int:
-        (OUTPUT / "logs").mkdir(parents=True, exist_ok=True)
         error: str | None = None
         code = 0
+        selected = False
         try:
+            (OUTPUT / "logs").mkdir(parents=True, exist_ok=True)
             self.prepare_workspace()
             self.seed_journey()
             self.measure_baseline()
             self.select()
+            selected = True
             while self.pending:
                 tool = self.pending[0]
                 attempt = self.attempt(tool)
@@ -174,6 +182,15 @@ class Generation:
         except StepFailed as exc:
             log(exc.error)
             error, code = exc.error, exc.code
+        except (OSError, ValueError) as exc:
+            error, code = str(exc), 1
+            log(error)
+        except _Terminated as exc:
+            log("terminated by SIGTERM")
+            if not selected:
+                error = "terminated"
+            code = exc.code
+        OUTPUT.mkdir(parents=True, exist_ok=True)
         response = GenerationResponse(
             attempts=self.attempts,
             unattempted=[str(tool["name"]) for tool in self.pending] + self.unattempted,
@@ -353,7 +370,7 @@ class Generation:
                         stream.write(rollout.read_bytes())
         finally:
             shutil.rmtree(codex_home, ignore_errors=True)
-        status, reason, pending_question = self.acceptance(slug, log_dir)
+        status, reason, pending_question = self.acceptance(name, slug, log_dir)
         if agent.returncode != 0:
             reason = "; ".join(part for part in (reason, f"agent exited {agent.returncode}") if part)
         task_path: str | None = None
@@ -361,7 +378,7 @@ class Generation:
             published = OUTPUT / "tasks" / slug
             try:
                 copy_tree_filtered(EVAL_AUTHOR / "tasks" / slug, published)
-            except BaseException:  # SIGTERM raises SystemExit; stage 4 must not measure a half-copied task
+            except BaseException:  # SIGTERM raises _Terminated; stage 4 must not measure a half-copied task
                 shutil.rmtree(published, ignore_errors=True)
                 raise
             task_path = f"tasks/{slug}"
@@ -376,7 +393,7 @@ class Generation:
             pending_question=pending_question,
         )
 
-    def acceptance(self, slug: str, log_dir: Path) -> tuple[str, str | None, str | None]:
+    def acceptance(self, tool: str, slug: str, log_dir: Path) -> tuple[str, str | None, str | None]:
         """Run the technical recheck: a verification JSON with `accepted: true` and a passing `check-acceptance`.
 
         A pass returns `draft`, the highest status a headless run reaches. Only a user decision records Accepted.
@@ -405,6 +422,12 @@ class Generation:
                 and verification.get("accepted") is True
             ):
                 continue
+            if verification.get("target_tool") != tool or verification.get("task_id") != slug:
+                failures.append(
+                    f"{evidence['path']}: verification is for tool {verification.get('target_tool')!r} "
+                    f"task {verification.get('task_id')!r}, expected tool {tool!r} task {slug!r}"
+                )
+                continue
             check = subprocess.run(
                 [str(arg) for arg in task_pipeline("check-acceptance", "--report", path)],
                 cwd=WORKSPACE,
@@ -422,19 +445,25 @@ class Generation:
 
 
 def _terminate(signum: int, _frame: object) -> None:
-    raise SystemExit(128 + signum)
+    signal.signal(signum, signal.SIG_IGN)
+    raise _Terminated(128 + signum)
 
 
 def main() -> int:
-    signal.signal(signal.SIGTERM, _terminate)
+    previous = signal.signal(signal.SIGTERM, _terminate)
     try:
-        generation = Generation.from_mounts()
-    except (OSError, ValueError) as exc:
-        OUTPUT.mkdir(parents=True, exist_ok=True)
-        write_model(OUTPUT / "response.json", GenerationResponse(error=f"invalid generation inputs: {exc}"))
-        print(str(exc), file=sys.stderr)
-        return 2
-    return generation.run()
+        try:
+            generation = Generation.from_mounts()
+        except (OSError, ValueError) as exc:
+            OUTPUT.mkdir(parents=True, exist_ok=True)
+            write_model(OUTPUT / "response.json", GenerationResponse(error=f"invalid generation inputs: {exc}"))
+            print(str(exc), file=sys.stderr)
+            return 2
+        return generation.run()
+    except _Terminated as exc:
+        return exc.code
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 if __name__ == "__main__":

@@ -93,6 +93,7 @@ def test_settings_reject_unknown_fields_and_launcher_variables() -> None:
         {**base, "mounts": ["/"]},
         {**base, "image_id": "latest"},
         {**base, "provider_env": [TOKEN_ENV]},
+        {**base, "provider_env": ["HOME"]},
         {**base, "network": "host"},
         {**base, "agent_argv": []},
     ):
@@ -141,16 +142,210 @@ def test_sigterm_during_the_task_copy_leaves_no_half_copied_task(
 
     def interrupted_copy(_source: Path, target: Path) -> None:
         (target / "tests").mkdir(parents=True)
-        raise SystemExit(143)
+        raise entrypoint._Terminated(143)
 
     monkeypatch.setattr(entrypoint, "copy_tree_filtered", interrupted_copy)
     generation = entrypoint.Generation.__new__(entrypoint.Generation)
     setattr(generation, "settings", types.SimpleNamespace(agent_argv=["agent"]))
     monkeypatch.setattr(generation, "prompt_for", lambda _tool: "prompt", raising=False)
-    monkeypatch.setattr(generation, "acceptance", lambda _slug, _log_dir: ("draft", None, None), raising=False)
-    with pytest.raises(SystemExit):
+    monkeypatch.setattr(generation, "acceptance", lambda _tool, _slug, _log_dir: ("draft", None, None), raising=False)
+    with pytest.raises(entrypoint._Terminated):
         generation.attempt({"name": "tool", "task_slug": "cover-tool"})
     assert not (output / "tasks" / "cover-tool").exists()
+
+
+def _stub_generation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pending: list[dict[str, Any]],
+    *,
+    agent_argv: list[str] | None = None,
+) -> tuple[entrypoint.Generation, Path, Path]:
+    workspace = tmp_path / "workspace"
+    eval_author = workspace / ".eval-author"
+    output = tmp_path / "output"
+    eval_author.mkdir(parents=True)
+    monkeypatch.setattr(entrypoint, "WORKSPACE", workspace)
+    monkeypatch.setattr(entrypoint, "EVAL_AUTHOR", eval_author)
+    monkeypatch.setattr(entrypoint, "OUTPUT", output)
+    generation = entrypoint.Generation.__new__(entrypoint.Generation)
+    generation.request = GenerationRequest.model_validate(
+        {
+            "case_id": "smoke_case",
+            "eval_subset_id": "s1",
+            "tasks": [{"task_id": "alpha", "revision": 1}],
+            "agent": {"agent_bundle_id": "smoke-agent", "revision": "1", "harbor": {}},
+        }
+    )
+    setattr(generation, "settings", types.SimpleNamespace(agent_argv=agent_argv or ["agent"]))
+    generation.attempts = []
+    generation.pending = []
+    generation.unattempted = []
+    generation.baseline_report_path = None
+    monkeypatch.setattr(generation, "prepare_workspace", lambda: None, raising=False)
+    monkeypatch.setattr(generation, "seed_journey", lambda: None, raising=False)
+    monkeypatch.setattr(generation, "measure_baseline", lambda: None, raising=False)
+    monkeypatch.setattr(generation, "select", lambda: setattr(generation, "pending", list(pending)), raising=False)
+    monkeypatch.setattr(generation, "restore", lambda: None, raising=False)
+    monkeypatch.setattr(generation, "prompt_for", lambda tool: f"prompt {tool['name']}", raising=False)
+    return generation, eval_author, output
+
+
+def test_generation_run_missing_agent_writes_response_preserving_prior_attempts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pending = [
+        {"name": "alpha", "task_slug": "cover-alpha"},
+        {"name": "beta", "task_slug": "cover-beta"},
+    ]
+    generation, eval_author, output = _stub_generation(tmp_path, monkeypatch, pending)
+    (eval_author / "tasks" / "cover-alpha").mkdir(parents=True)
+    (eval_author / "tasks" / "cover-alpha" / "instruction.md").write_text("alpha\n", encoding="utf-8")
+    real_run = subprocess.run
+    calls = 0
+
+    def run_agent(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return subprocess.CompletedProcess(args[0], 0)
+        return real_run([str(tmp_path / "missing-agent-binary")], **kwargs)
+
+    monkeypatch.setattr(entrypoint.subprocess, "run", run_agent)
+    monkeypatch.setattr(generation, "acceptance", lambda _tool, _slug, _log_dir: ("draft", None, None), raising=False)
+    assert generation.run() == 1
+    response = read_json(output / "response.json")
+    assert isinstance(response, dict)
+    assert response["error"] is not None
+    assert [(a["slug"], a["status"]) for a in response["attempts"]] == [("cover-alpha", "draft")]
+    assert response["unattempted"] == ["beta"]
+    assert (output / "tasks" / "cover-alpha" / "instruction.md").is_file()
+
+
+def test_generation_run_symlink_in_task_writes_response_and_cleans_partial_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pending = [
+        {"name": "alpha", "task_slug": "cover-alpha"},
+        {"name": "beta", "task_slug": "cover-beta"},
+    ]
+    generation, eval_author, output = _stub_generation(tmp_path, monkeypatch, pending)
+    (eval_author / "tasks" / "cover-alpha").mkdir(parents=True)
+    (eval_author / "tasks" / "cover-alpha" / "instruction.md").write_text("alpha\n", encoding="utf-8")
+    beta_dir = eval_author / "tasks" / "cover-beta"
+    beta_dir.mkdir(parents=True)
+    (beta_dir / "instruction.md").write_text("beta\n", encoding="utf-8")
+    (beta_dir / "escape").symlink_to(beta_dir / "instruction.md")
+
+    monkeypatch.setattr(entrypoint.subprocess, "run", lambda *_a, **_k: subprocess.CompletedProcess([], 0))
+    monkeypatch.setattr(generation, "acceptance", lambda _tool, _slug, _log_dir: ("draft", None, None), raising=False)
+    assert generation.run() == 1
+    response = read_json(output / "response.json")
+    assert isinstance(response, dict)
+    assert response["error"] is not None and "symlink" in response["error"].lower()
+    assert [(a["slug"], a["status"]) for a in response["attempts"]] == [("cover-alpha", "draft")]
+    assert response["unattempted"] == ["beta"]
+    assert (output / "tasks" / "cover-alpha" / "instruction.md").is_file()
+    assert not (output / "tasks" / "cover-beta").exists()
+
+
+def test_sigterm_during_second_attempt_writes_partial_response_and_exits_143(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pending = [
+        {"name": "alpha", "task_slug": "cover-alpha"},
+        {"name": "beta", "task_slug": "cover-beta"},
+    ]
+    generation, eval_author, output = _stub_generation(tmp_path, monkeypatch, pending)
+    (eval_author / "tasks" / "cover-alpha").mkdir(parents=True)
+    (eval_author / "tasks" / "cover-alpha" / "instruction.md").write_text("alpha\n", encoding="utf-8")
+    calls = 0
+
+    def run_agent(*_args: Any, **_kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return subprocess.CompletedProcess([], 0)
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(5)
+        return subprocess.CompletedProcess([], 0)
+
+    monkeypatch.setattr(entrypoint.subprocess, "run", run_agent)
+    monkeypatch.setattr(generation, "acceptance", lambda _tool, _slug, _log_dir: ("draft", None, None), raising=False)
+    previous = signal.signal(signal.SIGTERM, entrypoint._terminate)
+    try:
+        code = generation.run()
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert code == 143
+    response = read_json(output / "response.json")
+    assert isinstance(response, dict)
+    assert response["error"] is None
+    assert [(a["slug"], a["status"]) for a in response["attempts"]] == [("cover-alpha", "draft")]
+    assert response["unattempted"] == ["beta"]
+    assert (output / "tasks" / "cover-alpha" / "instruction.md").is_file()
+
+
+@pytest.mark.parametrize(
+    ("target_tool", "task_id", "expected_status"),
+    [
+        ("other_tool", "cover-alpha", "failed"),
+        ("alpha", "cover-other", "failed"),
+        ("alpha", "cover-alpha", "draft"),
+    ],
+)
+def test_acceptance_requires_verification_tool_and_slug_to_match(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target_tool: str,
+    task_id: str,
+    expected_status: str,
+) -> None:
+    workspace = tmp_path / "workspace"
+    evidence_rel = ".eval-author/tasks/cover-alpha/verification.json"
+    evidence_path = workspace / evidence_rel
+    evidence_path.parent.mkdir(parents=True)
+    write_json(
+        evidence_path,
+        {
+            "schema": entrypoint.VERIFICATION_SCHEMA,
+            "accepted": True,
+            "target_tool": target_tool,
+            "task_id": task_id,
+        },
+    )
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    monkeypatch.setattr(entrypoint, "WORKSPACE", workspace)
+    monkeypatch.setattr(
+        entrypoint,
+        "run_json",
+        lambda *_a, **_k: {
+            "state": {
+                "tasks": {
+                    ".eval-author/tasks/cover-alpha": {"evidence": [{"path": evidence_rel}]},
+                }
+            }
+        },
+    )
+    check_calls = 0
+
+    def fake_check(*_args: Any, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        nonlocal check_calls
+        check_calls += 1
+        return subprocess.CompletedProcess([], 0, stdout='{"accepted": true, "valid": true}\n', stderr="")
+
+    monkeypatch.setattr(entrypoint.subprocess, "run", fake_check)
+    generation = entrypoint.Generation.__new__(entrypoint.Generation)
+    status, reason, pending_question = generation.acceptance("alpha", "cover-alpha", log_dir)
+    assert status == expected_status
+    assert pending_question is None
+    if expected_status == "failed":
+        assert check_calls == 0
+        assert reason is not None and "expected tool 'alpha' task 'cover-alpha'" in reason
+    else:
+        assert check_calls == 1
+        assert reason is None
 
 
 def test_build_context_ships_the_generation_code_outside_the_label_digest(tmp_path: Path) -> None:
@@ -350,20 +545,65 @@ def test_success_mounts_only_the_named_paths_and_removes_the_container(
     assert re.fullmatch(r"eval-gen-case-0003-subset-000001-[0-9a-f]{12}", name)
     assert docker.calls[1] == docker.calls[3] == ("remove", name)
     assert "--add-host=host.docker.internal:host-gateway" in args
-    if hasattr(os, "getuid") and hasattr(os, "getgid"):
+    non_root = hasattr(os, "getuid") and hasattr(os, "getgid") and os.getuid() != 0
+    if non_root:
         assert args[args.index("--user") + 1] == f"{os.getuid()}:{os.getgid()}"
+    else:
+        assert "--user" not in args
     mounts = [args[i + 1] for i, arg in enumerate(args) if arg == "--mount"]
     parsed = {dict(part.split("=", 1) for part in m.split(",") if "=" in part)["target"]: m for m in mounts}
     assert {target: m.endswith(",readonly") for target, m in parsed.items()} == EXPECTED_MOUNTS
     assert f"source={tree.workspace.resolve()}," in parsed["/input"]
     assert f"source={tree.prompt.resolve()}," in parsed["/mounts/prompt.md"]
     assert not any("docker.sock" in m or f"source={REPO_ROOT}," in m for m in mounts)
-    expected_env = (["HOME=/tmp"] if hasattr(os, "getuid") else []) + [URL_ENV, TOKEN_ENV, "PRESENT_KEY"]
+    expected_env = (["HOME=/tmp"] if non_root else []) + [URL_ENV, TOKEN_ENV, "PRESENT_KEY"]
     assert [args[i + 1] for i, arg in enumerate(args) if arg == "-e"] == expected_env
     assert (docker.env[URL_ENV], docker.env[TOKEN_ENV]) == (sidecar.container_url, sidecar.token)
     assert sidecar.token not in " ".join(args)
     assert args[-3:] == ["python3", IMAGE, "/opt/generation/entrypoint.py"]
     assert args[-4] == "--entrypoint"
+
+
+def test_container_user_omits_user_flag_when_root_and_passes_uid_gid_when_non_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(os, "getuid", lambda: 0)
+    monkeypatch.setattr(os, "getgid", lambda: 0)
+    root_tree = host_tree(tmp_path / "root")
+    root_docker = FakeDocker(root_tree.output, image=matching_image(IMAGE), script=WRITE_RESPONSE)
+    assert root_tree.run(root_docker, FakeSidecar()) == 0
+    root_args = root_docker.calls[2][1]
+    assert "--user" not in root_args
+    assert "HOME=/tmp" not in root_args
+    assert (root_tree.output.stat().st_mode & 0o777) == 0o777
+
+    monkeypatch.setattr(os, "getuid", lambda: 1234)
+    monkeypatch.setattr(os, "getgid", lambda: 5678)
+    user_tree = host_tree(tmp_path / "user")
+    user_docker = FakeDocker(user_tree.output, image=matching_image(IMAGE), script=WRITE_RESPONSE)
+    assert user_tree.run(user_docker, FakeSidecar()) == 0
+    user_args = user_docker.calls[2][1]
+    assert user_args[user_args.index("--user") + 1] == "1234:5678"
+    assert "HOME=/tmp" in [user_args[i + 1] for i, arg in enumerate(user_args) if arg == "-e"]
+
+
+def test_mount_path_with_comma_fails_before_starting_sidecar(tmp_path: Path) -> None:
+    tree = host_tree(tmp_path / "a,b")
+    docker = FakeDocker(tree.output, image=matching_image(IMAGE))
+    sidecar_started = False
+
+    def fail_if_called(agent: GenerationAgent, config: AgentConfig, pythonpath: list[Path]) -> FakeSidecar:
+        nonlocal sidecar_started
+        sidecar_started = True
+        return FakeSidecar()
+
+    code = eval_author_generation.run(
+        tree.request, tree.workspace, tree.output, docker=docker, start_sidecar=fail_if_called
+    )
+    assert code == 2
+    assert tree.response()["error"] == "invalid_mount"
+    assert not sidecar_started
+    assert docker.calls == []
 
 
 def test_failed_container_records_its_exit_and_removes_the_container(tmp_path: Path) -> None:
@@ -426,15 +666,22 @@ def test_sigterm_while_the_container_starts_still_stops_it(tmp_path: Path) -> No
 
 def test_sigterm_during_cleanup_still_removes_the_container(tmp_path: Path) -> None:
     class InterruptedSidecar(FakeSidecar):
+        def __init__(self) -> None:
+            super().__init__()
+            self.stop_calls = 0
+
         def stop(self, timeout: float | None = None) -> None:
+            self.stop_calls += 1
             if not self.stopped:
                 self.stopped = True
                 os.kill(os.getpid(), signal.SIGTERM)
                 time.sleep(5)
 
     tree = host_tree(tmp_path)
+    sidecar = InterruptedSidecar()
     docker = FakeDocker(tree.output, image=matching_image(IMAGE), script=WRITE_RESPONSE)
-    assert tree.run(docker, InterruptedSidecar()) == 143
+    assert tree.run(docker, sidecar) == 143
+    assert sidecar.stop_calls == 2
     assert docker.names() == ["inspect", "remove", "start", "remove"]
 
 
@@ -471,6 +718,30 @@ def test_container_name_falls_back_to_sanitized_ids(tmp_path: Path) -> None:
     path = tmp_path / "request.json"
     write_json(path, request.to_payload())
     assert re.fullmatch(r"eval-gen-Case-7-x-s-1-[0-9a-f]{12}", container_name(path, request))
+
+
+def test_container_name_differs_across_work_roots_with_identical_requests(tmp_path: Path) -> None:
+    request = GenerationRequest.model_validate(
+        {
+            "case_id": "smoke_case",
+            "eval_subset_id": "s1",
+            "tasks": [{"task_id": "alpha", "revision": 1}],
+            "agent": {"agent_bundle_id": "a", "revision": "1", "harbor": {}},
+        }
+    )
+    paths: list[Path] = []
+    for label in ("work-a", "work-b"):
+        path = tmp_path / label / "cases" / "case-0001" / "generation" / "subset-000000.pending-10" / "request.json"
+        path.parent.mkdir(parents=True)
+        write_json(path, request.to_payload())
+        paths.append(path)
+    assert paths[0].read_bytes() == paths[1].read_bytes()
+    name_a = container_name(paths[0], request)
+    name_b = container_name(paths[1], request)
+    assert name_a != name_b
+    assert name_a == container_name(paths[0], request)
+    assert re.fullmatch(r"eval-gen-case-0001-subset-000000-[0-9a-f]{12}", name_a)
+    assert re.fullmatch(r"eval-gen-case-0001-subset-000000-[0-9a-f]{12}", name_b)
 
 
 # --- signing ---
@@ -522,6 +793,15 @@ def test_signer_does_not_inspect_the_generator_image(tmp_path: Path) -> None:
     lock = GenerationLock.model_validate(read_json(lock_path_for(exp)))
     assert lock.entries["generation.digest"].sha256 == digest_bytes((printed + "\n").encode())
     check_experiment(exp)
+
+
+def test_signer_rejects_invalid_operator_answers_without_writing_a_lock(tmp_path: Path) -> None:
+    answers = smoke_answers()
+    answers["journey_update"]["notes"] = "extra"
+    exp = _reference_shaped_experiment(tmp_path / "exp", answers=answers)
+    with pytest.raises(ValueError, match="generation.settings.operator_answers"):
+        sign_experiment(exp)
+    assert not lock_path_for(exp).exists()
 
 
 @docker_only
