@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eval-author/scripts"))
+from conversation_formatting import literal  # noqa: E402
+from eval_author_shared.rubric_scores import format_task_contract_score  # noqa: E402
 from eval_author_shared.task_evidence import loads  # noqa: E402
 from measure import RUBRIC_GUIDANCE, measure  # noqa: E402
 from rubric_evidence_scoring import canonical_definitions, definitions_digest, method_definitions  # noqa: E402
@@ -30,32 +32,63 @@ SCOPES = {
     "recorded-evidence-assessment": "recorded",
     None: "none",
 }
-TASK_CONTRACT_SCORE_LABELS = {
-    0: "Fails criterion",
-    1: "Needs work",
-    2: "Meets requirements",
-    3: "Independently confirmed",
-    None: "Unassessed",
-}
 
 
 def format_score(criterion: str, score: int | None) -> str:
-    value = "U" if score is None else str(score)
     if criterion.startswith("task-contract."):
-        return f"{value} · {TASK_CONTRACT_SCORE_LABELS[score]}"
-    return value
+        return format_task_contract_score(score)
+    return "U" if score is None else str(score)
 
 
-def reason(row: dict[str, Any], definition: dict[str, Any]) -> str:
-    if row["score"] is not None:
-        return definition["scoring"][str(row["score"])]
-    return (row.get("remaining_gaps") or ["No evidence selected."])[0]
+def condition_summary(name: str, entry: dict[str, Any]) -> str:
+    if name == "contract_requirements":
+        detail = f"{entry['interpretation'].replace('_', ' ')} interpretation, {entry['resolution'].replace('_', ' ')}"
+        public, scorer = entry["public_requirement"], entry["scorer_requirement"]
+        if public == scorer:
+            detail += f", public instruction and verifier both require “{public}”"
+        else:
+            instruction = f"public instruction requires “{public}”" if public else "no public instruction recorded"
+            detail += f", {instruction}, verifier requires “{scorer}”"
+    elif name == "scored_conditions":
+        detail = f"{entry['mapping']} requirement, solver access {entry['solver_access']}"
+        if entry["solver_access"] == "accessible" and entry["authority"]:
+            detail += f", authority “{entry['authority']}”"
+    elif name == "scoring_authorities":
+        if entry["authoritative"] is None:
+            comparison = "no authoritative result"
+        elif entry["expected"] == entry["authoritative"]:
+            comparison = "expected result matches the source"
+        else:
+            comparison = "expected result differs from the source"
+        detail = f"{comparison}, interpretation {entry['semantics']}"
+    else:
+        outcome = (entry["observed"] or "no recorded outcome").replace("_", " ")
+        detail = f"{entry['role'].replace('_', ' ')} control {entry['execution']}, {outcome}"
+    return f"{entry['id']} ({detail})"
+
+
+def reason(row: dict[str, Any], definition: dict[str, Any], paths: dict[str, str]) -> str:
+    if row["score"] is None:
+        return (row.get("remaining_gaps") or ["No evidence selected."])[0]
+    parts = [definition["scoring"][str(row["score"])]]
+    if definition["id"].startswith("task-contract."):
+        for fact in row["fact_results"]:
+            if not fact["value"]:
+                continue
+            conditions = ", ".join(condition_summary(fact["name"], entry) for entry in fact["value"])
+            citations = []
+            for ref in [fact["source"], *fact["support"]]:
+                location = paths.get(ref["artifact_id"], f"artifact {ref['artifact_id']}")
+                citations.append(location + ("#" + ref["pointer"] if ref["pointer"] else ""))
+            parts.append(f"{conditions}. See {', '.join(citations)}.")
+    return " ".join(parts)
 
 
 def rows(report: dict[str, Any], definitions: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     definitions = canonical_definitions() if definitions is None else definitions
     if set(report["items"]) != set(canonical_definitions()) | set(method_definitions()):
         raise ValueError("report does not cover the 23 rubric criteria and METHOD-J1")
+    paths = {record["id"]: record["path"] for record in report["measurements"]["identity"]["records"]}
     return [
         {
             "id": ident,
@@ -64,7 +97,7 @@ def rows(report: dict[str, Any], definitions: dict[str, dict[str, Any]] | None =
             "score": report["items"][ident]["score"],
             "strength": report["items"][ident]["evidence_strength"],
             "evidence": SCOPES[report["items"][ident]["assessment_scope"]],
-            "reason": reason(report["items"][ident], definition),
+            "reason": reason(report["items"][ident], definition, paths),
         }
         for ident, definition in definitions.items()
     ]
@@ -99,7 +132,10 @@ def render(report: dict[str, Any], title: str) -> str:
 
 def line(row: dict[str, Any]) -> str:
     score = format_score(row["id"], row["score"])
-    cells = [row["id"], row["title"], row["level"], score, row["strength"] or "", row["evidence"], row["reason"]]
+    detail = row["reason"]
+    if row["id"].startswith("task-contract.") and row["score"] is not None:
+        detail = literal(detail, "reason", table=True)
+    cells = [row["id"], row["title"], row["level"], score, row["strength"] or "", row["evidence"], detail]
     return "| " + " | ".join(str(cell).replace("|", "\\|") for cell in cells) + " |"
 
 

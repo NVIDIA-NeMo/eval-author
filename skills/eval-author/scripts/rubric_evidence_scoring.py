@@ -38,9 +38,10 @@ must be success, failure, or null. Arbitrary equal text is rejected. Completed,
 same-revision failures lower acceptance (confirmed defect outcomes to zero);
 unrun/error/other-revision controls neither corroborate nor establish defects.
 
-Both scopes apply the same anchor predicates. Recorded task-contract evidence
-also requires a human adjudication for levels 2 and 3. See the task-contract
-reference for how to record it and interpret evidence strength. Facts are
+Both scopes apply the same anchor predicates. Current cited observations can
+establish a task-contract score of 2. Level 3 also requires independent
+corroborating controls. See the task-contract reference for optional human
+decisions and evidence strength. Facts are
 content-bound to selected artifacts; reviewer identities are recorded, not
 authenticated.
 """
@@ -54,7 +55,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, TypedDict
 
-from eval_author_shared.task_evidence import loads, task_digest
+from eval_author_shared.task_evidence import IGNORED, loads, task_digest
 from rubric_identity import MAX_FILES, MAX_TOTAL_BYTES, SelectedAccess, read_selected
 from rubric_identity import text as _text
 
@@ -213,7 +214,6 @@ FACT_POLICIES.update(
     }
 )
 
-TASK_CONTRACT_ADJUDICATION_GAP = "Record the user or task owner's adjudication of the cited grading conditions."
 TASK_CONTRACT_ADJUDICATION = {
     "task-contract.clear-contract": ("contract_requirements", "human-review"),
     "task-contract.discoverable-requirements": ("scored_conditions", "llm-judge"),
@@ -566,6 +566,15 @@ def _object(value: Any, keys: set[str]) -> dict[str, Any]:
     if not isinstance(value, dict) or set(value) != keys:
         raise ValueError("malformed criterion evidence object")
     return value
+
+
+def _subject_covers(path: str, task_path: str, native_tree: bool) -> bool:
+    if path == task_path:
+        return True
+    support = Path(path)
+    return (
+        native_tree and support.is_relative_to(task_path) and IGNORED.isdisjoint(support.relative_to(task_path).parts)
+    )
 
 
 class UnavailableEvidenceError(ValueError):
@@ -1018,14 +1027,9 @@ def _derive(ident: str, facts: dict[str, Any]) -> int | None:
     return None
 
 
-def score_criterion(ident: str, facts: dict[str, Any], *, simulated: bool = False) -> tuple[int | None, str | None]:
-    score, strength, _ = _score_reviewed_criterion(ident, facts, simulated=simulated, adjudicator=None)
-    return score, strength
-
-
-def _score_reviewed_criterion(
-    ident: str, facts: dict[str, Any], *, simulated: bool, adjudicator: str | None
-) -> tuple[int | None, str | None, bool]:
+def score_criterion(
+    ident: str, facts: dict[str, Any], *, simulated: bool = False, primary_actor: str | None = None
+) -> tuple[int | None, str | None]:
     for name, value in facts.items():
         _validate_fact(value, FACT_POLICIES[ident][name])
     candidate = _derive(ident, facts)
@@ -1057,7 +1061,7 @@ def _score_reviewed_criterion(
             r["observed"] == ROBUSTNESS_OUTCOMES[ident][r["role"]][0]
             and r["execution"] == "completed"
             and r["scope"] == "same-task-revision"
-            and r["corroborating_actor"] != adjudicator
+            and r["corroborating_actor"] != primary_actor
             and (
                 ident in ("provenance.comparison-fairness", "provenance.evidence-revision-consistency")
                 or r["original_actor"] != r["corroborating_actor"]
@@ -1067,8 +1071,6 @@ def _score_reviewed_criterion(
     ):
         candidate = 3
     task_contract = ident in TASK_CONTRACT_ADJUDICATION
-    if task_contract and not simulated and adjudicator is None and candidate in (2, 3):
-        return None, None, True
     strength = None
     if candidate is not None:
         strength = "E1" if simulated or (task_contract and candidate in (0, 1)) else "E2"
@@ -1078,7 +1080,7 @@ def _score_reviewed_criterion(
             and all(row["original_actor"] != row["corroborating_actor"] for row in controls or [])
         ):
             strength = "E3"
-    return candidate, strength, False
+    return candidate, strength
 
 
 def assess_evidence(
@@ -1115,6 +1117,7 @@ def assess_evidence(
     scope = packet["assessment_scope"]
     if scope not in ("recorded-evidence-assessment", "synthetic-scoring-demonstration"):
         raise ValueError("invalid assessment scope")
+    synthetic = scope == "synthetic-scoring-demonstration"
     subject = _object(packet["subject"], {"artifact_id", "digest"})
     task = reader.records.get(subject["artifact_id"], {})
     if task_tree is None:
@@ -1148,8 +1151,9 @@ def assess_evidence(
         facts: dict[str, Any] = {}
         fact_results = []
         adjudication = TASK_CONTRACT_ADJUDICATION.get(ident)
-        adjudicator = None
-        stale_decision = False
+        primary_actor = None
+        human_review = False
+        stale_observation = False
         for name, record in item["facts"].items():
             _object(record, {"basis", "source", "support"})
             if record["basis"] not in ("recorded_judgment", "json_observation"):
@@ -1158,12 +1162,12 @@ def assess_evidence(
             source_role = reader.records[record["source"]["artifact_id"]].get("role")
             source = reader.document(record["source"]["artifact_id"])
             source_fields = {"schema", "subject", "definitions_digest", "provenance", "facts"}
-            if source_role == "decision" and isinstance(source, dict) and "bindings" in source:
+            if (source_role == "decision" or not synthetic) and isinstance(source, dict) and "bindings" in source:
                 source_fields.add("bindings")
             source = _object(source, source_fields)
             bindings = source.get("bindings", {})
             if not isinstance(bindings, dict):
-                raise ValueError("invalid decision source bindings")
+                raise ValueError("invalid fact source bindings")
             if (
                 source["schema"] != "rubric-fact-source-v1"
                 or source["subject"] != subject
@@ -1201,20 +1205,29 @@ def assess_evidence(
                     "path": support_record["path"],
                     "digest": support_record["digest"],
                 }
-            if (
-                adjudication
-                and name == adjudication[0]
-                and value
-                and record["basis"] == "recorded_judgment"
-                and provenance["kind"] == "human"
-                and provenance["activity"] == "review"
-                and source_role == "decision"
-            ):
-                stale_decision = bindings.get(name) != support_bindings
-                if stale_decision:
+            if adjudication and name == adjudication[0] and value and not synthetic:
+                human_review = (
+                    source_role == "decision"
+                    and record["basis"] == "recorded_judgment"
+                    and provenance["kind"] == "human"
+                    and provenance["activity"] == "review"
+                )
+                retained = bindings.get(name, {})
+                if not isinstance(retained, dict):
+                    raise ValueError("invalid fact source bindings")
+                required = {
+                    artifact_id: binding
+                    for artifact_id, binding in support_bindings.items()
+                    if human_review
+                    or artifact_id in retained
+                    or not _subject_covers(binding["path"], task["path"], task_tree is not None)
+                }
+                if retained != required:
                     _validate_fact(value, FACT_POLICIES[ident][name])
+                    stale_observation = True
+                    human_review = False
                     continue
-                adjudicator = provenance["actor_id"]
+                primary_actor = provenance["actor_id"]
             facts[name] = value
             fact_results.append(
                 {
@@ -1226,13 +1239,10 @@ def assess_evidence(
                     "provenance": provenance,
                 }
             )
-        synthetic = scope == "synthetic-scoring-demonstration"
-        score, strength, review_missing = _score_reviewed_criterion(
-            ident, facts, simulated=synthetic, adjudicator=adjudicator
-        )
+        score, strength = score_criterion(ident, facts, simulated=synthetic, primary_actor=primary_actor)
         gaps = []
-        if review_missing or (stale_decision and score is None):
-            gaps.append(TASK_CONTRACT_ADJUDICATION_GAP)
+        if stale_observation and score is None:
+            gaps.append("Recheck the grading condition against the current sources and record their paths and digests.")
         elif score is None:
             gaps.append("Required facts are missing; no anchor applies.")
         row = rows[ident]
@@ -1278,7 +1288,7 @@ def assess_evidence(
         for check in row["check_results"]:
             recorded = bool(fact_results)
             if adjudication and not synthetic and check["check_id"] == f"{ident}.{adjudication[1]}":
-                recorded = adjudicator is not None
+                recorded = human_review
                 if recorded:
                     check["method"] = "human_review"
             check.update(

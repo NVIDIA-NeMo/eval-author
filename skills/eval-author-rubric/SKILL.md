@@ -78,9 +78,9 @@ blind, and whether that is disclosed and qualified. It is not part of the
 facts each criterion needs and their fields. The scorer applies that criterion's
 canonical anchors to the facts:
 
-- **0, 1 or 2** follow from the criterion's observed facts. Recorded
-  [task-contract assessments](references/task-contract-authority.md#scoring-rules)
-  also require human adjudication for level 2.
+- **0, 1 or 2** follow from the criterion's observed facts. For a 2 on a
+  [task-contract criterion](references/task-contract-authority.md#scoring-rules),
+  show the evidence that satisfies it.
 - **3** also needs completed corroborating controls, run by a different actor
   than the original observation. `ROBUSTNESS_POLICIES` names the required roles.
 - **U** (Unassessed) means the required evidence is incomplete.
