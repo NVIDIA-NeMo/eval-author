@@ -112,6 +112,16 @@ def reason(row: dict[str, Any], definition: dict[str, Any], paths: dict[str, str
                 location = paths.get(ref["artifact_id"], f"artifact {ref['artifact_id']}")
                 citations.append(location + ("#" + ref["pointer"] if ref["pointer"] else ""))
             parts.append(f"{conditions}. See {', '.join(citations)}.")
+            if row["score"] == 1:
+                for entry in fact["value"]:
+                    if entry.get("resolution") == "ambiguous":
+                        parts.append(
+                            f"For {entry['id']}, which interpretation of the public requirement should the verifier use?"
+                        )
+                    elif entry.get("mapping") in ("disputed", "unmapped"):
+                        parts.append(f"Where can the solver find the requirement checked by {entry['id']}?")
+                    elif entry.get("semantics") == "disputed":
+                        parts.append(f"Which scoring rule should apply to {entry['id']}?")
         if row["score"] is None and len(parts) > 1:
             parts.append(MISSING_EVIDENCE[definition["id"]])
     return " ".join(parts)

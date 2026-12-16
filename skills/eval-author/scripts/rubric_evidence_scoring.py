@@ -1235,9 +1235,11 @@ def assess_evidence(
             support_complete = True
             for support in record["support"]:
                 try:
-                    support_record = reader.support(support, recorded_bindings=retained if control else None)
+                    support_record = reader.support(
+                        support, recorded_bindings=retained if recorded_requirement else None
+                    )
                 except UnavailableEvidenceError:
-                    if not control:
+                    if not recorded_requirement:
                         raise
                     support_complete = False
                     continue
