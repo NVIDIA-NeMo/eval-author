@@ -205,6 +205,17 @@ ATTEMPT_SCHEMA = obj(
 )
 # Optional: recorded by the customer that delivers every task's requests in a mixed job.
 ATTEMPT_SCHEMA["properties"]["interaction_type"] = {"enum": list(INTERACTION_TYPE_LABELS)}
+# Optional: present only when the trial's own result records them.
+AMOUNT = {"type": "number", "minimum": 0}
+ATTEMPT_SCHEMA["properties"].update(
+    {
+        "model": TEXT,
+        "agent_seconds": AMOUNT,
+        "input_tokens": {"type": "integer", "minimum": 0},
+        "output_tokens": {"type": "integer", "minimum": 0},
+        "cost_usd": AMOUNT,
+    }
+)
 RUN_SCHEMA = obj(
     {
         "id": TEXT,
@@ -233,8 +244,13 @@ RUN_SCHEMA = obj(
         "issues": array(TEXT),
     }
 )
-JOB_SCHEMA = obj({**RUN_SCHEMA["properties"], "kind": {"const": "job"}})
-STANDALONE_SCHEMA = obj({**RUN_SCHEMA["properties"], "kind": {"enum": ["standalone_trial", "unknown"]}})
+# Optional: the model configured to play the customer in a job with a user agent.
+RUN_SCHEMA["properties"]["user_model"] = TEXT
+JOB_SCHEMA = {**RUN_SCHEMA, "properties": {**RUN_SCHEMA["properties"], "kind": {"const": "job"}}}
+STANDALONE_SCHEMA = {
+    **RUN_SCHEMA,
+    "properties": {**RUN_SCHEMA["properties"], "kind": {"enum": ["standalone_trial", "unknown"]}},
+}
 REPORT_SCHEMA = obj(
     {
         "schema_version": {"const": 1},
@@ -981,7 +997,33 @@ def trial_record(path: str, data: dict, config: dict) -> dict:
     elif timestamp(data.get("started_at")):
         execution = "pending"
     task_name = text(data.get("task_name"))
+    usage = mapping(data.get("agent_result"))
+    measured: dict[str, Any] = {}
+    model = text(mapping(agent.get("model_info")).get("name"))
+    if model:
+        measured["model"] = model
+    for field, source, kind in (
+        ("input_tokens", "n_input_tokens", int),
+        ("output_tokens", "n_output_tokens", int),
+        ("cost_usd", "cost_usd", (int, float)),
+    ):
+        value = usage.get(source)
+        if isinstance(value, kind) and not isinstance(value, bool) and math.isfinite(value) and value >= 0:
+            measured[field] = value
+    execution_time = mapping(data.get("agent_execution"))
+    began, ended = timestamp(execution_time.get("started_at")), timestamp(execution_time.get("finished_at"))
+    if began and ended:
+        try:
+            seconds = (
+                datetime.fromisoformat(ended.replace("Z", "+00:00"))
+                - datetime.fromisoformat(began.replace("Z", "+00:00"))
+            ).total_seconds()
+        except TypeError:  # One timestamp names a zone and the other does not.
+            seconds = -1
+        if seconds >= 0:
+            measured["agent_seconds"] = round(seconds, 3)
     return {
+        **measured,
         "id": text(data.get("id")) or path,
         "path": path,
         "task_name": task_name,
@@ -1150,6 +1192,7 @@ def collect_runs(repo: Path, metadata: dict, max_depth: int, max_entries: int) -
             viewer_root = PurePosixPath(parent).parent.as_posix()
             route = "jobs/" + quote(PurePosixPath(parent).name, safe="") + "/" + attempts[0]["route"]
         score = score_run(attempts, total, override, blocked, partial=status != "completed")
+        user_model = text(mapping(record["config"].get("user_agent")).get("model_name"))
         runs.append(
             {
                 "id": text(data.get("id")) or path,
@@ -1161,6 +1204,7 @@ def collect_runs(repo: Path, metadata: dict, max_depth: int, max_entries: int) -
                 "date": date,
                 "total": total,
                 **score,
+                **({"user_model": user_model} if user_model else {}),
                 "viewer_root": viewer_root,
                 "route": route,
                 "attempts": attempts,

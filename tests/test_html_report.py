@@ -657,18 +657,49 @@ def test_job_replacing_standalone_at_same_path_has_no_legacy_duplicate(tmp_path)
     assert updated["standalone_trials"] == []
 
 
-def test_browser_renders_job_reward_meter_and_separate_individual_attempts(tmp_path):
+def test_runs_record_usage_models_and_agent_time_only_when_the_trial_does(tmp_path):
+    path = job(tmp_path, total=2)
+    write(tmp_path, path + "/config.json", {"job_name": "baseline", "user_agent": {"model_name": "customer-model"}})
+    measured = trial(tmp_path, path + "/one")
+    measured["agent_result"] = {"n_input_tokens": 1200, "n_output_tokens": 300, "cost_usd": 0.0125}
+    measured["agent_execution"] = {"started_at": "2026-10-01T10:00:10Z", "finished_at": "2026-10-01T10:01:10Z"}
+    write(tmp_path, path + "/one/result.json", measured)
+    bare = trial(tmp_path, path + "/two")
+    # Unusable usage and a clock that runs backwards are left unrecorded.
+    bare["agent_result"] = {"n_input_tokens": -1, "n_output_tokens": True, "cost_usd": "free"}
+    bare["agent_execution"] = {"started_at": "2026-10-01T10:01:10Z", "finished_at": "2026-10-01T10:00:10Z"}
+    del bare["agent_info"]["model_info"]
+    write(tmp_path, path + "/two/result.json", bare)
+    run = report.refresh(tmp_path)["runs"][0]
+    assert run["user_model"] == "customer-model"
+    usage = ("model", "agent_seconds", "input_tokens", "output_tokens", "cost_usd")
+    one, two = ({key: attempt.get(key) for key in usage} for attempt in run["attempts"])
+    assert one == {
+        "model": "synthetic",
+        "agent_seconds": 60.0,
+        "input_tokens": 1200,
+        "output_tokens": 300,
+        "cost_usd": 0.0125,
+    }
+    assert two == dict.fromkeys(usage)
+
+
+def test_browser_renders_run_grid_task_results_and_separate_individual_attempts(tmp_path):
     node = shutil.which("node")
     if not node:
         pytest.skip("Node is needed to exercise report rendering")
     path = job(tmp_path, total=3)
     for name, reward in [("one", 1), ("two", 0.65), ("three", 0)]:
-        trial(tmp_path, path + "/" + name, reward=reward)
+        saved = trial(tmp_path, path + "/" + name, reward=reward)
+        if name == "one":
+            saved["agent_result"] = {"n_input_tokens": 1200, "n_output_tokens": 300}
+            saved["agent_execution"] = {"started_at": "2026-10-01T10:00:10Z", "finished_at": "2026-10-01T10:01:10Z"}
+            write(tmp_path, f"{path}/{name}/result.json", saved)
         write(tmp_path, f"{path}/{name}/user-agent/simulation.json", {"interaction_type": "user_sim"})
     trial(tmp_path, ".eval-author/jobs/checks/pending", finished=False)
-    data = report.refresh(tmp_path, patch=rule(path))
+    data = report.refresh(tmp_path, patch={**rule(path), "tasks": {task(tmp_path): {"display_id": "R1"}}})
     source = (SCRIPTS / "report-template.html").read_text()
-    helper = source[source.index("function runRow(") : source.index("byId('search').addEventListener")]
+    helper = source[source.index("function runCells(") : source.index("function drawAudit(")]
     program = r"""
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
@@ -686,51 +717,95 @@ const location={hash:''};
 const context={data:input.data,byId,location,element:(...args)=>new Element(...args),viewerAction:(label,mode,root,route)=>Object.assign(new Element('button',label),{route})};
 vm.createContext(context);vm.runInContext(input.helper+'\ndrawRuns();',context);
 const descendants=node=>[node,...node.children.flatMap(descendants)];
+const texts=node=>descendants(node).map(n=>n.textContent).filter(Boolean);
+const path=input.data.runs[0].path,results='#results:'+encodeURIComponent(path),task='.eval-author/tasks/refund';
+// A job that attempted one task is listed apart from jobs that attempted several.
+assert.equal(ids['suite-runs'].children.length,0);
+assert.equal(ids['single-jobs'].hidden,false);
+assert.equal(ids['single-jobs'].open,true);
+assert.equal(ids['single-summary'].textContent,'Single-task jobs (1)');
+const gridRows=()=>descendants(ids['single-runs']).filter(n=>n.tag==='tr'&&n.dataset.path);
 // Selecting a row opens that run's page; its buttons keep their own actions.
-const first=ids['run-rows'].children[0];
+const first=gridRows()[0];
+assert.equal(first.dataset.kind,'job');
 first.onclick({target:{closest:()=>true}});
 assert.equal(location.hash,'');
 first.onclick({target:{closest:()=>null}});
-assert.equal(location.hash,'#results:'+encodeURIComponent(input.data.runs[0].path));
-// The page has one row per task and one score per trial, from the job's own records.
+assert.equal(location.hash,results);
+// The task cell counts passes under the documented rule and opens that task's attempts.
+const cell=descendants(first).find(n=>n.dataset.task===task);
+assert.equal(cell.textContent,'1/3');
+assert.equal(cell.style.background,'rgb(216,135,16)');
+assert.equal(cell.title,'1 of 3 attempts passed');
+cell.onclick();
+assert.equal(location.hash,results+'&task='+encodeURIComponent(task));
+assert(descendants(first).some(n=>n.className==='run-path'&&n.textContent===path));
+const meter=descendants(first).find(n=>n.attrs.role==='meter');
+assert.equal(meter.attrs['aria-valuenow'],'1.65');
+assert.equal(meter.attrs['aria-valuemax'],'3');
+assert.equal(descendants(first).find(n=>n.className==='score-fill').style.width,'55%');
+// The run page summarizes the job, then has one row per task and one score per trial, from the job's own records.
 vm.runInContext('showRun(data.runs[0]);',context);
 assert.equal(ids['run-list'].hidden,true);
 assert.equal(ids['run-detail'].hidden,false);
-const taskRows=descendants(ids['run-detail']).filter(n=>n.tag==='tr'&&n.dataset.task);
-assert.deepEqual(taskRows.map(row=>row.dataset.task),['org/refund']);
-const cells=taskRows[0].children.map(cell=>cell.children[0]?cell.children[0].textContent:cell.textContent);
-assert.deepEqual(cells,['org/refund','User Simulation','1','0','0.65','0.55']);
-assert.equal(taskRows[0].children[4].children[0].route,'jobs/baseline/trials/two');
-// Two tasks that share a name stay separate rows, and an unverified run shows no scores or mean.
+const cards=descendants(ids['run-detail']).filter(n=>n.className==='card'&&n.children.length===2).map(card=>card.children.map(n=>n.textContent));
+assert.deepEqual(cards,[['1/3','scored attempts passed'],['0/1','tasks passed on every attempt; 0 failed on every attempt'],['synthetic','agent model'],['60s','mean agent time per attempt'],['1,500','tokens in and out; no cost recorded']]);
+const taskRows=()=>descendants(ids['run-detail']).filter(n=>n.tag==='tr'&&n.dataset.task);
+assert.deepEqual(taskRows().map(row=>row.dataset.task),['org/refund']);
+const line=taskRows()[0];
+assert.deepEqual(line.children.map(cell=>texts(cell)),[['R1','org/refund'],['User Simulation'],['1/3'],['1','0','0.65'],['60s']]);
+assert.equal(descendants(line.children[3])[4].route,'jobs/baseline/trials/two');
+assert(!descendants(ids['run-detail']).some(n=>n.tag==='aside'));
+// Selecting the task lists its attempts beside the table; selecting it again closes them.
+line.onclick({target:{closest:()=>null}});
+assert.equal(location.hash,results+'&task='+encodeURIComponent(task));
+context.task=task;vm.runInContext('showRun(data.runs[0],task);',context);
+const panel=descendants(ids['run-detail']).find(n=>n.tag==='aside');
+assert.deepEqual(descendants(panel).filter(n=>n.className==='attempt-head').map(head=>head.children.map(n=>n.textContent)),[['Attempt 1','Pass'],['Attempt 2','Fail'],['Attempt 3','Fail']]);
+assert(texts(panel).includes('started 2026-10-01 10:00:00+00:00 · 60s agent time · 1,500 tokens · synthetic'));
+assert.equal(descendants(panel).find(n=>n.textContent==='Open task').href,'#task:'+encodeURIComponent(input.data.tasks[0].id));
+assert.equal(taskRows()[0].className,'selected');
+taskRows()[0].onclick({target:{closest:()=>null}});
+assert.equal(location.hash,results);
+// Without a documented pass rule the cell is the mean reward and nothing is called passed.
+const undocumented=structuredClone(input.data.runs[0]);
+undocumented.path='jobs/undocumented';undocumented.passed=null;
+context.undocumented=undocumented;vm.runInContext('showRun(undocumented,task);',context);
+assert.deepEqual(texts(taskRows()[0].children[2]),['0.55']);
+assert.equal(descendants(taskRows()[0].children[2])[1].style.background,undefined);
+assert(texts(ids['run-detail']).includes('task attempted; pass rule not documented'));
+assert.deepEqual(descendants(ids['run-detail']).filter(n=>n.className==='attempt-head').map(head=>head.children[1].textContent),['1','0','0.65']);
+// Two tasks that share a name stay separate rows, and an unverified run shows no scores or summary.
 const twin=structuredClone(input.data.runs[0]);
 twin.attempts[2].task_path='tasks/second/refund';twin.status='unverified';
 context.twin=twin;vm.runInContext('showRun(twin);',context);
-const twinRows=descendants(ids['run-detail']).filter(n=>n.tag==='tr'&&n.dataset.task);
-assert.deepEqual(twinRows.map(row=>row.dataset.task),['org/refund (.eval-author/tasks/refund synthetic-ch)','org/refund (tasks/second/refund synthetic-ch)']);
-assert.deepEqual(twinRows[1].children.map(cell=>cell.textContent).slice(2),['Inventory unverified','','—']);
+assert.deepEqual(taskRows().map(row=>row.dataset.task),['org/refund (.eval-author/tasks/refund synthetic-ch)','org/refund (tasks/second/refund synthetic-ch)']);
+assert.deepEqual(taskRows()[1].children.slice(2).map(cell=>texts(cell)),[['—'],['Inventory unverified'],['—']]);
+assert(!descendants(ids['run-detail']).some(n=>n.className==='summary'));
 vm.runInContext('showRun(null);',context);
 assert.equal(ids['run-list'].hidden,false);
 assert.equal(ids['run-detail'].children.length,0);
-assert.equal(ids['run-rows'].children.length,1);
 assert.equal(ids['legacy-rows'].children.length,1);
 assert.equal(ids['legacy-trials'].hidden,false);
 assert.equal(ids['legacy-summary'].textContent,'Individual attempts (1)');
-const job=ids['run-rows'].children[0];
-assert.equal(job.dataset.kind,'job');
-const nodes=descendants(job);
-assert(nodes.some(n=>n.className==='run-path'&&n.textContent===input.data.runs[0].path));
-const meter=nodes.find(n=>n.attrs.role==='meter');
-assert.equal(meter.attrs['aria-valuenow'],'1.65');
-assert.equal(meter.attrs['aria-valuemax'],'3');
-assert.equal(nodes.find(n=>n.className==='score-fill').style.width,'55%');
 assert(!descendants(ids['legacy-rows']).some(n=>n.attrs.role==='meter'));
-input.data.runs[0].status='unverified';
+// A job that attempted several tasks joins the shared grid, one column per task.
+twin.status='completed';input.data.runs.push(twin);
 vm.runInContext('drawRuns();',context);
-assert(!descendants(ids['run-rows']).some(n=>n.attrs.role==='meter'));
-assert(descendants(ids['run-rows']).some(n=>n.textContent==='Inventory unverified'));
+const suite=descendants(ids['suite-runs']);
+assert.equal(suite.filter(n=>n.tag==='tr'&&n.dataset.path).length,1);
+assert.deepEqual(suite.filter(n=>n.className==='task-col').map(n=>n.children[0].textContent),['org/refund (tasks/second/refund synthetic-ch)','R1']);
+assert.deepEqual(suite.filter(n=>n.dataset.task).map(n=>n.textContent),['0/1','1/2']);
+assert.equal(ids['single-jobs'].open,false);
+input.data.runs=[input.data.runs[0]];input.data.runs[0].status='unverified';
+vm.runInContext('drawRuns();',context);
+assert(!descendants(ids['single-runs']).some(n=>n.attrs.role==='meter'));
+assert(descendants(ids['single-runs']).some(n=>n.textContent==='Inventory unverified'));
+assert.equal(descendants(ids['single-runs']).find(n=>n.dataset.task).textContent,'—');
 input.data.runs=[];input.data.standalone_trials=[];
 vm.runInContext('drawRuns();',context);
 assert.equal(ids['no-runs'].hidden,false);
+assert.equal(ids['single-jobs'].hidden,true);
 assert.equal(ids['legacy-trials'].hidden,true);
 """
     result = subprocess.run(

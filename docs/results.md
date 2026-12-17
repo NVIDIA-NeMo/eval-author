@@ -30,9 +30,10 @@ four tabs:
   outcome, and its verifier, with **Draft** tasks first. A summary above the table
   counts **Proposed**, **Draft**, **Accepted**, and **Unknown** tasks. Open a task's README, or its
   Harbor task viewer where available.
-- **Runs** lists each evaluation job with its role, completion, and combined reward.
-  Select a row to open that run's page: one row per task with a score for each
-  trial, read from the job directory.
+- **Runs** lists each evaluation job with its role, completion, combined reward, and
+  one result cell per task. Select a row to open that run's page: a summary, then
+  one row per task with a score for each trial, read from the job directory. Select
+  a task or its cell to see each attempt's time, token use, and Harbor viewer link.
 - **Audit** shows the latest [audit coverage report](#coverage-audits). Task names
   in the audit open their rows in Tasks, and run evidence opens Runs.
 - **Settings** sets the Harbor viewer addresses.
@@ -63,7 +64,11 @@ See the [Report generation](../skills/eval-author/references/suite-readme.md#rep
 for selected roots, metadata, and CLI usage. The report reads existing artifacts;
 it does not run evaluations. Missing task descriptions show `Not documented`.
 The Runs table has one row per native Harbor job, using its exact directory name
-and path. The reward graph combines scored trial rewards, including partial
+and path, and one column per task so the same task lines up across jobs. Jobs
+that attempted a single task are listed in a separate Single-task jobs section.
+A task cell counts passed attempts, such as `2/3`, only when the job has a
+documented pass rule; otherwise it shows the task's mean reward, colored only
+when the reward range is documented. The reward graph combines scored trial rewards, including partial
 credit, using the documented reward range. Execution completion and scored trial
 counts appear separately; an incomplete job's score is labeled partial. Missing
 rewards do not become zeroes. Without a documented reward range, the numeric
