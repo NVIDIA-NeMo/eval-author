@@ -1831,7 +1831,7 @@ def test_markdown_mirrors_report_tabs_rows_and_links(tmp_path, with_proposals):
     assert all(part in text for part in data["runs"][0]["date"].split("T"))
     # Each content tab of the HTML has its own Markdown report, and every report links back to the others.
     template = (SCRIPTS / "report-template.html").read_text()
-    html_tabs = re.findall(r'<button role="tab"[^>]*>([^<]+)</button>', template)
+    html_tabs = re.findall(r'<button role="tab"[^>]* aria-label="([^"]+)"', template)
     assert html_tabs == ["Tasks", "Runs", "Audit", "Settings"]
     for name, anchor in (("tasks", "cases"), ("runs", "runs"), ("audits", "audit")):
         page = markdown_report(tmp_path, name)
