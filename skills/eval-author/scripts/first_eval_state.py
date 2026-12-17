@@ -108,9 +108,8 @@ class UserSimScenarioIdentity(EvidenceReference):
 
 
 class UserSimSelection(TypedDict):
-    task_id: str
     user_type: Literal["neutral"]
-    scenario: EvidenceReference
+    scenarios: dict[str, EvidenceReference]
     working_directory: str
 
 
@@ -262,19 +261,20 @@ def validate_selection(provider: str, selection: object) -> None:
             _evidence([selection["config"], *selection.get("inputs", [])])
             simulation = selection.get("user_sim")
             if simulation is not None:
-                if not isinstance(simulation, dict) or set(simulation) != {
-                    "task_id",
-                    "user_type",
-                    "scenario",
-                    "working_directory",
-                }:
-                    raise ValueError("User-sim selection requires a neutral scenario and working directory")
-                _text(simulation["task_id"])
+                if (
+                    not isinstance(simulation, dict)
+                    or set(simulation) != {"user_type", "scenarios", "working_directory"}
+                    or not isinstance(simulation["scenarios"], dict)
+                    or not simulation["scenarios"]
+                ):
+                    raise ValueError("User-sim selection requires neutral scenarios and a working directory")
                 if simulation["user_type"] != "neutral":
                     raise ValueError("Only neutral user-simulation inputs are supported")
-                _evidence([simulation["scenario"]])
-                if simulation["scenario"] not in selection.get("inputs", []):
-                    raise ValueError("Retain the user-sim scenario in selection.inputs")
+                for task_id, scenario in simulation["scenarios"].items():
+                    _text(task_id)
+                    _evidence([scenario])
+                    if scenario not in selection.get("inputs", []):
+                        raise ValueError("Retain every user-sim scenario in selection.inputs")
                 if simulation["working_directory"] != ".":
                     _path(simulation["working_directory"])
             for key in ("agent", "model", "source"):
@@ -319,7 +319,9 @@ def bind_user_sim_translation(repo: Path, translation: dict) -> UserSimBindings:
 
     if translation.get("user_type") != "neutral":
         raise ValueError("Only neutral user-simulation inputs are supported")
-    _text(translation.get("task_id"))
+    translated = translation.get("scenarios")
+    if not isinstance(translated, dict) or not translated:
+        raise ValueError("Retain the scenario of every translated User-sim task")
     paths = translation.get("input_paths")
     if not isinstance(paths, list) or not paths:
         raise ValueError("Retain every translated user-simulation input")
@@ -361,16 +363,22 @@ def bind_user_sim_translation(repo: Path, translation: dict) -> UserSimBindings:
         if current_digest != digests[original]:
             raise ValueError("User-sim translation is stale. Regenerate it from the current inputs before binding.")
         references[path] = {"path": path, "digest": digests[original]}
-    scenarios = [ref for path, ref in references.items() if PurePosixPath(path).name == USER_SIM_SCENARIO_FILENAME]
-    if len(scenarios) != 1:
-        raise ValueError("Retain exactly one task-local user-sim.yaml input")
+    scenarios: dict[str, EvidenceReference] = {}
+    for task_id, scenario_path in translated.items():
+        _text(task_id)
+        path = relative(scenario_path)
+        if path not in references or PurePosixPath(path).name != USER_SIM_SCENARIO_FILENAME:
+            raise ValueError("Retain each translated task's own user-sim.yaml input")
+        scenarios[task_id] = references[path]
+    retained = {path for path in references if PurePosixPath(path).name == USER_SIM_SCENARIO_FILENAME}
+    if len(retained) != len(scenarios) or retained != {ref["path"] for ref in scenarios.values()}:
+        raise ValueError("Retain exactly the task-local user-sim.yaml inputs of the translated tasks")
     return {
         "config": references[config],
         "inputs": [ref for path, ref in references.items() if path != config],
         "user_sim": {
-            "task_id": translation["task_id"],
             "user_type": "neutral",
-            "scenario": scenarios[0],
+            "scenarios": scenarios,
             "working_directory": working_directory,
         },
     }
@@ -991,14 +999,14 @@ def derive(state: dict, observed: object) -> dict | None:
     simulation_current = bool(
         simulation
         and value["provider"] == "harbor"
-        and len(planned) == 1
-        and len(selection["cases"]) == 1
         and observed.get("directories", {}).get(simulation["working_directory"], False)
         and not simulation_blocked
-        and simulation_tasks == {simulation["task_id"]}
-        and simulation["scenario"]["path"]
-        == value["tasks"].get(simulation["task_id"], {}).get("path", "") + "/" + USER_SIM_SCENARIO_FILENAME
-        and current(simulation["scenario"])
+        and simulation_tasks == set(simulation["scenarios"])
+        and all(
+            scenario["path"] == value["tasks"].get(task_id, {}).get("path", "") + "/" + USER_SIM_SCENARIO_FILENAME
+            and current(scenario)
+            for task_id, scenario in simulation["scenarios"].items()
+        )
         and _user_sim_settings(settings.get("user_sim"))
         and bridge_current
     )
@@ -1606,17 +1614,6 @@ def transition(repo, previous: dict, updated: dict) -> None:
             )
         ):
             raise ValueError("Save the trajectory capture answer before displaying execution settings")
-    selection = after["selection"]
-    if (
-        selection
-        and selection != (before or {}).get("selection")
-        and (user_sim_tasks(after) or selection.get("user_sim"))
-        and (len(after["plan"]["tasks"]) != 1 or len(selection["cases"]) != 1)
-    ):
-        raise ValueError(
-            "User-sim execution supports exactly one approved task. "
-            "Use a separate or explicitly revised one-task suite. Do not silently drop approved tasks."
-        )
     authorization = (after["selection"] or {}).get("authorization")
     if authorization and authorization != ((before or {}).get("selection") or {}).get("authorization"):
         if not (

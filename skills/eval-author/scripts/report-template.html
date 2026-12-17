@@ -23,7 +23,8 @@ th{font-size:12px;color:#65736b;background:#fafbf8}tr:last-child td{border-botto
 .case-table th:nth-child(1){width:22%}.case-table th:nth-child(2){width:14%}.case-table th:nth-child(3){width:18%}.case-table th:nth-child(4){width:20%}.case-table th:nth-child(5){width:16%}.case-table th:nth-child(6){width:10%}
 .badge{display:inline-block;padding:2px 10px;border-radius:999px;border:1px solid;font-size:12px;font-weight:650;line-height:1.6;cursor:default}.badge:focus-visible{outline:2px solid #4b7400;outline-offset:2px}.badge-draft{background:#eceeeb;color:#4f5b54;border-color:#c9cfc9}.badge-accepted{background:#e4f3c8;color:#2f5500;border-color:#a9d45a}.badge-unknown{background:#fff3d6;color:#7a4a0c;border-color:#e3b765}.readiness-note{position:fixed;z-index:5;top:0;left:0;width:240px;max-width:calc(100vw - 24px);margin:0;padding:8px 10px;border-radius:6px;background:#203029;color:white;font-size:12px;line-height:1.5;box-shadow:0 4px 14px rgba(0,0,0,.18);visibility:hidden;opacity:0;transition:opacity .12s}.task-readiness:hover .readiness-note,.badge:focus+.readiness-note{visibility:visible;opacity:1}
 .small{font-size:12px}.grader-kind{font-weight:650}.case-name{font-weight:650;font-family:ui-monospace,monospace}.text-link{font:inherit;color:#4b7400;text-decoration:underline;text-underline-offset:3px;border:0;background:none;padding:0;text-align:left;overflow-wrap:anywhere}
-.run-table{min-width:760px}.run-table th:first-child{width:22%}.run-table th:nth-child(2){width:40%}.run-date{white-space:pre-line;font-size:13px}.run-table td:nth-child(n+3),.run-table th:nth-child(n+3){text-align:center;vertical-align:middle}.run-table td{padding:24px 12px}
+.run-table{min-width:760px}.run-table th:first-child{width:22%}.run-table th:nth-child(2){width:40%}.run-date{white-space:pre-line;font-size:13px}.run-table td:nth-child(n+3),.run-table th:nth-child(n+3){text-align:center;vertical-align:middle}.run-table td{padding:24px 12px}.run-table tbody tr{cursor:pointer}.run-table tbody tr:hover{background:#f6f9ef}
+.result-table{min-width:640px}.result-table td:nth-child(n+3),.result-table th:nth-child(n+3){text-align:center}.run-heading{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap;margin:12px 0 4px}.run-heading h2{margin:0}
 .score{width:240px;max-width:100%;margin:auto}.score-track{height:6px;border-radius:3px;outline:1px solid #d2d7cf;background:transparent;overflow:hidden}.score-fill{display:block;height:100%;background:#76b900}
 .score-label{display:block;margin-top:8px;font-size:13px}.score-unavailable{font-size:13px;color:#65736b}.run-path{display:block;margin-top:6px;font:12px/1.5 ui-monospace,monospace;color:#65736b}.legacy-trials{margin-top:28px}.legacy-trials summary{cursor:pointer;font-weight:600}.status{display:block;margin-top:6px;font-size:12px;color:#65736b}.notice{padding:12px 16px;border-left:3px solid #ffb020;margin-bottom:16px;background:#fff3d6}
 .settings-row{display:flex;gap:16px;align-items:end;flex-wrap:wrap}.settings-row label{display:block;font-size:13px;font-weight:600;margin-bottom:6px}.settings-row>div{flex:1;min-width:220px}.settings-row input,.settings-row select{width:100%}.settings-row select{margin-top:8px}.action{padding:10px 16px;border:1px solid #bccbbf;border-radius:5px;background:rgb(239,247,223)}#settings-status:empty{display:none}
@@ -49,9 +50,9 @@ tr.highlight td{background:#f6fbe9;transition:background .6s}tr.highlight td:fir
 <nav role="tablist" aria-label="Evaluation report"><button role="tab" id="tab-cases" aria-controls="cases" aria-selected="true" tabindex="0">Tasks</button><button role="tab" id="tab-runs" aria-controls="runs" aria-selected="false" tabindex="-1">Runs</button><button role="tab" id="tab-audit" aria-controls="audit" aria-selected="false" tabindex="-1">Audit</button><button role="tab" id="tab-settings" aria-controls="settings" aria-selected="false" tabindex="-1">Settings</button></nav></header>
 <main><div id="warnings" role="status"><!--REPORT_WARNINGS--></div><p id="copy-status" class="visually-hidden" role="status"></p>
 <section id="cases" role="tabpanel" aria-labelledby="tab-cases"><div class="section-header"><h2>Tasks</h2><input id="search" type="search" aria-label="Search tasks" placeholder="Search tasks…"></div><div class="panel-intro"><p class="muted">Every task in the suite, grouped by status, with its behavior and verifier.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/tasks.md">tasks.md</a></span></div><div id="case-tables"></div><p id="no-cases" class="empty muted" hidden>No tasks match.</p></section>
-<section id="runs" role="tabpanel" aria-labelledby="tab-runs" hidden><h2>Runs</h2><div class="panel-intro"><p class="muted">One row per evaluation job. Rewards combine the scored trials within that job.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/runs.md">runs.md</a></span></div>
+<section id="runs" role="tabpanel" aria-labelledby="tab-runs" hidden><div id="run-list"><h2>Runs</h2><div class="panel-intro"><p class="muted">One row per evaluation job. Rewards combine the scored trials within that job. Select a row to see each task's trial scores.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/runs.md">runs.md</a></span></div>
 <div class="card table-card"><table class="run-table"><thead><tr><th>Date / time</th><th>Job</th><th>Reward</th><th>Actions</th></tr></thead><tbody id="run-rows"></tbody></table></div><p id="no-runs" class="empty muted" hidden>No recorded evaluation jobs.</p>
-<details id="legacy-trials" class="legacy-trials" hidden><summary id="legacy-summary">Individual attempts</summary><p class="muted">Standalone trials are not evaluation jobs.</p><div class="card table-card"><table class="run-table"><thead><tr><th>Date / time</th><th>Trial</th><th>Reward</th><th>Actions</th></tr></thead><tbody id="legacy-rows"></tbody></table></div></details></section>
+<details id="legacy-trials" class="legacy-trials" hidden><summary id="legacy-summary">Individual attempts</summary><p class="muted">Standalone trials are not evaluation jobs.</p><div class="card table-card"><table class="run-table"><thead><tr><th>Date / time</th><th>Trial</th><th>Reward</th><th>Actions</th></tr></thead><tbody id="legacy-rows"></tbody></table></div></details></div><div id="run-detail" hidden></div></section>
 <section id="audit" role="tabpanel" aria-labelledby="tab-audit" hidden><h2>Audit</h2><div class="panel-intro"><p class="muted">The latest audit coverage report. Task names open their rows in Tasks, and run evidence opens Runs.</p><span class="agent-md muted">Agent markdown: <a id="audit-md" href="report_markdown/audits.md">audits.md</a></span></div><div id="audit-notices"></div><div id="audit-body" class="card" hidden></div><p id="no-audit" class="empty muted" hidden>No audit has been recorded for this suite yet. Ask Eval Author to audit your evals; the report appears here and in report_markdown/audits.md.</p></section>
 <section id="settings" role="tabpanel" aria-labelledby="tab-settings" hidden><h2>Harbor viewer settings</h2><form id="settings-form" class="card"><div class="settings-row"><div><label for="jobs-url">Jobs viewer URL</label><input id="jobs-url" type="url" required></div><div><label for="tasks-url">Task viewer URL</label><input id="tasks-url" type="url" required></div><button type="submit" class="action">Save settings</button></div><p id="settings-status" class="muted" role="status"></p></form></section>
 </main>
@@ -67,16 +68,18 @@ function element(tag,text,className){const node=document.createElement(tag);if(t
 const tabs=[...document.querySelectorAll('[role=tab]')];let lastContentTab=tabs[0];
 function activate(tab,focus=false,updateURL=true){if(tab.id!=='tab-settings')lastContentTab=tab;for(const item of tabs){const active=item===tab;item.setAttribute('aria-selected',String(active));item.tabIndex=active?0:-1;byId(item.getAttribute('aria-controls')).hidden=!active;}const hash='#'+tab.getAttribute('aria-controls');if(updateURL&&location.hash!==hash)history.pushState(null,'',hash);if(focus)tab.focus();}
 function reveal(target){if(!target)return;target.scrollIntoView({block:'center'});if(target.tagName==='TR'){target.classList.add('highlight');setTimeout(()=>target.classList.remove('highlight'),2400);}}
-// Deep links from the Audit tab: #task:<id>, #run:<path>, and #audit-<heading>.
+// Deep links from the Audit tab: #task:<id>, #run:<path>, and #audit-<heading>. #results:<path> is a run's page.
 function fromURL(){
   const hash=location.hash;let key='';try{key=decodeURIComponent(hash.slice(hash.indexOf(':')+1));}catch(_){}
   if(hash.startsWith('#task:')){activate(byId('tab-cases'),false,false);if(byId('search').value){byId('search').value='';drawCases();}reveal([...document.querySelectorAll('#case-tables tr[data-task]')].find(row=>row.dataset.task===key));return;}
+  showRun(null);
+  if(hash.startsWith('#results:')){activate(byId('tab-runs'),false,false);showRun([...data.runs,...data.standalone_trials].find(run=>run.path===key));return;}
   if(hash.startsWith('#run:')){activate(byId('tab-runs'),false,false);const row=[...document.querySelectorAll('#runs tr[data-path]')].find(item=>item.dataset.path===key);if(row&&row.closest('details'))row.closest('details').open=true;reveal(row);return;}
   if(hash.startsWith('#audit-')){activate(byId('tab-audit'),false,false);let id=hash.slice(1);try{id=decodeURIComponent(id);}catch(_){}reveal(document.getElementById(id));return;}
   activate(tabs.find(t=>'#'+t.getAttribute('aria-controls')===hash)||tabs[0],false,false);
 }
 addEventListener('hashchange',fromURL);
-tabs.forEach((tab,index)=>{tab.addEventListener('click',()=>activate(tab));tab.addEventListener('keydown',event=>{const choices={ArrowRight:(index+1)%tabs.length,ArrowLeft:(index+tabs.length-1)%tabs.length,Home:0,End:tabs.length-1};if(event.key in choices){event.preventDefault();activate(tabs[choices[event.key]],true);}});});
+tabs.forEach((tab,index)=>{tab.addEventListener('click',()=>{showRun(null);activate(tab);});tab.addEventListener('keydown',event=>{const choices={ArrowRight:(index+1)%tabs.length,ArrowLeft:(index+tabs.length-1)%tabs.length,Home:0,End:tabs.length-1};if(event.key in choices){event.preventDefault();activate(tabs[choices[event.key]],true);}});});
 const parent=path=>path.includes('/')?path.slice(0,path.lastIndexOf('/')):'.';
 const displayTaskPath=path=>path.replace(/^\.eval-author\//,'');
 const settingsKey='eval-author.report.viewers:'+location.pathname;
@@ -258,15 +261,12 @@ function drawCases(){
 }
 function runRow(run){
   const row=element('tr');row.dataset.path=run.path;row.dataset.kind=run.kind;
+  // The whole row opens the run page; its buttons keep their own actions.
+  row.addEventListener('click',event=>{if(!event.target.closest('button,a'))openRun(run);});
   const date=element('td',undefined,'run-date');
   if(run.date){const time=element('time',run.date.replace('T','\n'));time.dateTime=run.date;date.append(time);}else date.textContent='Date not recorded';
   const name=element('td');name.append(viewerAction(run.name,'jobs',run.viewer_root,run.route,run.status!=='unverified',run),element('span',run.path,'run-path'));
-  const labels=[run.role==='unknown'?'Role not documented':run.role,run.status,run.completed+' completed'];
-  if(run.errors)labels.push(run.errors+' execution errors');
-  if(run.invalid)labels.push(run.invalid+' invalid');
-  if(run.unknown)labels.push(run.unknown+' pending or unscored');
-  if(run.passed!==null)labels.push(run.passed+'/'+run.scored+' passed',run.failed+' failed');
-  name.append(element('span',labels.join(' · '),'status'));name.title=run.issues.join('\n');
+  name.append(element('span',runLabels(run),'status'));name.title=run.issues.join('\n');
   const score=element('td');
   if(run.reward_sum!==null&&run.score_min!==null&&run.score_max!==null&&run.status!=='unverified'){
     const chart=element('div',undefined,'score');const track=element('div',undefined,'score-track');
@@ -276,8 +276,73 @@ function runRow(run){
     const fill=element('span',undefined,'score-fill');fill.style.width=(100*(run.reward_sum-run.score_min)/(run.score_max-run.score_min))+'%';
     track.append(fill);chart.append(track,element('span',run.score_label,'score-label'));score.append(chart);
   }else score.append(element('span',run.status==='unverified'?'Inventory unverified':run.score_label,'score-unavailable'));
-  const action=element('td');action.append(viewerAction('Harbor viewer','jobs',run.viewer_root,run.route,run.status!=='unverified',run));
+  const results=element('button','Task results','text-link');results.type='button';results.addEventListener('click',()=>openRun(run));
+  const action=element('td');action.append(results,element('br'),viewerAction('Harbor viewer','jobs',run.viewer_root,run.route,run.status!=='unverified',run));
   row.append(date,name,score,action);return row;
+}
+function runLabels(run){
+  const labels=[run.role==='unknown'?'Role not documented':run.role,run.status,run.completed+' completed'];
+  if(run.errors)labels.push(run.errors+' execution errors');
+  if(run.invalid)labels.push(run.invalid+' invalid');
+  if(run.unknown)labels.push(run.unknown+' pending or unscored');
+  if(run.passed!==null)labels.push(run.passed+'/'+run.scored+' passed',run.failed+' failed');
+  return labels.join(' · ');
+}
+function openRun(run){location.hash='#results:'+encodeURIComponent(run.path);}
+function attemptScore(attempt,key){
+  if(attempt.execution==='error')return 'error';
+  if(attempt.invalid_reason!==null)return 'invalid';
+  if(attempt.execution!=='completed')return 'pending';
+  return key in attempt.rewards?String(Number(attempt.rewards[key].toPrecision(6))):'unscored';
+}
+// One row per retained task identity, attempts in start order. Task folders are not consulted.
+// A name is a display label that distinct tasks can share, so the path and checksum join the key.
+function taskResults(run){
+  const tasks=new Map(),shared=new Map();
+  const attempts=[...run.attempts].sort((a,b)=>(a.started_at||'').localeCompare(b.started_at||'')||a.path.localeCompare(b.path));
+  for(const attempt of attempts){
+    const name=attempt.task_name||attempt.task_path||'Task not recorded',source=[attempt.task_path,(attempt.task_checksum||'').slice(0,12)].filter(Boolean).join(' ');
+    const key=JSON.stringify([name,attempt.task_path,attempt.task_checksum]);
+    if(!tasks.has(key)){tasks.set(key,{name,source,attempts:[]});shared.set(name,(shared.get(name)||0)+1);}
+    tasks.get(key).attempts.push(attempt);
+  }
+  return [...tasks.values()].map(task=>[shared.get(task.name)>1&&task.source?task.name+' ('+task.source+')':task.name,task.attempts]).sort((a,b)=>a[0].localeCompare(b[0]));
+}
+function showRun(run){
+  const page=byId('run-detail');byId('run-list').hidden=Boolean(run);page.hidden=!run;page.replaceChildren();
+  if(!run)return;
+  // Retained scores of a run the latest scan could not verify are not shown as results.
+  const unverified=run.status==='unverified';
+  const back=element('button','← All runs','text-link');back.type='button';back.addEventListener('click',()=>{location.hash='#runs';});
+  const heading=element('div',undefined,'run-heading');
+  heading.append(element('h2',run.name),viewerAction('Harbor viewer','jobs',run.viewer_root,run.route,run.status!=='unverified',run));
+  page.append(back,heading,element('span',run.path,'run-path'),element('p',[run.date?run.date.replace('T',' '):'Date not recorded',runLabels(run),unverified?'Inventory unverified':run.score_label].join(' · '),'muted'));
+  for(const issue of run.issues)page.append(element('p',issue,'notice'));
+  const rows=taskResults(run);
+  if(!rows.length){page.append(element('p','No trials were retained for this run.','empty muted'));return;}
+  const trials=Math.max(...rows.map(row=>row[1].length));
+  const card=element('div',undefined,'card table-card'),table=element('table',undefined,'result-table'),head=element('tr'),body=element('tbody');
+  for(const label of ['Task','Interaction',...Array.from({length:trials},(_,index)=>'Trial '+(index+1)),'Mean'])head.append(element('th',label));
+  for(const [name,attempts] of rows){
+    const row=element('tr');row.dataset.task=name;
+    const kinds=[...new Set(attempts.map(attempt=>attempt.interaction_type).filter(Boolean))];
+    row.append(element('td',name,'case-name'),element('td',kinds.length===1?data.interaction_labels[kinds[0]]:'Not recorded'));
+    const values=[];
+    for(let index=0;index<trials;index++){
+      const cell=element('td'),attempt=attempts[index];
+      if(attempt){
+        const score=unverified?'Inventory unverified':attemptScore(attempt,run.reward_key);
+        if(!Number.isNaN(Number(score)))values.push(Number(score));
+        // A score opens that trial in Harbor's viewer when the run has a viewer route.
+        if(run.kind==='job'&&run.route&&attempt.route&&!unverified)cell.append(viewerAction(score,'jobs',run.viewer_root,run.route+'/'+attempt.route,true,attempt));
+        else cell.textContent=score;
+      }
+      row.append(cell);
+    }
+    row.append(element('td',values.length?String(Number((values.reduce((a,b)=>a+b,0)/values.length).toPrecision(3))):'—'));
+    body.append(row);
+  }
+  const top=element('thead');top.append(head);table.append(top,body);card.append(table);page.append(card);
 }
 function drawRuns(){
   const body=byId('run-rows');body.replaceChildren();byId('no-runs').hidden=data.runs.length>0;

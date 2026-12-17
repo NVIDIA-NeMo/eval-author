@@ -8,6 +8,7 @@ import hashlib
 import importlib
 import json
 from pathlib import Path
+from typing import cast
 
 import pytest
 import test_first_eval_rendering as conversations
@@ -39,9 +40,11 @@ def design() -> list[dict]:
     ]
 
 
-def translated_inputs(repo: Path) -> dict:
+def translated_inputs(repo: Path, task_ids: tuple[str, ...] = ("refund",)) -> dict:
+    """A binding receipt for one job with a scenario per task ID."""
+    scenarios = {task_id: f".eval-author/tasks/{task_id}/user-sim.yaml" for task_id in task_ids}
     paths = [
-        ".eval-author/tasks/refund/user-sim.yaml",
+        *scenarios.values(),
         ".eval-author/native.yaml",
         ".eval-author/.working/user-sim/run-1/run.yaml",
         ".eval-author/.working/user-sim/run-1/persona.txt",
@@ -50,13 +53,18 @@ def translated_inputs(repo: Path) -> dict:
         "prompts/target.md",
     ]
     for path in paths:
-        creation.evidence(repo, path, SCENARIO if path.endswith("user-sim.yaml") else "retained input " + path)
+        task_id = next((key for key, scenario in scenarios.items() if scenario == path), None)
+        creation.evidence(
+            repo,
+            path,
+            SCENARIO.replace("task_id: refund", f"task_id: {task_id}") if task_id else "retained input " + path,
+        )
     return {
         "schema_version": 1,
-        "task_id": "refund",
+        "scenarios": {task_id: str(repo / path) for task_id, path in scenarios.items()},
         "user_type": "neutral",
         "runtime_ready": False,
-        "run_config_path": str(repo / paths[2]),
+        "run_config_path": str(repo / ".eval-author/.working/user-sim/run-1/run.yaml"),
         "working_directory": str(repo),
         "input_paths": [str(repo / path) for path in paths],
         "input_digests": {str(repo / path): hashlib.sha256((repo / path).read_bytes()).hexdigest() for path in paths},
@@ -98,7 +106,7 @@ def test_native_namespaced_task_translates_and_binds_to_agreed_plan_id(modules, 
     }
     creation.select(modules, tmp_path, value, user_sim_bindings=binding, user_sim_settings=SIMULATOR_SETTINGS.copy())
     assert report.user_sim_identity(tmp_path, "refund", path)["task_id"] == "refund"
-    assert receipt["task_id"] == "refund"
+    assert list(cast(dict, receipt["scenarios"])) == ["refund"]
     assert 'name = "org/refund"' in (tmp_path / path / "task.toml").read_text()
     assert creation.facts(modules, tmp_path)["execution_authorized"]
 
@@ -110,7 +118,8 @@ def test_translation_binding_covers_config_and_consumed_inputs_without_runtime_a
     assert {str(tmp_path / ref["path"]) for ref in references} == set(translated["input_paths"])
     assert all(ref["digest"] == hashlib.sha256((tmp_path / ref["path"]).read_bytes()).hexdigest() for ref in references)
     assert binding["user_sim"]["working_directory"] == "."
-    assert binding["user_sim"]["scenario"] in binding["inputs"]
+    assert binding["user_sim"]["scenarios"]["refund"] in binding["inputs"]
+    assert binding["user_sim"]["scenarios"]["refund"]["path"] == ".eval-author/tasks/refund/user-sim.yaml"
     assert "authorization" not in binding and "bridge" not in binding
 
 
@@ -238,38 +247,47 @@ def test_simulator_display_settings_require_identity_and_conversation_limits(mod
 
 
 @pytest.mark.parametrize(
-    "extra_type,selected_count", [("single_turn", 2), ("user_sim", 2), ("single_turn", 1), (None, 2)]
+    "extra_type,bound,current",
+    [
+        ("single_turn", ("refund",), True),
+        ("user_sim", ("refund", "policy"), True),
+        # One job runs every task, so each planned User-sim task needs its scenario bound.
+        ("user_sim", ("refund",), False),
+    ],
 )
-def test_user_sim_execution_rejects_multi_task_scope_without_dropping_authored_work(
-    modules, tmp_path, extra_type, selected_count
-):
-    translated = translated_inputs(tmp_path)
-    planned = design()
-    if extra_type is not None:
-        second = {**design()[0], "id": "policy", "example_ids": ["policy-1"], "interaction_type": extra_type}
-        planned.append(second)
+def test_one_selection_covers_every_task_of_a_mixed_suite(modules, tmp_path, extra_type, bound, current):
+    translated = translated_inputs(tmp_path, bound)
+    planned = [*design(), {**design()[0], "id": "policy", "example_ids": ["policy-1"], "interaction_type": extra_type}]
     value = creation.ready(modules, tmp_path, examples=planned, simulation=True)
-    assert creation.facts(modules, tmp_path)["suite_approved"]
-    before = modules[0].state_path(tmp_path).read_bytes()
-    saved_tasks = copy.deepcopy(value["tasks"])
-    binding = modules[1].bind_user_sim_translation(tmp_path, translated)
-    value["selection"] = {
-        **binding,
-        "agent": "actual-agent",
-        "model": "target-model",
-        "source": "Attempted multi-task execution",
-        "cases": [
-            {"task_id": item["id"], "example_ids": item["example_ids"], "attempts": 1}
-            for item in planned[:selected_count]
-        ],
+    bindings = modules[1].bind_user_sim_translation(tmp_path, translated)
+    assert set(bindings["user_sim"]["scenarios"]) == set(bound)
+    bindings["bridge"] = {
+        "source": "Synthetic proof fixture for state tests",
+        "evidence": [creation.evidence(tmp_path, ".eval-author/.working/interactive-proof.json")],
     }
-    if len(value["selection"]["cases"]) < selected_count:
-        value["selection"]["cases"].append({"task_id": "unapproved", "example_ids": ["extra"], "attempts": 1})
-    with pytest.raises(ValueError, match="exactly one approved task.*Do not silently drop approved tasks"):
-        creation.save(modules, tmp_path, value)
+    if not current:
+        with pytest.raises(ValueError, match="before recording execution authorization"):
+            creation.select(
+                modules, tmp_path, value, user_sim_bindings=bindings, user_sim_settings=SIMULATOR_SETTINGS.copy()
+            )
+        return
+    creation.select(modules, tmp_path, value, user_sim_bindings=bindings, user_sim_settings=SIMULATOR_SETTINGS.copy())
     loaded = modules[1].record(modules[0].load_state(tmp_path))
-    assert loaded["tasks"] == saved_tasks and loaded["selection"] is None
-    assert modules[0].state_path(tmp_path).read_bytes() == before
+    assert [case["task_id"] for case in loaded["selection"]["cases"]] == ["refund", "policy"]
+    assert creation.facts(modules, tmp_path)["execution_authorized"]
+
+
+@pytest.mark.parametrize("change", ["unlisted_scenario", "no_scenarios", "not_a_scenario"])
+def test_binding_requires_each_bound_scenario_once(modules, tmp_path, change):
+    translated = translated_inputs(tmp_path, ("refund", "policy"))
+    if change == "unlisted_scenario":
+        translated["scenarios"].pop("policy")
+    elif change == "no_scenarios":
+        translated["scenarios"] = {}
+    else:
+        translated["scenarios"]["policy"] = translated["run_config_path"]
+    with pytest.raises(ValueError):
+        modules[1].bind_user_sim_translation(tmp_path, translated)
 
 
 def test_authored_report_and_review_keep_interaction_type_and_bound_neutral_scenario(modules, tmp_path):
@@ -340,12 +358,7 @@ def test_settings_and_results_show_simulator_identity_without_adding_example_cou
     selection = record["selection"]
     scenario = {"path": ".eval-author/tasks/refund/user-sim.yaml", "digest": conversations.SHA}
     selection["inputs"] = [scenario, {"path": ".eval-author/runtime/user-prompt.md", "digest": conversations.SHA}]
-    selection["user_sim"] = {
-        "task_id": "refund",
-        "user_type": "neutral",
-        "scenario": scenario,
-        "working_directory": ".",
-    }
+    selection["user_sim"] = {"user_type": "neutral", "scenarios": {"refund": scenario}, "working_directory": "."}
     selection["bridge"] = {
         "source": "Synthetic observed proof",
         "evidence": [{"path": ".eval-author/runtime/proof.json", "digest": conversations.SHA}],

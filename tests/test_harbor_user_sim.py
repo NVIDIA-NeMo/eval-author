@@ -7,6 +7,7 @@ import copy
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -21,7 +22,7 @@ from harbor.trial.simulated_user import render_user_prompt
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills/eval-author/scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-from harbor_user_sim import NEUTRAL_PERSONA, HarborTranslationError, translate  # noqa: E402
+from harbor_user_sim import NEUTRAL_PERSONA, HarborTranslationError, check, translate  # noqa: E402
 
 
 @pytest.fixture
@@ -599,3 +600,89 @@ def test_target_environment_fallback_is_not_dropped_by_translation(inputs: tuple
     with pytest.raises(HarborTranslationError, match="max_turns"):
         translate(scenario, config, output)
     assert not output.exists()
+
+
+STRUCTURED_USER = {
+    "import_path": "harbor_structured_user:StructuredACPUser",
+    "model_name": "selected-customer",
+    "bridge": {"kind": "acp"},
+}
+
+
+def suite(inputs: tuple, *names: str, user: dict | None = None) -> Path:
+    """Select the fixture task plus copies of it without a scenario, under the structured customer."""
+    scenario, config, _, data = inputs
+    for name in names:
+        shutil.copytree(scenario.parent, scenario.parent.parent / name)
+        (scenario.parent.parent / name / "user-sim.yaml").unlink()
+    data["tasks"] = [{"path": f"tasks/{name}"} for name in ("return-headphones", *names)]
+    data["user_agent"] = user or STRUCTURED_USER
+    config.write_text(yaml.safe_dump(data))
+    return config
+
+
+def test_suite_check_binds_one_config_for_every_task_without_writing_files(inputs: tuple) -> None:
+    scenario, _, _, _ = inputs
+    config = suite(inputs, "track-order", "exchange-keyboard", "cart-steps")
+    other = Path.cwd() / "tasks/exchange-keyboard/user-sim.yaml"
+    other.write_text(scenario.read_text().replace("task_id: return-headphones", "task_id: exchange-keyboard"))
+    # track-order has no scenario (Single Turn); cart-steps is Scripted Multi-step.
+    script = Path.cwd() / "tasks/cart-steps/user-script.yaml"
+    script.write_text("schema_version: 1\ntask_id: cart-steps\nmessages: [Add a mouse, Remove it]\n")
+    before = sorted(path for path in Path.cwd().rglob("*"))
+    result = check(config)
+    assert sorted(path for path in Path.cwd().rglob("*")) == before
+    assert result.run_config_path == config
+    assert dict(result.scenarios) == {"return-headphones": scenario, "exchange-keyboard": other}
+    assert set(result.input_paths) == {scenario, other, script, config}
+    assert result.input_digests == {
+        str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in result.input_paths
+    }
+    assert result.to_dict()["scenarios"] == {"return-headphones": str(scenario), "exchange-keyboard": str(other)}
+
+
+@pytest.mark.parametrize(
+    "case,message",
+    [
+        ("terminal", "StructuredACPUser"),
+        ("bound_config", "kwargs.config"),
+        ("no_bridge", "user_agent.bridge"),
+        ("no_scenario", "user-sim.yaml"),
+        ("duplicate_id", "distinct task IDs"),
+        ("multistep", "multi-step"),
+    ],
+)
+def test_suite_check_rejects_configs_one_job_cannot_run(inputs: tuple, case: str, message: str) -> None:
+    scenario, _, _, _ = inputs
+    user = {
+        "terminal": {"name": "codex", "model_name": "selected-simulator"},
+        "bound_config": {**STRUCTURED_USER, "kwargs": {"config": "persona.txt"}},
+        "no_bridge": {k: v for k, v in STRUCTURED_USER.items() if k != "bridge"},
+    }.get(case)
+    config = suite(inputs, "track-order", user=user)
+    if case == "no_scenario":
+        scenario.unlink()
+    elif case == "duplicate_id":
+        (Path.cwd() / "tasks/track-order/user-sim.yaml").write_bytes(scenario.read_bytes())
+    elif case == "multistep":
+        task = Path.cwd() / "tasks/track-order"
+        (task / "task.toml").write_text('version = "1.0"\n[[steps]]\nname = "first"\n')
+        (task / "steps/first/tests").mkdir(parents=True)
+        (task / "steps/first/instruction.md").write_text("First request")
+        (task / "steps/first/tests/test.sh").write_text("#!/bin/sh\nexit 0\n")
+    with pytest.raises(HarborTranslationError, match=message):
+        check(config)
+
+
+def test_suite_check_cli_reports_the_binding(inputs: tuple) -> None:
+    config = suite(inputs, "track-order")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPTS / "harbor_user_sim.py"), "check", "--config", str(config)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0
+    summary = json.loads(result.stdout)
+    assert summary["run_config_path"] == str(config) and list(summary["scenarios"]) == ["return-headphones"]
+    assert "R31" not in result.stdout
