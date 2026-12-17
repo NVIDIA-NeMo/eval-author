@@ -982,18 +982,18 @@ def test_browser_task_titles_graders_and_gym_actions(tmp_path, grading_kind, wit
     assert all(item["status"] == "proposed" for item in data["tasks"][:proposal_count])
     assert [item["path"] for item in data["tasks"][proposal_count:]] == [harbor_path, source_path]
     source = (SCRIPTS / "report-template.html").read_text()
-    helper = source[source.index("function taskFullPath(") : source.index("function runRow(")]
+    helper = source[source.index("function taskFullPath(") : source.index("function drawAudit(")]
     program = r"""
 const assert=require('node:assert/strict'),vm=require('node:vm');
 const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 class Element {
-  constructor(tag,text,className){this.tag=tag;this.textContent=text;this.className=className;this.children=[];this.dataset={};}
+  constructor(tag,text,className){this.tag=tag;this.textContent=text;this.className=className;this.children=[];this.dataset={};this.style={};}
   append(...children){this.children.push(...children);}
   replaceChildren(...children){this.children=children;}
   setAttribute(key,value){this.attrs=this.attrs||{};this.attrs[key]=value;}
-  addEventListener(){}
+  addEventListener(name,handler){this['on'+name]=handler;}
 }
-const ids={'case-tables':new Element('div'),search:{value:''},'no-cases':{}};
+const ids={'case-tables':new Element('div'),'status-filter':new Element('div'),search:{value:''},'no-cases':{}};
 const viewers=[],readmes=[];
 const context={data:input.data,byId:id=>ids[id],URL,location:{href:'file:///repo/.eval-author/report.html'},
   element:(tag,text,className)=>new Element(tag,text,className),
@@ -1004,62 +1004,78 @@ const context={data:input.data,byId:id=>ids[id],URL,location:{href:'file:///repo
 };
 vm.createContext(context);vm.runInContext(input.helper+'drawCases();',context);
 function descendants(node){return [node,...node.children.flatMap(descendants)];}
-function taskRows(){return descendants(ids['case-tables']).filter(node=>node.tag==='tr'&&node.dataset.task);}
-const copyButtons=row=>row.children[5].children.filter(node=>node.textContent==='Copy path');
-for(const row of taskRows()){
-  const task=input.data.tasks.find(task=>task.id===row.dataset.task);
-  assert.equal(copyButtons(row).length,task.status==='proposed'?0:1);
-}
-const gymRow=taskRows().find(row=>row.dataset.task===input.data.tasks.find(task=>task.provider==='gym').id);
-assert.equal(gymRow.children[5].children.find(node=>node.tag==='a').href,'../environments/gym%20case/manifest.yaml');
-assert.equal(copyButtons(gymRow)[0].title,'/repo/environments/gym case');
-const harborTask=input.data.tasks.find(task=>task.provider==='harbor'&&task.path);
-assert.equal(copyButtons(taskRows().find(row=>row.dataset.task===harborTask.id))[0].title,'/repo/'+harborTask.path);
-assert.equal(descendants(ids['case-tables']).filter(node=>node.tag==='table').length,1);
-assert(!descendants(ids['case-tables']).some(node=>node.tag==='h2'));
+const all=()=>descendants(ids['case-tables']);
+function taskRows(){return all().filter(node=>node.tag==='tr'&&node.dataset.task);}
+// One table lists every task; its details and actions open beside it.
+assert.equal(all().filter(node=>node.tag==='table').length,1);
+assert(!all().some(node=>node.tag==='h2'||node.tag==='aside'));
+assert.equal(viewers.length,0);
 assert.deepEqual(taskRows().map(row=>row.dataset.task),input.data.tasks.map(task=>task.id));
-for(const table of descendants(ids['case-tables']).filter(node=>node.tag==='table')){
-  assert.deepEqual(table.children[0].children[0].children.map(node=>node.textContent),
-    ['Task','Status','Behavior','Expected outcome','Verifier','Actions']);
-}
+assert.deepEqual(all().filter(node=>node.tag==='th').map(node=>node.textContent),['Task','Interaction','Verifier','Status']);
 for(const row of taskRows()){
   const task=input.data.tasks.find(task=>task.id===row.dataset.task);
-  assert.equal(row.children.length,6);
-  const behavior=row.children[2];
-  if(task.planned_interaction){
-    assert.equal(behavior.children[0].tag,'strong');
-    assert.equal(behavior.children[0].textContent,task.planned_interaction);
-    assert(!descendants(row.children[0]).some(node=>node.textContent===task.planned_interaction));
-  }
-  assert.equal(behavior.children.at(-1).textContent,task.behavior||'Not documented');
+  assert.equal(row.children.length,4);
   assert.equal(row.children[0].children[0].textContent,task.title||task.name);
-  assert(!descendants(row.children[0]).some(node=>node.textContent===task.provider));
-  assert.equal(row.children[1].children[0].textContent,task.readiness[0].toUpperCase()+task.readiness.slice(1));
-  assert.equal(row.children[1].children[0].className,'badge badge-'+task.readiness);
-  assert.equal(row.children[1].children[1].attrs.role,'tooltip');
-  assert.equal(row.children[1].children[0].attrs['aria-describedby'],row.children[1].children[1].id);
-  assert.equal(row.children[4].children[0].textContent,task.grading_kind);
-  assert.equal(row.children[4].children[1].textContent,task.status==='proposed'?(task.proposed_grading||'No grading design saved.'):(task.grading_summary||'No verifier description documented in README.'));
-  if(task.status==='proposed'){
-    assert.equal(row.children[5].children.length,1);
-    assert.equal(row.children[5].children[0].textContent,'Not authored');
-    assert(!descendants(row.children[0]).some(node=>node.className==='small muted task-path'));
-  }
+  assert.equal(row.children[0].children.at(-1).textContent,task.behavior||'Not documented');
+  assert(!descendants(row.children[0]).some(node=>[task.provider,task.planned_interaction].filter(Boolean).includes(node.textContent)));
+  assert.equal(row.children[1].textContent,task.planned_interaction||'—');
+  assert.equal(row.children[2].children[0].textContent,task.grading_kind);
+  assert.equal(row.children[2].children[1].textContent,task.status==='proposed'?(task.proposed_grading||'No grading design saved.'):(task.grading_summary||'No verifier description documented in README.'));
+  assert.equal(row.children[3].children[0].textContent,task.readiness[0].toUpperCase()+task.readiness.slice(1));
+  assert.equal(row.children[3].children[0].className,'badge badge-'+task.readiness);
+  assert(row.children[3].children[0].title.length>0);
+  assert(!descendants(row).some(node=>node.className==='small muted task-path'));
 }
 if(input.data.plan_counts){
-  assert(descendants(ids['case-tables']).some(node=>node.textContent===`Saved plan: ${input.proposal_count} proposed · 0 authored · 0 validated · 0 executed.`));
+  assert(all().some(node=>node.textContent===`Saved plan: ${input.proposal_count} proposed · 0 authored · 0 validated · 0 executed.`));
 }
-assert(!descendants(ids['case-tables']).some(node=>String(node.textContent).includes('All state checks pass.')));
-const links=descendants(ids['case-tables']).filter(node=>node.tag==='a');
-assert.equal(viewers.length,1);
-assert.equal(viewers[0][0],'View task');
-assert.equal(links.length,1);
-assert.equal(links[0].textContent,'NeMo Gym source');
-assert.equal(links[0].href,'../environments/gym%20case/manifest.yaml');
+// The status filter counts every task and hides Unknown while no task has it.
+const authored=input.data.tasks.length-input.proposal_count;
+const filter=()=>ids['status-filter'].children;
+assert.deepEqual(filter().map(button=>[button.textContent,button.attrs['aria-pressed']]),
+  [['All '+input.data.tasks.length,'true'],['Proposed '+input.proposal_count,'false'],['Draft 0','false'],['Accepted 0','false'],['Unknown '+authored,'false']]);
+filter()[1].onclick();
+assert.equal(taskRows().length,input.proposal_count);
+assert.equal(ids['no-cases'].hidden,input.proposal_count>0);
+assert.equal(filter()[1].attrs['aria-pressed'],'true');
+filter()[0].onclick();
+// Selecting a row opens that task; selecting it again closes it.
+const firstId=input.data.tasks[0].id;
+taskRows()[0].onclick();
+assert.equal(context.location.hash,'#task:'+encodeURIComponent(firstId));
+function details(id){context.chosen=id;viewers.length=0;vm.runInContext('selectedTask=chosen;drawCases();',context);return all().find(node=>node.tag==='aside');}
+details(firstId);
+assert.equal(taskRows()[0].className,'selected');
+taskRows()[0].onclick();
+assert.equal(context.location.hash,'#cases');
+for(const task of input.data.tasks){
+  const panel=descendants(details(task.id)),copies=panel.filter(node=>node.textContent==='Copy path');
+  assert.equal(panel[0].dataset.panel,task.id);
+  assert(panel.some(node=>node.tag==='h3'&&node.textContent===(task.title||task.name)));
+  assert(panel.some(node=>node.tag==='p'&&node.textContent===(task.expected_outcome||'Not documented')));
+  if(task.planned_interaction)assert(panel.some(node=>node.tag==='strong'&&node.textContent===task.planned_interaction));
+  assert.equal(copies.length,task.status==='proposed'?0:1);
+  // The list drops each row's behavior and verifier description while a task is open.
+  assert(taskRows().every(row=>row.children[0].children.at(-1).className!=='small muted'&&row.children[2].children.length===1));
+  if(task.status==='proposed'){
+    assert(panel.some(node=>node.textContent==='Not authored'));
+    assert(!panel.some(node=>node.className==='small muted task-path'));
+    assert.equal(viewers.length,0);
+  }else if(task.provider==='gym'){
+    const links=panel.filter(node=>node.tag==='a');
+    assert.deepEqual(links.map(link=>[link.textContent,link.href]),[['NeMo Gym source','../environments/gym%20case/manifest.yaml']]);
+    assert.equal(copies[0].title,'/repo/environments/gym case');
+    assert.equal(viewers.length,0);
+  }else{
+    assert.deepEqual(viewers.map(viewer=>viewer[0]),['View task']);
+    assert.equal(copies[0].title,'/repo/'+task.path);
+  }
+}
+assert(!all().some(node=>String(node.textContent).includes('All state checks pass.')));
 assert(readmes.includes('environments/gym case/README.md'));
-ids.search.value='gym case';viewers.length=0;
+vm.runInContext('selectedTask=null;',context);
+ids.search.value='gym case';
 vm.runInContext('drawCases();',context);
-assert.equal(viewers.length,0);
 assert.equal(ids['no-cases'].hidden,true);
 assert.equal(taskRows()[0].children[0].children[0].textContent,'gym case');
 ids.search.value='approve refunds';vm.runInContext('drawCases();',context);
@@ -1081,7 +1097,7 @@ assert.equal(taskRows()[0].children[0].children[0].textContent,'org/refund');
 if(input.data.plan_counts){
   ids.search.value='proposed';vm.runInContext('drawCases();',context);
   assert.equal(taskRows().length,input.proposal_count);
-  assert(taskRows().every(row=>row.children[1].children[0].textContent==='Proposed'));
+  assert(taskRows().every(row=>row.children[3].children[0].textContent==='Proposed'));
 }
 """
     result = subprocess.run(
@@ -1167,7 +1183,7 @@ def test_browser_task_status_is_separate_from_inventory_status(tmp_path):
         "harbor:" + path: status for path, status in ((draft, "Draft"), (accepted, "Accepted"), (unknown, "Unknown"))
     }
     source = (SCRIPTS / "report-template.html").read_text()
-    helper = source[source.index("function drawCases()") : source.index("function runRow(")]
+    helper = source[source.index("let selectedTask=") : source.index("function drawAudit(")]
     program = r"""
 const assert=require('node:assert/strict'),vm=require('node:vm');
 const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
@@ -1178,7 +1194,7 @@ class Element {
   setAttribute(key,value){this.attrs=this.attrs||{};this.attrs[key]=value;}
   addEventListener(){}
 }
-const ids={'case-tables':new Element('div'),search:{value:''},'no-cases':{}};
+const ids={'case-tables':new Element('div'),'status-filter':new Element('div'),search:{value:''},'no-cases':{}};
 const context={data:input.data,byId:id=>ids[id],
   element:(tag,text,className)=>new Element(tag,text,className),
   parent:path=>path.includes('/')?path.slice(0,path.lastIndexOf('/')):'.',
@@ -1189,17 +1205,18 @@ function descendants(node){return [node,...node.children.flatMap(descendants)];}
 function taskRows(){return descendants(ids['case-tables']).filter(node=>node.dataset.task);}
 vm.createContext(context);vm.runInContext(input.helper+'drawCases();',context);
 const headers=descendants(ids['case-tables']).filter(node=>node.tag==='th');
-assert.deepEqual(headers.map(node=>node.textContent),['Task','Status','Behavior','Expected outcome','Verifier','Actions']);
+assert.deepEqual(headers.map(node=>node.textContent),['Task','Interaction','Verifier','Status']);
+assert.deepEqual(ids['status-filter'].children.map(button=>button.textContent),['All 3','Proposed 0','Draft 1','Accepted 1','Unknown 1']);
 assert.equal(taskRows().length,3);
 assert.equal(input.expected[taskRows()[0].dataset.task],'Draft');
 for(const row of taskRows()){
-  assert.equal(row.children.length,6);
+  assert.equal(row.children.length,4);
   const inventory=descendants(row.children[0]);
   assert(inventory.some(node=>node.textContent==='Inventory unverified'));
-  const status=row.children[1];
+  const status=row.children[3];
   assert.equal(status.children[0].tag,'strong');
   assert.equal(status.children[0].textContent,input.expected[row.dataset.task]);
-  assert(status.children[1].textContent.length>0);
+  assert(status.children[0].title.length>0);
   assert(!descendants(status).some(node=>node.textContent==='Inventory unverified'));
 }
 ids.search.value='draft';vm.runInContext('drawCases();',context);

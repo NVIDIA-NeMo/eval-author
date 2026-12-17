@@ -17,40 +17,38 @@ main{min-width:0;overflow:auto;padding:24px 28px 64px}main>*{max-width:1440px}
 [role=tab]{position:relative;display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:8px;background:none;padding:0;color:#6f746d}[role=tab] svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 [role=tab]:hover{background:#f2f3ef;color:#151714}[role=tab][aria-selected=true]{background:#151714;color:white}#tab-settings{margin-top:auto}:focus-visible{outline:2px solid #4a7a00;outline-offset:2px}
 .tab-tip{position:absolute;left:46px;top:50%;transform:translateY(-50%);padding:4px 8px;border-radius:6px;background:#151714;color:white;font-size:12px;white-space:nowrap;pointer-events:none;visibility:hidden;opacity:0;transition:opacity .12s}[role=tab]:hover .tab-tip,[role=tab]:focus-visible .tab-tip{visibility:visible;opacity:1}
-[hidden]{display:none!important}.section-header{display:flex;align-items:center;justify-content:space-between;gap:20px}.section-header h2{margin:0}.task-path{font-family:ui-monospace,monospace}
-input,select{padding:10px;border:1px solid #cdd5cb;border-radius:5px;background:white;max-width:100%}#search{width:320px}
+[hidden]{display:none!important}.task-path{font-family:ui-monospace,monospace}
+input,select{padding:10px;border:1px solid #c9ccc4;border-radius:8px;background:white;max-width:100%}
+.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 12px}.segmented{display:inline-flex;flex-wrap:wrap;gap:2px;padding:3px;border:1px solid #e6e7e3;border-radius:8px;background:#f2f3ef}.segmented button{border:1px solid transparent;border-radius:6px;background:none;padding:3px 10px;color:#4b504a;font-size:12px}.segmented button:hover{color:#151714}.segmented button[aria-pressed=true]{background:white;border-color:#d6d8d2;color:#151714;font-weight:500}
+.search{display:flex;align-items:center;gap:8px;color:#6f746d}.search svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}#search{width:220px;height:30px;padding:0 10px}
 .card{background:white;border:1px solid #e6e7e3;border-radius:10px;padding:20px}.table-card{padding:0;overflow-x:auto;margin-top:14px}
-table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;border-bottom:1px solid #e4e7df;padding:16px 12px;overflow-wrap:anywhere}
-th{font-size:12px;color:#65736b;background:#fafbf8}tr:last-child td{border-bottom:0}.case-table{min-width:960px;table-layout:fixed;font-size:13px}
-.case-table td:nth-child(3),.case-table td:nth-child(4){white-space:pre-line}
-.case-table th:nth-child(1){width:22%}.case-table th:nth-child(2){width:14%}.case-table th:nth-child(3){width:18%}.case-table th:nth-child(4){width:20%}.case-table th:nth-child(5){width:16%}.case-table th:nth-child(6){width:10%}
-.badge{display:inline-block;padding:2px 10px;border-radius:999px;border:1px solid;font-size:12px;font-weight:650;line-height:1.6;cursor:default}.badge:focus-visible{outline:2px solid #4b7400;outline-offset:2px}.badge-draft{background:#eceeeb;color:#4f5b54;border-color:#c9cfc9}.badge-accepted{background:#e4f3c8;color:#2f5500;border-color:#a9d45a}.badge-unknown{background:#fff3d6;color:#7a4a0c;border-color:#e3b765}.readiness-note{position:fixed;z-index:5;top:0;left:0;width:240px;max-width:calc(100vw - 24px);margin:0;padding:8px 10px;border-radius:6px;background:#203029;color:white;font-size:12px;line-height:1.5;box-shadow:0 4px 14px rgba(0,0,0,.18);visibility:hidden;opacity:0;transition:opacity .12s}.task-readiness:hover .readiness-note,.badge:focus+.readiness-note{visibility:visible;opacity:1}
-.small{font-size:12px}.grader-kind{font-weight:650}.case-name{font-weight:650;font-family:ui-monospace,monospace}.text-link{font:inherit;color:#4b7400;text-decoration:underline;text-underline-offset:3px;border:0;background:none;padding:0;text-align:left;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;border-bottom:1px solid #e6e7e3;padding:10px 12px;overflow-wrap:anywhere}
+th{font-size:12px;font-weight:500;color:#6f746d;white-space:nowrap}tr:last-child td{border-bottom:0}.case-table{min-width:640px}.case-table td:nth-child(n+2){white-space:nowrap}.case-table td:nth-child(3){white-space:normal;min-width:180px}.case-table tbody tr{cursor:pointer}.case-table tbody tr:hover td{background:#f7f8f5}.case-table tr.selected td{background:#eef6dc}.case-table .small{margin:2px 0 0;max-width:80ch}
+.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:500;line-height:18px;white-space:nowrap}.badge-draft{background:#fff7d6;color:#7a5a00}.badge-accepted{background:#e3f4df;color:#1d7a1d}.badge-unknown{background:#f2f3ef;color:#4b504a}
+.small{font-size:12px}.grader-kind{font-weight:500}.case-name{font-weight:650;font-family:ui-monospace,monospace}.text-link{font:inherit;color:#4b7400;text-decoration:underline;text-underline-offset:3px;border:0;background:none;padding:0;text-align:left;overflow-wrap:anywhere}
 .run-table{min-width:760px}.run-table th:first-child{width:22%}.run-table th:nth-child(2){width:40%}.run-date{white-space:pre-line;font-size:13px}.run-table td:nth-child(n+3),.run-table th:nth-child(n+3){text-align:center;vertical-align:middle}.run-table td{padding:24px 12px}.run-table tbody tr{cursor:pointer}.run-table tbody tr:hover{background:#f6f9ef}
 .grid-card{padding:14px 18px 10px}.run-grid{width:auto;min-width:0;border-collapse:separate;border-spacing:5px}.run-grid th,.run-grid td{border:0;background:none;padding:4px 8px;vertical-align:middle}.run-grid td:nth-child(n+3),.run-grid th:nth-child(n+3){text-align:left}.run-grid th,.run-grid th:nth-child(n+3){vertical-align:bottom;white-space:nowrap}.run-grid th.task-end{min-width:100px}.run-grid td:first-child{min-width:130px}.run-grid td:nth-child(2){min-width:220px}.run-grid td:nth-child(3){min-width:160px;max-width:220px}.run-grid .score{margin:0;width:160px}
 .run-grid th.task-col{position:relative;height:190px;width:56px;min-width:56px;padding:0}.task-col span{position:absolute;left:28px;bottom:6px;transform-origin:left bottom;transform:rotate(-55deg);white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis;font-weight:400}.task-col.selected span{color:#203029;font-weight:650}.run-grid td.task-cell{padding:0}
 .score-box{display:grid;place-items:center;width:56px;height:34px;border:0;border-radius:4px;background:#eceeeb;color:#4f5b54;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}.score-box.scaled{color:#0b1a05}button.score-box:hover,.task-cell.selected .score-box{outline:2px solid #203029;outline-offset:1px}.score-box.small{display:inline-grid;width:auto;min-width:44px;height:24px;padding:0 8px}
 .summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0}.summary .card{padding:16px 18px}.summary strong{display:block;font-size:20px;overflow-wrap:anywhere}.summary span{font-size:12px;color:#65736b}
-.run-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start;margin-top:16px}.run-layout.open{grid-template-columns:minmax(0,1fr) minmax(320px,440px)}.run-layout .table-card{margin-top:0}.result-table{min-width:560px}.result-table th,.result-table td:nth-child(n+2){white-space:nowrap}.result-table td:first-child{width:50%}.result-table tbody tr{cursor:pointer}.result-table tbody tr:hover,.result-table tr.selected td{background:#f6f9ef}.attempt-scores{display:flex;gap:12px}
-.task-panel h3{margin:0 0 4px;font-size:17px;overflow-wrap:anywhere}.task-panel .close{margin:-6px -6px 8px 12px;padding:6px 12px}.attempt{border-top:1px solid #e4e7df;padding:12px 0}.attempt:last-child{padding-bottom:0}.attempt-head{display:flex;align-items:center;gap:10px;font-weight:650}.attempt p{margin:4px 0;font-size:13px}
+.split-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start;margin-top:16px}.split-layout.open{grid-template-columns:minmax(0,1fr) minmax(320px,440px)}.split-layout .table-card{margin-top:0}.result-table{min-width:560px}.result-table th,.result-table td:nth-child(n+2){white-space:nowrap}.result-table td:first-child{width:50%}.result-table tbody tr{cursor:pointer}.result-table tbody tr:hover,.result-table tr.selected td{background:#f6f9ef}.attempt-scores{display:flex;gap:12px}
+.task-panel{position:sticky;top:0;max-height:calc(100vh - 100px);overflow:auto}.task-panel h3{margin:6px 0 4px;font-size:15px;overflow-wrap:anywhere}.section-label{margin:14px 0 6px;padding-top:12px;border-top:1px solid #e6e7e3;font-size:11px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:#6f746d}.task-panel .text-link{display:block;margin:6px 0}.task-panel .close{margin:-6px -6px 8px 12px;padding:6px 12px}.attempt{border-top:1px solid #e4e7df;padding:12px 0}.attempt:last-child{padding-bottom:0}.attempt-head{display:flex;align-items:center;gap:10px;font-weight:650}.attempt p{margin:4px 0;font-size:13px}
 .run-heading{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap;margin:12px 0 4px}.run-heading h2{margin:0}
 .score{width:240px;max-width:100%;margin:auto}.score-track{height:6px;border-radius:3px;outline:1px solid #d2d7cf;background:transparent;overflow:hidden}.score-fill{display:block;height:100%;background:#76b900}
 .score-label{display:block;margin-top:8px;font-size:13px}.score-unavailable{font-size:13px;color:#65736b}.run-path{display:block;margin-top:6px;font:12px/1.5 ui-monospace,monospace;color:#65736b}.legacy-trials{margin-top:28px}.legacy-trials summary{cursor:pointer;font-weight:600}.status{display:block;margin-top:6px;font-size:12px;color:#65736b}.notice{padding:12px 16px;border-left:3px solid #ffb020;margin-bottom:16px;background:#fff3d6}
 .settings-row{display:flex;gap:16px;align-items:end;flex-wrap:wrap}.settings-row label{display:block;font-size:13px;font-weight:600;margin-bottom:6px}.settings-row>div{flex:1;min-width:220px}.settings-row input,.settings-row select{width:100%}.settings-row select{margin-top:8px}.action{padding:10px 16px;border:1px solid #bccbbf;border-radius:5px;background:rgb(239,247,223)}#settings-status:empty{display:none}
 dialog{width:min(680px,94vw);max-height:85vh;border:1px solid #bccbbf;border-radius:10px;padding:24px;color:#203029}dialog::backdrop{background:#17241d88}dialog h2{margin-top:0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f6f1;padding:14px;font:13px/1.65 ui-monospace,monospace}.close{float:right}.empty{margin-top:20px}
 
-.task-actions .text-link{display:block;margin-bottom:10px}
 .visually-hidden{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-.badge-proposed{background:#edf1fa;color:#354f7c;border-color:#bccbe3}
+.badge-proposed{background:#edf1fa;color:#354f7c}
 #readme-preview{width:min(960px,94vw)}#readme-path{overflow-wrap:anywhere}#readme-frame{display:block;width:100%;height:65vh;border:0;background:white}
 #audit-body a,.agent-md a{color:#4b7400;text-underline-offset:3px}.panel-intro{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin:0 0 12px}.panel-intro p{margin:0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.agent-md{flex:none;font-size:13px;white-space:nowrap}
-.status-summary{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin:10px 0 0;font-size:13px}.status-summary .badge{margin-right:6px}
 tr.highlight td{background:#f6fbe9;transition:background .6s}tr.highlight td:first-child{box-shadow:inset 3px 0 #76b900}
 #audit-body{padding:8px 28px 24px;font-size:14px}#audit-body h1{font-size:24px;margin:18px 0 8px}#audit-body h2{font-size:20px;margin:30px 0 10px;padding-top:6px;border-top:1px solid #e4e7df}#audit-body h3{font-size:16px;margin:22px 0 8px}#audit-body h4{font-size:15px;margin:18px 0 6px}
 #audit-body table{display:block;overflow-x:auto;font-size:13px;margin:10px 0}#audit-body th,#audit-body td{padding:10px 12px;border:1px solid #e4e7df;min-width:120px}#audit-body code{font-family:ui-monospace,monospace;font-size:.92em;background:#f4f6f1;padding:1px 4px;border-radius:3px}
 #audit-body .audit-provenance-task{border-top:1px solid #e4e7df;padding:8px 0}#audit-body .audit-provenance-task summary{font-weight:650;cursor:pointer}
 #audit-body h1:target,#audit-body h2:target,#audit-body h3:target,#audit-body h4:target{background:#f6fbe9}
-@media(max-width:1100px){.run-layout.open{grid-template-columns:minmax(0,1fr)}}@media(max-width:650px){main{padding:16px}header p{display:none}.section-header{align-items:stretch;flex-direction:column}#search{width:100%}}
+@media(max-width:1100px){.split-layout.open{grid-template-columns:minmax(0,1fr)}}@media(max-width:650px){main{padding:16px}header p{display:none}#search{width:100%}.search{flex:1}}
 @media print{nav,#search,#settings,dialog{display:none!important}[role=tabpanel]{display:block!important}body{display:block;height:auto;background:white}main{overflow:visible}}
 </style>
 </head>
@@ -58,7 +56,9 @@ tr.highlight td{background:#f6fbe9;transition:background .6s}tr.highlight td:fir
 <header><span class="brand"><span class="logo" aria-hidden="true"></span></span><h1>NeMo Eval Author Report</h1><p class="muted">Eval suite documentation, run results, test case directory, and audit coverage.</p><p id="report-source" class="muted"></p></header>
 <nav role="tablist" aria-label="Evaluation report" aria-orientation="vertical"><button role="tab" id="tab-cases" aria-controls="cases" aria-label="Tasks" aria-selected="true" tabindex="0"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5l1.5 1.5L6.5 4M2.5 12l1.5 1.5L6.5 11M9.5 5.5h6M9.5 12.5h6"/></svg><span class="tab-tip" aria-hidden="true">Tasks</span></button><button role="tab" id="tab-runs" aria-controls="runs" aria-label="Runs" aria-selected="false" tabindex="-1"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5.5 3.5v11l9-5.5z"/></svg><span class="tab-tip" aria-hidden="true">Runs</span></button><button role="tab" id="tab-audit" aria-controls="audit" aria-label="Audit" aria-selected="false" tabindex="-1"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2l6 2v4.5c0 3.5-2.4 6.2-6 7.5-3.6-1.3-6-4-6-7.5V4z"/><path d="M6.5 9l2 2 3.2-3.8"/></svg><span class="tab-tip" aria-hidden="true">Audit</span></button><button role="tab" id="tab-settings" aria-controls="settings" aria-label="Settings" aria-selected="false" tabindex="-1"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5.5h6M13.5 5.5h2M2.5 12.5h2M9.5 12.5h6"/><circle cx="11" cy="5.5" r="2"/><circle cx="7" cy="12.5" r="2"/></svg><span class="tab-tip" aria-hidden="true">Settings</span></button></nav>
 <main><div id="warnings" role="status"><!--REPORT_WARNINGS--></div><p id="copy-status" class="visually-hidden" role="status"></p>
-<section id="cases" role="tabpanel" aria-labelledby="tab-cases"><div class="section-header"><h2>Tasks</h2><input id="search" type="search" aria-label="Search tasks" placeholder="Search tasks…"></div><div class="panel-intro"><p class="muted">Every task in the suite, grouped by status, with its behavior and verifier.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/tasks.md">tasks.md</a></span></div><div id="case-tables"></div><p id="no-cases" class="empty muted" hidden>No tasks match.</p></section>
+<section id="cases" role="tabpanel" aria-labelledby="tab-cases"><h2>Tasks</h2><div class="panel-intro"><p class="muted">Every task in the suite with its behavior, verifier, and status. Select a task for its details.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/tasks.md">tasks.md</a></span></div>
+<div class="toolbar"><div id="status-filter" class="segmented" role="group" aria-label="Task status"></div><label class="search"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="6" cy="6" r="4.2"/><path d="M9.2 9.2l3.3 3.3"/></svg><input id="search" type="search" aria-label="Search tasks" placeholder="Search tasks"></label></div>
+<div id="case-tables"></div><p id="no-cases" class="empty muted" hidden>No tasks match.</p></section>
 <section id="runs" role="tabpanel" aria-labelledby="tab-runs" hidden><div id="run-list"><h2>Runs</h2><div class="panel-intro"><p class="muted">One row per evaluation job, newest first, with a result for each task. Select a row or a cell to see the attempts.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/runs.md">runs.md</a></span></div>
 <div id="suite-runs"></div><p id="no-runs" class="empty muted" hidden>No recorded evaluation jobs.</p>
 <details id="single-jobs" class="legacy-trials" hidden><summary id="single-summary">Single-task jobs</summary><p class="muted">Jobs that attempted one task.</p><div id="single-runs"></div></details>
@@ -77,11 +77,12 @@ const byId=id=>document.getElementById(id);
 function element(tag,text,className){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node;}
 const tabs=[...document.querySelectorAll('[role=tab]')];let lastContentTab=tabs[0];
 function activate(tab,focus=false,updateURL=true){if(tab.id!=='tab-settings')lastContentTab=tab;for(const item of tabs){const active=item===tab;item.setAttribute('aria-selected',String(active));item.tabIndex=active?0:-1;byId(item.getAttribute('aria-controls')).hidden=!active;}const hash='#'+tab.getAttribute('aria-controls');if(updateURL&&location.hash!==hash)history.pushState(null,'',hash);if(focus)tab.focus();}
-function reveal(target){if(!target)return;target.scrollIntoView({block:'center'});if(target.tagName==='TR'){target.classList.add('highlight');setTimeout(()=>target.classList.remove('highlight'),2400);}}
+function reveal(target){if(!target)return;target.scrollIntoView({block:'nearest'});if(target.tagName==='TR'&&!target.closest('#case-tables')){target.classList.add('highlight');setTimeout(()=>target.classList.remove('highlight'),2400);}}
 // Deep links from the Audit tab: #task:<id>, #run:<path>, and #audit-<heading>. #results:<path> is a run's page.
 function fromURL(){
   const hash=location.hash;let key='';try{key=decodeURIComponent(hash.slice(hash.indexOf(':')+1));}catch(_){}
-  if(hash.startsWith('#task:')){activate(byId('tab-cases'),false,false);if(byId('search').value){byId('search').value='';drawCases();}reveal([...document.querySelectorAll('#case-tables tr[data-task]')].find(row=>row.dataset.task===key));return;}
+  if(hash.startsWith('#task:')){activate(byId('tab-cases'),false,false);byId('search').value='';statusFilter='all';selectedTask=key;drawCases();reveal([...document.querySelectorAll('#case-tables tr[data-task]')].find(row=>row.dataset.task===key));return;}
+  if(selectedTask!==null){selectedTask=null;drawCases();}
   showRun(null);
   if(hash.startsWith('#results:')){
     // #results:<path>&task=<column> also opens that task's attempts; both parts are percent-encoded.
@@ -219,59 +220,94 @@ function copyPathAction(task){
     reset=setTimeout(()=>{button.textContent=label;},1500);
   });return button;
 }
+// The task a row or deep link selected, and the status the list is filtered to.
+let selectedTask=null,statusFilter='all';
+function taskStatus(task){return task.readiness in data.readiness_labels?task.readiness:'unknown';}
+function statusBadge(task){
+  const state=taskStatus(task),badge=element('strong',data.readiness_labels[state][0],'badge badge-'+state);
+  badge.title=task.readiness_reason||'No task acceptance has been recorded.';return badge;
+}
+function drawStatusFilter(){
+  const filter=byId('status-filter');filter.replaceChildren();
+  const counts={proposed:0,draft:0,accepted:0,unknown:0};for(const task of data.tasks)counts[taskStatus(task)]++;
+  const choices=[['all','All','Every task in the suite.',data.tasks.length]];
+  // Unknown appears only when a task has no recorded status.
+  for(const key of ['proposed','draft','accepted','unknown'])if(key!=='unknown'||counts.unknown)choices.push([key,...data.readiness_labels[key],counts[key]]);
+  for(const [key,label,meaning,count] of choices){
+    const button=element('button',label+' '+count);button.type='button';button.title=meaning;button.dataset.status=key;
+    button.setAttribute('aria-pressed',String(key===statusFilter));
+    button.addEventListener('click',()=>{statusFilter=key;drawCases();});
+    filter.append(button);
+  }
+}
+function taskActions(task){
+  const actions=[];
+  if(task.status==='proposed')actions.push(element('span','Not authored','small muted'));
+  else if(task.provider==='harbor'&&task.status==='found')actions.push(viewerAction('View task','tasks',parent(task.path),'task-definitions/'+encodeURIComponent(task.path.split('/').pop()),true,task));
+  else if(task.status==='found'){
+    const source=element('a','NeMo Gym source','text-link');source.href='../'+task.path.split('/').map(encodeURIComponent).join('/');actions.push(source);
+  }
+  if(task.status!=='proposed'&&task.path)actions.push(copyPathAction(task));
+  if(task.readme_html!=null)actions.push(readmeAction(task));
+  else if(task.status!=='proposed')actions.push(element('span','No readable README was available when this report was generated.','small muted'));
+  return actions;
+}
+const verifierSummary=task=>task.status==='proposed'?(task.proposed_grading||'No grading design saved.'):(task.grading_summary||'No verifier description documented in README.');
+function taskDetails(task){
+  const panel=element('aside',undefined,'card task-panel');panel.dataset.panel=task.id;
+  const close=element('button','Close','action close');close.type='button';close.addEventListener('click',()=>{location.hash='#cases';});
+  const section=(label,...nodes)=>panel.append(element('h4',label,'section-label'),...nodes);
+  panel.append(close,statusBadge(task),element('h3',task.title||task.name));
+  if(task.plan_task_id&&task.plan_task_id!==(task.title||task.name))panel.append(element('p','Task ID: '+task.plan_task_id,'small muted'));
+  const behavior=[];
+  if(task.planned_interaction)behavior.push(element('strong',task.planned_interaction));
+  behavior.push(element('p',task.behavior||'Not documented'));
+  if(task.user_sim_scenario)behavior.push(element('p','Neutral scenario: '+task.user_sim_scenario.task_id,'small'));
+  section('Behavior under test',...behavior);
+  section('Expected outcome',element('p',task.expected_outcome||'Not documented'));
+  section('Verifier · '+task.grading_kind,element('p',verifierSummary(task)));
+  section('Why it is '+data.readiness_labels[taskStatus(task)][0].toLowerCase(),element('p',task.readiness_reason||'No task acceptance has been recorded.'));
+  const runs=taskRuns(task);
+  if(runs.length)section('Latest run',...runs);
+  const files=[];
+  if(task.status==='unverified')files.push(element('span','Inventory unverified','status'));
+  if(task.status!=='proposed'&&task.path)files.push(element('p',displayTaskPath(task.path),'small muted task-path'));
+  section(task.status==='proposed'?'Task':'Task directory',...files,...taskActions(task));
+  for(const issue of task.issues)panel.append(element('p',issue,'notice'));
+  return panel;
+}
 function drawCases(){
   const container=byId('case-tables');container.replaceChildren();
-  const statuses=data.readiness_labels;
-  const counts={proposed:0,draft:0,accepted:0,unknown:0};for(const task of data.tasks)counts[task.readiness in counts?task.readiness:'unknown']++;
-  const summary=element('div',undefined,'status-summary');summary.setAttribute('aria-label','Task status summary');
-  for(const [key,[label,meaning]] of Object.entries(statuses)){const item=element('span');item.title=meaning;item.append(element('strong',label,'badge badge-'+key),element('span',String(counts[key])));summary.append(item);}
-  container.append(summary);
+  drawStatusFilter();
   if(data.plan_counts)container.append(element('p','Saved plan: '+['proposed','authored','validated','executed'].map(key=>data.plan_counts[key]+' '+key).join(' · ')+'.','muted plan-counts'));
   const query=byId('search').value.toLowerCase();
-  const tasks=data.tasks.filter(t=>[t.display_id,t.plan_task_id,t.title,t.name,t.path,t.behavior,t.expected_outcome,t.grading_kind,t.grading_summary,t.grading_rule,t.proposed_grading,t.readiness].filter(Boolean).join(' ').toLowerCase().includes(query));
+  const tasks=data.tasks.filter(t=>(statusFilter==='all'||taskStatus(t)===statusFilter)&&[t.display_id,t.plan_task_id,t.title,t.name,t.path,t.behavior,t.expected_outcome,t.grading_kind,t.grading_summary,t.grading_rule,t.proposed_grading,t.readiness].filter(Boolean).join(' ').toLowerCase().includes(query));
   byId('no-cases').hidden=tasks.length>0;
   if(!tasks.length)return;
-  const card=element('div',undefined,'card table-card');
+  const chosen=tasks.find(task=>task.id===selectedTask);
+  const layout=element('div',undefined,'split-layout'+(chosen?' open':'')),card=element('div',undefined,'card table-card');
   const table=element('table',undefined,'case-table');
   const head=element('thead');const tr=element('tr');
-  for(const title of ['Task','Status','Behavior','Expected outcome','Verifier','Actions'])tr.append(element('th',title));
+  for(const title of ['Task','Interaction','Verifier','Status'])tr.append(element('th',title));
   head.append(tr);table.append(head);const body=element('tbody');
   for(const task of tasks){
-    const row=element('tr');row.dataset.task=task.id;
+    const row=element('tr',undefined,task===chosen?'selected':undefined);row.dataset.task=task.id;
+    // A row opens the task's details; selecting it again closes them.
+    row.addEventListener('click',()=>{location.hash=task===chosen?'#cases':'#task:'+encodeURIComponent(task.id);});
     const name=element('td');
     name.append(element('div',task.title||task.name,'case-name'));
     if(task.plan_task_id&&task.plan_task_id!==(task.title||task.name))name.append(element('p','Task ID: '+task.plan_task_id,'small muted'));
-    if(task.user_sim_scenario)name.append(element('p','Neutral scenario: '+task.user_sim_scenario.task_id,'small'));
     if(task.status==='unverified')name.append(element('span','Inventory unverified','status'));
-    if(task.path)name.append(element('p',displayTaskPath(task.path),'small muted task-path'));name.title=task.issues.join('\n');
-    const readiness=element('td',undefined,'task-readiness');
-    const state=task.readiness in statuses?task.readiness:'unknown';
-    const badge=element('strong',statuses[state][0],'badge badge-'+state);
-    const note=element('p',task.readiness_reason||'No task acceptance has been recorded.','readiness-note');
-    note.id='readiness-note-'+row.dataset.task.replace(/[^A-Za-z0-9_-]/g,'-');note.setAttribute('role','tooltip');
-    badge.tabIndex=0;badge.setAttribute('aria-describedby',note.id);
-    readiness.append(badge,note);
-    // Fixed placement keeps the note from being clipped by the scrolling table card.
-    const place=()=>{const box=badge.getBoundingClientRect();note.style.left=Math.max(12,Math.min(box.left,innerWidth-note.offsetWidth-12))+'px';const below=box.bottom+6;note.style.top=(below+note.offsetHeight>innerHeight-12?Math.max(12,box.top-note.offsetHeight-6):below)+'px';};
-    readiness.addEventListener('mouseenter',place);badge.addEventListener('focus',place);
-    const behavior=element('td');
-    if(task.planned_interaction)behavior.append(element('strong',task.planned_interaction));
-    behavior.append(element('div',task.behavior||'Not documented'));
-    row.append(name,readiness,behavior,element('td',task.expected_outcome||'Not documented'));
-    const action=element('td',undefined,'task-actions');
-    if(task.status==='proposed')action.append(element('span','Not authored','small muted'));
-    else if(task.provider==='harbor'&&task.status==='found')action.append(viewerAction('View task','tasks',parent(task.path),'task-definitions/'+encodeURIComponent(task.path.split('/').pop()),true,task));
-    else if(task.status==='found'){
-      const source=element('a','NeMo Gym source','text-link');source.href='../'+task.path.split('/').map(encodeURIComponent).join('/');action.append(source);
-    }
-    if(task.status!=='proposed'&&task.path)action.append(copyPathAction(task));
-    if(task.readme_html!=null)action.append(readmeAction(task));
-    else if(task.status!=='proposed')action.append(element('span','No readable README was available when this report was generated.','small muted'));
-    const summary=task.status==='proposed'?(task.proposed_grading||'No grading design saved.'):(task.grading_summary||'No verifier description documented in README.');
-    const grader=element('td');grader.append(element('div',task.grading_kind,'grader-kind'),element('p',summary,'small muted'));
-    row.append(grader,action);body.append(row);
+    if(!chosen)name.append(element('p',task.behavior||'Not documented','small muted'));
+    name.title=task.issues.join('\n');
+    const grader=element('td');grader.append(element('div',task.grading_kind,'grader-kind'));
+    if(!chosen)grader.append(element('p',verifierSummary(task),'small muted'));
+    const status=element('td');status.append(statusBadge(task));
+    row.append(name,element('td',task.planned_interaction||'—'),grader,status);body.append(row);
   }
-  table.append(body);card.append(table);container.append(card);
+  table.append(body);card.append(table);layout.append(card);
+  if(chosen)layout.append(taskDetails(chosen));
+  container.append(layout);
 }
 function runCells(run,name){
   const date=element('td',undefined,'run-date');
@@ -391,6 +427,18 @@ function runGrid(runs,selected){
   }
   const top=element('thead');top.append(head);table.append(top,body);card.append(table);return card;
 }
+// The newest job that attempted a suite task, with that task's result there.
+function taskRuns(task){
+  if(!task.path)return [];
+  for(const run of data.runs){
+    const row=taskResults(run).find(item=>item.path===task.path);
+    if(!row)continue;
+    const link=element('a',run.name,'text-link'),score=taskScore(run,row.attempts);
+    link.href='#results:'+encodeURIComponent(run.path)+'&task='+encodeURIComponent(taskColumn(row));
+    return [link,element('p',score.note,'small muted')];
+  }
+  return [];
+}
 const duration=seconds=>seconds<90?Math.round(seconds)+'s':Math.round(seconds/60)+' min';
 const recorded=(attempts,field)=>attempts.filter(attempt=>attempt[field]!==undefined).map(attempt=>attempt[field]);
 const total=values=>values.reduce((a,b)=>a+b,0);
@@ -463,7 +511,7 @@ function showRun(run,selected){
   page.append(runGrid([run],selected));
   // Lowest result first; tasks without a result keep their name order after them.
   const scored=rows.map(row=>({row,score:taskScore(run,row.attempts)})).sort((a,b)=>(a.score.order===undefined)-(b.score.order===undefined)||(a.score.order||0)-(b.score.order||0));
-  const layout=element('div',undefined,'run-layout'),card=element('div',undefined,'card table-card'),table=element('table',undefined,'result-table'),head=element('tr'),body=element('tbody');
+  const layout=element('div',undefined,'split-layout'),card=element('div',undefined,'card table-card'),table=element('table',undefined,'result-table'),head=element('tr'),body=element('tbody');
   for(const label of ['Task','Interaction','Result','Attempts','Agent time'])head.append(element('th',label));
   let chosen=null;
   for(const {row,score} of scored){
@@ -482,7 +530,7 @@ function showRun(run,selected){
     body.append(line);
   }
   const top=element('thead');top.append(head);table.append(top,body);card.append(table);layout.append(card);
-  if(chosen){layout.className='run-layout open';layout.append(taskPanel(run,chosen));}
+  if(chosen){layout.className='split-layout open';layout.append(taskPanel(run,chosen));}
   page.append(layout);
 }
 // Jobs that attempted several tasks share one grid; single-task jobs get their own so its columns stay few.

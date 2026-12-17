@@ -26,10 +26,11 @@ Scripted controls show that the obstacle can cause its intended failure and that
 Open `.eval-author/report.html` in a browser. It is a single offline file with
 four tabs:
 
-- **Tasks** lists every task with its status, the behavior it tests, its expected
-  outcome, and its verifier, with **Draft** tasks first. A summary above the table
-  counts **Proposed**, **Draft**, **Accepted**, and **Unknown** tasks. Open a task's README, or its
-  Harbor task viewer where available.
+- **Tasks** lists every task with the behavior it tests, its interaction type, its
+  verifier, and its status, with **Draft** tasks first. A filter above the table
+  counts **Proposed**, **Draft**, **Accepted**, and **Unknown** tasks and narrows the list to one
+  status. Select a task to see its expected outcome, why it has its status, and its
+  latest run, and to copy its path or open its README or Harbor task viewer.
 - **Runs** lists each evaluation job with its role, completion, combined reward, and
   one result cell per task. Select a row to open that run's page: a summary, then
   one row per task with a score for each trial, read from the job directory. Select

@@ -11,11 +11,13 @@ Use this shared reporting contract for Harbor and NeMo Gym.
 Its Tasks tab lists the current saved first-evaluation plan alongside discovered
 Harbor tasks and NeMo Gym workload definitions in one table, with **Draft** rows first, then **Proposed** rows,
 including tasks being authored and accepted tasks at their stable paths, with
-Task, Status, Behavior, Expected outcome, Verifier, and Actions columns.
+Task, Interaction, Verifier, and Status columns. A status filter above the table
+counts the tasks in each status. Selecting a row opens that task's details beside
+the table: behavior, expected outcome, verifier, the reason for its status, its
+latest run, its path, and its actions.
 For authored tasks, Task shows the complete task README's first H1 title,
 including any ID prefix, such as `IMP-01: bare docs link`, in bold monospace,
-followed by its path in monospace. There is no separate ID header, additional task
-description, or provider label. The title falls back to the native task name when
+followed by the behavior under test. There is no separate ID header or provider label. The title falls back to the native task name when
 unavailable. Refresh also restores complete titles from saved README previews in
 older reports that split the ID and title. Verifier shows the type of verifier and the
 verifier description as defined in the task README.
