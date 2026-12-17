@@ -41,7 +41,6 @@ from .fixture_compiler import (
 from .fixture_compiler import (
     derive_tool_call_inventory as derive_tool_call_inventory,
 )
-from .harbor_lint import lint_harbor_task
 from .mock_registration import probe_registration  # noqa: E402
 from .retry_audit import audit_retries  # noqa: E402
 
@@ -109,8 +108,11 @@ from .task_evidence import (
 from .task_evidence import (
     _validation_from_jobs as _validation_from_jobs,
 )
+from .verifier_lint import (
+    lint_harbor_task,
+    verifier_advisories,  # noqa: E402
+)
 from .verifier_lint import uses_submission_capture as uses_submission_capture
-from .verifier_lint import verifier_advisories  # noqa: E402
 from .workspace_contract import (
     _BEARER_BYTES as _BEARER_BYTES,
 )

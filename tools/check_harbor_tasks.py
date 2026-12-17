@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/eval-author/scripts"))
-from eval_author_shared.harbor_lint import discover_harbor_tasks, lint_harbor_task  # noqa: E402
+from eval_author_shared.verifier_lint import discover_harbor_tasks, lint_harbor_task  # noqa: E402
 
 # Audit example intentionally omits tests/test.sh and environment/ to demonstrate partial artifact access.
 _PARTIAL_TASK_FIXTURES = frozenset(
