@@ -104,7 +104,7 @@ def test_harbor_lint_cli_and_discovery(tmp_path: Path) -> None:
     assert discover_harbor_tasks([tmp_path / "suite"]) == sorted([good.resolve(), bad.resolve()])
 
     ok_proc = subprocess.run(
-        [sys.executable, str(SCRIPTS / "harbor_lint.py"), str(good), "--json"],
+        [sys.executable, str(SCRIPTS / "eval_author_shared/harbor_lint.py"), str(good), "--json"],
         capture_output=True,
         text=True,
         check=False,
@@ -113,7 +113,7 @@ def test_harbor_lint_cli_and_discovery(tmp_path: Path) -> None:
     assert json.loads(ok_proc.stdout)["ok"] is True
 
     fail_proc = subprocess.run(
-        [sys.executable, str(SCRIPTS / "harbor_lint.py"), str(tmp_path / "suite"), "--json"],
+        [sys.executable, str(SCRIPTS / "eval_author_shared/harbor_lint.py"), str(tmp_path / "suite"), "--json"],
         capture_output=True,
         text=True,
         check=False,
@@ -123,6 +123,61 @@ def test_harbor_lint_cli_and_discovery(tmp_path: Path) -> None:
     assert payload["ok"] is False
     assert payload["checked"] == 2
     assert payload["failed"] == 1
+
+
+def test_lint_harbor_task_delegates_to_native_harbor_lint_when_available(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_dir = _make_task(tmp_path / "native-lint")
+    real_import = importlib.import_module
+
+    class FakeRule:
+        INVALID_TASK_FILES = "invalid-task-files"
+        SHARED_VERIFIER = "shared-verifier"
+
+    class FakeLintConfig:
+        @staticmethod
+        def model_validate(data):
+            class _Cfg:
+                def apply(self, rules):
+                    return set(rules)
+
+            return _Cfg()
+
+    class FakeFinding:
+        def __init__(self, rule: str, path: str, message: str, line: int | None = None) -> None:
+            self.rule = rule
+            self.path = path
+            self.message = message
+            self.line = line
+
+    class FakeLintModule:
+        @staticmethod
+        def lint_task(root: Path, *, selected_rules=None):
+            return [FakeFinding("shared-verifier", str(root / "task.toml"), "Use separate verifier.", line=4)]
+
+    class FakeModelsModule:
+        DEFAULT_RULES = {FakeRule.INVALID_TASK_FILES, FakeRule.SHARED_VERIFIER}
+        LintRule = FakeRule
+        LintConfig = FakeLintConfig
+
+    def fake_import(name: str, package: str | None = None):
+        if name == "harbor.lint":
+            return FakeLintModule
+        if name == "harbor.lint.models":
+            return FakeModelsModule
+        return real_import(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", fake_import)
+    issues, advisories = lint_harbor_task(task_dir, require_harbor=True)
+    assert advisories == []
+    assert issues == [
+        {
+            "code": "harbor_lint:shared-verifier",
+            "path": "task.toml",
+            "hint": "Use separate verifier. (line 4)",
+        }
+    ]
 
 
 def test_repo_harbor_tasks_pass_check() -> None:

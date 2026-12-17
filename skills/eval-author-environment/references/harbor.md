@@ -242,7 +242,7 @@ harbor task init <org>/<agent-slug>-environment-smoke \
   export itself was readable. A write that appears twice means state survived
   from an earlier trial.
 
-Lint the smoke task before running controls: `python <eval_author_dir>/scripts/harbor_lint.py .eval-author/.working/environments/<agent-slug>/smoke/<agent-slug>-environment-smoke`.
+Lint the smoke task before running controls: `python <eval_author_dir>/scripts/eval_author_shared/harbor_lint.py .eval-author/.working/environments/<agent-slug>/smoke/<agent-slug>-environment-smoke` (delegates to `harbor.lint.lint_task` when installed, or falls back to strict `TaskConfig`/`Task` checks on Harbor 0.24.0).
 
 Run the controls from the repository root with fresh job names:
 
