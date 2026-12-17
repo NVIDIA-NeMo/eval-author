@@ -62,7 +62,7 @@ mkdir -p "$OUT" || fail_input "cannot create --out"
 REPO=$(cd "$REPO" && pwd)
 CONTEXT=$(cd "$CONTEXT" && pwd)
 OUT=$(cd "$OUT" && pwd)
-export OMP_REVIEW_INFERENCE_HUB_API_KEY OMP_REVIEW_MODEL OMP_REVIEW_MAX_TOKENS OMP_REVIEW_BUDGET_USD OMP_REVIEW_PRICES
+export OMP_REVIEW_INFERENCE_HUB_API_KEY OMP_REVIEW_MODEL OMP_REVIEW_MAX_TOKENS OMP_REVIEW_BUDGET_USD OMP_REVIEW_PRICES OMP_REVIEW_UPSTREAM
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TOOLS_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -186,7 +186,7 @@ docker network create "$ID-ext" >/dev/null
 docker run -d --name "$ID-model" --label omp-review --network "$ID-ext" --user 65534:65534 --read-only \
   --cap-drop ALL --security-opt no-new-privileges \
   -e OMP_REVIEW_INFERENCE_HUB_API_KEY -e OMP_REVIEW_MODEL -e OMP_REVIEW_MAX_TOKENS -e OMP_REVIEW_BUDGET_USD \
-  -e OMP_REVIEW_PRICES -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 \
+  -e OMP_REVIEW_PRICES -e OMP_REVIEW_UPSTREAM -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 \
   -v "$TOOLS_DIR/omp_review_model_proxy.py:/proxy/omp_review_model_proxy.py:ro" \
   "$PROXY_IMAGE" python3 /proxy/omp_review_model_proxy.py >/dev/null
 docker network connect --alias model-proxy "$ID-int" "$ID-model"
