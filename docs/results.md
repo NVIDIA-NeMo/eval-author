@@ -31,6 +31,8 @@ four tabs:
   counts **Proposed**, **Draft**, **Accepted**, and **Unknown** tasks. Open a task's README, or its
   Harbor task viewer where available.
 - **Runs** lists each evaluation job with its role, completion, and combined reward.
+  Select a row to open that run's page: one row per task with a score for each
+  trial, read from the job directory.
 - **Audit** shows the latest [audit coverage report](#coverage-audits). Task names
   in the audit open their rows in Tasks, and run evidence opens Runs.
 - **Settings** sets the Harbor viewer addresses.
@@ -81,7 +83,15 @@ Eval Author writes `user-sim.yaml` in the task directory. It describes the neutr
 facts, and any task-specific conversation rules. The task README links this file
 and explains which parts of the exchange the verifier checks.
 
-After you select execution settings, Eval Author can translate one scenario into
+A suite with User-sim tasks runs as one Harbor job from `.eval-author/run.yaml`,
+like any other suite, so each run is a single job directory under
+`.eval-author/jobs/`. The simulated customer reads each task's own `user-sim.yaml`.
+Single Turn and Scripted Multi-step tasks in the same suite join that job: the
+customer sends a Single Turn task's instruction as its only message, and a
+Scripted Multi-step task's `user-script.yaml` messages in order. Each attempt
+records its interaction type in `user-agent/simulation.json`.
+
+For a terminal simulator, Eval Author can instead translate one scenario into
 a native Harbor `run.yaml` and private simulator prompt files in a separate
 directory under `.eval-author/.working/`. It preserves the selected target,
 environment, and verifier settings. Each scenario gets a separate configuration.

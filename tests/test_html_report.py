@@ -664,6 +664,7 @@ def test_browser_renders_job_reward_meter_and_separate_individual_attempts(tmp_p
     path = job(tmp_path, total=3)
     for name, reward in [("one", 1), ("two", 0.65), ("three", 0)]:
         trial(tmp_path, path + "/" + name, reward=reward)
+        write(tmp_path, f"{path}/{name}/user-agent/simulation.json", {"interaction_type": "user_sim"})
     trial(tmp_path, ".eval-author/jobs/checks/pending", finished=False)
     data = report.refresh(tmp_path, patch=rule(path))
     source = (SCRIPTS / "report-template.html").read_text()
@@ -677,12 +678,39 @@ class Element{
   append(...items){this.children.push(...items);}
   replaceChildren(){this.children=[];}
   setAttribute(key,value){this.attrs[key]=value;}
+  addEventListener(name,handler){this['on'+name]=handler;}
 }
 const ids={};
 const byId=id=>ids[id]||(ids[id]=new Element('div'));
-const context={data:input.data,byId,element:(...args)=>new Element(...args),viewerAction:label=>new Element('button',label)};
+const location={hash:''};
+const context={data:input.data,byId,location,element:(...args)=>new Element(...args),viewerAction:(label,mode,root,route)=>Object.assign(new Element('button',label),{route})};
 vm.createContext(context);vm.runInContext(input.helper+'\ndrawRuns();',context);
 const descendants=node=>[node,...node.children.flatMap(descendants)];
+// Selecting a row opens that run's page; its buttons keep their own actions.
+const first=ids['run-rows'].children[0];
+first.onclick({target:{closest:()=>true}});
+assert.equal(location.hash,'');
+first.onclick({target:{closest:()=>null}});
+assert.equal(location.hash,'#results:'+encodeURIComponent(input.data.runs[0].path));
+// The page has one row per task and one score per trial, from the job's own records.
+vm.runInContext('showRun(data.runs[0]);',context);
+assert.equal(ids['run-list'].hidden,true);
+assert.equal(ids['run-detail'].hidden,false);
+const taskRows=descendants(ids['run-detail']).filter(n=>n.tag==='tr'&&n.dataset.task);
+assert.deepEqual(taskRows.map(row=>row.dataset.task),['org/refund']);
+const cells=taskRows[0].children.map(cell=>cell.children[0]?cell.children[0].textContent:cell.textContent);
+assert.deepEqual(cells,['org/refund','User Simulation','1','0','0.65','0.55']);
+assert.equal(taskRows[0].children[4].children[0].route,'jobs/baseline/trials/two');
+// Two tasks that share a name stay separate rows, and an unverified run shows no scores or mean.
+const twin=structuredClone(input.data.runs[0]);
+twin.attempts[2].task_path='tasks/second/refund';twin.status='unverified';
+context.twin=twin;vm.runInContext('showRun(twin);',context);
+const twinRows=descendants(ids['run-detail']).filter(n=>n.tag==='tr'&&n.dataset.task);
+assert.deepEqual(twinRows.map(row=>row.dataset.task),['org/refund (.eval-author/tasks/refund synthetic-ch)','org/refund (tasks/second/refund synthetic-ch)']);
+assert.deepEqual(twinRows[1].children.map(cell=>cell.textContent).slice(2),['Inventory unverified','','—']);
+vm.runInContext('showRun(null);',context);
+assert.equal(ids['run-list'].hidden,false);
+assert.equal(ids['run-detail'].children.length,0);
 assert.equal(ids['run-rows'].children.length,1);
 assert.equal(ids['legacy-rows'].children.length,1);
 assert.equal(ids['legacy-trials'].hidden,false);
@@ -713,6 +741,38 @@ assert.equal(ids['legacy-trials'].hidden,true);
         timeout=10,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_markdown_lists_each_task_and_trial_score_from_the_job_alone(tmp_path):
+    path = job(tmp_path, total=3)
+    trial(tmp_path, path + "/one")
+    trial(tmp_path, path + "/two", error={"exception_type": "Timeout"})
+    other = trial(tmp_path, path + "/three", reward=0)
+    write(tmp_path, path + "/three/result.json", {**other, "task_name": "org/track"})
+    write(tmp_path, path + "/three/user-agent/simulation.json", {"interaction_type": "single_turn"})
+    write(tmp_path, path + "/one/user-agent/simulation.json", {"interaction_type": "not-a-type"})
+    # Malformed optional metadata is left unrecorded and does not stop the refresh.
+    write(tmp_path, path + "/two/user-agent/simulation.json", {"interaction_type": []})
+    # No task folder exists: the table comes from the job directory.
+    assert not (tmp_path / ".eval-author/tasks").exists()
+    data = report.refresh(tmp_path, patch=rule(path))
+    kinds = {a["path"].rsplit("/", 1)[1]: a.get("interaction_type") for a in data["runs"][0]["attempts"]}
+    assert kinds == {"one": None, "two": None, "three": "single_turn"}
+    results = markdown_report(tmp_path, "runs").split("## Task results by job")[1]
+    assert "| Task | Interaction | Trial 1 | Trial 2 |" in results
+    assert "| org/refund | Not recorded | 1 | error |" in results
+    assert "| org/track | Single Turn | 0 |  |" in results
+    # Two tasks that share a name stay separate rows, labelled by their retained path.
+    write(tmp_path, path + "/two/result.json", {**other, "task_id": {"path": "tasks/second/refund"}})
+    report.refresh(tmp_path)
+    results = markdown_report(tmp_path, "runs").split("## Task results by job")[1]
+    assert r"| org/refund \(.eval-author/tasks/refund synthetic-ch\) | Not recorded | 1 |" in results
+    assert r"| org/refund \(tasks/second/refund synthetic-ch\) | Not recorded | 0 |" in results
+    # A run the latest scan could not verify keeps its rows but shows no retained score.
+    report.refresh(tmp_path, max_entries=1)
+    results = markdown_report(tmp_path, "runs").split("## Task results by job")[1]
+    assert "| org/track | Single Turn | Inventory unverified |" in results
+    assert "| 1 |" not in results and "| 0 |" not in results
 
 
 def test_markdown_individual_attempts_mirrors_the_separate_html_section(tmp_path):
@@ -1667,9 +1727,10 @@ def test_markdown_mirrors_report_tabs_rows_and_links(tmp_path, with_proposals):
     children = [child for token in tokens for child in token.children or []]
     assert not any(child.type == "html_inline" for child in children)
     headings = headings_of(tokens)
-    assert headings == [("h1", "Tasks"), ("h2", "Status summary"), ("h2", "Task list"), ("h1", "Runs")]
-    # Status summary, task list, and runs.
-    assert len([token for token in tokens if token.type == "table_open"]) == 3
+    assert headings[:4] == [("h1", "Tasks"), ("h2", "Status summary"), ("h2", "Task list"), ("h1", "Runs")]
+    assert headings[4:] == [("h2", "Task results by job"), ("h3", "baseline")]
+    # Status summary, task list, runs, and the job's task results.
+    assert len([token for token in tokens if token.type == "table_open"]) == 4
     raw = markdown_report(tmp_path, "tasks", "runs")
     rows = [line for line in raw.splitlines() if line.startswith("| **")]
     assert len(rows) == len(data["tasks"])

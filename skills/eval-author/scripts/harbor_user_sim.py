@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Translate one neutral scenario into native Harbor inputs without running agents."""
+"""Check a suite config, or translate one neutral scenario, for Harbor without running agents."""
 
 from __future__ import annotations
 
@@ -21,12 +21,13 @@ from typing import TYPE_CHECKING, Any
 import yaml
 from eval_author_shared.task_evidence import CONTROL_AGENT_ALIASES, digest
 from harbor_acp import validate_acp_target_settings, validate_acpx_config_file
-from interaction_types import USER_SIM_SCENARIO_FILENAME
+from interaction_types import USER_SCRIPT_FILENAME, USER_SIM_SCENARIO_FILENAME
 from runtime_policy import RuntimePolicyError, require_supported
 from user_sim import UserSimError, load_scenario
 
 if TYPE_CHECKING:
     from harbor.models.job.config import JobConfig
+    from harbor.models.trial.config import TaskConfig
 
 PERSONA_FILENAME = "persona.txt"
 USER_PROMPT_FILENAME = "user-prompt.md"
@@ -72,7 +73,7 @@ class HarborTranslationError(ValueError):
 
 @dataclass(frozen=True)
 class TranslationResult:
-    task_id: str
+    scenarios: Mapping[str, Path]
     user_type: str
     run_config_path: Path
     working_directory: Path
@@ -82,7 +83,7 @@ class TranslationResult:
     def to_dict(self) -> dict[str, object]:
         return {
             "schema_version": 1,
-            "task_id": self.task_id,
+            "scenarios": {task_id: str(path) for task_id, path in self.scenarios.items()},
             "user_type": self.user_type,
             "run_config_path": str(self.run_config_path),
             "working_directory": str(self.working_directory),
@@ -113,7 +114,7 @@ def _role(value: object, label: str) -> dict[str, Any]:
     return value
 
 
-def _selected_job(config_path: Path) -> dict[str, Any]:
+def _selected_job(config_path: Path, *, suite: bool = False) -> dict[str, Any]:
     from harbor.cli.config_sources import load_config_source
 
     data = load_config_source(config_path)
@@ -122,13 +123,15 @@ def _selected_job(config_path: Path) -> dict[str, Any]:
     if data.get("datasets") or data.get("source_jobs") or data.get("install_only"):
         raise HarborTranslationError("Select one local task for a new agent run")
     tasks = data.get("tasks")
-    if not isinstance(tasks, list) or len(tasks) != 1 or not isinstance(tasks[0], dict):
+    if not isinstance(tasks, list) or not tasks or not all(isinstance(task, dict) for task in tasks):
+        raise HarborTranslationError("Select the suite's local tasks")
+    if not suite and len(tasks) != 1:
         raise HarborTranslationError("Select exactly one local task per scenario")
-    task = tasks[0]
-    if not isinstance(task.get("path"), str) or not task["path"].strip():
-        raise HarborTranslationError("The selected task needs a local path")
-    if any(task.get(key) is not None for key in ("git_url", "git_commit_id", "name", "ref")):
-        raise HarborTranslationError("Download and select the local task before translation")
+    for task in tasks:
+        if not isinstance(task.get("path"), str) or not task["path"].strip():
+            raise HarborTranslationError("The selected task needs a local path")
+        if any(task.get(key) is not None for key in ("git_url", "git_commit_id", "name", "ref")):
+            raise HarborTranslationError("Download and select the local task before translation")
     agents = data.get("agents")
     if not isinstance(agents, list) or len(agents) != 1:
         raise HarborTranslationError("Select exactly one actual target agent")
@@ -137,7 +140,8 @@ def _selected_job(config_path: Path) -> dict[str, Any]:
     return copy.deepcopy(data)
 
 
-def _configure_user(data: dict[str, Any], output_dir: Path) -> None:
+def _configure_user(data: dict[str, Any], output_dir: Path | None) -> None:
+    # Rejects existing simulator overrides, then binds the generated inputs when there is an output directory.
     from harbor.bridges.acp import ACPBridgeKwargs
 
     user = data["user_agent"]
@@ -145,12 +149,26 @@ def _configure_user(data: dict[str, Any], output_dir: Path) -> None:
         raise HarborTranslationError("Existing simulator persona or prompt overrides require explicit reconciliation")
     if isinstance(user.get("kwargs"), dict) and user["kwargs"].get("prompt_template_path") is not None:
         raise HarborTranslationError("Existing simulator prompt overrides require explicit reconciliation")
+    named_bridge = "bridge" in user
     bridge = user.setdefault("bridge", {"kind": "acp"})
     if not isinstance(bridge, dict) or bridge.get("kind") != "acp":
         raise HarborTranslationError("This translator supports the native ACP bridge only")
     if bridge.get("prompt_path") is not None:
         raise HarborTranslationError("Existing bridge prompt overrides require explicit reconciliation")
     ACPBridgeKwargs.model_validate(bridge.get("kwargs", {}))
+    if output_dir is None:
+        if _identity(user.get("name"), user.get("import_path")) != STRUCTURED_USER:
+            raise HarborTranslationError(
+                f"Only {STRUCTURED_USER} reads each task's own scenario; translate one task for another simulator"
+            )
+        if isinstance(user.get("kwargs"), dict) and "config" in user["kwargs"]:
+            raise HarborTranslationError(
+                "A suite's structured customer reads each task's scenario; remove kwargs.config"
+            )
+        if not named_bridge:
+            # The checked file is started as written, and Harbor requires the bridge there.
+            raise HarborTranslationError("A suite config names its bridge: add user_agent.bridge with kind acp")
+        return
     user["user_persona_path"] = str(output_dir / PERSONA_FILENAME)
     user["user_prompt_template_path"] = str(output_dir / USER_PROMPT_FILENAME)
     bridge["prompt_path"] = str(output_dir / BRIDGE_PROMPT_FILENAME)
@@ -221,23 +239,20 @@ def _snapshot_input(path: Path, snapshots: dict[str, str]) -> None:
     snapshots[key] = observed
 
 
-def _validate_task(native: JobConfig, scenario_path: Path, output_dir: Path) -> None:
+def _validate_task(native: JobConfig, selected: TaskConfig) -> Path:
+    # Checks one selected task against the bridge's limits and returns its directory.
     from harbor.agents.factory import AgentFactory
     from harbor.models.task.task import Task
 
-    assert native.tasks[0].path is not None
-    _input_path_without_alias(native.tasks[0].path.expanduser())
-    task_dir = native.tasks[0].get_local_path()
-    if output_dir.is_relative_to(task_dir):
-        raise HarborTranslationError("Write simulator inputs outside the target task tree")
+    assert selected.path is not None
+    _input_path_without_alias(selected.path.expanduser())
+    task_dir = selected.get_local_path()
     task = Task(task_dir, disable_verification=native.verifier.disable)
     if task.has_steps:
         raise HarborTranslationError("Harbor user-agent bridges do not support multi-step tasks")
     # Harbor 0.24.0 implicitly loads this file and bypasses the simulator.
     if task.paths.trajectory_path.exists() or task.paths.trajectory_path.is_symlink():
         raise HarborTranslationError("Task-provided trajectory.json is incompatible with user simulation")
-    if scenario_path != task_dir.resolve() / USER_SIM_SCENARIO_FILENAME:
-        raise HarborTranslationError("Use the user-sim.yaml inside the selected native task directory")
     target = native.agents[0]
     try:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -248,6 +263,72 @@ def _validate_task(native: JobConfig, scenario_path: Path, output_dir: Path) -> 
         validate_acp_target_settings(target, target_class, task_mcp_servers=bool(task.config.environment.mcp_servers))
     except ValueError as error:
         raise HarborTranslationError(str(error)) from error
+    return task_dir
+
+
+def check(config_path: Path) -> TranslationResult:
+    # Binds a suite config that the structured customer runs as one job, without generating files.
+    # Harbor applies one user-agent configuration to every task in a job. The structured
+    # customer reads each trial's own user-sim.yaml, so the config needs no per-task inputs.
+    try:
+        require_supported("harbor", "authoring", version("harbor"))
+    except RuntimePolicyError as error:
+        raise HarborTranslationError(str(error)) from error
+    from harbor.models.job.config import JobConfig
+    from harbor.models.trial.config import TrialConfig
+
+    config_path = _input_path_without_alias(config_path)
+    snapshots = {str(config_path): digest(config_path)}
+    data = _selected_job(config_path, suite=True)
+    _configure_user(data, None)
+    native = JobConfig.model_validate(data)
+    assert native.user_agent is not None
+    scenarios: dict[str, Path] = {}
+    scripts: list[Path] = []
+    for selected in native.tasks:
+        # JobConfig does not check the trial's user-agent/load-trajectory exclusion.
+        TrialConfig.model_validate({"task": selected, "agent": native.agents[0], "user_agent": native.user_agent})
+        scenario_path = _validate_task(native, selected).resolve() / USER_SIM_SCENARIO_FILENAME
+        if scenario_path.is_symlink():
+            raise HarborTranslationError("Retain regular input files instead of mutable symlink aliases")
+        script_path = scenario_path.with_name(USER_SCRIPT_FILENAME)
+        if script_path.is_symlink():
+            raise HarborTranslationError("Retain regular input files instead of mutable symlink aliases")
+        if script_path.exists():
+            if scenario_path.exists():
+                raise HarborTranslationError(
+                    f"A task holds {USER_SIM_SCENARIO_FILENAME} or {USER_SCRIPT_FILENAME}, not both"
+                )
+            from harbor_structured_user import load_script
+
+            _snapshot_input(script_path, snapshots)
+            load_script(script_path)
+            scripts.append(script_path)
+            continue
+        if not scenario_path.exists():
+            # The customer sends this task's instruction as its only message.
+            continue
+        _snapshot_input(scenario_path, snapshots)
+        scenario = load_scenario(scenario_path)
+        if scenario.task_id in scenarios:
+            raise HarborTranslationError("Selected scenarios need distinct task IDs")
+        scenarios[scenario.task_id] = scenario_path
+    if not scenarios and not scripts:
+        raise HarborTranslationError(
+            f"No selected task directory holds a {USER_SIM_SCENARIO_FILENAME} scenario or {USER_SCRIPT_FILENAME}"
+        )
+    external_inputs = _external_inputs(native)
+    _validate_acpx_input(native)
+    for path in (*scenarios.values(), *scripts, config_path, *external_inputs):
+        _snapshot_input(path, snapshots)
+    return TranslationResult(
+        scenarios=MappingProxyType(scenarios),
+        user_type="neutral",
+        run_config_path=config_path,
+        working_directory=Path.cwd().resolve(),
+        input_paths=tuple(dict.fromkeys((*scenarios.values(), *scripts, config_path, *external_inputs))),
+        input_digests=MappingProxyType(snapshots),
+    )
 
 
 def translate(scenario_path: Path, config_path: Path, output_dir: Path) -> TranslationResult:
@@ -274,7 +355,11 @@ def translate(scenario_path: Path, config_path: Path, output_dir: Path) -> Trans
     # JobConfig does not check the trial's user-agent/load-trajectory exclusion.
     TrialConfig.model_validate({"task": native.tasks[0], "agent": native.agents[0], "user_agent": native.user_agent})
     external_inputs = _external_inputs(native)
-    _validate_task(native, scenario_path, output_dir)
+    task_dir = _validate_task(native, native.tasks[0])
+    if output_dir.is_relative_to(task_dir):
+        raise HarborTranslationError("Write simulator inputs outside the target task tree")
+    if scenario_path != task_dir.resolve() / USER_SIM_SCENARIO_FILENAME:
+        raise HarborTranslationError("Use the user-sim.yaml inside the selected native task directory")
     for path in external_inputs:
         _snapshot_input(path, snapshots)
     _validate_acpx_input(native)
@@ -297,7 +382,7 @@ def translate(scenario_path: Path, config_path: Path, output_dir: Path) -> Trans
     for path in (scenario_path, config_path, *external_inputs):
         _snapshot_input(path, snapshots)
     return TranslationResult(
-        task_id=scenario.task_id,
+        scenarios=MappingProxyType({scenario.task_id: scenario_path}),
         user_type=scenario.user_type,
         run_config_path=output_dir / RUN_CONFIG_FILENAME,
         working_directory=Path.cwd().resolve(),
@@ -315,9 +400,13 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--scenario", required=True, type=Path)
     command.add_argument("--config", required=True, type=Path)
     command.add_argument("--output", required=True, type=Path)
+    commands.add_parser("check").add_argument("--config", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
-        result = translate(args.scenario, args.config, args.output)
+        if args.command == "check":
+            result = check(args.config)
+        else:
+            result = translate(args.scenario, args.config, args.output)
     except (UserSimError, ValueError, TypeError, OSError, ImportError, yaml.YAMLError) as error:
         # Native validators can include credentials and user facts in their errors.
         message = str(error) if isinstance(error, HarborTranslationError) else "Could not translate the selected inputs"

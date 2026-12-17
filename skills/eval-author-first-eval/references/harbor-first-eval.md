@@ -67,8 +67,8 @@ defer run-only settings and blockers during independent authoring and review.
 
 ## 7. Connect the agent
 
-A User-sim task uses the shared [Harbor translator](../../eval-author/references/harbor-user-simulation.md)
-to prepare native simulator inputs. It also needs a verified interactive runner.
+A suite with User-sim tasks follows [Harbor user simulation](../../eval-author/references/harbor-user-simulation.md):
+`.eval-author/run.yaml` selects the customer and still runs every task as one job. It also needs a verified interactive runner.
 Retain the User-sim design and report unmet runtime requirements instead of
 treating scenario YAML as a native job configuration or running a single-turn substitute.
 
