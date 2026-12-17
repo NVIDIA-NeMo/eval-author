@@ -293,7 +293,7 @@ external services still need the provider's version and rerun plan.
 
 ## Record controls and agent runs
 
-Run `python <eval_author_dir>/scripts/eval_author_shared/verifier_lint.py <task-dir>` with the Harbor Python environment before Harbor controls (delegates to `harbor.lint.lint_task` when installed, or falls back to strict `TaskConfig`/`Task` and ATIF `trajectory.json` checks on Harbor 0.24.0). Record each control and each agent attempt as its own invocation around the
+Run `python tools/check_harbor_tasks.py <task-dir>` with the Harbor Python environment before Harbor controls (delegates to `harbor.lint.lint_task` when installed, or falls back to strict `TaskConfig`/`Task` and ATIF `trajectory.json` checks on Harbor 0.24.0). Record each control and each agent attempt as its own invocation around the
 trusted native command. Every receipt needs fresh native output, so one job with
 several attempts can back only one receipt:
 

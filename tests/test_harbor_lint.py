@@ -19,7 +19,7 @@ if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
 import check_harbor_tasks  # noqa: E402
-from eval_author_shared.verifier_lint import discover_harbor_tasks, lint_harbor_task  # noqa: E402
+from eval_author_shared.verifier_lint import lint_harbor_task  # noqa: E402
 
 
 def _make_task(
@@ -101,10 +101,10 @@ def test_lint_harbor_task_handles_missing_harbor_package(tmp_path: Path, monkeyp
 def test_harbor_lint_cli_and_discovery(tmp_path: Path) -> None:
     good = _make_task(tmp_path / "suite" / "good")
     bad = _make_task(tmp_path / "suite" / "bad", toml='schema_version = "1.1"\nbogus = 1\n')
-    assert discover_harbor_tasks([tmp_path / "suite"]) == sorted([good.resolve(), bad.resolve()])
+    assert check_harbor_tasks.discover_harbor_tasks([tmp_path / "suite"]) == sorted([good.resolve(), bad.resolve()])
 
     ok_proc = subprocess.run(
-        [sys.executable, str(SCRIPTS / "eval_author_shared/verifier_lint.py"), str(good), "--json"],
+        [sys.executable, str(ROOT / "tools/check_harbor_tasks.py"), str(good), "--json"],
         capture_output=True,
         text=True,
         check=False,
@@ -113,7 +113,7 @@ def test_harbor_lint_cli_and_discovery(tmp_path: Path) -> None:
     assert json.loads(ok_proc.stdout)["ok"] is True
 
     fail_proc = subprocess.run(
-        [sys.executable, str(SCRIPTS / "eval_author_shared/verifier_lint.py"), str(tmp_path / "suite"), "--json"],
+        [sys.executable, str(ROOT / "tools/check_harbor_tasks.py"), str(tmp_path / "suite"), "--json"],
         capture_output=True,
         text=True,
         check=False,
