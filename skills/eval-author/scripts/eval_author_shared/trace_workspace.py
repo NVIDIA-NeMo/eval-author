@@ -41,6 +41,7 @@ from .fixture_compiler import (
 from .fixture_compiler import (
     derive_tool_call_inventory as derive_tool_call_inventory,
 )
+from .harbor_lint import lint_harbor_task
 from .mock_registration import probe_registration  # noqa: E402
 from .retry_audit import audit_retries  # noqa: E402
 
@@ -1355,11 +1356,15 @@ def _validate_task_issues(task_dir: Path) -> tuple[list[dict[str, str]], list[di
         )
         issues.append({"code": code, "path": "task", "hint": f"{message} — {hint}"})
     grammar_issues, advisories = _check_grammar_issues(task_dir)
+    harbor_issues: list[dict[str, str]] = []
+    harbor_advisories: list[dict[str, str]] = []
+    if (root / "task.toml").is_file() and not (root / "task.toml").is_symlink():
+        harbor_issues, harbor_advisories = lint_harbor_task(root, path_prefix="task/")
     try:
         _construction_context(task_dir)
     except ContractError as error:
         issues.append({"code": "construction_contract", "path": construction.PATH, "hint": str(error)})
-    return issues + grammar_issues, advisories + verifier_advisories(task_dir)
+    return issues + harbor_issues + grammar_issues, advisories + harbor_advisories + verifier_advisories(task_dir)
 
 
 def _validate_task_cmd(args: argparse.Namespace) -> dict[str, Any]:
