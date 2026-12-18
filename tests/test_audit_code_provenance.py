@@ -195,11 +195,13 @@ def test_distinguishes_verbatim_copied_routine_from_original_code(tmp_path: Path
     copied_entry, original_entry = report["traces"]
 
     # 7 non-trivial lines (comment, blank line, "pass", and "}" are trivial); old_string is ignored.
+    # SKILL.md has `def build_flange(...)` between the imports and the 5-line function body,
+    # so the longest contiguous copied block is the 5-line body.
     assert copied_entry["summary"]["non_trivial_lines"] == 7
     assert copied_entry["summary"]["matched_lines"] == 7
     assert copied_entry["summary"]["original_lines"] == 0
     assert copied_entry["summary"]["copied_line_share"] == 1.0
-    assert copied_entry["summary"]["longest_matched_block_lines"] == 7
+    assert copied_entry["summary"]["longest_matched_block_lines"] == 5
     assert copied_entry["summary"]["by_source"][0] == {
         "source": "skills/freecad/SKILL.md",
         "matched_lines": 7,
@@ -469,7 +471,7 @@ def test_supports_mlflow_gym_and_nested_list_arguments(tmp_path: Path) -> None:
     )
     assert code == 0, stderr
     nested_report = json.loads(out_nested.read_text(encoding="utf-8"))
-    assert nested_report["traces"][0]["arguments"][0]["arg_path"] == "$.files[0].content"
+    assert nested_report["traces"][0]["arguments"][0]["arg_path"] == "$[0][0].content"
     assert nested_report["traces"][0]["summary"]["matched_lines"] == 2
 
     mlflow_path = tmp_path / "mlflow.json"
@@ -601,7 +603,33 @@ def test_audit_report_renders_bound_provenance_next_to_coverage(
     data["inputs"]["code_provenance"] = "S_PROV"
     save(tmp_path, data)
 
+    # Leaving bound traces or declared agent sources unselected must fail validation.
+    with pytest.raises(content_mod.ContentError, match="Select the bound code provenance source"):
+        content_mod.load(Path("report-content.json"), tmp_path)
+
+    skill_path = tmp_path / "skills/freecad/SKILL.md"
+    data["sources"].extend(
+        [
+            {
+                "id": "S_PROV_TRACE",
+                "kind": "run",
+                "path": "report-sources/cad-run.json",
+                "sha256": hashlib.sha256(trace_path.read_bytes()).hexdigest(),
+            },
+            {
+                "id": "S_PROV_SKILL",
+                "kind": "document",
+                "path": "skills/freecad/SKILL.md",
+                "sha256": hashlib.sha256(skill_path.read_bytes()).hexdigest(),
+            },
+        ]
+    )
+    save(tmp_path, data)
+
     model = content_mod.load(Path("report-content.json"), tmp_path)
+    binding_paths = {row["path"] for row in model.result()["bindings"]}
+    assert "skills/freecad/SKILL.md" in binding_paths
+    assert "report-sources/cad-run.json" in binding_paths
     rendered, _ = renderer_mod.render(model)
     text = rendered.decode("utf-8")
 
@@ -616,8 +644,8 @@ def test_audit_report_renders_bound_provenance_next_to_coverage(
     assert "- **Code provenance JSON:** [provenance.json]" in text
 
     # Changing the bound skill file invalidates report-content validation.
-    (tmp_path / "skills/freecad/SKILL.md").write_text("# changed\n", encoding="utf-8")
-    with pytest.raises(content_mod.ContentError, match="bound source file changed"):
+    skill_path.write_text("# changed\n", encoding="utf-8")
+    with pytest.raises(content_mod.ContentError, match="Saved source bytes changed"):
         content_mod.load(Path("report-content.json"), tmp_path)
 
 
@@ -907,6 +935,22 @@ def test_report_content_enforces_repo_containment_and_measurement_coupling(
         "path": "report-sources/repo-prov.json",
         "sha256": hashlib.sha256(repo_prov.read_bytes()).hexdigest(),
     }
+    data["sources"].extend(
+        [
+            {
+                "id": "S_PROV_TRACE",
+                "kind": "run",
+                "path": "report-sources/cad-run.json",
+                "sha256": hashlib.sha256(trace_path.read_bytes()).hexdigest(),
+            },
+            {
+                "id": "S_PROV_SKILL",
+                "kind": "document",
+                "path": "skills/freecad/SKILL.md",
+                "sha256": hashlib.sha256(repo_skill.read_bytes()).hexdigest(),
+            },
+        ]
+    )
     save(repo, data)
     model = content_mod.load(Path("report-content.json"), repo)
     rendered, _ = renderer_mod.render(model)
@@ -960,12 +1004,23 @@ def test_report_content_enforces_repo_containment_and_measurement_coupling(
         str(cov_prov),
     )
     assert code == 0, stderr
-    data["sources"][-1] = {
-        "id": "S_PROV",
-        "kind": "code_provenance",
-        "path": "report-sources/cov-prov.json",
-        "sha256": hashlib.sha256(cov_prov.read_bytes()).hexdigest(),
-    }
+    data["sources"] = [row for row in data["sources"] if row["id"] != "S_PROV"]
+    data["sources"].extend(
+        [
+            {
+                "id": "S_PROV",
+                "kind": "code_provenance",
+                "path": "report-sources/cov-prov.json",
+                "sha256": hashlib.sha256(cov_prov.read_bytes()).hexdigest(),
+            },
+            {
+                "id": "S_COV",
+                "kind": "measurement",
+                "path": "report-sources/cov.json",
+                "sha256": hashlib.sha256(cov_report.read_bytes()).hexdigest(),
+            },
+        ]
+    )
     data["inputs"]["measurement"] = None
     save(repo, data)
     with pytest.raises(content_mod.ContentError, match="inputs.measurement must select it"):
@@ -1095,3 +1150,164 @@ def test_handles_string_inputs_label_disambiguation_oversized_and_error_paths(
     assert code == 2
     assert stderr == ""
     assert res["error_type"] == "environment"
+
+
+def test_longest_block_requires_adjacent_in_order_source_lines(tmp_path: Path) -> None:
+    skill = tmp_path / "skills/block.py"
+    skill.parent.mkdir(parents=True)
+    skill.write_text(
+        "# header\nalpha_step = compute_alpha(1)\nbeta_step = compute_beta(2)\ngamma_step = compute_gamma(3)\n",
+        encoding="utf-8",
+    )
+
+    repeated_trace = _write_atif(
+        tmp_path / "repeated.json",
+        session_id="run-repeat",
+        tool_calls=[
+            {
+                "tool_call_id": "tc-1",
+                "function_name": "run",
+                "arguments": {"code": "alpha_step = compute_alpha(1)\n" * 5},
+            }
+        ],
+    )
+    reversed_trace = _write_atif(
+        tmp_path / "reversed.json",
+        session_id="run-reverse",
+        tool_calls=[
+            {
+                "tool_call_id": "tc-1",
+                "function_name": "run",
+                "arguments": {
+                    "code": "gamma_step = compute_gamma(3)\nbeta_step = compute_beta(2)\nalpha_step = compute_alpha(1)\n"
+                },
+            }
+        ],
+    )
+    forward_trace = _write_atif(
+        tmp_path / "forward.json",
+        session_id="run-forward",
+        tool_calls=[
+            {
+                "tool_call_id": "tc-1",
+                "function_name": "run",
+                "arguments": {
+                    "code": "alpha_step = compute_alpha(1)\nbeta_step = compute_beta(2)\ngamma_step = compute_gamma(3)\n"
+                },
+            }
+        ],
+    )
+
+    out = tmp_path / "block-prov.json"
+    code, _, stderr = _run_json_script(
+        PROVENANCE_SCRIPT,
+        "--trace",
+        str(repeated_trace),
+        "--trace",
+        str(reversed_trace),
+        "--trace",
+        str(forward_trace),
+        "--source",
+        str(skill),
+        "--root",
+        str(tmp_path),
+        "--out",
+        str(out),
+    )
+    assert code == 0, stderr
+    report = json.loads(out.read_text(encoding="utf-8"))
+    by_run = {entry["subject"]["run_id"]: entry["summary"]["longest_matched_block_lines"] for entry in report["traces"]}
+    assert by_run == {"run-repeat": 1, "run-reverse": 1, "run-forward": 3}
+
+
+def test_review_regressions_argv_symlinks_arg_path_newlines_limits_and_rounding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(AUDIT_SCRIPTS))
+    prov_mod = importlib.import_module("code_provenance")
+    trace_loading_path = ROOT / "skills/eval-author/scripts/trace_loading.py"
+    trace_loading_mod = prov_mod.load_module("test_eval_author_trace_loading", trace_loading_path)
+    assert prov_mod.MAX_TRACE_BYTES == trace_loading_mod.MAX_RECORD_BYTES
+
+    # Form feed does not shift line numbering or total_lines.
+    src_dir = tmp_path / "skills"
+    src_dir.mkdir()
+    src = src_dir / "helper.py"
+    src.write_text(
+        "alpha_value = compute(1)\nbeta_value = compute(2)\n\x0cgamma_value = compute(3)\ndelta_value = compute(4)\n",
+        encoding="utf-8",
+    )
+    # Symlinked file and directory inside a directory source emit skipped_symlink_source warnings.
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    outside_file = outside / "secret.py"
+    outside_file.write_text("secret_value = compute(9)\n", encoding="utf-8")
+    (src_dir / "linked.py").symlink_to(outside_file)
+    (src_dir / "linked_dir").symlink_to(outside)
+
+    trace = _write_atif(
+        tmp_path / "argv_and_keys.json",
+        session_id="run-reg",
+        tool_calls=[
+            {
+                "tool_call_id": "tc-1",
+                "function_name": "bash",
+                "arguments": {"command": ["bash", "-lc", "alpha_value = compute(1)\nbeta_value = compute(2)\n"]},
+            },
+            {
+                "tool_call_id": "tc-2",
+                "function_name": "write",
+                "arguments": {"files": {"/home/u/.ssh/SECRETKEYNAME": {"content": "delta_value = compute(4)\n"}}},
+            },
+        ],
+    )
+    out = tmp_path / "reg-prov.json"
+    code, _, stderr = _run_json_script(
+        PROVENANCE_SCRIPT,
+        "--trace",
+        str(trace),
+        "--source",
+        str(src_dir),
+        "--root",
+        str(tmp_path),
+        "--out",
+        str(out),
+    )
+    assert code == 0, stderr
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["sources"][0]["total_lines"] == 4
+    args_by_tool = {item["tool"]: item for item in report["traces"][0]["arguments"]}
+    assert args_by_tool["bash"]["matched_lines"] == 2
+    assert "SECRETKEYNAME" not in args_by_tool["write"]["arg_path"]
+    assert args_by_tool["write"]["arg_path"] == "$[0][0].content"
+    assert args_by_tool["write"]["matched_sources"][0]["source_line_numbers"] == [4]
+    symlink_warnings = [w for w in report["warnings"] if w["kind"] == "skipped_symlink_source"]
+    assert {w["path"] for w in symlink_warnings} == {"skills/linked.py", "skills/linked_dir"}
+
+    # --trace in Harbor layout rejects symlinked result.json.
+    trial_dir = tmp_path / "harbor-trial"
+    harbor_trace = _write_atif(
+        trial_dir / "agent/trajectory.json",
+        session_id="run-harbor",
+        tool_calls=[
+            {"tool_call_id": "tc-1", "function_name": "run", "arguments": {"code": "alpha_value = compute(1)\n"}}
+        ],
+    )
+    outside_result = outside / "result.json"
+    outside_result.write_text('{"task_name": "LEAKED_FROM_OUTSIDE", "trial_name": "t1"}', encoding="utf-8")
+    (trial_dir / "result.json").symlink_to(outside_result)
+    code, res, _ = _run_json_script(
+        PROVENANCE_SCRIPT,
+        "--trace",
+        str(harbor_trace),
+        "--source",
+        str(src),
+        "--out",
+        str(tmp_path / "harbor-out.json"),
+    )
+    assert code == 1
+    assert "symlink" in res["error"]
+
+    # positiveShare accepts matched_line_share == 0.0 when a positive match rounds to zero.
+    report["summary"]["by_source"][0]["matched_line_share"] = 0.0
+    prov_mod._validate_report(report)

@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import copy
 import hashlib
-import importlib.util
 import json
 import os
 import re
@@ -25,24 +24,14 @@ if TYPE_CHECKING:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _schema import AuditEnvironmentError  # noqa: E402
+from _schema import AuditEnvironmentError, decode_json_object, load_module  # noqa: E402
 from _values import EVIDENCE_CLASS_ORDER, optional_string  # noqa: E402
 from measurements.trace_tools import iter_tool_spans  # noqa: E402
 
 
 def _load_sibling(module_name: str, filename: str) -> Any:
     """Load an audit_spec sibling by path so other skills' measure.py or report.py cannot shadow it."""
-    path = Path(__file__).with_name(filename).resolve()
-    existing = sys.modules.get(module_name)
-    if existing is not None and existing.__file__ is not None and Path(existing.__file__).resolve() == path:
-        return existing
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    if spec is None or spec.loader is None:
-        raise AuditEnvironmentError(f"cannot load sibling audit module: {path}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
-    return module
+    return load_module(module_name, Path(__file__).with_name(filename), error_cls=AuditEnvironmentError)
 
 
 def _measure_module() -> Any:
@@ -76,15 +65,27 @@ DEFAULT_ARG_KEYS: tuple[str, ...] = (
     "script",
     "source",
 )
+
+
+def _shared_max_trace_bytes() -> int:
+    loader_path = Path(__file__).resolve().parents[3] / "eval-author" / "scripts" / "trace_loading.py"
+    if loader_path.is_file():
+        return int(
+            load_module("eval_author_trace_loading", loader_path, error_cls=AuditEnvironmentError).MAX_RECORD_BYTES
+        )
+    return 128 * 1024 * 1024
+
+
 DEFAULT_MIN_LINE_CHARS = 8
 MAX_SOURCE_BYTES = 1_048_576
 MAX_REPORT_BYTES = 8_000_000
-MAX_TRACE_BYTES = 16_000_000
+MAX_TRACE_BYTES = _shared_max_trace_bytes()
 MAX_SOURCE_FILES = 1_000
 IGNORED_SOURCE_DIRS = frozenset({".git", "__pycache__"})
 
 # Match common line-comment markers without skipping C preprocessor directives (#include, #define).
 COMMENT_PREFIX = re.compile(r"^(?:#(?:\s|$|#)|//|/\*|\*/|--(?:\s|$))")
+NEWLINE_RE = re.compile(r"\r\n|\r|\n")
 
 
 class ProvenanceInputError(ValueError):
@@ -121,6 +122,7 @@ class SourceFile:
     total_lines: int
     non_trivial_lines: int
     indexed_lines: dict[str, tuple[int, ...]]
+    indexed_non_trivial: dict[str, tuple[int, ...]]
 
     def to_json(self) -> JsonObject:
         return {
@@ -277,25 +279,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _decode_json_object(raw: bytes, *, label: str) -> JsonObject:
-    def reject_duplicates(entries: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key, value in entries:
-            if key in result:
-                raise ProvenanceInputError(f"duplicate JSON key {key!r} in {label}")
-            result[key] = value
-        return result
-
-    def reject_constants(value: str) -> Any:
-        raise ProvenanceInputError(f"nonfinite JSON value {value!r} in {label}")
-
-    try:
-        text = raw.decode("utf-8")
-        value = json.loads(text, object_pairs_hook=reject_duplicates, parse_constant=reject_constants)
-    except (UnicodeError, json.JSONDecodeError) as exc:
-        raise ProvenanceInputError(f"could not decode {label}: {exc}") from exc
-    if not isinstance(value, dict):
-        raise ProvenanceInputError(f"{label} must be a JSON object")
-    return value
+    return decode_json_object(raw, label=label, error_cls=ProvenanceInputError)
 
 
 def _check_no_symlinks(path: Path, *, base: Path | None = None, label: str = "path") -> Path:
@@ -406,17 +390,36 @@ def _is_non_trivial(stripped: str, *, min_line_chars: int) -> bool:
     return any(ch.isalnum() for ch in stripped)
 
 
-def _index_source_text(text: str, *, min_line_chars: int) -> tuple[int, int, dict[str, tuple[int, ...]]]:
-    lines = text.splitlines()
+def _split_newlines(text: str) -> list[str]:
+    """Split text on CR, LF, and CRLF only so line numbers match editors and wc -l."""
+    if not text:
+        return []
+    parts = NEWLINE_RE.split(text)
+    if parts and parts[-1] == "":
+        parts.pop()
+    return parts
+
+
+def _index_source_text(
+    text: str, *, min_line_chars: int
+) -> tuple[int, int, dict[str, tuple[int, ...]], dict[str, tuple[int, ...]]]:
+    lines = _split_newlines(text)
     indexed: dict[str, list[int]] = {}
+    indexed_nt: dict[str, list[int]] = {}
     non_trivial = 0
     for line_no, raw_line in enumerate(lines, 1):
         stripped = raw_line.strip()
         if not _is_non_trivial(stripped, min_line_chars=min_line_chars):
             continue
-        non_trivial += 1
         indexed.setdefault(stripped, []).append(line_no)
-    return len(lines), non_trivial, {line: tuple(numbers) for line, numbers in indexed.items()}
+        indexed_nt.setdefault(stripped, []).append(non_trivial)
+        non_trivial += 1
+    return (
+        len(lines),
+        non_trivial,
+        {line: tuple(numbers) for line, numbers in indexed.items()},
+        {line: tuple(indices) for line, indices in indexed_nt.items()},
+    )
 
 
 def _source_label(file_path: Path, *, root: Path, source_arg: Path) -> str:
@@ -437,6 +440,8 @@ def _source_label(file_path: Path, *, root: Path, source_arg: Path) -> str:
 
 def _warning_path_label(raw_path: Path, *, root: Path, fallback: str) -> str:
     try:
+        if raw_path.is_symlink():
+            return (raw_path.parent.resolve() / raw_path.name).relative_to(root).as_posix()
         return raw_path.resolve().relative_to(root).as_posix()
     except (OSError, ValueError):
         return raw_path.name or fallback
@@ -511,13 +516,33 @@ def _collect_sources(
             )
 
         for current, dirs, names in os.walk(resolved_arg, followlinks=False, onerror=_on_walk_error):
-            dirs[:] = sorted(
-                name for name in dirs if name not in IGNORED_SOURCE_DIRS and not (Path(current) / name).is_symlink()
-            )
             base = Path(current)
+            kept_dirs: list[str] = []
+            for name in sorted(dirs):
+                if name in IGNORED_SOURCE_DIRS:
+                    continue
+                dir_entry = base / name
+                if dir_entry.is_symlink():
+                    warnings.append(
+                        {
+                            "kind": "skipped_symlink_source",
+                            "path": _warning_path_label(dir_entry, root=root, fallback=name),
+                            "message": "skipped symlinked source directory",
+                        }
+                    )
+                    continue
+                kept_dirs.append(name)
+            dirs[:] = kept_dirs
             for name in sorted(names):
                 entry = base / name
                 if entry.is_symlink():
+                    warnings.append(
+                        {
+                            "kind": "skipped_symlink_source",
+                            "path": _warning_path_label(entry, root=root, fallback=name),
+                            "message": "skipped symlinked source file",
+                        }
+                    )
                     continue
                 try:
                     st = os.lstat(entry)
@@ -631,7 +656,7 @@ def _load_source_file(
         warnings.append({"kind": "skipped_binary_source", "path": label, "message": "skipped non-UTF-8 source file"})
         return None
 
-    total_lines, non_trivial_lines, indexed = _index_source_text(text, min_line_chars=min_line_chars)
+    total_lines, non_trivial_lines, indexed, indexed_nt = _index_source_text(text, min_line_chars=min_line_chars)
     return SourceFile(
         label=label,
         path=resolved,
@@ -639,6 +664,7 @@ def _load_source_file(
         total_lines=total_lines,
         non_trivial_lines=non_trivial_lines,
         indexed_lines=indexed,
+        indexed_non_trivial=indexed_nt,
     )
 
 
@@ -675,6 +701,11 @@ def _resolve_targets(args: argparse.Namespace) -> tuple[list[TraceTarget], JsonO
         if resolved_trace in seen_traces:
             raise ProvenanceInputError(f"duplicate trace input: {trace_path}")
         seen_traces.add(resolved_trace)
+        if resolved_trace.parent.name == "agent" and resolved_trace.name == "trajectory.json":
+            trial_root = resolved_trace.parent.parent
+            result_path = trial_root / "result.json"
+            if result_path.exists() or result_path.is_symlink():
+                _check_no_symlinks(result_path, base=trial_root, label="trial result")
         pending = audit_measure._subject_from_trace(resolved_trace, task_id=args.task_id, run_id=args.run_id)
         targets.append(
             TraceTarget(
@@ -800,28 +831,37 @@ def _targets_from_coverage_report(
     return targets, coverage_binding
 
 
-def _build_source_index(sources: list[SourceFile]) -> dict[str, dict[str, tuple[int, ...]]]:
-    index: dict[str, dict[str, tuple[int, ...]]] = {}
+def _build_source_index(
+    sources: list[SourceFile],
+) -> dict[str, dict[str, tuple[tuple[int, ...], tuple[int, ...]]]]:
+    index: dict[str, dict[str, tuple[tuple[int, ...], tuple[int, ...]]]] = {}
     for source in sources:
         for line, line_numbers in source.indexed_lines.items():
-            index.setdefault(line, {})[source.label] = line_numbers
+            index.setdefault(line, {})[source.label] = (line_numbers, source.indexed_non_trivial[line])
     return index
 
 
 def _extract_code_strings(value: Any, *, arg_keys: frozenset[str], path: str) -> list[tuple[str, str]]:
     extracted: list[tuple[str, str]] = []
     if isinstance(value, dict):
-        for key in sorted(value):
+        for index, key in enumerate(sorted(value)):
             item = value[key]
-            child_path = f"{path}.{key}"
             if key in arg_keys:
+                child_path = f"{path}.{key}"
                 if isinstance(item, str):
                     extracted.append((child_path, item))
                     continue
                 if isinstance(item, list) and item and all(isinstance(part, str) for part in item):
-                    joined = "".join(item) if any(part.endswith("\n") for part in item) else "\n".join(item)
+                    joined = (
+                        "".join(item)
+                        if len(item) > 1 and all(part.endswith("\n") for part in item[:-1])
+                        else "\n".join(item)
+                    )
                     extracted.append((child_path, joined))
                     continue
+            else:
+                # Keep trace-controlled dict keys out of content-free arg_path strings.
+                child_path = f"{path}[{index}]"
             if isinstance(item, (dict, list)):
                 extracted.extend(_extract_code_strings(item, arg_keys=arg_keys, path=child_path))
     elif isinstance(value, list):
@@ -897,16 +937,16 @@ def _positive_share(numerator: int, denominator: int) -> float:
 def _probe_argument(
     argument: ExtractedArgument,
     *,
-    source_index: dict[str, dict[str, tuple[int, ...]]],
+    source_index: dict[str, dict[str, tuple[tuple[int, ...], tuple[int, ...]]]],
     min_line_chars: int,
 ) -> tuple[JsonObject, dict[str, int]]:
-    raw_lines = argument.text.splitlines()
+    raw_lines = _split_newlines(argument.text)
     total_lines = len(raw_lines)
     non_trivial_lines = 0
     matched_lines = 0
     per_source_counts: dict[str, int] = {}
     per_source_line_numbers: dict[str, set[int]] = {}
-    active_runs: dict[str, int] = {}
+    active_runs: dict[str, dict[int, int]] = {}
     longest_block = 0
 
     for raw_line in raw_lines:
@@ -919,14 +959,18 @@ def _probe_argument(
             active_runs = {}
             continue
         matched_lines += 1
-        next_runs: dict[str, int] = {}
-        for source_label, source_lines in hits.items():
+        next_runs: dict[str, dict[int, int]] = {}
+        for source_label, (source_lines, nt_indices) in hits.items():
             per_source_counts[source_label] = per_source_counts.get(source_label, 0) + 1
             per_source_line_numbers.setdefault(source_label, set()).update(source_lines)
-            run_len = active_runs.get(source_label, 0) + 1
-            next_runs[source_label] = run_len
-            if run_len > longest_block:
-                longest_block = run_len
+            prev_for_source = active_runs.get(source_label, {})
+            next_for_source: dict[int, int] = {}
+            for nt_idx in nt_indices:
+                run_len = prev_for_source.get(nt_idx - 1, 0) + 1
+                next_for_source[nt_idx] = run_len
+                if run_len > longest_block:
+                    longest_block = run_len
+            next_runs[source_label] = next_for_source
         active_runs = next_runs
 
     matched_sources = [
@@ -963,7 +1007,7 @@ def probe_trace(
     *,
     subject_json: JsonObject,
     trace_sha256: str,
-    source_index: dict[str, dict[str, tuple[int, ...]]],
+    source_index: dict[str, dict[str, tuple[tuple[int, ...], tuple[int, ...]]]],
     config: ProbeConfig,
 ) -> tuple[JsonObject, dict[str, int]]:
     """Compute per-trace provenance evidence against indexed declared sources."""

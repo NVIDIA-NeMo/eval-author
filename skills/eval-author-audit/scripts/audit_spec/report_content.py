@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import re
 import sys
@@ -17,7 +16,12 @@ if TYPE_CHECKING:
     from provenance import Assessment
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _schema import load_audit_spec, validate_audit_spec  # noqa: E402
+from _schema import (  # noqa: E402
+    decode_json_object,
+    load_audit_spec,
+    load_module,
+    validate_audit_spec,
+)
 
 VERSION = 1
 FINDING_REFERENCE = re.compile(r"\{(F[1-9][0-9]*)\}")
@@ -44,19 +48,6 @@ def is_published_path(path: str) -> bool:
 
 def issue(path: str, rule: str, fix: str) -> dict:
     return {"field": path, "rule": rule, "fix": fix}
-
-
-def load_module(name: str, path: Path):
-    existing = sys.modules.get(name)
-    if existing is not None and existing.__file__ is not None and Path(existing.__file__).resolve() == path.resolve():
-        return existing
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise ValueError(f"Cannot load bundled module: {path}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def core_scripts() -> Path:
@@ -107,21 +98,7 @@ def sha(data: bytes) -> str:
 
 
 def decode(data: bytes) -> dict:
-    def pairs(entries):
-        result = {}
-        for key, value in entries:
-            if key in result:
-                raise ValueError(f"Duplicate JSON key: {key}")
-            result[key] = value
-        return result
-
-    def constant(value):
-        raise ValueError(f"Nonfinite JSON value: {value}")
-
-    value = json.loads(data, object_pairs_hook=pairs, parse_constant=constant)
-    if not isinstance(value, dict):
-        raise ValueError("Expected a JSON object")
-    return value
+    return decode_json_object(data, label="JSON", error_cls=ValueError)
 
 
 def shape_errors(content: dict) -> list[dict]:
@@ -368,26 +345,29 @@ def _code_provenance(model: Content, identifier: str):
     artifacts = binding.get("artifacts", {})
     report_parent = path.parent
 
-    def check_repo_local(original: str) -> Path:
+    def check_selected(original: str) -> Path:
         resolved = module._resolve_mapped_artifact(
             original, base=report_parent, artifacts=artifacts, label="bound provenance artifact"
         )
         if not resolved.is_relative_to(model.repo):
             raise ValueError("Code provenance artifacts must stay inside the repository")
-        return local(model.repo, resolved.relative_to(model.repo).as_posix())
+        checked = local(model.repo, resolved.relative_to(model.repo).as_posix())
+        if checked not in model.paths.values():
+            raise ValueError(f"Select the bound code provenance source before reading it: {checked}")
+        return checked
 
     for mapped_key in artifacts:
-        check_repo_local(mapped_key)
+        check_selected(mapped_key)
     for entry in binding["sources"] + report["sources"]:
-        check_repo_local(entry["path"])
+        check_selected(entry["path"])
     for entry in binding["traces"]:
-        check_repo_local(entry["path"])
+        check_selected(entry["path"])
     for entry in report["traces"]:
-        check_repo_local(entry["subject"]["trace"])
+        check_selected(entry["subject"]["trace"])
     if "coverage_report" in binding:
-        check_repo_local(binding["coverage_report"]["path"])
+        check_selected(binding["coverage_report"]["path"])
     if "coverage_report" in report:
-        resolved_cov = check_repo_local(report["coverage_report"]["path"])
+        resolved_cov = check_selected(report["coverage_report"]["path"])
         if model.aggregate is None:
             raise ValueError("Code provenance report binds a coverage report, so inputs.measurement must select it")
         if resolved_cov != model.source(model.data["inputs"]["measurement"]):

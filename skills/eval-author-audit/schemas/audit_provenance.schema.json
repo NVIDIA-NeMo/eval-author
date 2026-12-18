@@ -78,7 +78,7 @@
     },
     "positiveShare": {
       "type": "number",
-      "exclusiveMinimum": 0,
+      "minimum": 0,
       "maximum": 1
     },
     "config": {
@@ -178,6 +178,7 @@
           "enum": [
             "skipped_binary_source",
             "skipped_oversized_source",
+            "skipped_symlink_source",
             "skipped_unreadable_source",
             "source_file_limit_reached"
           ]
