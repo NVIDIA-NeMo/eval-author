@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import os
+import tomllib
 from pathlib import Path
 
 from .runtime_assets import ASSETS
@@ -27,12 +29,9 @@ def uses_submission_capture(task_dir: Path) -> bool:
     root = task_dir / "task/tests"
     helper = root / "review_runtime.py"
 
-    def unsafe(path: Path) -> bool:
-        return any(
-            (task_dir / part).is_symlink() for part in (path.relative_to(task_dir), *path.relative_to(task_dir).parents)
-        )
-
-    if unsafe(helper):
+    if any(
+        (task_dir / part).is_symlink() for part in (helper.relative_to(task_dir), *helper.relative_to(task_dir).parents)
+    ):
         raise ValueError("submission capture helper uses an internal symlink")
     if not helper.exists():
         return False
@@ -46,7 +45,10 @@ def uses_submission_capture(task_dir: Path) -> bool:
         for index, path in enumerate(root.rglob("*")):
             if index >= MAX_ENTRIES:
                 raise ValueError("submission capture scan exceeds entry limit")
-            if unsafe(path):
+            if any(
+                (task_dir / part).is_symlink()
+                for part in (path.relative_to(task_dir), *path.relative_to(task_dir).parents)
+            ):
                 raise ValueError("submission capture scan encounters an internal symlink")
             if path.suffix != ".py":
                 continue
@@ -202,3 +204,118 @@ def verifier_advisories(task_dir: Path) -> list[dict[str, str]]:
         except OSError:
             incomplete(directory, "directory or file could not be read")
     return findings
+
+
+def lint_harbor_task(
+    task_dir: Path,
+    *,
+    disable_verification: bool = False,
+    require_harbor: bool = False,
+    path_prefix: str = "",
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Lint a Harbor task directory, using ``harbor.lint`` when installed or 0.24.0 fallback."""
+    found: list[tuple[str, str, str]] = []
+    prefix = path_prefix.rstrip("/")
+    root_label = prefix or "."
+    toml_label = f"{prefix}/task.toml" if prefix else "task.toml"
+    if task_dir.is_symlink() or not task_dir.is_dir():
+        return [{"code": "harbor_task_error", "path": root_label, "hint": f"Not a directory: {task_dir}"}], []
+    toml_path = task_dir / "task.toml"
+    if toml_path.is_symlink() or not toml_path.is_file():
+        return [{"code": "harbor_task_error", "path": toml_label, "hint": "Missing regular task.toml."}], []
+    try:
+        config_data = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        return [{"code": "harbor_task_schema", "path": toml_label, "hint": f"Invalid UTF-8 TOML: {error}"}], []
+    try:
+        task_config_model = importlib.import_module("harbor.models.task.config").TaskConfig
+        task_model = importlib.import_module("harbor.models.task.task").Task
+        trajectory_validator_cls = importlib.import_module("harbor.utils.trajectory_validator").TrajectoryValidator
+    except ImportError as error:
+        item = {
+            "code": "harbor_runtime_unavailable",
+            "path": toml_label,
+            "hint": f"Harbor Python package is not installed ({error}); run with the Harbor Python environment.",
+        }
+        return ([item], []) if require_harbor else ([], [item])
+    native_lint = lint_models = default_rules = None
+    try:
+        native_lint = importlib.import_module("harbor.lint")
+        lint_models = importlib.import_module("harbor.lint.models")
+        try:
+            default_rules = importlib.import_module("harbor.lint.builtin").DEFAULT_RULES
+        except (ImportError, AttributeError):
+            default_rules = getattr(lint_models, "DEFAULT_RULES", None)
+    except ImportError:
+        lint_models = None
+    resolved_root = task_dir.resolve()
+    if native_lint is not None and lint_models is not None:
+        selected = set(default_rules if default_rules is not None else lint_models.LintRule)
+        if disable_verification:
+            selected.discard(lint_models.LintRule.INVALID_TASK_FILES)
+        try:
+            meta = config_data.get("metadata")
+            harbor_meta = meta.get("harbor") if isinstance(meta, dict) else None
+            task_lint_cfg = harbor_meta.get("lint") if isinstance(harbor_meta, dict) else None
+            if isinstance(task_lint_cfg, dict) and task_lint_cfg:
+                selected = lint_models.LintConfig.model_validate(task_lint_cfg).apply(selected)
+        except Exception as error:
+            found.append(("harbor_task_schema", toml_label, f"Invalid metadata.harbor.lint config: {error}"))
+        for finding in native_lint.lint_task(resolved_root, selected_rules=selected):
+            fp = Path(finding.path)
+            rel = fp.relative_to(resolved_root).as_posix() if fp.is_relative_to(resolved_root) else finding.path
+            path_label = f"{prefix}/{rel}" if prefix and rel else (prefix or rel or ".")
+            loc = f" (line {finding.line})" if finding.line else ""
+            found.append((f"harbor_lint:{finding.rule}", path_label, f"{finding.message}{loc}"))
+    else:
+        schema_ok = True
+        try:
+            task_config_model.model_validate(config_data, extra="forbid")
+        except Exception as error:
+            schema_ok = False
+            errors_fn = getattr(error, "errors", None)
+            raw_errors = errors_fn(include_url=False, include_input=False) if callable(errors_fn) else None
+            details = (
+                [
+                    f"{'.'.join(str(p) for p in item.get('loc', ())) or 'task.toml'}: "
+                    f"{item.get('msg', 'validation error')}"
+                    if isinstance(item, dict)
+                    else str(item)
+                    for item in raw_errors
+                ]
+                if isinstance(raw_errors, list) and raw_errors
+                else [str(error)]
+            )
+            for detail in details:
+                found.append(("harbor_task_schema", toml_label, f"Harbor TaskConfig validation failed: {detail}"))
+        if schema_ok:
+            try:
+                task_model(task_dir, disable_verification=disable_verification)
+            except Exception as error:
+                found.append(("harbor_task_error", root_label, f"Harbor Task validation failed: {error}"))
+    traj_candidates = [task_dir / "trajectory.json"]
+    steps = config_data.get("steps")
+    for step in steps if isinstance(steps, list) else ():
+        name = step.get("name") if isinstance(step, dict) else None
+        if isinstance(name, str) and name and "/" not in name and "\\" not in name and name not in {".", ".."}:
+            traj_candidates.append(task_dir / "steps" / name / "trajectory.json")
+    for traj_path in traj_candidates:
+        if not (traj_path.exists() or traj_path.is_symlink()) or not traj_path.is_relative_to(task_dir):
+            continue
+        rel = traj_path.relative_to(task_dir).as_posix()
+        traj_label = f"{prefix}/{rel}" if prefix else rel
+        if traj_path.is_symlink() or not traj_path.is_file() or not traj_path.resolve().is_relative_to(resolved_root):
+            found.append(
+                ("harbor_trajectory_schema", traj_label, "trajectory.json must be a regular file in task dir.")
+            )
+            continue
+        validator = trajectory_validator_cls()
+        try:
+            valid = validator.validate(traj_path)
+        except (OSError, UnicodeDecodeError) as error:
+            found.append(("harbor_trajectory_schema", traj_label, f"ATIF trajectory could not be read: {error}"))
+            continue
+        if not valid:
+            for detail in validator.errors:
+                found.append(("harbor_trajectory_schema", traj_label, f"ATIF trajectory validation failed: {detail}"))
+    return [{"code": code, "path": path, "hint": hint} for code, path, hint in found], []

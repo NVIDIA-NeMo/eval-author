@@ -303,7 +303,15 @@ def prepare(
         except ImportError as exc:
             raise EvidenceError("Harbor preparation needs the Harbor Python runtime used for execution") from exc
 
-        manifest["harbor_task_checksum"] = Task(task.resolve()).checksum
+        resolved_task = task.resolve()
+        manifest["harbor_task_checksum"] = Task(resolved_task).checksum
+        if (resolved_task / "task.toml").is_file():
+            from .verifier_lint import lint_harbor_task
+
+            harbor_issues, _ = lint_harbor_task(resolved_task, require_harbor=True)
+            if harbor_issues:
+                details = "; ".join(f"{issue['path']}: {issue['hint']}" for issue in harbor_issues)
+                raise EvidenceError(f"Harbor task lint failed: {details}")
         manifest.update({key: digests[key] for key in _TESTS_SPLIT})
         if previous_revision is not None:
             manifest["previous_revision"] = previous_revision

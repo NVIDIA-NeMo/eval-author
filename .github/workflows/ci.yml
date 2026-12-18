@@ -177,6 +177,9 @@ jobs:
       - name: Check runtime policy
         run: uv run --locked python tools/check_runtime_policy.py
 
+      - name: Check Harbor tasks
+        run: uv run --locked python tools/check_harbor_tasks.py
+
       - name: Check copyright headers
         run: uv run --locked python tools/check_copyright_headers.py
 
