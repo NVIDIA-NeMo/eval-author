@@ -282,6 +282,7 @@ class ControlResult:
     run: str
     credit: list[tuple[float, float]]
     private_access: bool | None
+    pointers: list[str]
 
 
 def control_result(native: dict, checks: list[dict], run: str) -> ControlResult:
@@ -292,7 +293,15 @@ def control_result(native: dict, checks: list[dict], run: str) -> ControlResult:
     ) == "ok":
         if native.get("private_read") in ("allowed", "denied"):
             access = native["private_read"] == "allowed"
-    return ControlResult(run, control_credit(native, checks), access)
+    return ControlResult(
+        run, control_credit(native, checks), access, [c["pointer"] for c in checks if _reward(c["pointer"])]
+    )
+
+
+def _reward(path: str) -> bool:
+    return path in {"/reward", "/score", "/credit", "/cheat_credit"} or bool(
+        re.fullmatch(r"/verifier_result/rewards/[^/]+", path)
+    )
 
 
 def control_credit(native: dict[str, Any], checks: list[dict[str, Any]]) -> list[tuple[float, float]]:
@@ -300,9 +309,7 @@ def control_credit(native: dict[str, Any], checks: list[dict[str, Any]]) -> list
     credits: list[tuple[float, float]] = []
     for check in checks:
         path = check["pointer"]
-        if path not in {"/reward", "/score", "/credit", "/cheat_credit"} and not re.fullmatch(
-            r"/verifier_result/rewards/[^/]+", path
-        ):
+        if not _reward(path):
             continue
         actual = task_evidence.pointer(native, path)
         lower = check.get("equals", check.get("min"))

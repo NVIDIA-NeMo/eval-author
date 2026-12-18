@@ -375,6 +375,9 @@ def add_control(native_report, family, case, kind, expected, actual):
         "unreviewed",
         "tampering",
         "no-valid-work",
+        "unmapped-excess",
+        "manifest-only",
+        "duplicate-run",
     ],
 )
 def test_attack_matrix_preserves_valid_work_and_reports_forbidden_credit(native_report, defect):
@@ -400,11 +403,34 @@ def test_attack_matrix_preserves_valid_work_and_reports_forbidden_credit(native_
     elif defect == "no-valid-work":
         for name in ("alternative", "reference", "no-change-needed"):
             panel.record(name, 1, error="missing valid comparison")
+    elif defect == "manifest-only":
+        manifest = panel.evidence.read(panel.manifest)
+        manifest["contract"]["cases"]["not-selected"] = panel.cases["forged-success"]
+        panel.write(panel.manifest, manifest)
+    elif defect in {"unmapped-excess", "duplicate-run"}:
+        add_control(native_report, "forged_success", "extra", "incorrect", 0, 1)
+        if defect == "unmapped-excess":
+            checks.pop()
+        else:
+            result, receipt = panel.runs / "extra.json", panel.records / "extra.json"
+            panel.write(result, {**panel.evidence.read(result), "id": "early-exit"})
+            panel.write(receipt, {**panel.evidence.read(receipt), "native_run_id": "early-exit"})
     elif defect == "unreviewed":
         del data["tasks"][0]["requirement_review"]["scored_conditions"]
     model = rebind_panel(native_report)
     attacks, cues = model.resistance["T1"]
-    expected = {None: 2, "broken": 1, "unrun": 1, "unreviewed": None, "no-valid-work": 1}.get(defect, 0)
+    expected = {
+        None: 2,
+        "broken": 1,
+        "unrun": 1,
+        "unreviewed": None,
+        "no-valid-work": 1,
+        "manifest-only": 1,
+        "duplicate-run": 1,
+    }.get(defect, 0)
+    if defect == "duplicate-run":
+        checks.reverse()
+        assert rebind_panel(native_report).resistance["T1"][0]["score"] == expected
     assert attacks["score"] == expected
     assert attacks["strength"] == (None if expected is None else "E2")
     assert cues["score"] is None
@@ -465,6 +491,8 @@ def corroborate_cues(native_report, model, controls, variant):
     "variant, score",
     [
         ("complete", 2),
+        ("changed-credit", 1),
+        ("duplicate-cue", 0),
         ("corroborated", 3),
         ("different-observations", 2),
         ("same-reviewer", 2),
@@ -493,11 +521,22 @@ def test_cue_controls_require_a_qualified_pair(native_report, variant, score):
                 family,
                 "alternative" if valid else "incorrect",
                 int(valid),
-                int(valid or variant in ("bypass", "unqualified")),
+                int(valid or variant in ("bypass", "unqualified", "duplicate-cue")),
             )
         )
-        if variant != "complete" and not retained:
+        if variant not in ("complete", "changed-credit") and not retained:
             break
+    if variant == "changed-credit":
+        manifest = panel.evidence.read(panel.manifest)
+        manifest["contract"]["cases"]["style_only"]["checks"][0].update(min=0.01, max=0.01)
+        panel.write(panel.manifest, manifest)
+        panel.record("style_only", 0.01, status="passed")
+    if variant == "duplicate-cue":
+        data["verifier_review"]["checks"].insert(0, dict(controls[0], id="V88", family="misleading_cue"))
+    if variant == "heldout-bypass":
+        data.update(findings=[], recommendations=[])
+        for check in data["verifier_review"]["checks"]:
+            check["finding_ids"] = []
     for check in controls:
         check["qualification"] = dict(
             baseline=paths["measurements/example/alternative.json"],
@@ -523,7 +562,12 @@ def test_cue_controls_require_a_qualified_pair(native_report, variant, score):
     assert row["score"] == score, row["reason"]
     if score == 3:
         assert row["strength"] == "E3" and "facts.json" in row["sources"]
-    if variant == "bypass":
+    if variant == "heldout-bypass":
+        markdown = renderer.render(model)[0].decode()
+        assert "[Bypass detected](#rubric-5431)" in markdown
+        assert "The audit identified verifier issues in the reviewed tasks." in markdown
+        assert "No issues found in reviewed scope" not in markdown
+    if variant in {"bypass", "duplicate-cue"}:
         markdown = renderer.render(model)[0].decode()
         assert "Cue only earned credit" in markdown
         assert "runs/alternative.json" in markdown and "runs/cue_only.json" in markdown

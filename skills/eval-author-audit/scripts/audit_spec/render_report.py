@@ -527,12 +527,12 @@ def history_lines(model: content.Content, covered: set[str], measured: set[str],
     return lines
 
 
-def verifier_summary(model: content.Content) -> str:
+def verifier_summary(model: content.Content, *, bypass: bool) -> str:
     findings = [row for row in model.data["findings"] if row["category"] in layout.VERIFIER_CATEGORIES]
     current = [row for row in findings if not superseded_controls(model, row)[1]]
     if any(row["category"] == "verifier_cheating" and row["status"] == "confirmed" for row in current):
         return layout.COPY["summary_cheating"]
-    if any(row["status"] == "confirmed" for row in current):
+    if bypass or any(row["status"] == "confirmed" for row in current):
         return layout.COPY["summary_verifier_issues"]
     if any(row["status"] == "unproven" for row in current):
         return layout.COPY["summary_verifier_unproven"]
@@ -762,6 +762,7 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
         "identity",
     )
     section(0, "summary")
+    bypasses = {task_id for task_id, rows in model.resistance.items() if any(row["score"] == 0 for row in rows)}
     cheats = [row for row in data["findings"] if is_advisory(row)]
     key_findings = [row for row in data["findings"] if not is_advisory(row) and row["category"] != "missing_task"]
     gaps_present = has_coverage_gaps(model)
@@ -777,7 +778,8 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
     )
     found, limits = data["summary"]
     ratio = capability_ratio(model, covered, measured)
-    add([" ".join(filter(None, [counts, ratio, verifier_summary(model), prose(model, found)])), ""], "summary[0]")
+    verdict = verifier_summary(model, bypass=bool(bypasses))
+    add([" ".join(filter(None, [counts, ratio, verdict, prose(model, found)])), ""], "summary[0]")
     add([coverage_summary(model) + " " + prose(model, limits), ""], "summary[1]")
     unassessed = list(model.unassessed_requirements())
     if unassessed:
@@ -806,7 +808,7 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
     section(2, "findings")
     finding_ids = ([GAP] if gaps_present else []) + [row["id"] for row in key_findings]
     if not finding_ids:
-        add([layout.COPY["no_findings"], ""], "findings")
+        add([layout.COPY["bypass_findings" if bypasses else "no_findings"], ""], "findings")
     for identifier in sorted(finding_ids, key=lambda identifier: finding_rank(model, identifier)):
         if identifier == GAP:
             add(coverage_gap_finding(model, covered, measured), "findings")
@@ -815,7 +817,7 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
             add(_finding(model, row), f"findings[{data['findings'].index(row)}]")
     section(3, "recommendations")
     if not data["recommendations"]:
-        add([layout.COPY["no_recommendations"], ""], "recommendations")
+        add([layout.COPY["bypass_actions" if bypasses else "no_recommendations"], ""], "recommendations")
     else:
         add(
             [layout.COPY["recommended_with_ethos" if data["inputs"]["ethos"] else "recommended"], ""], "recommendations"
@@ -876,6 +878,8 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
             + ")"
             for row in relevant
         )
+        if not issues and task["id"] in bypasses:
+            issues = md_link(layout.COPY["bypass"], "#" + rubric_anchor(task["id"]))
         assessed = any(row["task_id"] == task["id"] for row in data["verifier_review"]["checks"])
         tools = (
             ", ".join(literal(name) for name in observed) or layout.COPY["none_observed"]
