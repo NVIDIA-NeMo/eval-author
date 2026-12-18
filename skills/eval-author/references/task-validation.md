@@ -288,10 +288,8 @@ proof; native controls below remain required.
 
 The manifest snapshots file bytes, paths, directories and permissions, excluding
 only `.git`, `.venv`, `__pycache__`, `.pytest_cache`, and `.ruff_cache`. Symlinks
-are rejected. For Harbor tasks, `prepare` also runs Harbor task lint (`harbor.lint`
-when installed; strict `TaskConfig`/`Task` and ATIF checks on 0.24.0). Do not put
-grading inputs in excluded caches; dependencies and external services still need the
-provider's version and rerun plan.
+are rejected. Do not put grading inputs in excluded caches; dependencies and
+external services still need the provider's version and rerun plan.
 
 ## Record controls and agent runs
 
