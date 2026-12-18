@@ -21,7 +21,7 @@ constraints = [
     { name = "virtualenv", specifier = ">=21.14.13" },
 ]
 overrides = [
-    { name = "httpx", extras = ["http2"], specifier = ">=0.29.0" },
+    { name = "httpx", extras = ["http2"], specifier = ">=0.29.0,<1" },
     { name = "protobuf", specifier = ">=7.36.0" },
 ]
 
