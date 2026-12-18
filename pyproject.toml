@@ -42,17 +42,30 @@ constraint-dependencies = [
   "aiohttp>=3.14.4",
   # Reject trust stores predating removal of compromised emSign roots (GHSA-6q48-6c7w-9gw2).
   "certifi>=2026.10.19",
-  "filelock>=4.2.1",
+  "filelock>=4.6.1",
   "gitpython>=3.2.1",
   "litellm>=1.110.0",
+  "opentelemetry-api>=1.46.1",
+  "opentelemetry-exporter-otlp-proto-common>=1.46.1",
+  "opentelemetry-exporter-otlp-proto-http>=1.46.1",
+  "opentelemetry-proto>=1.46.1",
+  "opentelemetry-sdk>=1.46.1",
   "pyasn1>=0.6.5",
-  "setuptools>=84.1.0",
+  "pydantic>=2.14.4",
+  "semver>=3.1.3",
+  "setuptools>=84.2.1",
   "virtualenv>=21.14.13",
 ]
 # databricks-sdk (via mlflow-skinny) caps protobuf <7, but no 6.x release fixes
 # CVE-2026-0994 / BDSA-2025-123809 for Struct/Value/ListValue; 7.36.0 is the first that does.
 # databricks-sdk only uses the Timestamp/Duration well-known types. Drop once its cap allows 7.x.
-override-dependencies = ["protobuf>=7.36.0"]
+# supabase 2.x (via dev-only harbor) caps httpx <0.29, but 0.29.0 is the first release fixing
+# CVE-2026-142228 (BDSA-2026-44816) and CVE-2026-142229 (BDSA-2026-44815); keep [http2] for
+# litellm and supabase. Drop once supabase 2.x allows httpx 0.29+.
+override-dependencies = [
+  "httpx[http2]>=0.29.0",
+  "protobuf>=7.36.0",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["labs/metric-benchmark", "labs/generation-benchmark"]
