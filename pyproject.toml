@@ -63,7 +63,7 @@ constraint-dependencies = [
 # CVE-2026-142228 (BDSA-2026-44816) and CVE-2026-142229 (BDSA-2026-44815); keep [http2] for
 # litellm and supabase. Drop once supabase 2.x allows httpx 0.29+.
 override-dependencies = [
-  "httpx[http2]>=0.29.0",
+  "httpx[http2]>=0.29.0,<1",
   "protobuf>=7.36.0",
 ]
 
