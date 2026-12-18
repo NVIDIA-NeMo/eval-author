@@ -269,9 +269,30 @@ def inspect_receipt(
             and native.get("inputs") == manifest["gym_inputs"]
             and gym_evidence.contains(native.get("health"), {"verdict": "healthy", "ignored_checks": []})
             and receipt.get("health_status") == "healthy"
+            and _gym_control_matches(native, receipt, case)
         ):
             outcomes[row["path"]] = control_result(native, case, receipt["native_run_id"], provider)
     return row
+
+
+def _gym_control_matches(native: dict, receipt: dict, case: dict) -> bool:
+    mode = native.get("mode")
+    if not gym_evidence.contains(receipt.get("gym_source"), {"mode": mode}):
+        return False
+    if mode == "rollout":
+        return "case" not in native
+    fixture = native.get("case")
+    if mode != "fixture" or not isinstance(fixture, dict):
+        return False
+    rewards = fixture.get("observed_rewards")
+    return (
+        all(isinstance(case.get(key), str) and case[key] for key in ("gym_case", "gym_kind"))
+        and fixture.get("name") == case["gym_case"]
+        and fixture.get("kind") == case["gym_kind"]
+        and isinstance(rewards, list)
+        and bool(rewards)
+        and gym_evidence.contains(native.get("reward"), rewards[0])
+    )
 
 
 @dataclass(frozen=True)
@@ -291,9 +312,22 @@ def control_result(native: dict[str, Any], case: dict[str, Any], run: str, provi
     complete = isinstance(rewards, dict) and (bool(rewards) if provider == "harbor" else "/reward" in supplied)
     if isinstance(rewards, dict):
         supplied.update("/verifier_result/rewards/" + key.replace("~", "~0").replace("/", "~1") for key in rewards)
+    checks = case["checks"]
+    fixture = provider == "gym" and native.get("mode") == "fixture"
+    if fixture:
+        observed = native["case"]["observed_rewards"]
+        supplied.update(f"/case/observed_rewards/{i}" for i in range(1, len(observed)))
+        checks = checks.copy()
+        for check in case["checks"]:
+            if check["pointer"] == "/case/observed_rewards" and isinstance(values := check.get("equals"), list):
+                complete = complete and len(values) == len(observed)
+                checks.extend({"pointer": f"/case/observed_rewards/{i}", "equals": v} for i, v in enumerate(values))
     observations: set[tuple[str, float, float]] = set()
-    for check in case["checks"]:
+    for check in checks:
         path = check["pointer"]
+        # The Gym adapter also publishes its first observation as the top-level reward.
+        if fixture and path == "/case/observed_rewards/0":
+            path = "/reward"
         if path not in supplied:
             continue
         actual = task_evidence.pointer(native, path)

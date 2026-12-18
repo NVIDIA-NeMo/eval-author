@@ -259,6 +259,13 @@ def test_fixture_cases_have_no_rollout_or_trace_requirement(inputs, tmp_path):
     result = gym.build(source, evidence.read(manifest), case, "closure", None)
     assert result["native_run_id"].startswith("fixture:")
     assert result["reward"] == 1
+    audit = importlib.import_module("audit_verifier_evidence")
+    receipt = {"gym_source": source}
+    assert audit._gym_control_matches(result, receipt, case)
+    assert not audit._gym_control_matches(dict(result, mode="rollout"), receipt, case)
+    for change in ({"name": "wrong"}, {"kind": "zero_reward"}, {"observed_rewards": [0.0]}):
+        altered = dict(result, case=result["case"] | change)
+        assert not audit._gym_control_matches(altered, receipt, case)
     case.update(gym_case="bad-input", gym_kind="malformed")
     result = gym.build(source, evidence.read(manifest), case, "closure", None)
     assert "reward" not in result and result["case"]["kind"] == "malformed"

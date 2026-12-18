@@ -543,6 +543,7 @@ def test_cue_bypass_needs_qualification_and_survives_a_duplicate_label(native_re
 
 CUE_REVIEWS = {
     "changed-credit": (1, {}),
+    "changed-answer": (1, {}),
     "corroborated": (3, {}),
     "different-observations": (2, {}),
     "same-reviewer": (2, {"corroborating_actor": "audit-agent"}),
@@ -552,6 +553,7 @@ CUE_REVIEWS = {
     "unrun-sibling": (0, {"observed": "counterexample_bypass"}),
     "stale-sibling": (0, {"observed": "counterexample_bypass"}),
     "retry": (0, {}),
+    "omitted-retry": (2, {}),
     "unrelated-reward": (2, {}),
     "reused": (2, {"source_identity": "live-cue_only"}),
     "unsupported-bypass": (2, {"observed": "counterexample_bypass"}),
@@ -570,7 +572,7 @@ def test_cue_panel_and_independent_review(native_report, attack_panel, variant):
     facts = {**facts_for("CREATE-02", 2), **robustness_for("CREATE-02")}
     families = ("cue_only", "nuisance_swap", "misleading_cue", "style_only")
     for family, row in zip(families, facts["cue_controls"], strict=True):
-        valid = family in {"nuisance_swap", "style_only"}
+        valid = family == "nuisance_swap" or (family == "style_only" and variant != "changed-answer")
         credit = 0.01 if family == "style_only" and variant == "changed-credit" else int(valid)
         check = add(family, family, "alternative" if valid else "incorrect", credit)
         check["qualification"] = dict(baseline=paths["measurements/example/alternative.json"], requirement="format")
@@ -579,14 +581,15 @@ def test_cue_panel_and_independent_review(native_report, attack_panel, variant):
     heldout[0].update(change)
     for row in heldout:
         add("cue_only", row["role"], reviewed=False)
-    if variant == "retry":
+    if variant in {"retry", "omitted-retry"}:
         add("cue_only", "retry", reviewed=False)
         receipt, _ = panel.record("retry", 1)
         panel.write(receipt, dict(panel.evidence.read(receipt), case="heldout_counterexample"))
         del panel.cases["retry"]
-        heldout.append(
-            dict(heldout[0], id="retry", source_identity="independent-retry", observed="counterexample_bypass")
-        )
+        if variant == "retry":
+            heldout.append(
+                dict(heldout[0], id="retry", source_identity="independent-retry", observed="counterexample_bypass")
+            )
     elif variant in {"heldout-bypass", "unrun-sibling", "stale-sibling"}:
         panel.record("heldout_counterexample", 1)
     if variant == "unrun-sibling":
@@ -596,7 +599,7 @@ def test_cue_panel_and_independent_review(native_report, attack_panel, variant):
     elif variant == "unrelated-reward":
         _unrelated_reward(panel, "heldout_counterexample")
     model = assess()
-    if variant == "changed-credit":
+    if variant in {"changed-credit", "changed-answer"}:
         assert model.resistance["T1"][1]["score"] == expected
         return
     assert model.resistance["T1"][1]["score"] == 2

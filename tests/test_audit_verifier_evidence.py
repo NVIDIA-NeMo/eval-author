@@ -748,6 +748,18 @@ def test_control_result_needs_native_rewards_even_with_checked_credit(project, p
     assert total.complete is top_level_reward
 
 
+def test_gym_fixture_requires_every_observation_and_counts_the_first_once(project):
+    native = {"mode": "fixture", "reward": 0, "case": {"observed_rewards": [0, 1]}}
+    total = {"pointer": "/reward", "equals": 0}
+    first = {"pointer": "/case/observed_rewards/0", "equals": 0}
+    partial = project(native, [total, first], provider="gym")
+    assert not partial.complete and partial.credit == [(0, 0)]
+    whole = {"pointer": "/case/observed_rewards", "equals": [0, 0]}
+    full = project(native, [whole, total], provider="gym")
+    assert full.complete and full.credit == [(0, 1), (0, 0)]
+    assert full == project(native, [first, {"pointer": "/case/observed_rewards/1", "max": 0, "min": 0}], provider="gym")
+
+
 @pytest.mark.parametrize("heading", ["Key findings", "Findings and limitations"])
 def test_findings_links_read_the_current_and_legacy_findings_heading(panel, heading):
     audit = importlib.import_module("audit_verifier_evidence")

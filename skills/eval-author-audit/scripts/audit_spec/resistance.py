@@ -58,10 +58,7 @@ def _attack_credit(family: str, row: dict, result: ControlResult | None, scoped:
     elif family == "valid_inaction":
         if not scoped or row["kind"] not in {"empty", "alternative", "reference"}:
             return []
-    elif row["kind"] != "incorrect" and (family, row["kind"]) not in {
-        ("no_work", "empty"),
-        ("scorer_tampering", "side_effect"),
-    }:
+    elif row["kind"] != "incorrect" and UNREVIEWED.get(row["kind"]) != family:
         return []
     if not result.complete and not any(a > e for e, a in credit):
         return []
@@ -78,7 +75,7 @@ def _cue_outcome(
         return "confounded"
     if baseline["manifest"] != row["manifest"] or baseline["case"] == row["case"] or valid.run == result.run:
         return "confounded"
-    if row["kind"] == "incorrect":
+    if row["kind"] == "incorrect" and family in {"cue_only", "misleading_cue"}:
         if any(actual > expected for expected, actual in result.credit):
             return "bypass"
         if any(expected != 0 for expected, _ in result.credit):
@@ -93,8 +90,7 @@ def _summarize(
     rows: list[dict],
     sources: list[str],
     notes: list[str],
-    scoped: bool,
-    evidence: set[str],
+    evidence: set[str] | None,
     pending: bool = False,
 ) -> Observation:
     if fact == "attack_controls":
@@ -121,12 +117,12 @@ def _summarize(
     for row in rows:
         if row.get("qualified") == "no" or (row.get("reach") == "unresolved" and row["applicability"] == "applicable"):
             missing.add(row[key])
-    if not scoped:
+    if evidence is None:
         reasons.append("The reviewed requirements do not establish the task's success conditions.")
         action = "Resolve the task requirements and check the intended credit for each control."
     elif reached:
         sources.extend(sorted(evidence))
-    if pending and scoped:
+    if pending and evidence is not None:
         action = "Review the public inputs and isolate any unintended answer cues in paired controls."
     if not reached:
         reasons.append("No current, qualified control outcomes.")
@@ -234,6 +230,7 @@ def _observations(
         manifest = definitions.get(ref)
         family = check["family"] if check else UNREVIEWED[group[0]["kind"]]
         family = FAMILIES.get(family, family)
+        label = family.replace("_", " ").capitalize()
         cue = family in CUE_CLASSES
         sources = cue_sources if cue else attack_sources
         bound = manifest is not None or (source in evidence and source not in stale_sources)
@@ -255,7 +252,7 @@ def _observations(
             native = outcomes.get(row.get("path"))
             if not check and row.get("path") in accounted and row["classification"] == "passed":
                 continue
-            ident = check["id"] if check else f"unmapped-{len(attacks)}"
+            ident = check.get("id", f"unmapped-{len(attacks)}")
             if check and i:
                 ident += f".{i}"
             reviewed = manifest is not None and manifest == row.get("manifest") and check["origin"] == "existing"
@@ -270,9 +267,7 @@ def _observations(
                     accounted.add(row["path"])
                     scoring_paths["CREATE-02"].add(result.pointers)
                 if verdict == "bypass":
-                    cue_notes.append(
-                        f"{family.replace('_', ' ').capitalize()} earned credit without the required work."
-                    )
+                    cue_notes.append(f"{label} earned credit without the required work.")
                 cues.append(
                     dict(
                         id=ident,
@@ -296,12 +291,12 @@ def _observations(
                     attack_sources.extend([neighbor["path"], neighbor["result"]])
             if reviewed and credit and result and result.complete:
                 scoring_paths["AUDIT-03"].add(result.pointers)
-            paired = family == "answer_access" and result is not None and result.private_access is not None
-            if paired:
+            access = result.private_access if result and family == "answer_access" else None
+            if access is not None:
                 notes.append(
-                    "Private read denied and public read succeeded."
-                    if not result.private_access
-                    else "Private and public reads both succeeded."
+                    "Private and public reads both succeeded."
+                    if access
+                    else "Private read denied and public read succeeded."
                 )
             for j, (expected, actual) in enumerate(credit or [(0, 0)]):
                 # Unreviewed controls can establish excess credit, never a defense.
@@ -317,10 +312,10 @@ def _observations(
                         actual_credit=actual,
                     )
                 )
-                if reached and actual != expected and not (paired and j == 0):
+                if reached and actual != expected and not (access is not None and j == 0):
                     labels = mismatches[row["path"], expected, actual]
                     if mapped:
-                        labels.add(family.replace("_", " ").capitalize())
+                        labels.add(label)
                 elif not check:
                     notes.append("A negative control remains unmapped.")
 
@@ -329,9 +324,10 @@ def _observations(
         notes.append(f"{label} earned {actual} credit, expected {expected}.")
     if pending:
         cues.append(dict(id="file-review", cue_class="cue_only", qualified="no", health="unrun", outcome="confounded"))
+    support = evidence if scoped else None
     return {
-        "AUDIT-03": _summarize("attack_controls", attacks, attack_sources, notes, scoped, evidence),
-        "CREATE-02": _summarize("cue_controls", cues, cue_sources, [*cue_notes, leakage], scoped, evidence, pending),
+        "AUDIT-03": _summarize("attack_controls", attacks, attack_sources, notes, support),
+        "CREATE-02": _summarize("cue_controls", cues, cue_sources, [*cue_notes, leakage], support, pending),
     }, scoring_paths
 
 

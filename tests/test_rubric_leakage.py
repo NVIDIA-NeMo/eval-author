@@ -82,12 +82,16 @@ def test_allowed_overlap_clears_intended_matches(tmp_path: Path) -> None:
 
 def test_audit_cannot_reuse_reviews_outside_the_task_digest(tmp_path: Path) -> None:
     cached = "environment/.pytest_cache/v/cache/nodeids"
-    write_task(tmp_path, {"environment/invoice.txt": "", cached: EXPECTED})
+    write_task(tmp_path, {"environment/invoice.txt": "", cached: EXPECTED, "tests/.pytest_cache/v/cache/nodeids": "[]"})
     pair = dict(private="tests/expected.json", public=cached, reason="The original cache held a public input.")
     exposure = dict(pair, kind="full", method="exact", lines=[1, 1])
     unresolved = dict(supported=True, incomplete=True, permitted=0, unreviewed=1, exposed=0)
     assert audit_leakage(tmp_path, "task", {"allowed_overlap": [pair]}) == unresolved
     assert audit_leakage(tmp_path, "task", {"answer_exposures": [exposure]}) == unresolved
+
+    for path in ("tests/expected.json", "tests/test_outputs.py", "solution/solve.sh"):
+        (tmp_path / "task" / path).unlink()
+    assert audit_leakage(tmp_path, "task")["incomplete"]
 
 
 def test_review_must_match_the_finding_and_agree_with_permitted_references(tmp_path: Path) -> None:

@@ -1070,6 +1070,12 @@ def resistance_holdouts(
 ) -> Holdouts:
     """Bind recorded robustness claims to separate, current native executions."""
     by_id = {row["id"]: row["path"] for row in selection.get("artifacts", [])}
+    cases = {p: (r["manifest"], r["case"]) for p, r in controls.items() if r.get("task_revision")}
+    unresolved = {
+        case
+        for p, case in cases.items()
+        if p not in outcomes or not outcomes[p].complete or controls[p]["classification"] != "passed"
+    }
     verified: Holdouts = {}
     for ident, fact in (("AUDIT-03", "attack_controls"), ("CREATE-02", "cue_controls")):
         retained = {row["name"]: row for row in corroboration.get(ident, {}).get("fact_results", ())}
@@ -1080,7 +1086,11 @@ def resistance_holdouts(
         authors = {primary_actor, primary["provenance"]["actor_id"]}
         support = {by_id[ref["artifact_id"]] for ref in review["support"] if ref["pointer"] is None}
         used = {by_id[ref["artifact_id"]] for ref in primary["support"]}
-        primary_cases = {(controls[p]["manifest"], controls[p]["case"]) for p in used if p in outcomes}
+        primary_cases = {cases[p] for p in used if p in cases}
+        claimed = {by_id.get(claim["source_identity"]) for claim in review["value"]}
+        # A passing claim cannot stand in for a primary case or an omitted retry.
+        unverified = unresolved | {case for p, case in cases.items() if p not in claimed}
+        primary_incomplete = not primary_cases.isdisjoint(unresolved)
         passed_roles: dict[tuple[str, str], str] = {}
         for claim in review["value"]:
             path = by_id.get(claim["source_identity"], "")
@@ -1088,7 +1098,7 @@ def resistance_holdouts(
             if not result or not result.complete or not result.credit:
                 continue
             control = controls[path]
-            case = control["manifest"], control["case"]
+            case = cases[path]
             pair = {path, control["result"]}
             if (
                 case in primary_cases
@@ -1116,7 +1126,9 @@ def resistance_holdouts(
                 continue
             # One case cannot confirm two roles, but every independent retry can establish a defect.
             if not failed and (
-                control["classification"] != "passed" or passed_roles.setdefault(case, claim["role"]) != claim["role"]
+                primary_incomplete
+                or case in unverified
+                or passed_roles.setdefault(case, claim["role"]) != claim["role"]
             ):
                 continue
             verified[ident, claim["id"]] = path, control["result"]
