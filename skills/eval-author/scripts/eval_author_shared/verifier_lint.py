@@ -219,54 +219,34 @@ def lint_harbor_task(
     path_prefix: str = "",
 ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     """Lint a Harbor task directory, using ``harbor.lint`` when installed or 0.24.0 fallback."""
-    issues: list[dict[str, str]] = []
-    advisories: list[dict[str, str]] = []
+    found: list[tuple[str, str, str]] = []
     prefix = path_prefix.rstrip("/")
     root_label = prefix or "."
     toml_label = f"{prefix}/task.toml" if prefix else "task.toml"
 
     if task_dir.is_symlink() or not task_dir.is_dir():
-        issues.append(
-            {
-                "code": "harbor_task_error",
-                "path": root_label,
-                "hint": f"Task path is not a regular directory: {task_dir}",
-            }
-        )
-        return issues, advisories
+        return [{"code": "harbor_task_error", "path": root_label, "hint": f"Not a directory: {task_dir}"}], []
 
     toml_path = task_dir / "task.toml"
     if toml_path.is_symlink() or not toml_path.is_file():
-        issues.append(
-            {
-                "code": "harbor_task_error",
-                "path": toml_label,
-                "hint": "Missing regular task.toml file in Harbor task directory.",
-            }
-        )
-        return issues, advisories
+        return [{"code": "harbor_task_error", "path": toml_label, "hint": "Missing regular task.toml."}], []
 
     try:
         config_data = tomllib.loads(toml_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
-        issues.append(
-            {"code": "harbor_task_schema", "path": toml_label, "hint": f"task.toml must be valid UTF-8 TOML: {error}"}
-        )
-        return issues, advisories
+        return [{"code": "harbor_task_schema", "path": toml_label, "hint": f"Invalid UTF-8 TOML: {error}"}], []
 
     try:
         task_config_model = importlib.import_module("harbor.models.task.config").TaskConfig
         task_model = importlib.import_module("harbor.models.task.task").Task
         trajectory_validator_cls = importlib.import_module("harbor.utils.trajectory_validator").TrajectoryValidator
     except ImportError as error:
-        finding = {
+        item = {
             "code": "harbor_runtime_unavailable",
             "path": toml_label,
-            "hint": f"Harbor Python package is not installed in this environment ({error}); "
-            "run with the Harbor Python environment to enforce Harbor schema validation.",
+            "hint": f"Harbor Python package is not installed ({error}); run with the Harbor Python environment.",
         }
-        (issues if require_harbor else advisories).append(finding)
-        return issues, advisories
+        return ([item], []) if require_harbor else ([], [item])
 
     native_lint = lint_models = default_rules = None
     try:
@@ -291,21 +271,13 @@ def lint_harbor_task(
             if isinstance(task_lint_cfg, dict) and task_lint_cfg:
                 selected = lint_models.LintConfig.model_validate(task_lint_cfg).apply(selected)
         except Exception as error:
-            issues.append(
-                {
-                    "code": "harbor_task_schema",
-                    "path": toml_label,
-                    "hint": f"Invalid metadata.harbor.lint config: {error}",
-                }
-            )
+            found.append(("harbor_task_schema", toml_label, f"Invalid metadata.harbor.lint config: {error}"))
         for finding in native_lint.lint_task(resolved_root, selected_rules=selected):
             fp = Path(finding.path)
             rel = fp.relative_to(resolved_root).as_posix() if fp.is_relative_to(resolved_root) else finding.path
             path_label = f"{prefix}/{rel}" if prefix and rel else (prefix or rel or ".")
             loc = f" (line {finding.line})" if finding.line else ""
-            issues.append(
-                {"code": f"harbor_lint:{finding.rule}", "path": path_label, "hint": f"{finding.message}{loc}"}
-            )
+            found.append((f"harbor_lint:{finding.rule}", path_label, f"{finding.message}{loc}"))
     else:
         schema_ok = True
         try:
@@ -326,20 +298,12 @@ def lint_harbor_task(
                 else [str(error)]
             )
             for detail in details:
-                issues.append(
-                    {
-                        "code": "harbor_task_schema",
-                        "path": toml_label,
-                        "hint": f"Harbor TaskConfig validation failed: {detail}",
-                    }
-                )
+                found.append(("harbor_task_schema", toml_label, f"Harbor TaskConfig validation failed: {detail}"))
         if schema_ok:
             try:
                 task_model(task_dir, disable_verification=disable_verification)
             except Exception as error:
-                issues.append(
-                    {"code": "harbor_task_error", "path": root_label, "hint": f"Harbor Task validation failed: {error}"}
-                )
+                found.append(("harbor_task_error", root_label, f"Harbor Task validation failed: {error}"))
 
     traj_candidates = [task_dir / "trajectory.json"]
     steps = config_data.get("steps")
@@ -353,34 +317,18 @@ def lint_harbor_task(
         rel = traj_path.relative_to(task_dir).as_posix()
         traj_label = f"{prefix}/{rel}" if prefix else rel
         if traj_path.is_symlink() or not traj_path.is_file() or not traj_path.resolve().is_relative_to(resolved_root):
-            issues.append(
-                {
-                    "code": "harbor_trajectory_schema",
-                    "path": traj_label,
-                    "hint": "trajectory.json must be a regular file inside the task directory.",
-                }
+            found.append(
+                ("harbor_trajectory_schema", traj_label, "trajectory.json must be a regular file in task dir.")
             )
             continue
         validator = trajectory_validator_cls()
         try:
             valid = validator.validate(traj_path)
         except (OSError, UnicodeDecodeError) as error:
-            issues.append(
-                {
-                    "code": "harbor_trajectory_schema",
-                    "path": traj_label,
-                    "hint": f"ATIF trajectory could not be read as UTF-8: {error}",
-                }
-            )
+            found.append(("harbor_trajectory_schema", traj_label, f"ATIF trajectory could not be read: {error}"))
             continue
         if not valid:
             for detail in validator.errors:
-                issues.append(
-                    {
-                        "code": "harbor_trajectory_schema",
-                        "path": traj_label,
-                        "hint": f"ATIF trajectory validation failed: {detail}",
-                    }
-                )
+                found.append(("harbor_trajectory_schema", traj_label, f"ATIF trajectory validation failed: {detail}"))
 
-    return issues, advisories
+    return [{"code": code, "path": path, "hint": hint} for code, path, hint in found], []
