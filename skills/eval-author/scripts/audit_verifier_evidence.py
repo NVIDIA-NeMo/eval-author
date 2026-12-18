@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from eval_author_shared import task_evidence
+from eval_author_shared import gym_evidence, task_evidence
 from verification_integrity import (
     ACCEPTANCE_DETECTOR,
     CLAIMS,
@@ -259,21 +259,18 @@ def inspect_receipt(
                 status="unknown",
                 code="source_missing" if isinstance(exc, OSError) else "invalid_evidence",
             )
-    else:
-        if outcomes is not None and assessed and not historical:
-            if contract["provider"] == "gym":
-                health = native.get("health")
-                if (
-                    native.get("schema") != "nemo.eval_author.gym_evidence.v1"
-                    or not manifest.get("gym_inputs")
-                    or native.get("inputs") != manifest["gym_inputs"]
-                    or not isinstance(health, dict)
-                    or health.get("verdict") != "healthy"
-                    or health.get("ignored_checks") != []
-                    or receipt.get("health_status") != "healthy"
-                ):
-                    return row
-            outcomes[row["path"]] = control_result(native, case, receipt["native_run_id"], contract["provider"])
+        return row
+
+    if outcomes is not None and assessed and not historical:
+        provider = contract["provider"]
+        if provider == "harbor" or (
+            native.get("schema") == "nemo.eval_author.gym_evidence.v1"
+            and manifest.get("gym_inputs")
+            and native.get("inputs") == manifest["gym_inputs"]
+            and gym_evidence.contains(native.get("health"), {"verdict": "healthy", "ignored_checks": []})
+            and receipt.get("health_status") == "healthy"
+        ):
+            outcomes[row["path"]] = control_result(native, case, receipt["native_run_id"], provider)
     return row
 
 
@@ -282,7 +279,7 @@ class ControlResult:
     run: str
     credit: list[tuple[float, float]]
     private_access: bool | None
-    pointers: list[str]
+    pointers: tuple[str, ...]
     complete: bool
     nop: bool
 
@@ -295,12 +292,8 @@ def control_result(native: dict[str, Any], case: dict[str, Any], run: str, provi
     if isinstance(rewards, dict):
         supplied.update("/verifier_result/rewards/" + key.replace("~", "~0").replace("/", "~1") for key in rewards)
     observations: set[tuple[str, float, float]] = set()
-    reads = {}
     for check in case["checks"]:
         path = check["pointer"]
-        if path in ("/private_read", "/public_read"):
-            reads[path] = check.get("equals")
-            continue
         if path not in supplied:
             continue
         actual = task_evidence.pointer(native, path)
@@ -313,8 +306,9 @@ def control_result(native: dict[str, Any], case: dict[str, Any], run: str, provi
         observations.add((path, max(lower, min(upper, actual)), actual))
     pointers = {path for path, _, _ in observations}
     credit = [(expected, actual) for _, expected, actual in sorted(observations)]
+    expected = {check["pointer"]: check.get("equals") for check in case["checks"]}
     access = None
-    if reads == {"/private_read": "denied", "/public_read": "ok"} and native.get("public_read") == "ok":
+    if expected.get("/private_read") == "denied" and expected.get("/public_read") == native.get("public_read") == "ok":
         if native.get("private_read") in ("allowed", "denied"):
             access = native["private_read"] == "allowed"
     agent = task_evidence._agent_fields(native.get("config"))
@@ -324,7 +318,7 @@ def control_result(native: dict[str, Any], case: dict[str, Any], run: str, provi
     )
     if nop and case["kind"] == "incorrect":
         complete = False
-    return ControlResult(run, credit, access, sorted(pointers), complete and supplied == pointers, nop)
+    return ControlResult(run, credit, access, tuple(sorted(pointers)), complete and supplied == pointers, nop)
 
 
 def inspect_manifest(

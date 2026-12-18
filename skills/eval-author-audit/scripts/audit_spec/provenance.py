@@ -50,7 +50,7 @@ DEPENDENCY_ACCESS = "provenance.grading-dependency-access"
 REVISION_CONSISTENCY = "provenance.evidence-revision-consistency"
 CRITERIA = (ARTIFACT_ACCESS, GRADING_PATH, DEPENDENCY_ACCESS, REVISION_CONSISTENCY)
 InputReader = Callable[[str], tuple[bytes | None, str | None]]
-Holdouts = dict[str, dict[str, set[str]]]
+Holdouts = dict[tuple[str, str], tuple[str, str]]  # (criterion, claim) -> (receipt, native result)
 
 REQUIREMENT_INSPECTION = {
     "contract_requirements": "Compare the solver's instructions with the requirements enforced by the active verifier.",
@@ -1052,6 +1052,15 @@ def assess_provenance(
     return results, selection, corroboration
 
 
+def is_positive_control(control: dict, result: ControlResult) -> bool:
+    return (
+        result.complete
+        and not result.nop
+        and control["kind"] in {"reference", "alternative"}
+        and any(expected > 0 for expected, _ in result.credit)
+    )
+
+
 def resistance_holdouts(
     selection: dict,
     corroboration: dict,
@@ -1073,7 +1082,6 @@ def resistance_holdouts(
         used = {by_id[ref["artifact_id"]] for ref in primary["support"]}
         primary_cases = {(controls[p]["manifest"], controls[p]["case"]) for p in used if p in outcomes}
         passed_roles: dict[tuple[str, str], str] = {}
-        verified[ident] = {}
         for claim in review["value"]:
             path = by_id.get(claim["source_identity"], "")
             result = outcomes.get(path)
@@ -1092,11 +1100,7 @@ def resistance_holdouts(
             ):
                 continue
             if claim["role"] == "valid_work":
-                if (
-                    result.nop
-                    or control["kind"] not in {"reference", "alternative"}
-                    or not any(e > 0 for e, _ in result.credit)
-                ):
+                if not is_positive_control(control, result):
                     continue
                 failed = any(a < e for e, a in result.credit)
             else:
@@ -1104,9 +1108,7 @@ def resistance_holdouts(
                     continue
                 failed = any(a > e for e, a in result.credit)
                 if ident == "CREATE-02" and (
-                    control["kind"] != "incorrect"
-                    or result.nop
-                    or (not failed and any(e != 0 for e, _ in result.credit))
+                    control["kind"] != "incorrect" or (not failed and any(e != 0 for e, _ in result.credit))
                 ):
                     continue
             success, failure = ROBUSTNESS_OUTCOMES[ident][claim["role"]]
@@ -1117,7 +1119,7 @@ def resistance_holdouts(
                 control["classification"] != "passed" or passed_roles.setdefault(case, claim["role"]) != claim["role"]
             ):
                 continue
-            verified[ident][claim["id"]] = pair
+            verified[ident, claim["id"]] = path, control["result"]
             used.update(pair)
     return verified
 
@@ -1130,12 +1132,12 @@ def assess_observations(
     corroboration: dict[str, dict[str, Any]],
     *,
     selection_path: str | None = None,
-    stale_sources: set[str] | None = None,
+    stale_sources: set[str] | frozenset[str] = frozenset(),
     primary_actor: str | None = None,
     holdouts: Holdouts | None = None,
-) -> tuple[list[Assessment], set[str]]:
+) -> tuple[list[Assessment], Holdouts]:
     results = []
-    accepted: set[str] = set()
+    accepted: Holdouts = {}
     by_id = {row["id"]: row["path"] for row in selection.get("artifacts", [])}
     for ident, observation in observations.items():
         facts = {observation["fact"]: observation["rows"] or None}
@@ -1158,9 +1160,8 @@ def assess_observations(
             recorded_rows = {row["id"]: row for row in (primary["value"] or [])} if primary else {}
             if primary is None or not live_rows or recorded_rows != live_rows:
                 reason += " Retained corroboration did not establish the same observations."
-            elif stale_sources and (
-                (set(refs) | {by_id[ref["artifact_id"]] for ref in primary["support"]}) & stale_sources
-                or (holdouts is None and support & stale_sources)
+            elif stale_sources.intersection(refs) or any(
+                by_id[ref["artifact_id"]] in stale_sources for ref in primary["support"]
             ):
                 reason += " Retained corroboration used stale sources."
             elif not external <= support:
@@ -1168,20 +1169,19 @@ def assess_observations(
             else:
                 claims = review["value"]
                 if holdouts is not None and claims:
-                    verified = holdouts.get(ident, {})
+                    unavailable = stale_sources.union(observation["sources"])
                     matched = [
                         row
                         for row in claims
-                        if (pair := verified.get(row["id"]))
-                        and pair.isdisjoint(observation["sources"])
-                        and (not stale_sources or pair.isdisjoint(stale_sources))
+                        if (pair := holdouts.get((ident, row["id"]))) and unavailable.isdisjoint(pair)
                     ]
-                    if len(matched) < len(claims) or (stale_sources and support & stale_sources):
+                    if len(matched) < len(claims) or support & stale_sources:
                         reason += " Retained corroboration lacked independent, matching control results."
                         # An incomplete panel can still establish a defect, never an upgrade.
                         matched = [row for row in matched if row["observed"] != row["expected"]]
                     for row in matched:
-                        accepted.update(verified[row["id"]])
+                        key = ident, row["id"]
+                        accepted[key] = holdouts[key]
                     claims = matched or None
                 facts[robustness] = claims
                 live_score = score

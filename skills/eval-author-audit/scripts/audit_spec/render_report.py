@@ -949,11 +949,8 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
     section(6, "verifier_review")
     selected = {check["family"] for check in data["verifier_review"]["checks"]}
     if selected:
-        add([layout.COPY["screening_overview"], ""], "verifier_review")
-        for family, (name, description) in layout.SCREENING_CHECKS.items():
-            if family in selected:
-                add([f"- **{name}:** {description}"], "verifier_review")
-        add([""], "verifier_review")
+        checks = ["- " + text for family, text in layout.SCREENING_CHECKS.items() if family in selected]
+        add([layout.COPY["screening_overview"], "", *checks, ""], "verifier_review")
     else:
         add([layout.COPY["not_assessed"], ""], "verifier_review")
     section(7, "scope_notes")

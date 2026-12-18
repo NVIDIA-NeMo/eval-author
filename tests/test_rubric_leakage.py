@@ -85,7 +85,7 @@ def test_audit_cannot_reuse_reviews_outside_the_task_digest(tmp_path: Path) -> N
     write_task(tmp_path, {"environment/invoice.txt": "", cached: EXPECTED})
     pair = dict(private="tests/expected.json", public=cached, reason="The original cache held a public input.")
     exposure = dict(pair, kind="full", method="exact", lines=[1, 1])
-    unresolved = {"supported": True, "incomplete": True, "unreviewed": 1, "permitted": 0, "exposed": 0}
+    unresolved = dict(supported=True, incomplete=True, permitted=0, unreviewed=1, exposed=0)
     assert audit_leakage(tmp_path, "task", {"allowed_overlap": [pair]}) == unresolved
     assert audit_leakage(tmp_path, "task", {"answer_exposures": [exposure]}) == unresolved
 
@@ -96,24 +96,17 @@ def test_review_must_match_the_finding_and_agree_with_permitted_references(tmp_p
     cached = dict(allowed, public="environment/cache/answer.json")
     exposure = dict(cached, kind="full", method="exact", lines=[1, 1])
     review = {"allowed_overlap": [allowed], "answer_exposures": [exposure]}
-    assert audit_leakage(tmp_path, "task", review) == {
-        "supported": True,
-        "incomplete": False,
-        "permitted": 2,
-        "unreviewed": 0,
-        "exposed": 1,
-    }
-    review["allowed_overlap"].append(cached)
-    conflict = audit_leakage(tmp_path, "task", review)
-    assert conflict["incomplete"] and conflict["unreviewed"] == 1 and not conflict["exposed"]
+    expected = dict(supported=True, incomplete=False, permitted=2, unreviewed=0, exposed=1)
+    assert audit_leakage(tmp_path, "task", review) == expected
 
-    review["allowed_overlap"] = [allowed]
-    review["answer_exposures"] = [
+    unresolved = dict(expected, incomplete=True, unreviewed=1, exposed=0)
+    assert audit_leakage(tmp_path, "task", dict(review, allowed_overlap=[allowed, cached])) == unresolved
+    mismatches = [
         dict(exposure, lines=[2, 2]),
         dict(exposure, method="normalized"),
         dict(exposure, public="instruction.md"),
     ]
-    assert audit_leakage(tmp_path, "task", review) == conflict
+    assert audit_leakage(tmp_path, "task", dict(review, answer_exposures=mismatches)) == unresolved
 
 
 @pytest.mark.parametrize(
@@ -228,13 +221,8 @@ def test_non_harbor_directory_is_unknown(tmp_path: Path) -> None:
     assert result["status"] == "unknown"
     assert result["findings"] == []
     assert [row["code"] for row in result["diagnostics"]] == ["leakage.layout_not_harbor"]
-    assert audit_leakage(tmp_path, "evals") == {
-        "supported": False,
-        "incomplete": True,
-        "permitted": 0,
-        "unreviewed": 0,
-        "exposed": 0,
-    }
+    expected = dict(supported=False, incomplete=True, permitted=0, unreviewed=0, exposed=0)
+    assert audit_leakage(tmp_path, "evals") == expected
 
 
 @pytest.mark.parametrize(

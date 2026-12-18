@@ -299,8 +299,9 @@ def test_screening_describes_each_check_once_without_per_task_runs(audit_report)
     families = set(schema["$defs"]["review_check"]["properties"]["family"]["enum"])
     assert families == set(renderer.layout.SCREENING_CHECKS)
     selected = {check["family"] for check in checks}
-    for family, (name, _) in renderer.layout.SCREENING_CHECKS.items():
-        assert screening.count(f"- **{name}:**") == int(family in selected)
+    for family, description in renderer.layout.SCREENING_CHECKS.items():
+        assert screening.count(f"- {description}") == int(family in selected)
+    assert "- **Cue alone:**" in screening
     assert len(model.data["verifier_review"]["checks"]) == 13
 
 

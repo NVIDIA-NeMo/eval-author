@@ -122,10 +122,8 @@ def inputs(tmp_path):
 @pytest.mark.parametrize(
     "change", [{}, {"inputs": {}}, {"schema": "other"}, {"health": {"verdict": "unobserved", "ignored_checks": []}}]
 )
-def test_audit_retains_only_healthy_bound_gym_credit(tmp_path, inputs, monkeypatch, change):
-    from test_audit_verifier_evidence import audit_module
-
-    audit = audit_module(monkeypatch)
+def test_audit_retains_only_healthy_bound_gym_credit(tmp_path, inputs, change):
+    audit = importlib.import_module("audit_verifier_evidence")
     manifest, _, source, _ = inputs
     source.pop("loading")
     command = [sys.executable, "-c", stage_native_outputs(source)]

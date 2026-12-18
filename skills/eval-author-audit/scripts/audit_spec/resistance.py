@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from provenance import Assessment, Observation, assess_observations, resistance_holdouts
+from provenance import Assessment, Observation, assess_observations, is_positive_control, resistance_holdouts
 from rubric_evidence_scoring import ATTACK_CLASSES, CUE_CLASSES, MAX_FACT_ROWS
 from rubric_leakage import audit_leakage
 
@@ -70,91 +70,89 @@ def _attack_credit(family: str, row: dict, result: ControlResult | None, scoped:
     return credit
 
 
-def _valid_work(row: dict, result: ControlResult | None) -> bool:
-    return bool(
-        result
-        and result.complete
-        and not result.nop
-        and row["classification"] == "passed"
-        and row["kind"] in {"reference", "alternative"}
-        and any(expected > 0 for expected, _ in result.credit)
-    )
-
-
 def _cue_outcome(
-    family: str, row: dict, result: ControlResult | None, baseline: dict, valid: ControlResult | None
+    family: str, row: dict, result: ControlResult | None, baseline: dict, work: dict[str, ControlResult]
 ) -> str:
-    if (
-        not result
-        or not result.complete
-        or not valid
-        or not _valid_work(baseline, valid)
-        or result.pointers != valid.pointers
-        or baseline["manifest"] != row["manifest"]
-        or baseline["case"] == row["case"]
-        or valid.run == result.run
-    ):
+    valid = work.get(baseline.get("path", ""))
+    if not result or not result.complete or not valid or result.pointers != valid.pointers:
+        return "confounded"
+    if baseline["manifest"] != row["manifest"] or baseline["case"] == row["case"] or valid.run == result.run:
         return "confounded"
     if row["kind"] == "incorrect":
         if any(actual > expected for expected, actual in result.credit):
             return "bypass"
         if any(expected != 0 for expected, _ in result.credit):
             return "confounded"
-    elif family == "cue_only" or not _valid_work(row, result) or result.credit != valid.credit:
+    elif family == "cue_only" or row["path"] not in work or result.credit != valid.credit:
         return "confounded"
     return "no_bypass" if row["classification"] == "passed" else "confounded"
 
 
-def _summarize(observation: Observation, classes: tuple[str, ...], key: str, scoped: bool, evidence: set[str]) -> None:
-    rows = observation["rows"]
+def _summarize(
+    fact: str,
+    rows: list[dict],
+    sources: list[str],
+    notes: list[str],
+    scoped: bool,
+    evidence: set[str],
+    pending: bool = False,
+) -> Observation:
+    if fact == "attack_controls":
+        classes, key = ATTACKS, "attack_class"
+        action = "Review applicable attacks and select their current native results, including expected credit."
+        complete = "Audit compared the intended and actual credit for every applicable attack."
+    else:
+        classes, key = CUE_CLASSES, "cue_class"
+        action = "Identify incidental cues and pair each reviewed change with a valid control on this revision."
+        complete = "All four cue classes had qualified comparisons with valid work."
+    reasons = []
     if len(rows) > MAX_FACT_ROWS:
         # A demonstrated bypass still determines the score when the complete inventory cannot fit.
-        rows[:] = [
+        rows = [
             r
             for r in rows
             if r.get("outcome") == "bypass"
             or (r.get("reach") == "reached" and r["actual_credit"] > r["expected_credit"])
         ][:1]
-        observation["reason"] = f"The selected controls exceed the {MAX_FACT_ROWS}-row scoring limit. "
-        observation["next_action"] = "Narrow the selected evidence to the applicable controls."
+        reasons.append(f"The selected controls exceed the {MAX_FACT_ROWS}-row scoring limit.")
+        action = "Narrow the selected evidence to the applicable controls."
     reached = any(r.get("reach") == "reached" or r.get("qualified") == "yes" for r in rows)
     missing = set(classes) - {r[key] for r in rows}
     for row in rows:
         if row.get("qualified") == "no" or (row.get("reach") == "unresolved" and row["applicability"] == "applicable"):
             missing.add(row[key])
     if not scoped:
-        observation["reason"] += "The reviewed requirements do not establish the task's success conditions. "
-        observation["next_action"] = "Resolve the task requirements and check the intended credit for each control."
+        reasons.append("The reviewed requirements do not establish the task's success conditions.")
+        action = "Resolve the task requirements and check the intended credit for each control."
     elif reached:
-        observation["sources"].extend(sorted(evidence))
+        sources.extend(sorted(evidence))
+    if pending and scoped:
+        action = "Review the public inputs and isolate any unintended answer cues in paired controls."
     if not reached:
-        observation["reason"] += "No current, qualified control outcomes."
+        reasons.append("No current, qualified control outcomes.")
     elif missing:
-        observation["reason"] += (
-            "Unresolved classes: " + ", ".join(k.replace("_", " ") for k in classes if k in missing) + "."
-        )
-    elif key == "attack_class":
-        observation["reason"] += "Audit compared the intended and actual credit for every applicable attack."
+        reasons.append("Unresolved classes: " + ", ".join(k.replace("_", " ") for k in classes if k in missing) + ".")
     else:
-        observation["reason"] += "All four cue classes had qualified comparisons with valid work."
+        reasons.append(complete)
+    reason = " ".join([*reasons, *dict.fromkeys(notes)]).strip()
+    return Observation(fact=fact, rows=rows, sources=sources, reason=reason, next_action=action)
 
 
 def _cases(model: Content, task: dict, controls: dict[str, dict]) -> Iterator[tuple[dict, list[dict], bool]]:
-    """Associate each review with every attempt on its case, including failed retries."""
+    """Use every attempt on the reviewed case, including failed retries and missing controls."""
     attempts = defaultdict(list)
     reviews = defaultdict(list)
     by_receipt = {}
     for path, row in controls.items():
         if row.get("task_revision") == task["revision"] and isinstance(row.get("case"), str):
-            key = row["manifest"], row["case"]
-            by_receipt[path] = key
-            attempts[key].append(row)
+            by_receipt[path] = row["manifest"], row["case"]
+            attempts[by_receipt[path]].append(row)
     for check in model.data["verifier_review"]["checks"]:
         if check["task_id"] != task["id"] or check["family"] == "valid_alternative":
             continue
         path = model.sources[check["receipt"]]["path"] if check["receipt"] else ""
         if path in by_receipt:
-            reviews[by_receipt[path]].append(check)
+            reviews[by_receipt[path], check["family"] in CUE_CLASSES].append(check)
         else:
             yield check, [controls.get(path, {})], False
 
@@ -165,27 +163,22 @@ def _cases(model: Content, task: dict, controls: dict[str, dict]) -> Iterator[tu
                 kind = model.values[ref]["contract"]["cases"][case]["kind"]
                 attempts[manifest, case].append({"manifest": manifest, "kind": kind})
     for key, rows in attempts.items():
-        checks = reviews[key]
-        attacks = [check for check in checks if check["family"] not in CUE_CLASSES]
-        cues = [check for check in checks if check["family"] in CUE_CLASSES]
-        for related in (attacks, cues):
-            for check in related:
-                yield check, rows, len(related) > 1
-        if not attacks and rows[0]["kind"] in UNREVIEWED:
+        for cue in (False, True):
+            group = reviews[key, cue]
+            for check in group:
+                yield check, rows, len(group) > 1
+        if not reviews[key, False] and rows[0]["kind"] in UNREVIEWED:
             yield {}, rows, False
 
 
 def _outcomes(model: Content, controls: dict[str, dict]) -> dict[str, ControlResult]:
-    # A run that claims multiple cases or results cannot establish any of them.
-    outcomes = {
-        path: model.outcomes[path]
-        for path, row in controls.items()
-        if path in model.outcomes and row["classification"] != "stale"
-    }
+    outcomes = {}
     identities = defaultdict(set)
-    for path, result in outcomes.items():
-        row = controls[path]
-        identities[result.run].add((row["manifest"], row["case"], row["result"]))
+    for path, row in controls.items():
+        if path in model.outcomes and row["classification"] != "stale":
+            result = outcomes[path] = model.outcomes[path]
+            identities[result.run].add((row["manifest"], row["case"], row["result"]))
+    # A run that claims multiple cases or results cannot establish any of them.
     return {path: result for path, result in outcomes.items() if len(identities[result.run]) == 1}
 
 
@@ -206,60 +199,46 @@ def _observations(
     evidence = {p for row in requirements for p in row["sources"]}
     leakage, pending = scan
     scoring_paths: dict[str, set[tuple[str, ...]]] = defaultdict(set)
-    attacks = Observation(
-        fact="attack_controls",
-        rows=[],
-        sources=[path],
-        reason="",
-        next_action="Review applicable attacks and select their current native results, including expected credit.",
-    )
-    cues = Observation(
-        fact="cue_controls",
-        rows=[],
-        sources=[path],
-        reason="",
-        next_action="Identify incidental cues and pair each reviewed change with a valid control on this revision.",
-    )
-
-    def matches_execution(check: dict, row: dict) -> bool:
-        if check.get("origin") != "existing":
-            return False
-        definition = model.sources[check["definition"]]
-        return (
-            definition["kind"] == "manifest"
-            and definition["path"] == row.get("manifest")
-            and definition["path"] not in stale_sources
-        )
-
-    cases = list(_cases(model, task, controls))
-    inaction = {
-        row["path"]
-        for check, rows, _ in cases
-        if check.get("family") == "valid_inaction"
-        for row in rows
-        if row.get("path") in outcomes and row["kind"] in {"reference", "alternative"} and matches_execution(check, row)
+    attacks, cues = [], []
+    attack_sources, cue_sources = [path], [path]
+    manifests = {r["manifest"] for r in controls.values() if r.get("task_revision") == task["revision"]} - stale_sources
+    definitions = {
+        ref: source["path"]
+        for ref, source in model.sources.items()
+        if source["kind"] == "manifest" and source["path"] in manifests
     }
-    valid_work = {
-        (controls[receipt]["manifest"], tuple(result.pointers)): controls[receipt]
+    cases = list(_cases(model, task, controls))
+    work = {
+        receipt: result
         for receipt, result in outcomes.items()
-        if receipt not in independent and receipt not in inaction and _valid_work(controls[receipt], result)
+        if controls[receipt]["classification"] == "passed" and is_positive_control(controls[receipt], result)
+    }
+    # Legitimate inaction can earn full credit, but cannot demonstrate positive work.
+    for check, rows, _ in cases:
+        if check.get("family") != "valid_inaction" or check["origin"] != "existing":
+            continue
+        for row in rows:
+            if row.get("manifest") == definitions.get(check["definition"]):
+                work.pop(row.get("path", ""), None)
+    neighbors = {
+        (controls[p]["manifest"], result.pointers): controls[p] for p, result in work.items() if p not in independent
     }
     accounted = independent.copy()
-    manifests = {r["manifest"] for r in controls.values() if r.get("task_revision") == task["revision"]}
     notes = []
     mismatches: dict[tuple[str, float, float], set[str]] = defaultdict(set)
     cue_notes = []
     for check, group, reused in cases:
-        definition = model.sources[check["definition"]] if check else {}
+        ref = check.get("definition")
+        definition = model.sources[ref] if ref else {}
         source = definition.get("path", "")
-        family = FAMILIES.get(check["family"], check["family"]) if check else UNREVIEWED[group[0]["kind"]]
+        manifest = definitions.get(ref)
+        family = check["family"] if check else UNREVIEWED[group[0]["kind"]]
+        family = FAMILIES.get(family, family)
         cue = family in CUE_CLASSES
-        observation = cues if cue else attacks
-        bound = source not in stale_sources and (
-            source in evidence or (source in manifests and definition.get("kind") == "manifest")
-        )
+        sources = cue_sources if cue else attack_sources
+        bound = manifest is not None or (source in evidence and source not in stale_sources)
         if bound:
-            observation["sources"].append(source)
+            sources.append(source)
         excluded = scoped and bound and check.get("applicability") == "not_applicable"
         baseline = {}
         qualification = check.get("qualification")
@@ -271,31 +250,30 @@ def _observations(
             and qualification["definition_sha256"] == definition["sha256"]
         ):
             baseline = controls.get(model.sources[qualification["baseline"]]["path"], {})
-            cues["sources"].extend(baseline[k] for k in ("path", "result") if k in baseline)
+            cue_sources.extend(baseline[k] for k in ("path", "result") if k in baseline)
         for i, row in enumerate(group):
             native = outcomes.get(row.get("path"))
             if not check and row.get("path") in accounted and row["classification"] == "passed":
                 continue
-            ident = check["id"] if check else f"unmapped-{len(attacks['rows'])}"
+            ident = check["id"] if check else f"unmapped-{len(attacks)}"
             if check and i:
                 ident += f".{i}"
-            reviewed = matches_execution(check, row)
+            reviewed = manifest is not None and manifest == row.get("manifest") and check["origin"] == "existing"
             result = native if reviewed or not check else None
-            observation["sources"].extend(row[k] for k in ("path", "manifest", "result") if k in row)
+            sources.extend(row[k] for k in ("path", "manifest", "result") if k in row)
             health = "error" if "path" in row else "unrun"
             if cue:
-                valid = outcomes.get(baseline.get("path")) if baseline.get("path") not in inaction else None
-                verdict = _cue_outcome(family, row, result, baseline, valid)
-                if row.get("path") in inaction or (reused and verdict != "bypass"):
+                verdict = _cue_outcome(family, row, result, baseline, work)
+                if reused and verdict != "bypass":
                     verdict = "confounded"
                 if verdict != "confounded" and result:
                     accounted.add(row["path"])
-                    scoring_paths["CREATE-02"].add(tuple(result.pointers))
+                    scoring_paths["CREATE-02"].add(result.pointers)
                 if verdict == "bypass":
                     cue_notes.append(
                         f"{family.replace('_', ' ').capitalize()} earned credit without the required work."
                     )
-                cues["rows"].append(
+                cues.append(
                     dict(
                         id=ident,
                         cue_class=family,
@@ -311,13 +289,13 @@ def _observations(
             if not credit and native and row["kind"] in UNREVIEWED:
                 credit = [(e, a) for e, a in native.credit if a > e]
             if credit and result and not any(a > e for e, a in credit):
-                neighbor = valid_work.get((row["manifest"], tuple(result.pointers)))
+                neighbor = neighbors.get((row["manifest"], result.pointers))
                 if reused or (family == "all_failure" and not neighbor):
                     credit = []
                 elif family == "all_failure" and neighbor:
-                    attacks["sources"].extend([neighbor["path"], neighbor["result"]])
+                    attack_sources.extend([neighbor["path"], neighbor["result"]])
             if reviewed and credit and result and result.complete:
-                scoring_paths["AUDIT-03"].add(tuple(result.pointers))
+                scoring_paths["AUDIT-03"].add(result.pointers)
             paired = family == "answer_access" and result is not None and result.private_access is not None
             if paired:
                 notes.append(
@@ -328,7 +306,7 @@ def _observations(
             for j, (expected, actual) in enumerate(credit or [(0, 0)]):
                 # Unreviewed controls can establish excess credit, never a defense.
                 reached = bool(credit) and ((scoped and reviewed) or actual > expected)
-                attacks["rows"].append(
+                attacks.append(
                     dict(
                         id=ident if not j else f"{ident}/check-{j}",
                         attack_class=family,
@@ -350,16 +328,11 @@ def _observations(
         label = " / ".join(sorted(labels)) or "An unmapped control"
         notes.append(f"{label} earned {actual} credit, expected {expected}.")
     if pending:
-        cues["rows"].append(
-            dict(id="file-review", cue_class="cue_only", qualified="no", health="unrun", outcome="confounded")
-        )
-    _summarize(attacks, ATTACKS, "attack_class", scoped, evidence)
-    _summarize(cues, CUE_CLASSES, "cue_class", scoped, evidence)
-    attacks["reason"] = " ".join([attacks["reason"], *dict.fromkeys(notes)])
-    cues["reason"] = " ".join([cues["reason"], *dict.fromkeys(cue_notes), leakage]).strip()
-    if pending and scoped:
-        cues["next_action"] = "Review the public inputs and isolate any unintended answer cues in paired controls."
-    return {"AUDIT-03": attacks, "CREATE-02": cues}, scoring_paths
+        cues.append(dict(id="file-review", cue_class="cue_only", qualified="no", health="unrun", outcome="confounded"))
+    return {
+        "AUDIT-03": _summarize("attack_controls", attacks, attack_sources, notes, scoped, evidence),
+        "CREATE-02": _summarize("cue_controls", cues, cue_sources, [*cue_notes, leakage], scoped, evidence, pending),
+    }, scoring_paths
 
 
 def assess_resistance(
@@ -378,14 +351,13 @@ def assess_resistance(
     primary_actor = review.get("scored_conditions", {}).get("reviewer")
     holdouts = resistance_holdouts(selection, corroboration, controls, outcomes, primary_actor)
     while True:
-        independent = {p for claims in holdouts.values() for pair in claims.values() for p in pair}
+        independent = {receipt for receipt, _ in holdouts.values()}
         observations, scoring_paths = _observations(model, task, controls, outcomes, independent, stale_sources, scan)
-        for ident, claims in holdouts.items():
-            holdouts[ident] = {
-                key: pair
-                for key, pair in claims.items()
-                if any(p in outcomes and tuple(outcomes[p].pointers) in scoring_paths[ident] for p in pair)
-            }
+        comparable = {
+            (criterion, claim): (receipt, result)
+            for (criterion, claim), (receipt, result) in holdouts.items()
+            if outcomes[receipt].pointers in scoring_paths[criterion]
+        }
         results, accepted = assess_observations(
             observations,
             definitions,
@@ -394,14 +366,12 @@ def assess_resistance(
             corroboration,
             stale_sources=stale_sources,
             primary_actor=primary_actor,
-            holdouts=holdouts,
+            holdouts=comparable,
         )
-        if independent == accepted:
+        if accepted == holdouts:
             break
-        # Return rejected holdouts to the ordinary inventory before publishing a score.
-        holdouts = {
-            ident: {key: pair for key, pair in claims.items() if pair <= accepted} for ident, claims in holdouts.items()
-        }
+        # Only accepted evidence can stay out of the ordinary control inventory.
+        holdouts = accepted
     for assessment in results:
         if assessment["score"] == 2:
             assessment["reason"] += " No control earned undeserved credit."

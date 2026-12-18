@@ -352,14 +352,13 @@ def scan_task(root: Path, selected: object, reconstruction: dict | None = None) 
 def audit_leakage(root: Path, task_path: str, review: dict | None = None) -> LeakageSummary:
     """Apply a current task revision's review without publishing paths, values or review prose."""
     review = review or {}
-    allowed = review.get("allowed_overlap", [])
     try:
-        scan = scan_task(root, {"task": task_path, "allowed_overlap": allowed})
+        scan = scan_task(root, {"task": task_path})
+        task = scan["task"]
+        allowed = _allowed(review.get("allowed_overlap", []), task)
     except (OSError, ValueError):
         return {"supported": False, "incomplete": True, "unreviewed": 0, "permitted": 0, "exposed": 0}
 
-    task = scan["task"]
-    allowed_pairs = _allowed(allowed, task)
     codes = {row["code"] for row in scan["diagnostics"]}
     unscanned = (PurePosixPath(path).relative_to(task) for path in scan["unscanned"])
     private_cache = sum(visibility(path) == "private" and not IGNORED.isdisjoint(path.parts) for path in unscanned)
@@ -369,26 +368,23 @@ def audit_leakage(root: Path, task_path: str, review: dict | None = None) -> Lea
         or scan["counts"]["private_files"] <= private_cache
         or not scan["counts"]["public_files"]
     )
+
     # Multiple JSON values can match the same public line. Review those coordinates together.
-    findings = {
-        (row["private"], row["public"], row["kind"], row["method"], tuple(row["lines"] or ())): row["allowed"]
-        for row in scan["findings"]
-    }
+    def coordinates(row: dict, prefix: str = ".") -> tuple:
+        pair = join(prefix, row["private"]), join(prefix, row["public"])
+        return pair, row["kind"], row["method"], tuple(row["lines"] or ())
+
+    findings = {coordinates(row) for row in scan["findings"]}
+    exposures = {coordinates(row, task) for row in review.get("answer_exposures", [])}
     # Cache contents can change without changing the task revision. Keep matches visible but unreviewed.
     bound = {
         key
         for key in findings
-        if all(IGNORED.isdisjoint(PurePosixPath(path).relative_to(task).parts) for path in key[:2])
+        if all(IGNORED.isdisjoint(PurePosixPath(path).relative_to(task).parts) for path in key[0])
     }
-    permitted = {
-        key for key in bound if findings[key] or (key[2] in {"reference", "filename"} and key[:2] in allowed_pairs)
-    }
-    exposures = {
-        (join(task, row["private"]), join(task, row["public"]), row["kind"], row["method"], tuple(row["lines"] or ()))
-        for row in review.get("answer_exposures", [])
-    }
+    permitted = {key for key in bound if key[0] in allowed}
     conflicting = permitted & exposures
-    unmatched = exposures - bound or allowed_pairs.keys() - {key[:2] for key in permitted}
+    unmatched = exposures - bound or allowed.keys() - {key[0] for key in permitted}
     exposed = (bound & exposures) - conflicting
     permitted -= conflicting
     return {
