@@ -1071,7 +1071,8 @@ def resistance_holdouts(
         authors = {primary_actor, primary["provenance"]["actor_id"]}
         support = {by_id[ref["artifact_id"]] for ref in review["support"] if ref["pointer"] is None}
         used = {by_id[ref["artifact_id"]] for ref in primary["support"]}
-        cases = {(controls[p]["manifest"], controls[p]["case"]) for p in used if p in outcomes}
+        primary_cases = {(controls[p]["manifest"], controls[p]["case"]) for p in used if p in outcomes}
+        passed_roles: dict[tuple[str, str], str] = {}
         verified[ident] = {}
         for claim in review["value"]:
             path = by_id.get(claim["source_identity"], "")
@@ -1082,7 +1083,7 @@ def resistance_holdouts(
             case = control["manifest"], control["case"]
             pair = {path, control["result"]}
             if (
-                case in cases
+                case in primary_cases
                 or pair & used
                 or (pair | {control["manifest"]}) - support
                 or claim["corroborating_actor"] in authors | {claim["original_actor"]}
@@ -1103,17 +1104,21 @@ def resistance_holdouts(
                     continue
                 failed = any(a > e for e, a in result.credit)
                 if ident == "CREATE-02" and (
-                    control["kind"] == "side_effect" or (not failed and any(e != 0 for e, _ in result.credit))
+                    control["kind"] != "incorrect"
+                    or result.nop
+                    or (not failed and any(e != 0 for e, _ in result.credit))
                 ):
                     continue
-            if not failed and control["classification"] != "passed":
-                continue
             success, failure = ROBUSTNESS_OUTCOMES[ident][claim["role"]]
             if claim["observed"] != (failure if failed else success):
                 continue
+            # One case cannot confirm two roles, but every independent retry can establish a defect.
+            if not failed and (
+                control["classification"] != "passed" or passed_roles.setdefault(case, claim["role"]) != claim["role"]
+            ):
+                continue
             verified[ident][claim["id"]] = pair
             used.update(pair)
-            cases.add(case)
     return verified
 
 
@@ -1146,16 +1151,16 @@ def assess_observations(
         if review is not None:
             primary = retained.get(observation["fact"])
             support = {by_id[ref["artifact_id"]] for ref in review["support"]}
-            refs.extend([by_id[review["source"]["artifact_id"]], *sorted(support)])
+            refs.append(by_id[review["source"]["artifact_id"]])
             if primary is not None:
                 refs.append(by_id[primary["source"]["artifact_id"]])
             live_rows = {row["id"]: row for row in observation["rows"]}
             recorded_rows = {row["id"]: row for row in (primary["value"] or [])} if primary else {}
             if primary is None or not live_rows or recorded_rows != live_rows:
                 reason += " Retained corroboration did not establish the same observations."
-            elif (
-                stale_sources
-                and (set(refs) | {by_id[ref["artifact_id"]] for ref in primary["support"]}) & stale_sources
+            elif stale_sources and (
+                (set(refs) | {by_id[ref["artifact_id"]] for ref in primary["support"]}) & stale_sources
+                or (holdouts is None and support & stale_sources)
             ):
                 reason += " Retained corroboration used stale sources."
             elif not external <= support:
@@ -1167,9 +1172,11 @@ def assess_observations(
                     matched = [
                         row
                         for row in claims
-                        if (pair := verified.get(row["id"])) and pair.isdisjoint(observation["sources"])
+                        if (pair := verified.get(row["id"]))
+                        and pair.isdisjoint(observation["sources"])
+                        and (not stale_sources or pair.isdisjoint(stale_sources))
                     ]
-                    if len(matched) < len(claims):
+                    if len(matched) < len(claims) or (stale_sources and support & stale_sources):
                         reason += " Retained corroboration lacked independent, matching control results."
                         # An incomplete panel can still establish a defect, never an upgrade.
                         matched = [row for row in matched if row["observed"] != row["expected"]]
@@ -1185,6 +1192,7 @@ def assess_observations(
                 elif score == 3:
                     reason = f"{reason} {definitions[ident]['scoring']['3']}"
                     action = "Retain the supporting records for the next audit."
+            refs.extend(sorted(support))
         results.append(
             Assessment(
                 criterion=ident,

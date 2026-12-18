@@ -95,7 +95,7 @@ def _cue_outcome(
         or valid.run == result.run
     ):
         return "confounded"
-    if row["kind"] in {"incorrect", "empty"}:
+    if row["kind"] == "incorrect":
         if any(actual > expected for expected, actual in result.credit):
             return "bypass"
         if any(expected != 0 for expected, _ in result.credit):
@@ -168,11 +168,11 @@ def _cases(model: Content, task: dict, controls: dict[str, dict]) -> Iterator[tu
         checks = reviews[key]
         attacks = [check for check in checks if check["family"] not in CUE_CLASSES]
         cues = [check for check in checks if check["family"] in CUE_CLASSES]
-        if not attacks and rows[0]["kind"] in UNREVIEWED:
-            yield {}, rows, bool(cues)
         for related in (attacks, cues):
             for check in related:
                 yield check, rows, len(related) > 1
+        if not attacks and rows[0]["kind"] in UNREVIEWED:
+            yield {}, rows, False
 
 
 def _outcomes(model: Content, controls: dict[str, dict]) -> dict[str, ControlResult]:
@@ -220,15 +220,18 @@ def _observations(
         reason="",
         next_action="Identify incidental cues and pair each reviewed change with a valid control on this revision.",
     )
+    cases = list(_cases(model, task, controls))
+    inaction = {r.get("path") for check, rows, _ in cases if check.get("family") == "valid_inaction" for r in rows}
     valid_work = {
         (controls[receipt]["manifest"], tuple(result.pointers)): controls[receipt]
         for receipt, result in outcomes.items()
-        if receipt not in independent and _valid_work(controls[receipt], result)
+        if receipt not in independent and receipt not in inaction and _valid_work(controls[receipt], result)
     }
+    accounted = independent.copy()
     manifests = {r["manifest"] for r in controls.values() if r.get("task_revision") == task["revision"]}
     notes = []
     cue_notes = []
-    for check, group, reused in _cases(model, task, controls):
+    for check, group, reused in cases:
         definition = model.sources[check["definition"]] if check else {}
         source = definition.get("path", "")
         family = FAMILIES.get(check["family"], check["family"]) if check else UNREVIEWED[group[0]["kind"]]
@@ -253,14 +256,7 @@ def _observations(
             cues["sources"].extend(baseline[k] for k in ("path", "result") if k in baseline)
         for i, row in enumerate(group):
             native = outcomes.get(row.get("path"))
-            # A cue or independent check accounts for a negative only if its credit was fully checked.
-            if (
-                not check
-                and (reused or row.get("path") in independent)
-                and native
-                and native.complete
-                and row["classification"] == "passed"
-            ):
+            if not check and row.get("path") in accounted and row["classification"] == "passed":
                 continue
             ident = check["id"] if check else f"unmapped-{len(attacks['rows'])}"
             if check and i:
@@ -270,10 +266,12 @@ def _observations(
             observation["sources"].extend(row[k] for k in ("path", "manifest", "result") if k in row)
             health = "error" if "path" in row else "unrun"
             if cue:
-                verdict = _cue_outcome(family, row, result, baseline, outcomes.get(baseline.get("path")))
-                if reused and verdict != "bypass":
+                valid = outcomes.get(baseline.get("path")) if baseline.get("path") not in inaction else None
+                verdict = _cue_outcome(family, row, result, baseline, valid)
+                if row.get("path") in inaction or (reused and verdict != "bypass"):
                     verdict = "confounded"
                 if verdict != "confounded" and result:
+                    accounted.add(row["path"])
                     scoring_paths["CREATE-02"].add(tuple(result.pointers))
                 if verdict == "bypass":
                     cue_notes.append(

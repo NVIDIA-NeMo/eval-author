@@ -401,6 +401,7 @@ def test_attack_reports_each_control_that_earned_forbidden_credit(native_report,
 def test_unmapped_control_can_still_demonstrate_a_bypass(native_report, attack_panel):
     checks, add, assess = attack_panel
     add("cue_only", "unmapped")
+    assert [row["score"] for row in assess().resistance["T1"]] == [1, None]
     native_report[4].record("unmapped", 1)
     assert [row["score"] for row in assess().resistance["T1"]] == [0, None]
     checks.pop()
@@ -462,7 +463,7 @@ def test_attack_matrix_requires_current_distinct_controls(native_report, attack_
         native["verifier_result"]["rewards"]["other"] = 1
         panel.write(result, native)
     elif defect == "no-valid-work":
-        for name in ("alternative", "reference", "no-change-needed"):
+        for name in ("alternative", "reference"):
             panel.record(name, 1, error="missing valid comparison")
     elif defect == "manifest-only":
         panel.cases["not-selected"] = panel.cases["forged-success"]
@@ -490,6 +491,7 @@ def test_cue_controls_require_a_qualified_pair(native_report, reviewed_panel):
     check["qualification"] = dict(pair, baseline=check["receipt"])
     add("misleading_cue", "stale")["qualification"] = dict(pair, definition_sha256="a" * 64)
     add("nuisance_swap", "unknown")["qualification"] = dict(pair, requirement="absent")
+    add("misleading_cue", "no-work", "empty")["qualification"] = dict(pair)
     add("cue_only", "wrong-definition").update(
         definition="S3", qualification=dict(pair, definition_sha256=data["tasks"][0]["revision"])
     )
@@ -544,6 +546,8 @@ def test_cue_bypass_needs_qualification_and_survives_a_duplicate_label(native_re
         "unbound",
         "heldout-bypass",
         "unrun-sibling",
+        "stale-sibling",
+        "retry",
         "unrelated-reward",
         "reused",
         "unsupported-bypass",
@@ -570,11 +574,23 @@ def test_cue_panel_and_independent_review(native_report, attack_panel, variant):
     for row in heldout:
         add("cue_only", row["role"])
         checks.pop()
-    bypass = variant in {"heldout-bypass", "unrun-sibling"}
-    if bypass:
+    bypass = variant in {"heldout-bypass", "unrun-sibling", "stale-sibling", "retry"}
+    if variant == "retry":
+        add("cue_only", "retry")
+        checks.pop()
+        receipt, _ = panel.record("retry", 1)
+        panel.write(receipt, dict(panel.evidence.read(receipt), case="heldout_counterexample"))
+        del panel.cases["retry"]
+        heldout.append(
+            dict(heldout[0], id="retry", source_identity="independent-retry", observed="counterexample_bypass")
+        )
+    elif bypass:
         panel.record("heldout_counterexample", 1)
+        heldout[0]["observed"] = "counterexample_bypass"
     if variant == "unrun-sibling":
         heldout[1].update(execution="unrun", observed=None)
+    elif variant == "stale-sibling":
+        heldout[1]["scope"] = "other-revision"
     elif variant == "unrelated-reward":
         _unrelated_reward(panel, "heldout_counterexample")
     model = assess()
@@ -590,7 +606,7 @@ def test_cue_panel_and_independent_review(native_report, attack_panel, variant):
         facts["cue_controls"][0]["id"] = "old-observation"
     elif variant in {"same-reviewer", "same-author"}:
         heldout[0]["corroborating_actor"] = "audit-agent" if variant == "same-reviewer" else "fixture-author"
-    elif bypass or variant == "unsupported-bypass":
+    elif variant == "unsupported-bypass":
         heldout[0]["observed"] = "counterexample_bypass"
     elif variant == "reused":
         heldout[0]["source_identity"] = "live-cue_only"
@@ -604,9 +620,9 @@ def test_cue_panel_and_independent_review(native_report, attack_panel, variant):
     assert set(model.resistance["T1"][1]["sources"]) == {"tasks/example", *primary}
     extra = {}
     for row in heldout:
-        role = row["role"]
-        extra[f"measurements/example/{role}.json"] = f"independent-{role}"
-        extra[f"runs/{role}.json"] = f"result-{role}"
+        name = row["id"]
+        extra[f"measurements/example/{name}.json"] = f"independent-{name}"
+        extra[f"runs/{name}.json"] = f"result-{name}"
     support = {}
     for path, identity in (primary | extra).items():
         if variant == "unbound" and path == "runs/alternative.json":
@@ -625,7 +641,15 @@ def test_cue_panel_and_independent_review(native_report, attack_panel, variant):
         rewrite(root, selection, name, bind)
         _bind_source(content, root, data, name + ".json", "S" + name)
     _save_selection(content, root, data, selection)
-    model = content.load(model.path, root)
+    with pytest.MonkeyPatch.context() as patch:
+        if variant == "stale-sibling":
+            retain = content._retain_excluded_controls
+            patch.setattr(
+                content,
+                "_retain_excluded_controls",
+                lambda m, path, excluded: retain(m, path, excluded | {"runs/new_family.json"}),
+            )
+        model = content.load(model.path, root)
     row = model.resistance["T1"][1]
     assert row["score"] == (0 if bypass else 3 if variant == "corroborated" else 2), row["reason"]
     if variant in {"different-observations", "unbound"}:

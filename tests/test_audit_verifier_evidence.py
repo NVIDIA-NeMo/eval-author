@@ -722,10 +722,19 @@ def test_control_result_requires_total_and_component_credit_regardless_of_check_
     full = project(native, case, "run", "harbor")
     assert full.complete and full.nop
     native["config"]["agent"] = {"import_path": "harbor.agents.nop:NopAgent"}
-    case["checks"] = [part, total]
+    case["checks"] = [part, total, {"pointer": part["pointer"], "min": 0, "max": 0}, total]
     assert full == project(native, case, "run", "harbor")
     incorrect = project(native, dict(case, kind="incorrect"), "run", "harbor")
     assert not incorrect.complete and incorrect.credit == [(0, 0), (0, 1)]
+
+
+def test_control_result_preserves_distinct_mismatches_per_reward(monkeypatch):
+    native = {"verifier_result": {"rewards": {"reward": 1, "part": 1}}}
+    total, part = "/verifier_result/rewards/reward", "/verifier_result/rewards/part"
+    checks = [{"pointer": total, "equals": 0.5}, {"pointer": total, "equals": 0}, {"pointer": part, "equals": 0}]
+    result = audit_module(monkeypatch).control_result(native, {"checks": checks, "kind": "incorrect"}, "run", "harbor")
+    assert result.complete and result.pointers == [part, total]
+    assert result.credit == [(0, 1), (0, 1), (0.5, 1)]
 
 
 @pytest.mark.parametrize("provider,top_level_reward", [("harbor", False), ("gym", True)])

@@ -294,10 +294,9 @@ def control_result(native: dict[str, Any], case: dict[str, Any], run: str, provi
     complete = isinstance(rewards, dict) and (bool(rewards) if provider == "harbor" else "/reward" in supplied)
     if isinstance(rewards, dict):
         supplied.update("/verifier_result/rewards/" + key.replace("~", "~0").replace("/", "~1") for key in rewards)
-    credit: list[tuple[float, float]] = []
-    pointers: list[str] = []
+    observations: set[tuple[str, float, float]] = set()
     reads = {}
-    for check in sorted(case["checks"], key=lambda item: item["pointer"]):
+    for check in case["checks"]:
         path = check["pointer"]
         if path in ("/private_read", "/public_read"):
             reads[path] = check.get("equals")
@@ -311,8 +310,9 @@ def control_result(native: dict[str, Any], case: dict[str, Any], run: str, provi
             complete = False
             continue
         # The nearest permitted value preserves the direction of a mismatch for inclusive ranges.
-        credit.append((max(lower, min(upper, actual)), actual))
-        pointers.append(path)
+        observations.add((path, max(lower, min(upper, actual)), actual))
+    pointers = {path for path, _, _ in observations}
+    credit = [(expected, actual) for _, expected, actual in sorted(observations)]
     access = None
     if reads == {"/private_read": "denied", "/public_read": "ok"} and native.get("public_read") == "ok":
         if native.get("private_read") in ("allowed", "denied"):
@@ -324,7 +324,7 @@ def control_result(native: dict[str, Any], case: dict[str, Any], run: str, provi
     )
     if nop and case["kind"] == "incorrect":
         complete = False
-    return ControlResult(run, credit, access, pointers, complete and supplied == set(pointers), nop)
+    return ControlResult(run, credit, access, sorted(pointers), complete and supplied == pointers, nop)
 
 
 def inspect_manifest(
