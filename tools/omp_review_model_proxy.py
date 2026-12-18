@@ -3,15 +3,16 @@
 
 """Model proxy for the omp review sandbox.
 
-It is the only holder of the inference key. It forwards `POST /v1/messages` for one configured model to Inference
-Hub, meters each response's token usage at configured prices, and refuses new calls once the run's spend would pass
-its budget. Calls in flight are reserved against the budget at an estimated worst case (input priced at the dearest
-input-side rate, plus the full output limit) and settled at their metered cost, so concurrent calls cannot jointly
-overshoot it; the remaining error is the input-token estimate.
+It is the only holder of the inference key. It forwards `POST /v1/messages` for one configured model to the configured
+Anthropic Messages upstream, meters each response's token usage at configured prices, and refuses new calls once the
+run's spend would pass its budget. Calls in flight are reserved against the budget at an estimated worst case (input
+priced at the dearest input-side rate, plus the full output limit) and settled at their metered cost, so concurrent
+calls cannot jointly overshoot it; the remaining error is the input-token estimate.
 
 Configuration (environment): OMP_REVIEW_INFERENCE_HUB_API_KEY, OMP_REVIEW_MODEL, OMP_REVIEW_MAX_TOKENS,
 OMP_REVIEW_BUDGET_USD, OMP_REVIEW_PRICES ("input=4,output=20,cache_write_5m=5,cache_write_1h=8,cache_read=0.2", USD
-per million tokens), and optionally OMP_REVIEW_UPSTREAM (default https://inference-api.nvidia.com).
+per million tokens), and optionally OMP_REVIEW_UPSTREAM (default https://inference-api.nvidia.com; e.g.
+https://openrouter.ai/api for OpenRouter).
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+DEFAULT_UPSTREAM = "https://inference-api.nvidia.com"
 MESSAGES_PATH = "/v1/messages"
 SPEND_PATH = "/omp-review/spend"
 PORT = 8080
@@ -75,8 +77,8 @@ MAX_DETAIL = 2000
 # The run status must stay within omp_review_post.load_status's limits, or the poster discards all of it.
 STATUS_DETAIL = 300
 MAX_FAILURE_KINDS = 20
-# Logged for every call so a failure can be traced in Inference Hub and the provider behind it.
-REQUEST_ID_HEADERS = {"request-id", "x-request-id", "x-litellm-call-id", "x-amzn-requestid"}
+# Logged for every call so a failure can be traced in the upstream gateway and provider behind it.
+REQUEST_ID_HEADERS = {"request-id", "x-request-id", "x-litellm-call-id", "x-amzn-requestid", "x-generation-id"}
 
 
 @dataclass(frozen=True)
@@ -100,6 +102,7 @@ class Config:
     upstream_https: bool
     upstream_host: str
     upstream_port: int | None
+    upstream_path: str = ""
 
 
 def parse_prices(text: str) -> Prices:
@@ -125,11 +128,32 @@ def load_config(environ: dict[str, str]) -> Config:
     budget = float(environ.get("OMP_REVIEW_BUDGET_USD", ""))
     if max_tokens < 1 or not math.isfinite(budget) or budget <= 0:
         raise ValueError("OMP_REVIEW_MAX_TOKENS and OMP_REVIEW_BUDGET_USD must be positive")
-    upstream = urllib.parse.urlsplit(environ.get("OMP_REVIEW_UPSTREAM", "https://inference-api.nvidia.com"))
-    if upstream.scheme not in {"http", "https"} or not upstream.hostname or upstream.path not in {"", "/"}:
-        raise ValueError("OMP_REVIEW_UPSTREAM must be a bare http(s) origin")
+    raw_upstream = (environ.get("OMP_REVIEW_UPSTREAM") or DEFAULT_UPSTREAM).strip()
+    upstream = urllib.parse.urlsplit(raw_upstream)
+    upstream_path = upstream.path.rstrip("/")
+    if (
+        any(ord(char) <= 32 or ord(char) == 127 for char in raw_upstream)
+        or upstream.scheme not in {"http", "https"}
+        or not upstream.hostname
+        or upstream.username is not None
+        or upstream.password is not None
+        or upstream.query
+        or upstream.fragment
+        or any(part == ".." for part in upstream_path.split("/"))
+    ):
+        raise ValueError("OMP_REVIEW_UPSTREAM must be an http(s) base URL without query, fragment, or credentials")
     prices = parse_prices(environ.get("OMP_REVIEW_PRICES", ""))
-    return Config(key, model, max_tokens, budget, prices, upstream.scheme == "https", upstream.hostname, upstream.port)
+    return Config(
+        key,
+        model,
+        max_tokens,
+        budget,
+        prices,
+        upstream.scheme == "https",
+        upstream.hostname,
+        upstream.port,
+        upstream_path,
+    )
 
 
 def _token_count(value: Any) -> bool:
@@ -360,8 +384,9 @@ class Handler(BaseHTTPRequestHandler):
         status, detail, client_closed, hub_key_spend = 0, "", False, None
         upstream_headers: list[tuple[str, str]] = []
         started = time.monotonic()
+        messages_path = config.upstream_path + MESSAGES_PATH
         try:
-            connection.request("POST", MESSAGES_PATH + (f"?{query}" if query else ""), body=body, headers=headers)
+            connection.request("POST", messages_path + (f"?{query}" if query else ""), body=body, headers=headers)
             response = connection.getresponse()
             status = response.status
             upstream_headers = response.getheaders()
@@ -415,7 +440,7 @@ class Handler(BaseHTTPRequestHandler):
             kept = {name: value for name, value in upstream_headers if name.lower() != "set-cookie"}
             fields.append(f"detail={json.dumps(detail)}")
             fields.append(f"headers={json.dumps(kept).replace(config.key, '[redacted]')}")
-        self.log_message("%s %s", MESSAGES_PATH, " ".join(fields))
+        self.log_message("%s %s", messages_path, " ".join(fields))
         return Outcome(cost, hub_key_spend, failure, detail)
 
     def _send_head(self, status: int, reason: str, headers: list[tuple[str, str]]) -> bool:

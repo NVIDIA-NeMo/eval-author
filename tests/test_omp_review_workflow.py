@@ -77,6 +77,7 @@ def test_sandbox_runs_under_pinned_gvisor_with_a_fixed_budget():
     install = steps["Install gVisor"]
     assert "sha512sum -c" in install["run"] and len(install["env"]["GVISOR_SHA512"]) == 128
     sandbox = steps["Run sandboxed review"]
+    assert sandbox["env"]["OMP_REVIEW_UPSTREAM"] == "${{ vars.OMP_REVIEW_UPSTREAM }}"
     assert sandbox["env"]["OMP_REVIEW_RUNTIME"] == "runsc"
     assert sandbox["env"]["OMP_REVIEW_BUDGET_USD"] == "15"
     assert int(sandbox["env"]["OMP_REVIEW_MINUTES"]) < sandbox["timeout-minutes"]
