@@ -1038,9 +1038,31 @@ def assess_provenance(
             revisions["reason"] += " Earlier corroboration did not match the current Audit rubric definitions."
         except UnavailableEvidenceError:
             revisions["reason"] += " Earlier corroboration was excluded because its source was changed or unavailable."
+    results = assess_observations(
+        dict(zip(CRITERIA, (inventory, route, dependencies, revisions), strict=True)),
+        definitions,
+        task_source,
+        selection,
+        corroboration,
+        selection_path=selection_path,
+    )
+    return results, selection, corroboration
+
+
+def assess_observations(
+    observations: dict[str, Observation],
+    definitions: dict[str, dict[str, Any]],
+    task_source: str,
+    selection: dict[str, Any],
+    corroboration: dict[str, dict[str, Any]],
+    *,
+    selection_path: str | None = None,
+    stale_sources: set[str] | None = None,
+    primary_actor: str | None = None,
+) -> list[Assessment]:
     results = []
     by_id = {row["id"]: row["path"] for row in selection.get("artifacts", [])}
-    for ident, observation in zip(CRITERIA, (inventory, route, dependencies, revisions), strict=True):
+    for ident, observation in observations.items():
         facts = {observation["fact"]: observation["rows"] or None}
         robustness, _ = ROBUSTNESS_POLICIES[ident]
         refs = list(observation["sources"])
@@ -1059,14 +1081,19 @@ def assess_provenance(
                 refs.append(by_id[primary["source"]["artifact_id"]])
             live_rows = {row["id"]: row for row in observation["rows"]}
             recorded_rows = {row["id"]: row for row in (primary["value"] or [])} if primary else {}
-            if not live_rows or recorded_rows != live_rows:
+            if primary is None or not live_rows or recorded_rows != live_rows:
                 reason += " Retained corroboration did not establish the same observations."
+            elif (
+                stale_sources
+                and (set(refs) | {by_id[ref["artifact_id"]] for ref in primary["support"]}) & stale_sources
+            ):
+                reason += " Retained corroboration used stale sources."
             elif not external <= support:
                 reason += " Retained corroboration omitted external sources used for this assessment."
             else:
                 facts[robustness] = review["value"]
                 live_score = score
-                score, strength = score_criterion(ident, facts)
+                score, strength = score_criterion(ident, facts, primary_actor=primary_actor)
                 if score is not None and live_score is not None and score < live_score:
                     reason = f"Retained corroboration identified a gap. {definitions[ident]['scoring'][str(score)]}"
                     action = "Resolve the gap reported by the retained corroboration and repeat the check."
@@ -1084,4 +1111,4 @@ def assess_provenance(
                 next_action=action,
             )
         )
-    return results, selection, corroboration
+    return results

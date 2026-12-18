@@ -11,7 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/eval-author/scripts"))
-from rubric_leakage import scan_task  # noqa: E402
+from rubric_leakage import audit_leakage, scan_task  # noqa: E402
 
 CLI = ROOT / "skills/eval-author-rubric/scripts/measure.py"
 EXPECTED = '{"invoice": "INV-20931", "total": 4213.75, "currency": "EUR"}\n'
@@ -78,6 +78,51 @@ def test_allowed_overlap_clears_intended_matches(tmp_path: Path) -> None:
     assert unallowed(result) == []
     assert result["counts"]["allowed"] == len(result["findings"]) > 0
     assert {row["allowed_reason"] for row in result["findings"]} == {"The task extracts these."}
+
+
+def test_audit_separates_reference_inputs_from_reviewed_answers(tmp_path: Path) -> None:
+    write_task(tmp_path, {"environment/cache/answer.json": EXPECTED})
+    allowed = {"private": "tests/expected.json", "public": "environment/invoice.txt", "reason": "Input to extract."}
+    review = {"allowed_overlap": [allowed]}
+    pending = audit_leakage(tmp_path, "task", review)
+    assert pending == {"supported": True, "incomplete": False, "permitted": 2, "unreviewed": 1, "exposed": 0}
+
+    exposure = {
+        "private": "tests/expected.json",
+        "public": "environment/cache/answer.json",
+        "kind": "full",
+        "method": "exact",
+        "lines": [1, 1],
+        "reason": "The cached result gives away the expected output.",
+    }
+    review["answer_exposures"] = [exposure]
+    assert audit_leakage(tmp_path, "task", review) == {**pending, "unreviewed": 0, "exposed": 1}
+    review["allowed_overlap"].append({**allowed, "public": "environment/cache/answer.json"})
+    assert audit_leakage(tmp_path, "task", review) == {**pending, "incomplete": True}
+
+
+@pytest.mark.parametrize("mismatch", [{"lines": [2, 2]}, {"method": "normalized"}, {"public": "instruction.md"}])
+def test_audit_requires_current_match_coordinates(tmp_path: Path, mismatch: dict) -> None:
+    write_task(tmp_path, {"environment/invoice.txt": EXPECTED})
+    scan = scan_task(tmp_path / "task", {"task": "."})
+    finding = scan["findings"][0]
+    review = {key: finding[key] for key in ("private", "public", "kind", "method", "lines")}
+    summary = audit_leakage(tmp_path, "task", {"answer_exposures": [{**review, **mismatch, "reason": "Reviewed."}]})
+    assert summary["incomplete"] and summary["unreviewed"] == 1 and summary["exposed"] == 0
+
+
+def test_audit_does_not_publish_answer_bearing_filenames_or_review_text(tmp_path: Path) -> None:
+    write_task(tmp_path, {"environment/invoice.txt": "", "environment/INV-20931/notes.txt": ""})
+    exposure = {
+        "private": "tests/expected.json",
+        "public": "environment/INV-20931/notes.txt",
+        "kind": "filename",
+        "method": "value-in-path",
+        "lines": None,
+        "reason": "The filename reveals INV-20931.",
+    }
+    summary = audit_leakage(tmp_path, "task", {"answer_exposures": [exposure]})
+    assert summary == {"supported": True, "incomplete": False, "permitted": 0, "unreviewed": 0, "exposed": 1}
 
 
 @pytest.mark.parametrize(
@@ -175,6 +220,7 @@ def test_binary_files_are_reported_unscanned(tmp_path: Path) -> None:
 
     assert result["unscanned"] == ["task/environment/image.bin"]
     assert any(row["code"] == "leakage.unscanned_files" for row in result["diagnostics"])
+    assert audit_leakage(tmp_path, "task")["incomplete"]
 
 
 def test_non_harbor_directory_is_unknown(tmp_path: Path) -> None:
@@ -185,6 +231,13 @@ def test_non_harbor_directory_is_unknown(tmp_path: Path) -> None:
     assert result["status"] == "unknown"
     assert result["findings"] == []
     assert [row["code"] for row in result["diagnostics"]] == ["leakage.layout_not_harbor"]
+    assert audit_leakage(tmp_path, "evals") == {
+        "supported": False,
+        "incomplete": True,
+        "permitted": 0,
+        "unreviewed": 0,
+        "exposed": 0,
+    }
 
 
 @pytest.mark.parametrize(

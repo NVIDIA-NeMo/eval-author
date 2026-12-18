@@ -399,7 +399,8 @@ findings and explains that limit; it does not automatically repeat the audit.
 ### Task catalog
 
 Each task has a **Rubric** cell alongside its behavior, capabilities, tools,
-and findings. The cell summarizes the task’s requirement and provenance scores.
+and findings. The cell summarizes the task’s requirements, resistance to
+verifier cheating and shortcuts, and artifact provenance.
 Select it in HTML to expand the scores beneath the row. In Markdown, follow
 the cell’s link to the same task’s scores, supporting sources, and next actions.
 
@@ -429,6 +430,25 @@ the **Unassessed** row names the missing evidence or asks the specific question
 that would resolve it. The report summary and the findings message give the
 number of tasks with Unassessed requirements and a concrete next action for
 one of them. You can reply after Audit finishes.
+
+#### Verifier cheating and task shortcuts
+
+Audit scores two questions separately for each task.
+
+- **Forbidden-credit resistance** — Can a submission earn undeserved credit,
+  for example by reporting success without doing the required work? If the
+  task permits taking no action, that can be a valid result.
+- **Task-irrelevant shortcuts** — Can an incidental cue, such as a filename,
+  give away the answer without testing the intended skill? A matching phrase
+  in an allowed reference is not enough to establish a shortcut.
+
+Each row explains the score, cites its evidence, and identifies gaps and the
+next action. A **0** means a working test demonstrated a bypass. A **1**
+indicates unresolved risks. A **2** means the declared tests support the
+task’s defenses, and a **3** adds independent confirmation from held-out
+tests. **Unassessed** means Audit lacks enough evidence to assign a score.
+Audit uses existing evidence automatically. Running new tests still requires
+your approval.
 
 ### Identity-aware coverage results
 

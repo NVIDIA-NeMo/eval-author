@@ -161,6 +161,49 @@ def test_ordinary_task_review_publishes_four_assessments_and_resumes(task_review
 
 
 @pytest.mark.parametrize(
+    ("case", "summary"),
+    [
+        ("unreviewed", "Unreviewed matches: 1."),
+        ("permitted", "Permitted references: 1."),
+        ("exposed", "Reviewed answer exposures: 1."),
+        ("stale", "Unreviewed matches: 1."),
+    ],
+)
+def test_audit_reports_reviewed_overlap_without_publishing_answers_or_claiming_a_bypass(task_review, case, summary):
+    fixture, data, task = task_review
+    content, renderer, root = fixture
+    private = "tests/private-quotation.txt"
+    public = "environment/project.txt" if case == "permitted" else "environment/cached-output.txt"
+    answer = "WITHHELD-QUOTATION-791"
+    for path in (private, public):
+        (task / path).write_text(answer)
+    _bind_task(content, root, data)
+    subject = data["tasks"][0]
+    reason = "The task asks for this source text." if case == "permitted" else "The cache contains the exact answer."
+    pair = {"private": private, "public": public, "reason": reason}
+    if case != "unreviewed":
+        review = subject["leakage_review"] = {"task_revision": subject["revision"]}
+        if case == "permitted":
+            review["allowed_overlap"] = [pair]
+        else:
+            review["answer_exposures"] = [{**pair, "kind": "full", "method": "exact", "lines": [1, 1]}]
+    if case == "stale":
+        (task / "tests/test.sh").write_text("# revised verifier\n")
+        _bind_task(content, root, data)
+
+    model = load(fixture, data)
+    shortcut = model.resistance["T1"][1]
+    assert shortcut["score"] is None
+    assert summary in shortcut["reason"]
+    result = renderer.refresh(model)
+    suite, _ = renderer.suite_report.previous_report(root / result["suite_report"])
+    for report in ((root / result["report"]).read_text(), suite["audit"]["html"]):
+        assert summary in report
+        for secret in (answer, private, reason):
+            assert secret not in report
+
+
+@pytest.mark.parametrize(
     ("variant", "scores"),
     [
         ("resolved", (2, 2)),
@@ -299,9 +342,11 @@ def test_audit_preserves_denied_task_artifact_without_opening_it(task_review, mo
         assert name != denied
         return read(repo, name, *args)
 
-    monkeypatch.setattr(identity, "read_selected", selected_read)
-    monkeypatch.setattr(importlib.import_module("provenance"), "read_selected", selected_read)
-    row = _assessment(load(fixture))[ACCESS]
+    for module in ("rubric_identity", "provenance", "rubric_layout", "rubric_leakage"):
+        monkeypatch.setattr(importlib.import_module(module), "read_selected", selected_read)
+    model = load(fixture)
+    assert ("selected file is unavailable" in model.resistance["T1"][1]["reason"]) == (layout != "external")
+    row = _assessment(model)[ACCESS]
     assert row["score"] == 0 and row["strength"] == "E2"
     assert f"{denied} (denied)" in row["reason"]
     assert denied not in row["sources"]

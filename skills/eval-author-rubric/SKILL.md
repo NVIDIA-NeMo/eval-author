@@ -39,7 +39,7 @@ metadata:
 **Experimental.** Label the assessment and its table as experimental. Read
 `eval-author` for the shared evidence standard.
 
-Ordinary Audit assesses four artifact provenance criteria and three task requirements criteria with the shared scorer. The standalone rubric uses the same definitions.
+Ordinary Audit assesses four artifact provenance criteria, three task requirements criteria, forbidden-credit resistance (AUDIT-03) and task-irrelevant shortcuts (CREATE-02) with the shared scorer. The standalone rubric uses the same definitions.
 
 ## Opt-in gate
 

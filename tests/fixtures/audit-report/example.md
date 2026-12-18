@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-[eval-author-audit-report]: urn:eval-author:audit-report:%7B%22body_sha256%22%3A%20%227541f573fd497a082b4786ba0ca7bbd9cbbedb6dfcfece30235aa3382751d579%22%2C%20%22content_sha256%22%3A%20%224ac97454cee3e6dd1a9894962e205422f81e54038319d63826d48b814115181c%22%2C%20%22renderer_version%22%3A%201%2C%20%22sources_sha256%22%3A%20%22c3f754c65550da88c25a6f2457ee1139d23bc0181574efe31c2cdec19c9d535b%22%2C%20%22validator_version%22%3A%201%7D
+[eval-author-audit-report]: urn:eval-author:audit-report:%7B%22body_sha256%22%3A%20%2296292ee5fb223cf61b40a1499eca3ceae74f09d315d4513b7fa842b651205536%22%2C%20%22content_sha256%22%3A%20%224ac97454cee3e6dd1a9894962e205422f81e54038319d63826d48b814115181c%22%2C%20%22renderer_version%22%3A%201%2C%20%22sources_sha256%22%3A%20%22c3f754c65550da88c25a6f2457ee1139d23bc0181574efe31c2cdec19c9d535b%22%2C%20%22validator_version%22%3A%201%7D
 
 # Audit coverage report: research-agent
 
@@ -76,7 +76,7 @@ The catalog lists inspected runnable tasks, their intended behavior, and their a
 
 | Task | Behavior | Capabilities and tools | Findings | Rubric |
 | --- | --- | --- | --- | --- |
-| [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md): Source answer | Answer with a quotation from the project source. | Capabilities: cited\_answers. Tools: Unmeasured. The selected record for [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md) does not establish a source read. | [The verifier accepts an unchecked success response](#finding-f1) (confirmed); [Retained controls are unavailable](#finding-f3) (unproven); [Quotation accuracy is unchecked](#finding-f4) (confirmed) | [3 requirements Unassessed · 3 provenance criteria Unassessed](#rubric-5431) |
+| [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md): Source answer | Answer with a quotation from the project source. | Capabilities: cited\_answers. Tools: Unmeasured. The selected record for [T1-source-answer](../../report-sources/tasks/source-answer/instruction.md) does not establish a source read. | [The verifier accepts an unchecked success response](#finding-f1) (confirmed); [Retained controls are unavailable](#finding-f3) (unproven); [Quotation accuracy is unchecked](#finding-f4) (confirmed) | [3 requirements Unassessed · Cheating and shortcuts Unassessed · 3 provenance criteria Unassessed](#rubric-5431) |
 
 ### <a name="rubric-5431"></a>[T1-source-answer](../../report-sources/tasks/source-answer/instruction.md)
 
@@ -87,6 +87,13 @@ The catalog lists inspected runnable tasks, their intended behavior, and their a
 | Clear task contract | U · Unassessed | Unavailable | The verifier inspection has no evidence for this criterion. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Compare the solver's instructions with the requirements enforced by the active verifier. |
 | Discoverable grading requirements | U · Unassessed | Unavailable | The verifier inspection has no evidence for this criterion. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Map each material grading condition to a source the solver can read. |
 | Correctness and scoring authority | U · Unassessed | Unavailable | The verifier inspection has no evidence for this criterion. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Locate the correctness source and compare its expected result with the verifier's. |
+
+#### Verifier cheating and task shortcuts
+
+| Criterion | Score | Evidence strength | Evidence and next action |
+| --- | --- | --- | --- |
+| Forbidden-credit resistance | Unassessed | Unavailable | The reviewed requirements do not establish the task's success conditions. No current, qualified control outcomes. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Resolve the task requirements and check the intended credit for each control. |
+| Task-irrelevant shortcuts | Unassessed | Unavailable | The reviewed requirements do not establish the task's success conditions. No current, qualified control outcomes. File inspection was incomplete. **Sources** [source-answer](../../report-sources/tasks/source-answer). **Next** Resolve the task requirements and check the intended credit for each control. |
 
 #### Artifact provenance
 

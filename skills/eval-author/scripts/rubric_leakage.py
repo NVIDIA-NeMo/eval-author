@@ -46,6 +46,14 @@ class Finding(TypedDict):
     allowed_reason: str | None
 
 
+class LeakageSummary(TypedDict):
+    supported: bool
+    incomplete: bool
+    unreviewed: int
+    permitted: int
+    exposed: int
+
+
 class TaskText(TypedDict):
     path: str
     relative: str
@@ -338,6 +346,46 @@ def scan_task(root: Path, selected: object, reconstruction: dict | None = None) 
     if result["unscanned"]:
         diagnostics.append(diagnostic("leakage.unscanned_files", task, "unknown"))
     return {**result, **_status(diagnostics)}
+
+
+def audit_leakage(root: Path, task_path: str, review: dict | None = None) -> LeakageSummary:
+    """Apply a current task revision's review without publishing paths, values or review prose."""
+    review = review or {}
+    allowed = review.get("allowed_overlap", [])
+    try:
+        scan = scan_task(root, {"task": task_path, "allowed_overlap": allowed})
+    except (OSError, ValueError):
+        return {"supported": False, "incomplete": True, "unreviewed": 0, "permitted": 0, "exposed": 0}
+
+    task = scan["task"]
+    codes = {row["code"] for row in scan["diagnostics"]}
+    incomplete = (
+        any(code.startswith("leakage.layout_") for code in codes)
+        or bool(scan["unscanned"])
+        or not scan["counts"]["private_files"]
+        or not scan["counts"]["public_files"]
+    )
+    # Multiple JSON values can match the same public line. Review those coordinates together.
+    findings = {
+        (row["private"], row["public"], row["kind"], row["method"], tuple(row["lines"] or ())): row["allowed"]
+        for row in scan["findings"]
+    }
+    permitted = {key for key, is_allowed in findings.items() if is_allowed}
+    exposures = {
+        (join(task, row["private"]), join(task, row["public"]), row["kind"], row["method"], tuple(row["lines"] or ()))
+        for row in review.get("answer_exposures", [])
+    }
+    conflicting = permitted & exposures
+    unmatched = exposures - findings.keys() or _allowed(allowed, task).keys() - {key[:2] for key in permitted}
+    exposed = (findings.keys() & exposures) - conflicting
+    permitted -= conflicting
+    return {
+        "supported": "leakage.layout_not_harbor" not in codes,
+        "incomplete": incomplete or bool(unmatched or conflicting),
+        "unreviewed": len(findings) - len(permitted) - len(exposed),
+        "permitted": len(permitted),
+        "exposed": len(exposed),
+    }
 
 
 def _finding(kind: Kind, method: str, private: str, public: str, lines: list[int] | None) -> Finding:

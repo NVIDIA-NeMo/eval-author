@@ -14,10 +14,14 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills/eval-author/scripts"
 
 
+def audit_module(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    return importlib.import_module("audit_verifier_evidence")
+
+
 @pytest.fixture
 def panel(tmp_path, monkeypatch):
-    monkeypatch.syspath_prepend(str(SCRIPTS))
-    audit = importlib.import_module("audit_verifier_evidence")
+    audit = audit_module(monkeypatch)
     evidence = audit.task_evidence
     task = tmp_path / "tasks/example"
     task.mkdir(parents=True)
@@ -106,7 +110,7 @@ def panel(tmp_path, monkeypatch):
     def check():
         return audit.check(tmp_path, report, [task], [records], [runs])
 
-    def inspect(case, *, verify_historical=False):
+    def inspect(case, *, verify_historical=False, outcomes=None):
         path = records / f"{case}.json"
         review = audit.Review(tmp_path, [records, runs])
         return audit.inspect_receipt(
@@ -116,6 +120,7 @@ def panel(tmp_path, monkeypatch):
             {task},
             include_integrity=True,
             verify_historical=verify_historical,
+            outcomes=outcomes,
         )
 
     def findings(*paths):
@@ -163,8 +168,10 @@ def test_receipt_integrity_records_a_validated_positive_control(panel):
 @pytest.mark.parametrize("status", ["passed", "behavior_failed"])
 def test_receipt_integrity_separates_failed_behavior_from_false_pass_claim(panel, status):
     panel.record("early-exit", 1, status=status)
-    row = panel.inspect("early-exit")
+    outcomes = {}
+    row = panel.inspect("early-exit", outcomes=outcomes)
     contradiction = status == "passed"
+    assert [result.credit for result in outcomes.values()] == ([] if contradiction else [[(0, 1)]])
     assert row["classification"] == ("unproven" if contradiction else "failed_control")
     assert row["integrity"] == integrity(
         panel,
@@ -670,7 +677,28 @@ def test_zero_aggregate_reward_does_not_hide_a_failed_control_assertion(panel):
         panel.write(path, receipt)
     result = panel.check()
     assert not result["valid"]
-    assert any(row["classification"] == "failed_control" for row in result["controls"])
+    failed = next(row for row in result["controls"] if row["classification"] == "failed_control")
+    native = panel.evidence.read(panel.tmp_path / failed["result"])
+    assert panel.audit.control_credit(native, failed["checks"]) == [(0, 0), (0, 1)]
+
+
+@pytest.mark.parametrize(("actual", "expected"), [(0, 0.2), (0.5, 0.5), (0.9, 0.8)])
+def test_control_credit_compares_only_declared_rewards_to_the_inclusive_band(monkeypatch, actual, expected):
+    audit = audit_module(monkeypatch)
+    native = {"reward": actual, "diagnostics": {"score": 12}, "verifier_result": {"rewards": {"a/b": 0.5}}}
+    checks = [
+        {"pointer": "/reward", "min": 0.2, "max": 0.8},
+        {"pointer": "/diagnostics/score", "equals": 0},
+        {"pointer": "/verifier_result/rewards/a~1b", "equals": 0},
+    ]
+    assert audit.control_credit(native, checks) == [(expected, actual), (0, 0.5)]
+
+
+@pytest.mark.parametrize("value", [True, "1", None, float("nan"), float("inf"), 10**12, -(10**12)])
+def test_control_credit_excludes_unsupported_numeric_evidence(monkeypatch, value):
+    audit = audit_module(monkeypatch)
+    checks = [{"pointer": "/reward", "equals": 0}, {"pointer": "/score", "equals": value}]
+    assert audit.control_credit({"reward": value, "score": 0}, checks) == []
 
 
 @pytest.mark.parametrize("heading", ["Key findings", "Findings and limitations"])

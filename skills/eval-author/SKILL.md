@@ -169,7 +169,7 @@ applicable shared decisions but do not acquire unrelated onboarding requirements
 Trace-source selection remains required before searching or reading traces,
 apart from the bounded [retained-run lookup](references/shared-prerequisites.md#locate-retained-evaluation-runs).
 
-Ordinary Audit assesses each selected task’s [artifact provenance](../eval-author-audit/references/provenance.md) and [task requirements](../eval-author-audit/references/coverage-report.md#inspect-verifier-behavior-and-retained-controls).
+In ordinary Audit, assess each selected task’s [artifact provenance](../eval-author-audit/references/provenance.md) and [review its requirements, verifier cheating and task shortcuts](../eval-author-audit/references/coverage-report.md#inspect-verifier-behavior-and-retained-controls).
 Load `eval-author-rubric` only after explicit end-user opt-in to the named experimental assessment.
 Do not infer consent from a generic review, audit, or anti-cheat request.
 Follow [the opt-in gate](../eval-author-rubric/SKILL.md#opt-in-gate) for consent,

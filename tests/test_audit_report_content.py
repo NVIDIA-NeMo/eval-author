@@ -88,6 +88,29 @@ def test_example_schema_layout_and_authored_values_are_consistent(audit_report):
     assert_markdown_links(text, renderer)
 
 
+def test_catalog_distinguishes_forbidden_credit_from_an_unassessed_shortcut(audit_report):
+    content, renderer, _ = audit_report
+    model = load(audit_report)
+    credit, shortcut = model.resistance["T1"]
+    credit.update(
+        score=0,
+        strength="E2",
+        reason="The verifier awarded credit for an empty submission.",
+        sources=["report-sources/tasks/source-answer/verify.py"],
+        next_action="Check the submitted answer and rerun the empty submission.",
+    )
+    assert shortcut["score"] is None
+    text = renderer.render(model)[0].decode()
+    assert "Forbidden-credit resistance 0/3 · Shortcut resistance Unassessed" in text
+    details = text.split("#### Verifier cheating and task shortcuts\n", 1)[1].split("#### Artifact provenance", 1)[0]
+    assert "| Forbidden-credit resistance | 0 / 3 | E2 · Recorded | The verifier awarded credit" in details
+    assert "**Sources** [verify.py](../../report-sources/tasks/source-answer/verify.py)" in details
+    assert "**Next** Check the submitted answer and rerun the empty submission." in details
+    assert "| Task-irrelevant shortcuts | Unassessed |" in details
+    with pytest.raises(content.ContentError, match="concurrent_change"):
+        renderer.refresh(model)
+
+
 def markdown_tokens(text):
     pending = MarkdownIt("commonmark").enable("table").parse(text)
     while pending:
@@ -289,6 +312,7 @@ def test_screening_describes_each_check_once_without_per_task_runs(audit_report)
         {**row, "id": f"V{index}", "explanation": "Per-task rationale stays in the validation input."}
         for index, row in enumerate(copy.deepcopy(checks), 7)
     )
+    checks.append({**checks[-1], "id": "V13", "family": "cue_only"})
     model = load(audit_report, data)
     report = renderer.render(model)[0].decode()
     screening = report.split("## Verifier cheat screening\n\n", 1)[1].split("## Scope and Execution Evidence", 1)[0]
@@ -296,10 +320,11 @@ def test_screening_describes_each_check_once_without_per_task_runs(audit_report)
     assert "Per-task rationale stays in the validation input." not in report
     schema = json.loads(content.SCHEMA_PATH.read_text())
     families = set(schema["$defs"]["review_check"]["properties"]["family"]["enum"])
-    assert families == set(renderer.layout.FAMILIES) == set(renderer.layout.SCREENING_CHECKS)
-    for name in renderer.layout.FAMILIES.values():
-        assert screening.count(f"- **{name}:**") == 1
-    assert len(model.data["verifier_review"]["checks"]) == 12
+    assert families == set(renderer.layout.SCREENING_CHECKS)
+    selected = {check["family"] for check in checks}
+    for family, (name, _) in renderer.layout.SCREENING_CHECKS.items():
+        assert screening.count(f"- **{name}:**") == int(family in selected)
+    assert len(model.data["verifier_review"]["checks"]) == 13
 
 
 @pytest.mark.parametrize(
@@ -619,7 +644,8 @@ def test_audit_exceeding_html_read_limit_links_to_markdown(audit_report, monkeyp
     report = (root / result["report"]).read_text()
     rubric = RUBRIC_ANCHOR.search(report)
     assert rubric and f"](#{rubric[1]})" in report
-    assert "#### Task requirements" in report and "#### Artifact provenance" in report
+    for heading in ("Task requirements", "Verifier cheating and task shortcuts", "Artifact provenance"):
+        assert f"#### {heading}" in report
     assert (root / renderer.suite_report.REPORT_HTML).is_file()
 
 

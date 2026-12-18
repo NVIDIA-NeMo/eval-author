@@ -341,8 +341,8 @@ def rubric_anchor(task_id: str) -> str:
     return "rubric-" + task_id.encode("ascii").hex()
 
 
-def rubric_summary(requirements: list[Assessment], provenance: list[Assessment]) -> str:
-    scores = [row["score"] for row in requirements]
+def rubric_summary(model: content.Content, task_id: str) -> str:
+    scores = [row["score"] for row in model.requirements[task_id]]
     unknown = scores.count(None)
     if unknown == len(scores):
         parts = [f"{unknown} requirements Unassessed"]
@@ -355,6 +355,15 @@ def rubric_summary(requirements: list[Assessment], provenance: list[Assessment])
             parts.append(f"{gaps} {'needs' if gaps == 1 else 'need'} work")
         if unknown:
             parts.append(f"{unknown} Unassessed")
+    resistance = model.resistance[task_id]
+    if all(row["score"] is None for row in resistance):
+        parts.append("Cheating and shortcuts Unassessed")
+    else:
+        for row in resistance:
+            label = "Shortcut resistance" if row["criterion"] == "CREATE-02" else row["title"]
+            score = row["score"]
+            parts.append(f"{label} " + ("Unassessed" if score is None else f"{score}/3"))
+    provenance = model.provenance[task_id]
     missing = sum(row["score"] is None for row in provenance)
     if missing:
         parts.append(f"{missing} provenance {'criterion' if missing == 1 else 'criteria'} Unassessed")
@@ -883,31 +892,19 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
                 + tools
                 + (". " + " ".join(prose(model, note) for note in task["notes"]) if task["notes"] else ""),
                 issues or (layout.COPY["no_issues"] if assessed else "Not assessed"),
-                md_link(
-                    rubric_summary(model.requirements[task["id"]], model.provenance[task["id"]]),
-                    "#" + rubric_anchor(task["id"]),
-                ),
+                md_link(rubric_summary(model, task["id"]), "#" + rubric_anchor(task["id"])),
             ]
         )
     add(table("tasks", task_rows) if task_rows else [layout.COPY["no_tasks"], ""], "tasks")
     for task_id in model.tasks:
         add([f'### <a name="{rubric_anchor(task_id)}"></a>{task_link(model, task_id)}', ""], "tasks")
-        add(
-            [
-                "#### " + layout.REQUIREMENTS_HEADING,
-                "",
-                *assessment_table(model, model.requirements[task_id], requirements=True),
-            ],
-            "tasks",
-        )
-        add(
-            [
-                "#### " + layout.PROVENANCE_HEADING,
-                "",
-                *assessment_table(model, model.provenance[task_id], requirements=False),
-            ],
-            "provenance",
-        )
+        for heading, assessments, field in (
+            (layout.REQUIREMENTS_HEADING, model.requirements[task_id], "tasks"),
+            (layout.RESISTANCE_HEADING, model.resistance[task_id], "tasks"),
+            (layout.PROVENANCE_HEADING, model.provenance[task_id], "provenance"),
+        ):
+            rows = assessment_table(model, assessments, requirements=heading == layout.REQUIREMENTS_HEADING)
+            add(["#### " + heading, "", *rows], field)
     section(5, "task_mappings")
     add([layout.COPY["coverage"], "", layout.COPY["coverage_evidence"], ""], "task_mappings")
     for kind, _ in layout.KINDS:
@@ -946,11 +943,14 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
             )
         add(table("coverage", rows) if rows else [layout.COPY["empty_kind"], ""], "task_mappings")
     section(6, "verifier_review")
-    add([layout.COPY["screening_overview"], ""], "verifier_review")
-    for family, description in layout.SCREENING_CHECKS.items():
-        add(["- **" + layout.FAMILIES[family] + ":** " + description], "verifier_review")
-    add([""], "verifier_review")
-    if not data["verifier_review"]["checks"]:
+    selected = {check["family"] for check in data["verifier_review"]["checks"]}
+    if selected:
+        add([layout.COPY["screening_overview"], ""], "verifier_review")
+        for family, (name, description) in layout.SCREENING_CHECKS.items():
+            if family in selected:
+                add([f"- **{name}:** {description}"], "verifier_review")
+        add([""], "verifier_review")
+    else:
         add([layout.COPY["not_assessed"], ""], "verifier_review")
     section(7, "scope_notes")
     add(
@@ -1151,6 +1151,7 @@ def refresh(model: content.Content, *, convert_legacy: str | None = None, discar
         current.digest != model.digest
         or current.provenance != model.provenance
         or current.requirements != model.requirements
+        or current.resistance != model.resistance
     ):
         raise content.ContentError([content.issue("content", "concurrent_change", "Reload content before rendering")])
     if previous == rendered:

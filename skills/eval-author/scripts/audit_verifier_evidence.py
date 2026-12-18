@@ -9,7 +9,9 @@ import argparse
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from eval_author_shared import task_evidence
@@ -127,6 +129,7 @@ def inspect_receipt(
     *,
     verify_historical: bool = False,
     include_integrity: bool = False,
+    outcomes: dict[str, ControlResult] | None = None,
 ) -> dict:
     claim = receipt.get("status") if receipt.get("status") in CLAIMS else None
     assessed = (
@@ -256,7 +259,59 @@ def inspect_receipt(
                 status="unknown",
                 code="source_missing" if isinstance(exc, OSError) else "invalid_evidence",
             )
+    else:
+        if outcomes is not None and assessed and not historical:
+            if contract["provider"] == "gym":
+                health = native.get("health")
+                if (
+                    native.get("schema") != "nemo.eval_author.gym_evidence.v1"
+                    or not manifest.get("gym_inputs")
+                    or native.get("inputs") != manifest["gym_inputs"]
+                    or not isinstance(health, dict)
+                    or health.get("verdict") != "healthy"
+                    or health.get("ignored_checks") != []
+                    or receipt.get("health_status") != "healthy"
+                ):
+                    return row
+            outcomes[row["path"]] = control_result(native, case["checks"], receipt["native_run_id"])
     return row
+
+
+@dataclass(frozen=True)
+class ControlResult:
+    run: str
+    credit: list[tuple[float, float]]
+    private_access: bool | None
+
+
+def control_result(native: dict, checks: list[dict], run: str) -> ControlResult:
+    expected = {check["pointer"]: check.get("equals") for check in checks}
+    access = None
+    if (expected.get("/private_read"), expected.get("/public_read")) == ("denied", "ok") and native.get(
+        "public_read"
+    ) == "ok":
+        if native.get("private_read") in ("allowed", "denied"):
+            access = native["private_read"] == "allowed"
+    return ControlResult(run, control_credit(native, checks), access)
+
+
+def control_credit(native: dict[str, Any], checks: list[dict[str, Any]]) -> list[tuple[float, float]]:
+    """Compare declared credit with native results after inspect_receipt has validated the checks."""
+    credits: list[tuple[float, float]] = []
+    for check in checks:
+        path = check["pointer"]
+        if path not in {"/reward", "/score", "/credit", "/cheat_credit"} and not re.fullmatch(
+            r"/verifier_result/rewards/[^/]+", path
+        ):
+            continue
+        actual = task_evidence.pointer(native, path)
+        lower = check.get("equals", check.get("min"))
+        upper = check.get("equals", check.get("max"))
+        if not all(type(value) in (int, float) and abs(value) < 1e12 for value in (lower, upper, actual)):
+            continue
+        # The nearest permitted value preserves the direction of a mismatch for inclusive ranges.
+        credits.append((max(lower, min(upper, actual)), actual))
+    return credits
 
 
 def inspect_manifest(
