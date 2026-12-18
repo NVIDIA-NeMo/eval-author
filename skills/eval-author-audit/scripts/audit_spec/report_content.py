@@ -20,6 +20,7 @@ from _schema import (  # noqa: E402
     decode_json_object,
     load_audit_spec,
     load_module,
+    trace_loading_module,
     validate_audit_spec,
 )
 
@@ -95,6 +96,24 @@ def read_bytes(path: Path) -> bytes:
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def trace_max_bytes() -> int:
+    return int(trace_loading_module().MAX_RECORD_BYTES)
+
+
+def sha_file(path: Path, *, max_bytes: int = MAX_BYTES) -> str:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > max_bytes:
+        raise ValueError(f"Select a regular file of at most {max_bytes} bytes: {path}")
+    digest = hashlib.sha256()
+    read_total = 0
+    with path.open("rb") as handle:
+        while chunk := handle.read(65536):
+            read_total += len(chunk)
+            if read_total > max_bytes:
+                raise ValueError(f"Select a regular file of at most {max_bytes} bytes: {path}")
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def decode(data: bytes) -> dict:
@@ -241,6 +260,14 @@ def _sources(model: Content) -> list[dict]:
                 )
             if row["kind"] == "task":
                 actual = core_module().task_evidence.task_digest(source)
+            elif (
+                row["kind"] in {"run", "document"}
+                and not source.is_symlink()
+                and source.is_file()
+                and source.stat().st_size > MAX_BYTES
+            ):
+                # Large traces up to trace_loading.MAX_RECORD_BYTES bind by streaming digest without JSON decode.
+                actual = sha_file(source, max_bytes=trace_max_bytes())
             else:
                 raw = read_bytes(source)
                 actual = sha(raw)
@@ -691,7 +718,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.source_digest is not None:
             source = local(args.repo.resolve(strict=True), args.source_digest)
-            digest = core_module().task_evidence.task_digest(source) if args.task_tree else sha(read_bytes(source))
+            digest = (
+                core_module().task_evidence.task_digest(source)
+                if args.task_tree
+                else sha_file(source, max_bytes=trace_max_bytes())
+            )
             result = {"valid": True, "path": args.source_digest, "sha256": digest}
         else:
             result = load(args.content, args.repo, lint=args.lint_prose).result()

@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _schema import AuditEnvironmentError, decode_json_object, load_module  # noqa: E402
+from _schema import AuditEnvironmentError, decode_json_object, load_module, trace_loading_module  # noqa: E402
 from _values import EVIDENCE_CLASS_ORDER, optional_string  # noqa: E402
 from measurements.trace_tools import iter_tool_spans  # noqa: E402
 
@@ -67,19 +67,13 @@ DEFAULT_ARG_KEYS: tuple[str, ...] = (
 )
 
 
-def _shared_max_trace_bytes() -> int:
-    loader_path = Path(__file__).resolve().parents[3] / "eval-author" / "scripts" / "trace_loading.py"
-    if loader_path.is_file():
-        return int(
-            load_module("eval_author_trace_loading", loader_path, error_cls=AuditEnvironmentError).MAX_RECORD_BYTES
-        )
-    return 128 * 1024 * 1024
+def _max_trace_bytes() -> int:
+    return int(trace_loading_module().MAX_RECORD_BYTES)
 
 
 DEFAULT_MIN_LINE_CHARS = 8
 MAX_SOURCE_BYTES = 1_048_576
 MAX_REPORT_BYTES = 8_000_000
-MAX_TRACE_BYTES = _shared_max_trace_bytes()
 MAX_SOURCE_FILES = 1_000
 IGNORED_SOURCE_DIRS = frozenset({".git", "__pycache__"})
 
@@ -1087,7 +1081,7 @@ def build_report(
     aggregate_source_traces: dict[str, int] = {}
 
     for target in targets:
-        resolved_trace, raw = _read_bounded_bytes(target.trace_path, max_bytes=MAX_TRACE_BYTES, label="trace")
+        resolved_trace, raw = _read_bounded_bytes(target.trace_path, max_bytes=_max_trace_bytes(), label="trace")
         loaded = audit_measure._load_trace(resolved_trace, target.source_kind, raw=raw)
         if target.expected_sha256 is not None and loaded.content_sha256 != target.expected_sha256:
             raise ProvenanceInputError(f"trace digest changed since coverage measurement: {target.trace_path}")
@@ -1263,7 +1257,10 @@ def verify_existing(path: Path) -> JsonObject:
             if expected_sha is None or expected_sha != trace_entry["trace_sha256"]:
                 raise ProvenanceInputError(f"trace binding mismatch for {subject['run_id']}")
             _, trace_bytes = _read_bounded_bytes(
-                resolved_trace, max_bytes=MAX_TRACE_BYTES, label=f"bound trace {subject['run_id']}", base=report_parent
+                resolved_trace,
+                max_bytes=_max_trace_bytes(),
+                label=f"bound trace {subject['run_id']}",
+                base=report_parent,
             )
             if hashlib.sha256(trace_bytes).hexdigest() != expected_sha:
                 raise ProvenanceInputError(f"bound trace file changed: {subject['run_id']}")

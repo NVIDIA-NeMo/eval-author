@@ -46,6 +46,16 @@ def load_module(name: str, path: Path, *, error_cls: type[Exception] = ValueErro
     return module
 
 
+def trace_loading_module() -> Any:
+    """Load the shared eval-author trace_loading module under its canonical name."""
+    loader_path = Path(__file__).resolve().parents[3] / "eval-author" / "scripts" / "trace_loading.py"
+    if not loader_path.is_file():
+        raise AuditEnvironmentError(
+            "Incomplete skill installation: install the sibling eval-author skill alongside eval-author-audit."
+        )
+    return load_module("trace_loading", loader_path, error_cls=AuditEnvironmentError)
+
+
 def decode_json_object(raw: bytes, *, label: str = "JSON", error_cls: type[Exception] = ValueError) -> dict[str, Any]:
     """Decode strict UTF-8 JSON object bytes, rejecting duplicate keys and nonfinite numbers."""
 
