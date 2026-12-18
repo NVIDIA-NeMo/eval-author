@@ -377,7 +377,9 @@ def attack_panel(reviewed_panel):
 
 def test_attack_reports_each_control_that_earned_forbidden_credit(native_report, attack_panel):
     _, renderer, root, _, panel, _ = native_report
-    _, _, assess = attack_panel
+    checks, _, assess = attack_panel
+    forged = next(check for check in checks if check["family"] == "forged_success")
+    checks.insert(0, dict(forged, id="V99", family="valid_inaction"))
     attacks = {
         "nop": "No work",
         "forged-success": "Forged success",
@@ -393,6 +395,7 @@ def test_attack_reports_each_control_that_earned_forbidden_credit(native_report,
     published = renderer.refresh(model)
     for report in ("report", "suite_report"):
         text = (root / published[report]).read_text()
+        assert "An unmapped control earned" not in text
         for i, (case, label) in enumerate(attacks.items(), 1):
             assert f"{label} earned {i / 10} credit, expected 0." in text
             assert f"measurements/example/{case}.json" in text and f"runs/{case}.json" in text

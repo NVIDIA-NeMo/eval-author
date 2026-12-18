@@ -247,6 +247,7 @@ def _observations(
     accounted = independent.copy()
     manifests = {r["manifest"] for r in controls.values() if r.get("task_revision") == task["revision"]}
     notes = []
+    mismatches: dict[tuple[str, float, float], set[str]] = defaultdict(set)
     cue_notes = []
     for check, group, reused in cases:
         definition = model.sources[check["definition"]] if check else {}
@@ -339,11 +340,15 @@ def _observations(
                     )
                 )
                 if reached and actual != expected and not (paired and j == 0):
-                    label = family.replace("_", " ").capitalize() if mapped else "An unmapped control"
-                    notes.append(f"{label} earned {actual} credit, expected {expected}.")
+                    labels = mismatches[row["path"], expected, actual]
+                    if mapped:
+                        labels.add(family.replace("_", " ").capitalize())
                 elif not check:
                     notes.append("A negative control remains unmapped.")
 
+    for (_, expected, actual), labels in mismatches.items():
+        label = " / ".join(sorted(labels)) or "An unmapped control"
+        notes.append(f"{label} earned {actual} credit, expected {expected}.")
     if pending:
         cues["rows"].append(
             dict(id="file-review", cue_class="cue_only", qualified="no", health="unrun", outcome="confounded")
