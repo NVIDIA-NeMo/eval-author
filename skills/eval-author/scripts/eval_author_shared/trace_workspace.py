@@ -108,11 +108,10 @@ from .task_evidence import (
 from .task_evidence import (
     _validation_from_jobs as _validation_from_jobs,
 )
+from .verifier_lint import uses_submission_capture as uses_submission_capture
 from .verifier_lint import (
-    lint_harbor_task,
     verifier_advisories,  # noqa: E402
 )
-from .verifier_lint import uses_submission_capture as uses_submission_capture
 from .workspace_contract import (
     _BEARER_BYTES as _BEARER_BYTES,
 )
@@ -1361,6 +1360,11 @@ def _validate_task_issues(task_dir: Path) -> tuple[list[dict[str, str]], list[di
     harbor_issues: list[dict[str, str]] = []
     harbor_advisories: list[dict[str, str]] = []
     if (root / "task.toml").is_file() and not (root / "task.toml").is_symlink():
+        env_scripts = str(Path(__file__).resolve().parents[3] / "eval-author-environment" / "scripts")
+        if env_scripts not in sys.path:
+            sys.path.insert(0, env_scripts)
+        from harbor_lint import lint_harbor_task
+
         harbor_issues, harbor_advisories = lint_harbor_task(root, path_prefix="task/")
     try:
         _construction_context(task_dir)

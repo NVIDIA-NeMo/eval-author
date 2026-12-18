@@ -12,15 +12,14 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / "skills/eval-author/scripts"
 ENV_SCRIPTS = ROOT / "skills/eval-author-environment/scripts"
-if str(SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS))
+if str(ENV_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(ENV_SCRIPTS))
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
 import check_harbor_tasks  # noqa: E402
-from eval_author_shared.verifier_lint import lint_harbor_task  # noqa: E402
+from harbor_lint import lint_harbor_task  # noqa: E402
 
 
 def _make_task(

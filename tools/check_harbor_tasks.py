@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "skills/eval-author/scripts"))
-from eval_author_shared.verifier_lint import lint_harbor_task  # noqa: E402
+sys.path.insert(0, str(ROOT / "skills/eval-author-environment/scripts"))
+from harbor_lint import lint_harbor_task  # noqa: E402
 
 _SKIP_DIRS = frozenset({".git", ".venv", "__pycache__", "node_modules", ".pytest_cache", ".ruff_cache"})
 
