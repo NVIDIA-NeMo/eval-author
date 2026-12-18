@@ -680,7 +680,10 @@ def test_zero_aggregate_reward_does_not_hide_a_failed_control_assertion(panel):
     assert any(row["classification"] == "failed_control" for row in result["controls"])
     outcomes = {}
     row = panel.inspect("early-exit", outcomes=outcomes)
-    assert outcomes[row["path"]].credit == [(0, 0), (0, 1)]
+    result = outcomes[row["path"]]
+    assert result.complete and not result.nop
+    assert result.pointers == ["/cheat_credit", "/verifier_result/rewards/reward"]
+    assert result.credit == [(0, 1), (0, 0)]
 
 
 def test_control_result_keeps_only_numeric_rewards_and_compares_inclusive_bounds(monkeypatch):
@@ -700,8 +703,23 @@ def test_control_result_keeps_only_numeric_rewards_and_compares_inclusive_bounds
         checks.append({"pointer": "/reward", "equals": value})
 
     result = audit_module(monkeypatch).control_result(native, checks, "run")
+    assert not result.complete
     assert result.pointers == pointers
     assert result.credit == [(0.2, 0), (0.5, 0.5), (0.8, 0.9)]
+
+
+def test_control_result_requires_total_and_component_credit_regardless_of_check_order(monkeypatch):
+    project = audit_module(monkeypatch).control_result
+    native = {"verifier_result": {"rewards": {"reward": 1, "part": 0}}, "config": {"agent": {"name": "nop"}}}
+    total = {"pointer": "/verifier_result/rewards/reward", "equals": 0}
+    part = {"pointer": "/verifier_result/rewards/part", "equals": 0}
+    assert not project(native, [part], "run").complete
+    partial = project(native, [total], "run")
+    assert not partial.complete and partial.credit == [(0, 1)]
+    full = project(native, [total, part], "run")
+    assert full.complete and full.nop
+    native["config"]["agent"] = {"import_path": "harbor.agents.nop:NopAgent"}
+    assert full == project(native, [part, total], "run")
 
 
 @pytest.mark.parametrize("heading", ["Key findings", "Findings and limitations"])

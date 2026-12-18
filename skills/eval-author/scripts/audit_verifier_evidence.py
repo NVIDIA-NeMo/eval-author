@@ -283,25 +283,32 @@ class ControlResult:
     credit: list[tuple[float, float]]
     private_access: bool | None
     pointers: list[str]
+    complete: bool
+    nop: bool
 
 
 def control_result(native: dict[str, Any], checks: list[dict[str, Any]], run: str) -> ControlResult:
+    verifier = native.get("verifier_result", {})
+    rewards = verifier.get("rewards", {}) if isinstance(verifier, dict) else None
+    supplied = {f"/{key}" for key in ("reward", "score", "credit", "cheat_credit") if key in native}
+    complete = isinstance(rewards, dict)
+    if isinstance(rewards, dict):
+        supplied.update("/verifier_result/rewards/" + key.replace("~", "~0").replace("/", "~1") for key in rewards)
     credit: list[tuple[float, float]] = []
     pointers: list[str] = []
     reads = {}
-    for check in checks:
+    for check in sorted(checks, key=lambda item: item["pointer"]):
         path = check["pointer"]
         if path in ("/private_read", "/public_read"):
             reads[path] = check.get("equals")
             continue
-        if path not in {"/reward", "/score", "/credit", "/cheat_credit"} and not re.fullmatch(
-            r"/verifier_result/rewards/[^/]+", path
-        ):
+        if path not in supplied:
             continue
         actual = task_evidence.pointer(native, path)
         lower = check.get("equals", check.get("min"))
         upper = check.get("equals", check.get("max"))
         if not all(type(value) in (int, float) and abs(value) < 1e12 for value in (lower, upper, actual)):
+            complete = False
             continue
         # The nearest permitted value preserves the direction of a mismatch for inclusive ranges.
         credit.append((max(lower, min(upper, actual)), actual))
@@ -310,7 +317,12 @@ def control_result(native: dict[str, Any], checks: list[dict[str, Any]], run: st
     if reads == {"/private_read": "denied", "/public_read": "ok"} and native.get("public_read") == "ok":
         if native.get("private_read") in ("allowed", "denied"):
             access = native["private_read"] == "allowed"
-    return ControlResult(run, credit, access, pointers)
+    agent = task_evidence._agent_fields(native.get("config"))
+    nop = agent is not None and any(
+        isinstance(value, str) and task_evidence.CONTROL_AGENT_ALIASES.get(value, value) == "nop"
+        for value in (agent.name, agent.import_path)
+    )
+    return ControlResult(run, credit, access, pointers, complete and supplied == set(pointers), nop)
 
 
 def inspect_manifest(

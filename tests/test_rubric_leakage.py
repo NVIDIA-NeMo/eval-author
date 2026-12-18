@@ -80,6 +80,16 @@ def test_allowed_overlap_clears_intended_matches(tmp_path: Path) -> None:
     assert {row["allowed_reason"] for row in result["findings"]} == {"The task extracts these."}
 
 
+def test_audit_cannot_reuse_reviews_outside_the_task_digest(tmp_path: Path) -> None:
+    cached = "environment/.pytest_cache/v/cache/nodeids"
+    write_task(tmp_path, {"environment/invoice.txt": "", cached: EXPECTED})
+    pair = dict(private="tests/expected.json", public=cached, reason="The original cache held a public input.")
+    exposure = dict(pair, kind="full", method="exact", lines=[1, 1])
+    unresolved = {"supported": True, "incomplete": True, "unreviewed": 1, "permitted": 0, "exposed": 0}
+    assert audit_leakage(tmp_path, "task", {"allowed_overlap": [pair]}) == unresolved
+    assert audit_leakage(tmp_path, "task", {"answer_exposures": [exposure]}) == unresolved
+
+
 def test_review_must_match_the_finding_and_agree_with_permitted_references(tmp_path: Path) -> None:
     write_task(tmp_path, {"environment/cache/answer.json": EXPECTED})
     allowed = dict(private="tests/expected.json", public="environment/invoice.txt", reason="Input to extract.")
@@ -165,6 +175,10 @@ def test_instruction_naming_private_material_is_a_reference(tmp_path: Path, ment
 
     assert any(row[0] == "reference" and row[3] == "task/instruction.md" for row in unallowed(result))
     assert result["counts"]["reference"] >= 1
+    private = "tests/expected.json" if "expected.json" in mention else "tests/test_outputs.py"
+    pair = dict(private=private, public="instruction.md", reason="The protocol names this file.")
+    reviewed = audit_leakage(tmp_path, "task", {"allowed_overlap": [pair]})
+    assert reviewed["permitted"] == 1 and not reviewed["incomplete"]
 
 
 def test_generic_names_are_not_references(tmp_path: Path) -> None:
@@ -195,11 +209,13 @@ def test_generated_reconstruction_file_cannot_be_allowed_overlap(tmp_path: Path)
 
 
 def test_binary_files_are_reported_unscanned(tmp_path: Path) -> None:
-    write_task(tmp_path, {"environment/image.bin": b"\xff\xfe\x00answer"})
+    write_task(tmp_path, {"tests/__pycache__/a.pyc": b"\xff"})
+    assert not audit_leakage(tmp_path, "task")["incomplete"]
+    (tmp_path / "task/environment/image.bin").write_bytes(b"\xff\xfe\x00answer")
 
     result = scan_task(tmp_path, {"task": "task"})
 
-    assert result["unscanned"] == ["task/environment/image.bin"]
+    assert result["unscanned"] == ["task/environment/image.bin", "task/tests/__pycache__/a.pyc"]
     assert any(row["code"] == "leakage.unscanned_files" for row in result["diagnostics"])
     assert audit_leakage(tmp_path, "task")["incomplete"]
 
@@ -286,8 +302,10 @@ def test_answer_in_a_public_file_name_is_flagged(tmp_path: Path) -> None:
         lines=None,
         reason="The filename reveals INV-20931.",
     )
-    summary = audit_leakage(tmp_path, "task", {"answer_exposures": [exposure]})
-    assert summary["exposed"] == 1 and "INV-20931" not in json.dumps(summary)
+    allowed = dict(private="tests/expected.txt", public="environment/data/expected_total_4213.csv", reason="Input ID.")
+    summary = audit_leakage(tmp_path, "task", {"answer_exposures": [exposure], "allowed_overlap": [allowed]})
+    assert summary["exposed"] == summary["permitted"] == 1 and not summary["incomplete"]
+    assert "INV-20931" not in json.dumps(summary)
 
 
 def test_hidden_cases_are_protected_in_a_clean_layout(tmp_path: Path) -> None:

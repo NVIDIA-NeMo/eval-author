@@ -16,8 +16,9 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Literal, TypedDict
 
+from eval_author_shared.task_evidence import IGNORED
 from rubric_identity import diagnostic, finish, read_selected, text
-from rubric_layout import join, label_task
+from rubric_layout import join, label_task, visibility
 
 # Shorter content matches too much ordinary text to be worth a reviewer's time.
 MIN_FULL_CHARS = 8
@@ -358,11 +359,14 @@ def audit_leakage(root: Path, task_path: str, review: dict | None = None) -> Lea
         return {"supported": False, "incomplete": True, "unreviewed": 0, "permitted": 0, "exposed": 0}
 
     task = scan["task"]
+    allowed_pairs = _allowed(allowed, task)
     codes = {row["code"] for row in scan["diagnostics"]}
+    unscanned = (PurePosixPath(path).relative_to(task) for path in scan["unscanned"])
+    private_cache = sum(visibility(path) == "private" and not IGNORED.isdisjoint(path.parts) for path in unscanned)
     incomplete = (
         any(code.startswith("leakage.layout_") for code in codes)
-        or bool(scan["unscanned"])
-        or not scan["counts"]["private_files"]
+        or len(scan["unscanned"]) > private_cache
+        or scan["counts"]["private_files"] <= private_cache
         or not scan["counts"]["public_files"]
     )
     # Multiple JSON values can match the same public line. Review those coordinates together.
@@ -370,14 +374,22 @@ def audit_leakage(root: Path, task_path: str, review: dict | None = None) -> Lea
         (row["private"], row["public"], row["kind"], row["method"], tuple(row["lines"] or ())): row["allowed"]
         for row in scan["findings"]
     }
-    permitted = {key for key, is_allowed in findings.items() if is_allowed}
+    # Cache contents can change without changing the task revision. Keep matches visible but unreviewed.
+    bound = {
+        key
+        for key in findings
+        if all(IGNORED.isdisjoint(PurePosixPath(path).relative_to(task).parts) for path in key[:2])
+    }
+    permitted = {
+        key for key in bound if findings[key] or (key[2] in {"reference", "filename"} and key[:2] in allowed_pairs)
+    }
     exposures = {
         (join(task, row["private"]), join(task, row["public"]), row["kind"], row["method"], tuple(row["lines"] or ()))
         for row in review.get("answer_exposures", [])
     }
     conflicting = permitted & exposures
-    unmatched = exposures - findings.keys() or _allowed(allowed, task).keys() - {key[:2] for key in permitted}
-    exposed = (findings.keys() & exposures) - conflicting
+    unmatched = exposures - bound or allowed_pairs.keys() - {key[:2] for key in permitted}
+    exposed = (bound & exposures) - conflicting
     permitted -= conflicting
     return {
         "supported": "leakage.layout_not_harbor" not in codes,

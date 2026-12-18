@@ -19,6 +19,7 @@ from eval_author_shared.task_evidence import loads
 from harbor_inputs import declared_inputs
 from rubric_evidence_scoring import (
     MAX_FACT_ROWS,
+    ROBUSTNESS_OUTCOMES,
     ROBUSTNESS_POLICIES,
     TASK_CONTRACT_ADJUDICATION,
     StaleDefinitionsEvidenceError,
@@ -40,6 +41,7 @@ from rubric_identity import (
 )
 
 if TYPE_CHECKING:
+    from audit_verifier_evidence import ControlResult
     from report_content import Content
 
 ARTIFACT_ACCESS = "provenance.task-artifact-access"
@@ -1049,6 +1051,64 @@ def assess_provenance(
     return results, selection, corroboration
 
 
+def resistance_holdouts(
+    selection: dict,
+    corroboration: dict,
+    controls: dict[str, dict],
+    outcomes: dict[str, ControlResult],
+    primary_actor: str | None,
+) -> dict[str, set[str]]:
+    """Bind recorded robustness claims to separate, current native executions."""
+    by_id = {row["id"]: row["path"] for row in selection.get("artifacts", [])}
+    verified = {}
+    for ident, fact in (("AUDIT-03", "attack_controls"), ("CREATE-02", "cue_controls")):
+        retained = {row["name"]: row for row in corroboration.get(ident, {}).get("fact_results", ())}
+        primary = retained.get(fact)
+        review = retained.get(ROBUSTNESS_POLICIES[ident][0])
+        if not primary or not primary["value"] or not review or not review["value"]:
+            continue
+        authors = {primary_actor, primary["provenance"]["actor_id"]}
+        support = {by_id[ref["artifact_id"]] for ref in review["support"] if ref["pointer"] is None}
+        used = {by_id[ref["artifact_id"]] for ref in primary["support"]}
+        paths: set[str] = set()
+        for claim in review["value"]:
+            path = by_id.get(claim["source_identity"], "")
+            result = outcomes.get(path)
+            if not result or not result.complete or not result.credit:
+                break
+            control = controls[path]
+            pair = {path, control["result"]}
+            if (
+                pair & (used | paths)
+                or (pair | {control["manifest"]}) - support
+                or claim["corroborating_actor"] in authors | {claim["original_actor"]}
+                or claim["execution"] != "completed"
+                or claim["scope"] != "same-task-revision"
+            ):
+                break
+            if claim["role"] == "valid_work":
+                if (
+                    result.nop
+                    or control["kind"] not in {"reference", "alternative"}
+                    or not any(e > 0 for e, _ in result.credit)
+                ):
+                    break
+                failed = any(a < e for e, a in result.credit)
+            else:
+                if control["kind"] not in {"incorrect", "empty", "side_effect"}:
+                    break
+                failed = any(a > e for e, a in result.credit)
+            if not failed and control["classification"] != "passed":
+                break
+            success, failure = ROBUSTNESS_OUTCOMES[ident][claim["role"]]
+            if claim["observed"] != (failure if failed else success):
+                break
+            paths.update(pair)
+        else:
+            verified[ident] = paths
+    return verified
+
+
 def assess_observations(
     observations: dict[str, Observation],
     definitions: dict[str, dict[str, Any]],
@@ -1059,6 +1119,7 @@ def assess_observations(
     selection_path: str | None = None,
     stale_sources: set[str] | None = None,
     primary_actor: str | None = None,
+    holdouts: dict[str, set[str]] | None = None,
 ) -> list[Assessment]:
     results = []
     by_id = {row["id"]: row["path"] for row in selection.get("artifacts", [])}
@@ -1088,6 +1149,10 @@ def assess_observations(
                 and (set(refs) | {by_id[ref["artifact_id"]] for ref in primary["support"]}) & stale_sources
             ):
                 reason += " Retained corroboration used stale sources."
+            elif holdouts is not None and (
+                ident not in holdouts or holdouts[ident].intersection(observation["sources"])
+            ):
+                reason += " Retained corroboration lacked independent, matching control results."
             elif not external <= support:
                 reason += " Retained corroboration omitted external sources used for this assessment."
             else:

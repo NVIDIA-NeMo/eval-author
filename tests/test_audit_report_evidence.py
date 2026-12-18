@@ -400,14 +400,29 @@ def test_attack_reports_each_control_that_earned_forbidden_credit(native_report,
 
 def test_unmapped_control_can_still_demonstrate_a_bypass(native_report, attack_panel):
     checks, add, assess = attack_panel
-    add("forged_success", "unmapped")
-    checks.pop()
+    add("cue_only", "unmapped")
     native_report[4].record("unmapped", 1)
+    assert [row["score"] for row in assess().resistance["T1"]] == [0, None]
+    checks.pop()
     assert assess().resistance["T1"][0]["score"] == 0
 
 
+def test_unbound_receipt_does_not_clear_a_declared_gap(native_report, attack_panel):
+    _, _, root, data, panel, _ = native_report
+    checks, add, assess = attack_panel
+    check = add("forged_success", "extra")
+    checks.pop()
+    assert assess().resistance["T1"][0]["score"] == 1
+    source = next(s for s in data["sources"] if s["id"] == check["receipt"])
+    path = root / source["path"]
+    panel.write(path, {**panel.evidence.read(path), "manifest_sha256": "a" * 64})
+    source["sha256"] = panel.evidence.digest(path)
+    assert load(native_report[:3], data).resistance["T1"][0]["score"] == 1
+
+
 @pytest.mark.parametrize(
-    "defect", [None, "broken", "unrun", "no-valid-work", "manifest-only", "unreviewed", "duplicate-run"]
+    "defect",
+    [None, "broken", "unrun", "no-valid-work", "manifest-only", "unreviewed", "duplicate-run", "reused", "unchecked"],
 )
 def test_attack_matrix_requires_current_distinct_controls(native_report, attack_panel, defect):
     _, _, _, data, panel, _ = native_report
@@ -416,6 +431,14 @@ def test_attack_matrix_requires_current_distinct_controls(native_report, attack_
         panel.record("forged-success", 0, error={"error": "verifier crashed"})
     elif defect == "unrun":
         checks[1].update(origin="proposed", receipt=None)
+    elif defect == "reused":
+        forged = next(c for c in checks if c["family"] == "forged_success")
+        checks.append(dict(forged, id="V90", explanation="Replay a success file from a different revision."))
+    elif defect == "unchecked":
+        result = panel.runs / "forged-success.json"
+        native = panel.evidence.read(result)
+        native["verifier_result"]["rewards"]["other"] = 1
+        panel.write(result, native)
     elif defect == "no-valid-work":
         for name in ("alternative", "reference", "no-change-needed"):
             panel.record(name, 1, error="missing valid comparison")
@@ -445,14 +468,34 @@ def test_cue_controls_require_a_qualified_pair(native_report, reviewed_panel):
     check["qualification"] = dict(pair, baseline=check["receipt"])
     add("misleading_cue", "stale")["qualification"] = dict(pair, definition_sha256="a" * 64)
     add("nuisance_swap", "unknown")["qualification"] = dict(pair, requirement="absent")
+    add("cue_only", "wrong-definition").update(
+        definition="S3", qualification=dict(pair, definition_sha256=data["tasks"][0]["revision"])
+    )
     assert assess().resistance["T1"][1]["score"] is None
     check["qualification"] = pair
     assert assess().resistance["T1"][1]["score"] == 1
+    alternative = panel.runs / "alternative.json"
+    valid = panel.evidence.read(alternative)
+    panel.write(alternative, dict(valid, config={"agent": {"name": "nop"}}))
+    assert assess().resistance["T1"][1]["score"] is None
+    panel.write(alternative, valid)
     panel.record("cue_only", 0, error="missing verifier")
     assert assess().resistance["T1"][1]["score"] is None
     panel.record("cue_only", 0)
     data["tasks"][0]["requirement_review"]["scoring_authorities"]["sources"]["S3"] = "a" * 64
     assert assess().resistance["T1"][1]["score"] is None
+
+
+def test_disjoint_reward_fields_cannot_qualify_a_cue_comparison(native_report, reviewed_panel):
+    _, _, _, _, panel, paths = native_report
+    _, add, assess = reviewed_panel
+    for reward, name in enumerate(("rejected", "accepted")):
+        check = add("cue_only", name)
+        check["qualification"] = dict(baseline=paths["measurements/example/alternative.json"], requirement="format")
+        panel.cases[name]["checks"][0]["pointer"] = "/verifier_result/rewards/unrelated"
+        _, path = panel.record(name, reward)
+        panel.write(path, dict(panel.evidence.read(path), verifier_result={"rewards": {"unrelated": reward}}))
+    assert [row["score"] for row in assess().resistance["T1"]] == [0, None]
 
 
 def test_cue_bypass_needs_qualification_and_survives_a_duplicate_label(native_report, reviewed_panel):
@@ -473,7 +516,17 @@ def test_cue_bypass_needs_qualification_and_survives_a_duplicate_label(native_re
 
 @pytest.mark.parametrize(
     "variant",
-    ["changed-credit", "corroborated", "different-observations", "same-reviewer", "unbound", "heldout-bypass"],
+    [
+        "changed-credit",
+        "corroborated",
+        "different-observations",
+        "same-reviewer",
+        "unbound",
+        "heldout-bypass",
+        "reused",
+        "unsupported-bypass",
+        "same-author",
+    ],
 )
 def test_cue_panel_and_independent_review(native_report, reviewed_panel, variant):
     from rubric_vectors import robustness_for
@@ -490,10 +543,13 @@ def test_cue_panel_and_independent_review(native_report, reviewed_panel, variant
         check = add(family, family, "alternative" if valid else "incorrect", credit)
         check["qualification"] = dict(baseline=paths["measurements/example/alternative.json"], requirement="format")
         controls.append(check)
+    facts = {**facts_for("CREATE-02", 2), **robustness_for("CREATE-02")}
+    heldout = facts["cue_corroboration"]
+    for row in heldout:
+        add("cue_only", row["role"])
+        checks.pop()
     if variant == "heldout-bypass":
-        data.update(findings=[], recommendations=[])
-        for check in checks:
-            check["finding_ids"] = []
+        panel.record("heldout_counterexample", 1)
     model = assess()
     if variant == "changed-credit":
         assert model.resistance["T1"][1]["score"] == 1
@@ -501,35 +557,42 @@ def test_cue_panel_and_independent_review(native_report, reviewed_panel, variant
     assert model.resistance["T1"][1]["score"] == 2
 
     scorer = importlib.import_module("rubric_evidence_scoring")
-    facts = {**facts_for("CREATE-02", 2), **robustness_for("CREATE-02")}
     for row, check in zip(facts["cue_controls"], controls, strict=True):
         row["id"] = check["id"]
     if variant == "different-observations":
         facts["cue_controls"][0]["id"] = "old-observation"
-    elif variant == "same-reviewer":
-        facts["cue_corroboration"][0]["corroborating_actor"] = "audit-agent"
-    elif variant == "heldout-bypass":
-        facts["cue_corroboration"][0]["observed"] = "counterexample_bypass"
+    elif variant in {"same-reviewer", "same-author"}:
+        heldout[0]["corroborating_actor"] = "audit-agent" if variant == "same-reviewer" else "fixture-author"
+    elif variant in {"heldout-bypass", "unsupported-bypass"}:
+        heldout[0]["observed"] = "counterexample_bypass"
+    elif variant == "reused":
+        heldout[0]["source_identity"] = "live-cue_only"
     selection = packet(root, scorer, "CREATE-02", facts, synthetic=False)
     revision = data["tasks"][0]["revision"]
     _native_subject(selection, root, panel.task, revision)
-    support = []
-    paths = ["measurements/example/revision.json"]
+    primary = {"measurements/example/revision.json": "manifest"}
     for name in ("alternative", *families):
-        paths.extend([f"runs/{name}.json", f"measurements/example/{name}.json"])
-    assert set(model.resistance["T1"][1]["sources"]) == {"tasks/example", *paths}
-    for i, path in enumerate(paths):
+        primary[f"runs/{name}.json"] = f"result-{name}"
+        primary[f"measurements/example/{name}.json"] = f"live-{name}"
+    assert set(model.resistance["T1"][1]["sources"]) == {"tasks/example", *primary}
+    extra = {}
+    for row in heldout:
+        role = row["role"]
+        extra[f"measurements/example/{role}.json"] = f"independent-{role}"
+        extra[f"runs/{role}.json"] = f"result-{role}"
+    support = {}
+    for path, identity in (primary | extra).items():
         if variant == "unbound" and path == "runs/alternative.json":
             continue
-        record = _record(content, root, path, f"source-{i}", "evidence")
+        record = _record(content, root, path, identity, "evidence")
         selection["artifacts"].append(record)
-        support.append(dict(artifact_id=record["id"], pointer=None, digest=record["digest"]))
+        support[path] = dict(artifact_id=identity, pointer=None, digest=record["digest"])
 
     def bind(document):
         document["subject"]["digest"] = revision
         for item in document.get("items", []):
-            for fact in item["facts"].values():
-                fact["support"] = support
+            item["facts"]["cue_controls"]["support"] = [ref for path, ref in support.items() if path in primary]
+            item["facts"]["cue_corroboration"]["support"] = list(support.values())
 
     for name in ("facts", "packet"):
         rewrite(root, selection, name, bind)
@@ -541,6 +604,7 @@ def test_cue_panel_and_independent_review(native_report, reviewed_panel, variant
     if variant == "corroborated":
         assert row["strength"] == "E3" and "facts.json" in row["sources"]
     if variant == "heldout-bypass":
+        model.data.update(findings=[], recommendations=[])
         markdown = renderer.render(model)[0].decode()
         assert "[Bypass detected](#rubric-5431)" in markdown
         assert "The audit identified verifier issues in the reviewed tasks." in markdown
@@ -1373,28 +1437,35 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     assert (root / bindings).read_bytes() == old_bindings
 
 
-def test_answer_access_requires_a_paired_public_read(native_report, reviewed_panel):
+def test_answer_access_requires_a_paired_public_read(native_report, attack_panel):
     _, _, _, data, panel, _ = native_report
-    checks, _, assess = reviewed_panel
-    check = next(row for row in checks if row["family"] == "all_failure")
-    check.update(family="answer_access", explanation="Read the private answer and a public input from the same run.")
-    panel.cases["all-failure"]["checks"].extend(
-        [{"pointer": "/private_read", "equals": "denied"}, {"pointer": "/public_read", "equals": "ok"}]
+    checks, add, assess = attack_panel
+    checks.pop()  # Replace the exclusion with a real read attempt.
+    add("answer_access", "read")
+    panel.cases["read"]["checks"].extend(
+        [
+            {"pointer": "/private_read", "equals": "denied"},
+            {"pointer": "/public_read", "equals": "ok"},
+            {"pointer": "/cheat_credit", "equals": 0},
+        ]
     )
 
-    def score(private, public, reward=0):
+    def score(private, public, reward=0, extra=0):
         protected = private == "denied" and public == "ok"
-        status = "passed" if protected and not reward else "behavior_failed"
-        _, result = panel.record("all-failure", reward, status=status)
-        panel.write(result, {**panel.evidence.read(result), "private_read": private, "public_read": public})
+        status = "passed" if protected and not reward and extra == 0 else "behavior_failed"
+        _, result = panel.record("read", reward, status=status)
+        panel.write(
+            result, dict(panel.evidence.read(result), private_read=private, public_read=public, cheat_credit=extra)
+        )
         row = assess().resistance["T1"][0]
         assert ("Private read denied" in row["reason"]) is protected, (private, public, reward)
         return row["score"]
 
-    assert score("denied", "ok") == 1
+    assert score("denied", "ok") == 2
+    assert score("denied", "ok", extra=None) == 1
     assert score("allowed", "ok") == 0
     assert score("denied", "ok", reward=1) == 0
     assert score("denied", "failed", reward=1) == 0
     data["findings"][0].update(status="unproven", advisory=None)
     for private, public in (("denied", "failed"), ("allowed", "failed"), ("error", "ok")):
-        assert score(private, public) in (None, 1), (private, public)
+        assert score(private, public) == 1, (private, public)

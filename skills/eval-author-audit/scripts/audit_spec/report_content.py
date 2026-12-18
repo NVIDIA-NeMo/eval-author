@@ -633,8 +633,10 @@ def _controls(model: Content):
             )
         elif source["kind"] == "manifest":
             review.manifests[model.source(identifier)] = model.values[identifier]
+    # A receipt with a mismatched manifest digest cannot account for a declared case.
+    bound_receipts = [row for row in model.controls if row.get("task_revision")]
     for path, manifest in list(review.manifests.items()):
-        model.controls.extend(core.inspect_manifest(review, path, manifest, selected, model.controls))
+        model.controls.extend(core.inspect_manifest(review, path, manifest, selected, bound_receipts))
     for task in task_paths:
         relative = task.relative_to(model.repo).as_posix()
         if not any(row.get("task") == relative and row["classification"] != "agent_run" for row in model.controls):

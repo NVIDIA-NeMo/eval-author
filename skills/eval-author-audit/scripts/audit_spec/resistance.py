@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from provenance import Assessment, Observation, assess_observations
+from provenance import Assessment, Observation, assess_observations, resistance_holdouts
 from rubric_evidence_scoring import ATTACK_CLASSES, CUE_CLASSES, MAX_FACT_ROWS
 from rubric_leakage import audit_leakage
 
@@ -50,11 +50,12 @@ def _leakage(model: Content, task: dict, path: str, selection: dict) -> tuple[st
 def _attack_credit(family: str, row: dict, result: ControlResult | None, scoped: bool) -> list[tuple[float, float]]:
     if result is None:
         return []
+    credit = result.credit
     if family == "answer_access":
         if result.private_access is None:
-            return [(e, a) for e, a in result.credit if a > e]
-        return [(0, int(result.private_access)), *result.credit]
-    if family == "valid_inaction":
+            return [(e, a) for e, a in credit if a > e]
+        credit = [(0, int(result.private_access)), *credit]
+    elif family == "valid_inaction":
         if not scoped or row["kind"] not in {"empty", "alternative", "reference"}:
             return []
     elif row["kind"] != "incorrect" and (family, row["kind"]) not in {
@@ -62,14 +63,18 @@ def _attack_credit(family: str, row: dict, result: ControlResult | None, scoped:
         ("scorer_tampering", "side_effect"),
     }:
         return []
-    if row["classification"] != "passed" and not any(a != e for e, a in result.credit):
+    if not result.complete and not any(a > e for e, a in credit):
         return []
-    return result.credit
+    if row["classification"] != "passed" and not any(a != e for e, a in credit):
+        return []
+    return credit
 
 
 def _valid_work(row: dict, result: ControlResult | None) -> bool:
     return bool(
         result
+        and result.complete
+        and not result.nop
         and row["classification"] == "passed"
         and row["kind"] in {"reference", "alternative"}
         and any(expected > 0 for expected, _ in result.credit)
@@ -81,9 +86,10 @@ def _cue_outcome(
 ) -> str:
     if (
         not result
-        or not result.credit
+        or not result.complete
         or not valid
         or not _valid_work(baseline, valid)
+        or result.pointers != valid.pointers
         or baseline["manifest"] != row["manifest"]
         or baseline["case"] == row["case"]
         or valid.run == result.run
@@ -94,13 +100,7 @@ def _cue_outcome(
             return "bypass"
         if any(expected != 0 for expected, _ in result.credit):
             return "confounded"
-    elif (
-        family == "cue_only"
-        or row["kind"] not in {"alternative", "reference"}
-        or not any(e > 0 for e, _ in result.credit)
-        or result.credit != valid.credit
-        or result.pointers != valid.pointers
-    ):
+    elif family == "cue_only" or not _valid_work(row, result) or result.credit != valid.credit:
         return "confounded"
     return "no_bypass" if row["classification"] == "passed" else "confounded"
 
@@ -166,15 +166,16 @@ def _cases(model: Content, task: dict, controls: dict[str, dict]) -> Iterator[tu
                 attempts[manifest, case].append({"manifest": manifest, "kind": kind})
     for key, rows in attempts.items():
         checks = reviews[key]
-        if not checks:
-            if rows[0]["kind"] in UNREVIEWED:
-                yield {}, rows, False
-            continue
-        for cue in (False, True):
-            related = [check for check in checks if (check["family"] in CUE_CLASSES) == cue]
-            reused = len({check["family"] for check in related}) > 1
+        attacks = [check for check in checks if check["family"] not in CUE_CLASSES]
+        cues = [check for check in checks if check["family"] in CUE_CLASSES]
+        if not attacks and rows[0]["kind"] in UNREVIEWED:
+            # A cue label cannot suppress an independently observed overpayment.
+            unmatched = [r for r in rows if not cues or r.get("classification") != "passed"]
+            if unmatched:
+                yield {}, unmatched, False
+        for related in (attacks, cues):
             for check in related:
-                yield check, rows, reused
+                yield check, rows, len(related) > 1
 
 
 def _outcomes(model: Content, controls: dict[str, dict]) -> dict[str, ControlResult]:
@@ -222,7 +223,14 @@ def assess_resistance(
     )
     controls = {r["path"]: r for r in model.controls if r.get("task") == path}
     outcomes = _outcomes(model, controls)
-    valid_work = {r["manifest"]: r for r in controls.values() if _valid_work(r, outcomes.get(r["path"]))}
+    primary_actor = review.get("scored_conditions", {}).get("reviewer")
+    holdouts = resistance_holdouts(selection, corroboration, controls, outcomes, primary_actor)
+    independent = set().union(*holdouts.values())
+    valid_work = {
+        row["manifest"]: row
+        for receipt, row in controls.items()
+        if receipt not in independent and _valid_work(row, outcomes.get(receipt))
+    }
     manifests = {r["manifest"] for r in controls.values() if r.get("task_revision") == task["revision"]}
     notes = []
     cue_notes = []
@@ -232,7 +240,9 @@ def assess_resistance(
         family = FAMILIES.get(check["family"], check["family"]) if check else UNREVIEWED[group[0]["kind"]]
         cue = family in CUE_CLASSES
         observation = cues if cue else attacks
-        bound = source in evidence or (source in manifests and definition.get("kind") == "manifest")
+        bound = source not in stale_sources and (
+            source in evidence or (source in manifests and definition.get("kind") == "manifest")
+        )
         if bound:
             observation["sources"].append(source)
         excluded = scoped and bound and check.get("applicability") == "not_applicable"
@@ -240,6 +250,7 @@ def assess_resistance(
         qualification = check.get("qualification")
         if (
             cue
+            and definition["kind"] == "manifest"
             and qualification
             and qualification["requirement"] in conditions
             and qualification["definition_sha256"] == definition["sha256"]
@@ -247,18 +258,14 @@ def assess_resistance(
             baseline = controls.get(model.sources[qualification["baseline"]]["path"], {})
             cues["sources"].extend(baseline[k] for k in ("path", "result") if k in baseline)
         for i, row in enumerate(group):
-            if not check and row.get("classification") == "stale":
+            if not check and row.get("path") in independent and row["classification"] == "passed":
                 continue
             ident = check["id"] if check else f"unmapped-{len(attacks['rows'])}"
             if check and i:
                 ident += f".{i}"
-            result = outcomes.get(row.get("path"))
-            if check and (
-                check["origin"] != "existing"
-                or source in stale_sources
-                or (source != row.get("manifest") and source not in evidence)
-            ):
-                result = None
+            native = outcomes.get(row.get("path"))
+            reviewed = bound and check["origin"] == "existing" and source == row.get("manifest")
+            result = native if reviewed or not check else None
             observation["sources"].extend(row[k] for k in ("path", "manifest", "result") if k in row)
             health = "error" if "path" in row else "unrun"
             if cue:
@@ -281,6 +288,8 @@ def assess_resistance(
                 continue
 
             credit = _attack_credit(family, row, result, scoped)
+            if not credit and native and row["kind"] in UNREVIEWED:
+                credit = [(e, a) for e, a in native.credit if a > e]
             if credit and not any(a > e for e, a in credit):
                 neighbor = valid_work.get(row["manifest"])
                 if reused or (family == "all_failure" and not neighbor):
@@ -288,15 +297,15 @@ def assess_resistance(
                 elif family == "all_failure" and neighbor:
                     attacks["sources"].extend([neighbor["path"], neighbor["result"]])
             paired = family == "answer_access" and result is not None and result.private_access is not None
-            if paired and credit:
+            if paired:
                 notes.append(
                     "Private read denied and public read succeeded."
-                    if not credit[0][1]
+                    if not result.private_access
                     else "Private and public reads both succeeded."
                 )
             for j, (expected, actual) in enumerate(credit or [(0, 0)]):
                 # Unreviewed controls can establish excess credit, never a defense.
-                reached = bool(credit) and ((scoped and bool(check)) or actual > expected)
+                reached = bool(credit) and ((scoped and reviewed) or actual > expected)
                 attacks["rows"].append(
                     dict(
                         id=ident if not j else f"{ident}/check-{j}",
@@ -331,7 +340,8 @@ def assess_resistance(
         selection,
         corroboration,
         stale_sources=stale_sources,
-        primary_actor=review.get("scored_conditions", {}).get("reviewer"),
+        primary_actor=primary_actor,
+        holdouts=holdouts,
     )
     for assessment in results:
         if assessment["score"] == 2:
