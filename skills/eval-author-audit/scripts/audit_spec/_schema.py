@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
+import sys
 from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
@@ -27,6 +29,55 @@ class AuditSpecError(ValueError):
 
 class AuditEnvironmentError(RuntimeError):
     """Raised when the validator cannot load required local dependencies."""
+
+
+def load_module(name: str, path: Path, *, error_cls: type[Exception] = ValueError) -> Any:
+    """Load an audit-spec or sibling skill module by path without shadowing."""
+    resolved = path.resolve()
+    existing = sys.modules.get(name)
+    if existing is not None and existing.__file__ is not None and Path(existing.__file__).resolve() == resolved:
+        return existing
+    spec = importlib.util.spec_from_file_location(name, resolved)
+    if spec is None or spec.loader is None:
+        raise error_cls(f"Cannot load bundled module: {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def trace_loading_module() -> Any:
+    """Load the shared eval-author trace_loading module under its canonical name."""
+    loader_path = Path(__file__).resolve().parents[3] / "eval-author" / "scripts" / "trace_loading.py"
+    if not loader_path.is_file():
+        raise AuditEnvironmentError(
+            "Incomplete skill installation: install the sibling eval-author skill alongside eval-author-audit."
+        )
+    return load_module("trace_loading", loader_path, error_cls=AuditEnvironmentError)
+
+
+def decode_json_object(raw: bytes, *, label: str = "JSON", error_cls: type[Exception] = ValueError) -> dict[str, Any]:
+    """Decode strict UTF-8 JSON object bytes, rejecting duplicate keys and nonfinite numbers."""
+
+    def pairs(entries: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in entries:
+            if key in result:
+                raise error_cls(f"Duplicate JSON key {key!r} in {label}")
+            result[key] = value
+        return result
+
+    def constant(value: str) -> Any:
+        raise error_cls(f"Nonfinite JSON value {value!r} in {label}")
+
+    try:
+        text = raw.decode("utf-8")
+        value = json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise error_cls(f"Could not decode {label}: {exc}") from exc
+    if not isinstance(value, dict):
+        raise error_cls(f"{label} must be a JSON object")
+    return value
 
 
 def load_audit_spec(path: Path) -> dict[str, Any]:
