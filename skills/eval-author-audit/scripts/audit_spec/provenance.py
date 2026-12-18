@@ -1089,7 +1089,7 @@ def resistance_holdouts(
         primary_cases = {cases[p] for p in used if p in cases}
         claimed = {by_id.get(claim["source_identity"]) for claim in review["value"]}
         # A passing claim cannot stand in for a primary case or an omitted retry.
-        unverified = unresolved | {case for p, case in cases.items() if p not in claimed}
+        omitted = {case for p, case in cases.items() if p not in claimed}
         primary_incomplete = not primary_cases.isdisjoint(unresolved)
         passed_roles: dict[tuple[str, str], str] = {}
         for claim in review["value"]:
@@ -1127,7 +1127,8 @@ def resistance_holdouts(
             # One case cannot confirm two roles, but every independent retry can establish a defect.
             if not failed and (
                 primary_incomplete
-                or case in unverified
+                or case in omitted
+                or control["classification"] != "passed"
                 or passed_roles.setdefault(case, claim["role"]) != claim["role"]
             ):
                 continue
