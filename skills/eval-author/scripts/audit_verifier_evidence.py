@@ -280,7 +280,7 @@ def _gym_control_matches(native: dict, receipt: dict, case: dict) -> bool:
     if not gym_evidence.contains(receipt.get("gym_source"), {"mode": mode}):
         return False
     if mode == "rollout":
-        return "case" not in native
+        return "case" not in native and "gym_case" not in case and "gym_kind" not in case
     fixture = native.get("case")
     if mode != "fixture" or not isinstance(fixture, dict):
         return False

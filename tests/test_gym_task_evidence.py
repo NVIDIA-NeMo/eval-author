@@ -137,6 +137,9 @@ def test_audit_retains_only_healthy_bound_gym_credit(tmp_path, inputs, change):
     outcomes = {}
     audit.inspect_receipt(audit.Review(tmp_path, [tmp_path]), path, receipt, {tmp_path / "task"}, outcomes=outcomes)
     assert [r.credit for r in outcomes.values()] == ([] if change else [[(1, 1)]])
+    if not change:
+        fixture = {"gym_case": "wrong total", "gym_kind": "zero_reward"}
+        assert not audit._gym_control_matches(evidence.read(result), receipt, fixture)
 
 
 def test_native_rollout_binds_input_health_and_trace_loading(inputs):

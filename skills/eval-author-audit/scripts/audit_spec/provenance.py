@@ -1165,6 +1165,7 @@ def assess_observations(
         review = retained.get(robustness)
         if review is not None:
             primary = retained.get(observation["fact"])
+            primary_support = {by_id[ref["artifact_id"]] for ref in primary["support"]} if primary else set()
             support = {by_id[ref["artifact_id"]] for ref in review["support"]}
             refs.append(by_id[review["source"]["artifact_id"]])
             if primary is not None:
@@ -1173,9 +1174,7 @@ def assess_observations(
             recorded_rows = {row["id"]: row for row in (primary["value"] or [])} if primary else {}
             if primary is None or not live_rows or recorded_rows != live_rows:
                 reason += " Retained corroboration did not establish the same observations."
-            elif stale_sources.intersection(refs) or any(
-                by_id[ref["artifact_id"]] in stale_sources for ref in primary["support"]
-            ):
+            elif stale_sources.intersection(refs) or primary_support & stale_sources:
                 reason += " Retained corroboration used stale sources."
             elif not external <= support:
                 reason += " Retained corroboration omitted external sources used for this assessment."
@@ -1188,7 +1187,7 @@ def assess_observations(
                         for row in claims
                         if (pair := holdouts.get((ident, row["id"]))) and unavailable.isdisjoint(pair)
                     ]
-                    if len(matched) < len(claims) or support & stale_sources:
+                    if len(matched) < len(claims) or support & stale_sources or not external <= primary_support:
                         reason += " Retained corroboration lacked independent, matching control results."
                         # An incomplete panel can still establish a defect, never an upgrade.
                         matched = [row for row in matched if row["observed"] != row["expected"]]

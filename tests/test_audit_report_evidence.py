@@ -549,6 +549,7 @@ CUE_REVIEWS = {
     "same-reviewer": (2, {"corroborating_actor": "audit-agent"}),
     "same-author": (2, {"corroborating_actor": "fixture-author"}),
     "unbound": (2, {}),
+    "missing-primary": (2, {}),
     "heldout-bypass": (0, {"observed": "counterexample_bypass"}),
     "unrun-sibling": (0, {"observed": "counterexample_bypass"}),
     "stale-sibling": (0, {"observed": "counterexample_bypass"}),
@@ -627,6 +628,9 @@ def test_cue_panel_and_independent_review(native_report, attack_panel, variant):
         record = _record(content, root, path, identity, "evidence")
         selection["artifacts"].append(record)
         support[path] = dict(artifact_id=identity, pointer=None, digest=record["digest"])
+
+    if variant == "missing-primary":
+        del primary["runs/alternative.json"]
 
     def bind(document):
         document["subject"]["digest"] = revision
