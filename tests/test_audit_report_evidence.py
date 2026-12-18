@@ -534,6 +534,13 @@ def test_cue_bypass_needs_qualification_and_survives_a_duplicate_label(native_re
     assert "runs/alternative.json" in markdown and "runs/cue_only.json" in markdown
     checks.insert(0, dict(check, id="V88", family="misleading_cue"))
     assert assess().resistance["T1"][1]["score"] == 0
+    checks.append(dict(checks[1], id="V89", family="valid_inaction", receipt=check["receipt"]))
+    checks.append(
+        dict(checks[1], id="V90", family="valid_inaction", receipt=check["qualification"]["baseline"], definition="S3")
+    )
+    attack, cue = assess().resistance["T1"]
+    assert cue["score"] == 0
+    assert "An unmapped control earned 1 credit" in attack["reason"]
 
 
 @pytest.mark.parametrize(

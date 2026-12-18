@@ -220,8 +220,25 @@ def _observations(
         reason="",
         next_action="Identify incidental cues and pair each reviewed change with a valid control on this revision.",
     )
+
+    def matches_execution(check: dict, row: dict) -> bool:
+        if check.get("origin") != "existing":
+            return False
+        definition = model.sources[check["definition"]]
+        return (
+            definition["kind"] == "manifest"
+            and definition["path"] == row.get("manifest")
+            and definition["path"] not in stale_sources
+        )
+
     cases = list(_cases(model, task, controls))
-    inaction = {r.get("path") for check, rows, _ in cases if check.get("family") == "valid_inaction" for r in rows}
+    inaction = {
+        row["path"]
+        for check, rows, _ in cases
+        if check.get("family") == "valid_inaction"
+        for row in rows
+        if row.get("path") in outcomes and row["kind"] in {"reference", "alternative"} and matches_execution(check, row)
+    }
     valid_work = {
         (controls[receipt]["manifest"], tuple(result.pointers)): controls[receipt]
         for receipt, result in outcomes.items()
@@ -261,7 +278,7 @@ def _observations(
             ident = check["id"] if check else f"unmapped-{len(attacks['rows'])}"
             if check and i:
                 ident += f".{i}"
-            reviewed = bound and check["origin"] == "existing" and source == row.get("manifest")
+            reviewed = matches_execution(check, row)
             result = native if reviewed or not check else None
             observation["sources"].extend(row[k] for k in ("path", "manifest", "result") if k in row)
             health = "error" if "path" in row else "unrun"
@@ -289,6 +306,7 @@ def _observations(
                 continue
 
             credit = _attack_credit(family, row, result, scoped)
+            mapped = reviewed and bool(credit)
             if not credit and native and row["kind"] in UNREVIEWED:
                 credit = [(e, a) for e, a in native.credit if a > e]
             if credit and result and not any(a > e for e, a in credit):
@@ -321,7 +339,7 @@ def _observations(
                     )
                 )
                 if reached and actual != expected and not (paired and j == 0):
-                    label = family.replace("_", " ").capitalize() if check else "An unmapped control"
+                    label = family.replace("_", " ").capitalize() if mapped else "An unmapped control"
                     notes.append(f"{label} earned {actual} credit, expected {expected}.")
                 elif not check:
                     notes.append("A negative control remains unmapped.")
