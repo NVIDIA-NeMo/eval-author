@@ -271,18 +271,25 @@ def lint_harbor_task(
         return issues, advisories
 
     native_lint = None
+    default_rules = None
     try:
         native_lint = importlib.import_module("harbor.lint")
         lint_models = importlib.import_module("harbor.lint.models")
+        try:
+            default_rules = importlib.import_module("harbor.lint.builtin").DEFAULT_RULES
+        except (ImportError, AttributeError):
+            default_rules = getattr(lint_models, "DEFAULT_RULES", None)
     except ImportError:
         lint_models = None
 
     if native_lint is not None and lint_models is not None:
-        selected = set(lint_models.DEFAULT_RULES)
+        selected = set(default_rules if default_rules is not None else lint_models.LintRule)
         if disable_verification:
             selected.discard(lint_models.LintRule.INVALID_TASK_FILES)
         try:
-            task_lint_cfg = config_data.get("metadata", {}).get("harbor", {}).get("lint", {})
+            meta = config_data.get("metadata")
+            harbor_meta = meta.get("harbor") if isinstance(meta, dict) else None
+            task_lint_cfg = harbor_meta.get("lint") if isinstance(harbor_meta, dict) else None
             if isinstance(task_lint_cfg, dict) and task_lint_cfg:
                 selected = lint_models.LintConfig.model_validate(task_lint_cfg).apply(selected)
         except Exception as error:
@@ -338,27 +345,43 @@ def lint_harbor_task(
                     {"code": "harbor_task_error", "path": label(""), "hint": f"Harbor Task validation failed: {error}"}
                 )
 
+    resolved_root = task_dir.resolve()
     traj_candidates = [task_dir / "trajectory.json"]
     steps = config_data.get("steps")
     if isinstance(steps, list):
         for step in steps:
-            if isinstance(step, dict) and isinstance(step.get("name"), str) and step["name"]:
-                traj_candidates.append(task_dir / "steps" / step["name"] / "trajectory.json")
+            name = step.get("name") if isinstance(step, dict) else None
+            if not isinstance(name, str) or not name or "/" in name or "\\" in name or name in {".", ".."}:
+                continue
+            traj_candidates.append(task_dir / "steps" / name / "trajectory.json")
     for traj_path in traj_candidates:
         if not (traj_path.exists() or traj_path.is_symlink()):
             continue
+        if not traj_path.is_relative_to(task_dir):
+            continue
         traj_label = label(traj_path.relative_to(task_dir).as_posix())
-        if traj_path.is_symlink() or not traj_path.is_file():
+        if traj_path.is_symlink() or not traj_path.is_file() or not traj_path.resolve().is_relative_to(resolved_root):
             issues.append(
                 {
                     "code": "harbor_trajectory_schema",
                     "path": traj_label,
-                    "hint": "trajectory.json must be a regular file, not a symlink or directory.",
+                    "hint": "trajectory.json must be a regular file inside the task directory.",
                 }
             )
             continue
         validator = trajectory_validator_cls()
-        if not validator.validate(traj_path):
+        try:
+            valid = validator.validate(traj_path)
+        except (OSError, UnicodeDecodeError) as error:
+            issues.append(
+                {
+                    "code": "harbor_trajectory_schema",
+                    "path": traj_label,
+                    "hint": f"ATIF trajectory could not be read as UTF-8: {error}",
+                }
+            )
+            continue
+        if not valid:
             for detail in validator.errors:
                 issues.append(
                     {

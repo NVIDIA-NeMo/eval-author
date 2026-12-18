@@ -288,12 +288,15 @@ proof; native controls below remain required.
 
 The manifest snapshots file bytes, paths, directories and permissions, excluding
 only `.git`, `.venv`, `__pycache__`, `.pytest_cache`, and `.ruff_cache`. Symlinks
-are rejected. Do not put grading inputs in excluded caches; dependencies and
-external services still need the provider's version and rerun plan.
+are rejected. For Harbor tasks, `prepare` also runs the Harbor task linter (delegating
+to `harbor.lint.lint_task` when installed, or falling back to strict `TaskConfig`/`Task`
+and ATIF `trajectory.json` checks on Harbor 0.24.0). Do not put grading inputs in
+excluded caches; dependencies and external services still need the provider's version
+and rerun plan.
 
 ## Record controls and agent runs
 
-Run `python tools/check_harbor_tasks.py <task-dir>` with the Harbor Python environment before Harbor controls (delegates to `harbor.lint.lint_task` when installed, or falls back to strict `TaskConfig`/`Task` and ATIF `trajectory.json` checks on Harbor 0.24.0). Record each control and each agent attempt as its own invocation around the
+Record each control and each agent attempt as its own invocation around the
 trusted native command. Every receipt needs fresh native output, so one job with
 several attempts can back only one receipt:
 

@@ -10,6 +10,7 @@ import argparse
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
 from collections.abc import Iterable
@@ -53,44 +54,90 @@ def discover_harbor_tasks(paths: Iterable[Path]) -> list[Path]:
     return sorted(discovered)
 
 
-def _lint_workplace_template(root: Path) -> list[str]:
+def _discover_repo_tasks(root: Path) -> list[Path]:
+    """Discover non-ignored task.toml files via git ls-files when inside a git checkout."""
+    proc = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            "task.toml",
+            "**/task.toml",
+        ],
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return discover_harbor_tasks([root])
+    resolved_root = root.resolve()
+    dirs: set[Path] = set()
+    for raw in proc.stdout.split(b"\0"):
+        if not raw:
+            continue
+        path = (resolved_root / raw.decode("utf-8")).resolve()
+        if path.is_file() and not path.is_symlink():
+            dirs.add(path.parent)
+    return sorted(dirs)
+
+
+def _lint_workplace_template(root: Path) -> list[dict[str, str]]:
     build_path = root / _WORKPLACE_TEMPLATE / "build.py"
     spec = importlib.util.spec_from_file_location("_workplace_task_build", build_path)
     if spec is None or spec.loader is None:
-        return [f"{_WORKPLACE_TEMPLATE}: unable to load build.py"]
+        return [
+            {"code": "harbor_task_error", "path": "build.py", "hint": f"{_WORKPLACE_TEMPLATE}: unable to load build.py"}
+        ]
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    failures: list[str] = []
+    issues: list[dict[str, str]] = []
     for network_mode in ("no-network", "public"):
         with tempfile.TemporaryDirectory(prefix=f"workplace-lint-{network_mode}-") as tmp:
             rendered = module.build(Path(tmp) / "task", control="reference", network_mode=network_mode)
-            issues, _ = lint_harbor_task(rendered, require_harbor=True)
-            for issue in issues:
-                failures.append(
-                    f"{_WORKPLACE_TEMPLATE} (rendered {network_mode}) [{issue['code']}] "
-                    f"{issue['path']}: {issue['hint']}"
+            mode_issues, _ = lint_harbor_task(rendered, require_harbor=True)
+            for issue in mode_issues:
+                issues.append(
+                    {
+                        "code": issue["code"],
+                        "path": f"(rendered {network_mode}) {issue['path']}",
+                        "hint": issue["hint"],
+                    }
                 )
-    return failures
+    return issues
+
+
+def _lint_one(
+    task_dir: Path,
+    *,
+    root: Path = ROOT,
+    disable_verification: bool = False,
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """Lint one task directory, applying repo fixture/template handling uniformly."""
+    resolved_root = root.resolve()
+    resolved_task = task_dir.resolve()
+    rel = resolved_task.relative_to(resolved_root).as_posix() if resolved_task.is_relative_to(resolved_root) else None
+    if rel == _WORKPLACE_TEMPLATE:
+        return _lint_workplace_template(resolved_root), []
+    effective_disable = disable_verification or (rel in _PARTIAL_TASK_FIXTURES)
+    return lint_harbor_task(resolved_task, disable_verification=effective_disable, require_harbor=True)
 
 
 def check(root: Path = ROOT) -> tuple[int, list[str]]:
-    task_dirs = discover_harbor_tasks([root])
+    task_dirs = _discover_repo_tasks(root)
     if not task_dirs:
         return 0, ["No Harbor tasks (task.toml) discovered in repository."]
+    resolved_root = root.resolve()
     failures: list[str] = []
     checked = 0
     for task_dir in task_dirs:
-        rel = task_dir.relative_to(root).as_posix()
+        rel = task_dir.relative_to(resolved_root).as_posix()
         checked += 1
-        if rel == _WORKPLACE_TEMPLATE:
-            failures.extend(_lint_workplace_template(root))
-            continue
-        disable_verification = rel in _PARTIAL_TASK_FIXTURES
-        issues, _ = lint_harbor_task(
-            task_dir,
-            disable_verification=disable_verification,
-            require_harbor=True,
-        )
+        issues, _ = _lint_one(task_dir, root=resolved_root)
         for issue in issues:
             failures.append(f"{rel} [{issue['code']}] {issue['path']}: {issue['hint']}")
     return checked, failures
@@ -136,9 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     results: list[dict[str, Any]] = []
     failed = 0
     for task_dir in task_dirs:
-        issues, advisories = lint_harbor_task(
-            task_dir, disable_verification=args.disable_verification, require_harbor=True
-        )
+        issues, advisories = _lint_one(task_dir, disable_verification=args.disable_verification)
         ok = not issues
         failed += 0 if ok else 1
         results.append({"task_dir": str(task_dir), "ok": ok, "issues": issues, "advisories": advisories})

@@ -13,6 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/eval-author/scripts"
+ENV_SCRIPTS = ROOT / "skills/eval-author-environment/scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 if str(ROOT / "tools") not in sys.path:
@@ -77,6 +78,26 @@ def test_lint_harbor_task_catches_missing_runtime_files_and_bad_trajectory(tmp_p
         issue["code"] == "harbor_trajectory_schema" and issue["path"] == "trajectory.json" for issue in traj_issues
     )
 
+    non_utf8 = _make_task(tmp_path / "non-utf8-traj")
+    (non_utf8 / "trajectory.json").write_bytes(b"\xff\xfe")
+    decode_issues, _ = lint_harbor_task(non_utf8, require_harbor=True)
+    assert any(
+        issue["code"] == "harbor_trajectory_schema" and issue["path"] == "trajectory.json" for issue in decode_issues
+    )
+
+
+def test_lint_harbor_task_confines_step_trajectory_paths(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "trajectory.json").write_text(json.dumps({"bad": True}), encoding="utf-8")
+
+    task_dir = _make_task(
+        tmp_path / "bad-steps",
+        toml=(f'schema_version = "1.1"\n[[steps]]\nname = "{outside.as_posix()}"\n[[steps]]\nname = "../../outside"\n'),
+    )
+    issues, _ = lint_harbor_task(task_dir, require_harbor=True)
+    assert not any(issue["code"] == "harbor_trajectory_schema" for issue in issues)
+
 
 def test_lint_harbor_task_handles_missing_harbor_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     task_dir = _make_task(tmp_path / "no-harbor")
@@ -103,26 +124,27 @@ def test_harbor_lint_cli_and_discovery(tmp_path: Path) -> None:
     bad = _make_task(tmp_path / "suite" / "bad", toml='schema_version = "1.1"\nbogus = 1\n')
     assert check_harbor_tasks.discover_harbor_tasks([tmp_path / "suite"]) == sorted([good.resolve(), bad.resolve()])
 
-    ok_proc = subprocess.run(
-        [sys.executable, str(ROOT / "tools/check_harbor_tasks.py"), str(good), "--json"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert ok_proc.returncode == 0, ok_proc.stderr
-    assert json.loads(ok_proc.stdout)["ok"] is True
+    for script in (ROOT / "tools/check_harbor_tasks.py", ENV_SCRIPTS / "harbor_lint.py"):
+        ok_proc = subprocess.run(
+            [sys.executable, str(script), str(good), "--json"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert ok_proc.returncode == 0, ok_proc.stderr
+        assert json.loads(ok_proc.stdout)["ok"] is True
 
-    fail_proc = subprocess.run(
-        [sys.executable, str(ROOT / "tools/check_harbor_tasks.py"), str(tmp_path / "suite"), "--json"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert fail_proc.returncode == 1
-    payload = json.loads(fail_proc.stdout)
-    assert payload["ok"] is False
-    assert payload["checked"] == 2
-    assert payload["failed"] == 1
+        fail_proc = subprocess.run(
+            [sys.executable, str(script), str(tmp_path / "suite"), "--json"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert fail_proc.returncode == 1
+        payload = json.loads(fail_proc.stdout)
+        assert payload["ok"] is False
+        assert payload["checked"] == 2
+        assert payload["failed"] == 1
 
 
 def test_lint_harbor_task_delegates_to_native_harbor_lint_when_available(
@@ -156,14 +178,19 @@ def test_lint_harbor_task_delegates_to_native_harbor_lint_when_available(
         def lint_task(root: Path, *, selected_rules=None):
             return [FakeFinding("shared-verifier", str(root / "task.toml"), "Use separate verifier.", line=4)]
 
-    class FakeModelsModule:
+    class FakeBuiltinModule:
         DEFAULT_RULES = {FakeRule.INVALID_TASK_FILES, FakeRule.SHARED_VERIFIER}
+
+    class FakeModelsModule:
+        # Matches Harbor 0.28/0.29 layout where DEFAULT_RULES lives in harbor.lint.builtin, not models.
         LintRule = FakeRule
         LintConfig = FakeLintConfig
 
     def fake_import(name: str, package: str | None = None):
         if name == "harbor.lint":
             return FakeLintModule
+        if name == "harbor.lint.builtin":
+            return FakeBuiltinModule
         if name == "harbor.lint.models":
             return FakeModelsModule
         return real_import(name, package)
@@ -180,7 +207,24 @@ def test_lint_harbor_task_delegates_to_native_harbor_lint_when_available(
     ]
 
 
-def test_repo_harbor_tasks_pass_check() -> None:
+def test_repo_harbor_tasks_pass_check_and_explicit_paths() -> None:
     checked, failures = check_harbor_tasks.check(ROOT)
     assert checked >= 14
     assert failures == []
+
+    explicit = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "tools/check_harbor_tasks.py"),
+            str(ROOT / "skills/eval-author-audit/examples/report-sources/tasks/source-answer"),
+            str(ROOT / "skills/eval-author-trace-environment/examples/workplace/task"),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert explicit.returncode == 0, explicit.stderr
+    payload = json.loads(explicit.stdout)
+    assert payload["ok"] is True
+    assert payload["checked"] == 2
