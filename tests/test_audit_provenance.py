@@ -160,6 +160,36 @@ def test_ordinary_task_review_publishes_four_assessments_and_resumes(task_review
     assert renderer.refresh(resumed)["written"] is False
 
 
+def test_audit_reports_reviewed_overlap_without_publishing_answers_or_claiming_a_bypass(task_review):
+    fixture, data, task = task_review
+    content, renderer, root = fixture
+    private = "tests/private-quotation.txt"
+    answer = "WITHHELD-QUOTATION-791"
+    for path in (private, "environment/project.txt", "environment/cache.txt", "environment/other.txt"):
+        (task / path).write_text(answer)
+    _bind_task(content, root, data)
+    subject = data["tasks"][0]
+    pair = {"private": private, "reason": "Private review notes."}
+    subject["leakage_review"] = {
+        "task_revision": subject["revision"],
+        "allowed_overlap": [dict(pair, public="environment/project.txt")],
+        "answer_exposures": [dict(pair, public="environment/cache.txt", kind="full", method="exact", lines=[1, 1])],
+    }
+    model = load(fixture, data)
+    assert model.resistance["T1"][1]["score"] is None
+    result = renderer.refresh(model)
+    suite, _ = renderer.suite_report.previous_report(root / result["suite_report"])
+    for report in ((root / result["report"]).read_text(), suite["audit"]["html"]):
+        assert "Permitted references: 1. Unreviewed matches: 1. Reviewed answer exposures: 1." in report
+        for secret in (answer, private, pair["reason"]):
+            assert secret not in report
+
+    (task / "tests/test.sh").write_text("# revised verifier\n")
+    _bind_task(content, root, data)
+    shortcut = load(fixture, data).resistance["T1"][1]
+    assert shortcut["score"] is None and "Unreviewed matches: 3." in shortcut["reason"]
+
+
 @pytest.mark.parametrize(
     ("variant", "scores"),
     [
@@ -299,9 +329,11 @@ def test_audit_preserves_denied_task_artifact_without_opening_it(task_review, mo
         assert name != denied
         return read(repo, name, *args)
 
-    monkeypatch.setattr(identity, "read_selected", selected_read)
-    monkeypatch.setattr(importlib.import_module("provenance"), "read_selected", selected_read)
-    row = _assessment(load(fixture))[ACCESS]
+    for module in ("rubric_identity", "provenance", "rubric_layout", "rubric_leakage"):
+        monkeypatch.setattr(importlib.import_module(module), "read_selected", selected_read)
+    model = load(fixture)
+    assert ("selected file is unavailable" in model.resistance["T1"][1]["reason"]) == (layout != "external")
+    row = _assessment(model)[ACCESS]
     assert row["score"] == 0 and row["strength"] == "E2"
     assert f"{denied} (denied)" in row["reason"]
     assert denied not in row["sources"]

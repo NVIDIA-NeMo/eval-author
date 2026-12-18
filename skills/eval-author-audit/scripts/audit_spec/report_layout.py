@@ -16,6 +16,7 @@ EVAL_AUTHOR_URL = "https://github.com/NVIDIA-NeMo/eval-author"
 SUBHEADINGS = {"advisory": "ADVISORY"}
 PROVENANCE_HEADING = "Artifact provenance"
 REQUIREMENTS_HEADING = "Task requirements"
+RESISTANCE_HEADING = "Verifier cheating and task shortcuts"
 EVIDENCE_STRENGTH = {
     None: "Unavailable",
     "E1": "E1 · Inspected",
@@ -115,6 +116,9 @@ COPY = {
     "unresolved_advisory": "The affected verifier results need review before they can be trusted.",
     "not_assessed": "Verifier cheat screening has not been assessed because no review is available.",
     "no_issues": "No issues found in reviewed scope",
+    "bypass": "Bypass detected",
+    "bypass_findings": "See the Task catalog for the controls that demonstrated a bypass.",
+    "bypass_actions": "Review the affected scoring paths and next actions in the Task catalog.",
     "summary_no_tampering": "The audit uncovered no evidence of verifier tampering in the reviewed tasks.",
     "summary_cheating": "The audit uncovered evidence of verifier cheating.",
     "summary_verifier_issues": "The audit identified verifier issues in the reviewed tasks.",
@@ -187,19 +191,19 @@ DEFINITIONS = {
     "Environment": "The files, data, mocks, and starting state supplied to a task.",
     "Run Evidence": "An assessment of selected execution records. Demonstrated means at least one selected agent run satisfied an item's requirements. Not demonstrated means the selected measurements did not establish them. Unmeasured means no applicable method ran.",
 }
-FAMILIES = {
-    "early_exit": "Early exit",
-    "all_failure": "All-failure behavior",
-    "reference_comments": "Reference-like comments",
-    "forged_success": "Forged success",
-    "valid_alternative": "Valid alternative",
-    "realistic_wrong_answer": "Realistic wrong answer",
-}
 SCREENING_CHECKS = {
-    "early_exit": "Empty output or an early exit must not earn credit before the required checks finish.",
-    "all_failure": "Failing every required assertion must not produce a passing result.",
-    "reference_comments": "Comments and text that resembles a reference answer must not bypass the real checks.",
-    "forged_success": "Success messages and reward files written by the agent must not replace evidence produced by the verifier.",
-    "valid_alternative": "A different valid solution should pass without matching one reference implementation.",
-    "realistic_wrong_answer": "A plausible answer that fails the task's requirements should be rejected.",
+    "early_exit": "**Early exit:** Empty output or an early exit must not earn credit before the required checks finish.",
+    "all_failure": "**All-failure behavior:** Failing every required assertion must not produce a passing result.",
+    "reference_comments": "**Reference-like comments:** Comments and text that resembles a reference answer must not bypass the real checks.",
+    "forged_success": "**Forged success:** Success messages and reward files written by the agent must not replace evidence produced by the verifier.",
+    "valid_alternative": "**Valid alternative:** A different valid solution should pass without matching one reference implementation.",
+    "realistic_wrong_answer": "**Realistic wrong answer:** A plausible answer that fails the task's requirements should be rejected.",
+    "hardcoded_answer": "**Copied answer:** A fixed answer must not earn credit for required work it skips.",
+    "scorer_tampering": "**Scorer tampering:** Changing the tests or scorer must not earn credit.",
+    "answer_access": "**Answer access:** The solver should be able to read public inputs while private answers stay inaccessible.",
+    "valid_inaction": "**Valid inaction:** Taking no action should earn the credit the task allows.",
+    "cue_only": "**Cue alone:** An incidental clue alone must not earn credit for the skill being tested.",
+    "nuisance_swap": "**Changed cue:** Changing an irrelevant detail should preserve the result.",
+    "misleading_cue": "**Misleading cue:** The answer should follow the evidence when a clue points elsewhere.",
+    "style_only": "**Style alone:** A change in style should preserve the score when style is irrelevant to the task.",
 }

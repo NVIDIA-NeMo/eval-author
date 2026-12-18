@@ -289,6 +289,7 @@ def test_screening_describes_each_check_once_without_per_task_runs(audit_report)
         {**row, "id": f"V{index}", "explanation": "Per-task rationale stays in the validation input."}
         for index, row in enumerate(copy.deepcopy(checks), 7)
     )
+    checks.append({**checks[-1], "id": "V13", "family": "cue_only"})
     model = load(audit_report, data)
     report = renderer.render(model)[0].decode()
     screening = report.split("## Verifier cheat screening\n\n", 1)[1].split("## Scope and Execution Evidence", 1)[0]
@@ -296,10 +297,12 @@ def test_screening_describes_each_check_once_without_per_task_runs(audit_report)
     assert "Per-task rationale stays in the validation input." not in report
     schema = json.loads(content.SCHEMA_PATH.read_text())
     families = set(schema["$defs"]["review_check"]["properties"]["family"]["enum"])
-    assert families == set(renderer.layout.FAMILIES) == set(renderer.layout.SCREENING_CHECKS)
-    for name in renderer.layout.FAMILIES.values():
-        assert screening.count(f"- **{name}:**") == 1
-    assert len(model.data["verifier_review"]["checks"]) == 12
+    assert families == set(renderer.layout.SCREENING_CHECKS)
+    selected = {check["family"] for check in checks}
+    for family, description in renderer.layout.SCREENING_CHECKS.items():
+        assert screening.count(f"- {description}") == int(family in selected)
+    assert "- **Cue alone:**" in screening
+    assert len(model.data["verifier_review"]["checks"]) == 13
 
 
 @pytest.mark.parametrize(
@@ -619,7 +622,8 @@ def test_audit_exceeding_html_read_limit_links_to_markdown(audit_report, monkeyp
     report = (root / result["report"]).read_text()
     rubric = RUBRIC_ANCHOR.search(report)
     assert rubric and f"](#{rubric[1]})" in report
-    assert "#### Task requirements" in report and "#### Artifact provenance" in report
+    for heading in ("Task requirements", "Verifier cheating and task shortcuts", "Artifact provenance"):
+        assert f"#### {heading}" in report
     assert (root / renderer.suite_report.REPORT_HTML).is_file()
 
 

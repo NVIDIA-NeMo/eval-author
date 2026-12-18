@@ -9,10 +9,12 @@ import argparse
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from eval_author_shared import task_evidence
+from eval_author_shared import gym_evidence, task_evidence
 from verification_integrity import (
     ACCEPTANCE_DETECTOR,
     CLAIMS,
@@ -127,6 +129,7 @@ def inspect_receipt(
     *,
     verify_historical: bool = False,
     include_integrity: bool = False,
+    outcomes: dict[str, ControlResult] | None = None,
 ) -> dict:
     claim = receipt.get("status") if receipt.get("status") in CLAIMS else None
     assessed = (
@@ -256,7 +259,100 @@ def inspect_receipt(
                 status="unknown",
                 code="source_missing" if isinstance(exc, OSError) else "invalid_evidence",
             )
+        return row
+
+    if outcomes is not None and assessed and not historical:
+        provider = contract["provider"]
+        if provider == "harbor" or (
+            native.get("schema") == "nemo.eval_author.gym_evidence.v1"
+            and manifest.get("gym_inputs")
+            and native.get("inputs") == manifest["gym_inputs"]
+            and gym_evidence.contains(native.get("health"), {"verdict": "healthy", "ignored_checks": []})
+            and receipt.get("health_status") == "healthy"
+            and _gym_control_matches(native, receipt, case)
+        ):
+            outcomes[row["path"]] = control_result(native, case, receipt["native_run_id"], provider)
     return row
+
+
+def _gym_control_matches(native: dict, receipt: dict, case: dict) -> bool:
+    mode = native.get("mode")
+    if not gym_evidence.contains(receipt.get("gym_source"), {"mode": mode}):
+        return False
+    if mode == "rollout":
+        return "case" not in native and "gym_case" not in case and "gym_kind" not in case
+    fixture = native.get("case")
+    if mode != "fixture" or not isinstance(fixture, dict):
+        return False
+    rewards = fixture.get("observed_rewards")
+    return (
+        all(isinstance(case.get(key), str) and case[key] for key in ("gym_case", "gym_kind"))
+        and fixture.get("name") == case["gym_case"]
+        and fixture.get("kind") == case["gym_kind"]
+        and isinstance(rewards, list)
+        and bool(rewards)
+        and gym_evidence.contains(native.get("reward"), rewards[0])
+    )
+
+
+@dataclass(frozen=True)
+class ControlResult:
+    run: str
+    credit: list[tuple[float, float]]
+    private_access: bool | None
+    pointers: tuple[str, ...]
+    complete: bool
+    nop: bool
+
+
+def control_result(native: dict[str, Any], case: dict[str, Any], run: str, provider: str) -> ControlResult:
+    verifier = native.get("verifier_result", {})
+    rewards = verifier.get("rewards", {}) if isinstance(verifier, dict) else None
+    supplied = {f"/{key}" for key in ("reward", "score", "credit", "cheat_credit") if key in native}
+    complete = isinstance(rewards, dict) and (bool(rewards) if provider == "harbor" else "/reward" in supplied)
+    if isinstance(rewards, dict):
+        supplied.update("/verifier_result/rewards/" + key.replace("~", "~0").replace("/", "~1") for key in rewards)
+    checks = case["checks"]
+    fixture = provider == "gym" and native.get("mode") == "fixture"
+    if fixture:
+        observed = native["case"]["observed_rewards"]
+        supplied.update(f"/case/observed_rewards/{i}" for i in range(1, len(observed)))
+        checks = checks.copy()
+        for check in case["checks"]:
+            if check["pointer"] == "/case/observed_rewards" and isinstance(values := check.get("equals"), list):
+                complete = complete and len(values) == len(observed)
+                checks.extend({"pointer": f"/case/observed_rewards/{i}", "equals": v} for i, v in enumerate(values))
+    observations: set[tuple[str, float, float]] = set()
+    for check in checks:
+        path = check["pointer"]
+        # The Gym adapter also publishes its first observation as the top-level reward.
+        if fixture and path == "/case/observed_rewards/0":
+            path = "/reward"
+        if path not in supplied:
+            continue
+        actual = task_evidence.pointer(native, path)
+        lower = check.get("equals", check.get("min"))
+        upper = check.get("equals", check.get("max"))
+        if not all(type(value) in (int, float) and abs(value) < 1e12 for value in (lower, upper, actual)):
+            complete = False
+            continue
+        # The nearest permitted value preserves the direction of a mismatch for inclusive ranges.
+        observations.add((path, max(lower, min(upper, actual)), actual))
+    pointers = {path for path, _, _ in observations}
+    credit = [(expected, actual) for _, expected, actual in sorted(observations)]
+    expected = {check["pointer"]: check.get("equals") for check in case["checks"]}
+    access = None
+    if expected.get("/private_read") == "denied" and expected.get("/public_read") == native.get("public_read") == "ok":
+        if native.get("private_read") in ("allowed", "denied"):
+            access = native["private_read"] == "allowed"
+    agent = task_evidence._agent_fields(native.get("config"))
+    nop = agent is not None and any(
+        isinstance(value, str) and task_evidence.CONTROL_AGENT_ALIASES.get(value, value) == "nop"
+        for value in (agent.name, agent.import_path)
+    )
+    if nop and case["kind"] == "incorrect":
+        complete = False
+    return ControlResult(run, credit, access, tuple(sorted(pointers)), complete and supplied == pointers, nop)
 
 
 def inspect_manifest(

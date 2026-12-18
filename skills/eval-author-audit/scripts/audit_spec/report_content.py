@@ -11,10 +11,12 @@ import re
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from audit_verifier_evidence import ControlResult
     from provenance import Assessment
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -190,6 +192,8 @@ class Content:
     warnings: list[dict] = field(default_factory=list)
     provenance: dict[str, list[Assessment]] = field(default_factory=dict)
     requirements: dict[str, list[Assessment]] = field(default_factory=dict)
+    resistance: dict[str, list[Assessment]] = field(default_factory=dict)
+    outcomes: dict[str, ControlResult] = field(default_factory=dict)
 
     def source(self, identifier: str) -> Path:
         if identifier not in self.paths:
@@ -513,6 +517,8 @@ def _references(model: Content) -> list[dict]:
             known(row["finding_ids"], findings)
             if row["receipt"] is not None:
                 _kind(model, row["receipt"], "receipt")
+            if "qualification" in row:
+                _kind(model, row["qualification"]["baseline"], "receipt")
             if row["applicability"] == "not_applicable" and row["receipt"] is not None:
                 raise ValueError("A not-applicable check cannot claim an executed receipt")
 
@@ -521,6 +527,7 @@ def _references(model: Content) -> list[dict]:
         check("content.verifier_review", lambda: _controls(model))
     if not errors and model.tasks:
         from provenance import assess_provenance, assess_requirements
+        from resistance import assess_resistance
         from rubric_evidence_scoring import canonical_definitions
 
         definitions = canonical_definitions()
@@ -531,17 +538,18 @@ def _references(model: Content) -> list[dict]:
                 f"content.tasks[{index}].provenance_selection",
                 lambda row=row, excluded=excluded: assess_provenance(model, row, definitions, excluded),
             )
-            if provenance is not None:
-                model.provenance[row["id"]], selection, corroboration = provenance
-                stale_sources = _retain_excluded_controls(model, task_path, excluded)
-                requirements = check(
-                    f"content.tasks[{index}].requirement_review",
-                    lambda row=row, selection=selection, corroboration=corroboration, stale_sources=stale_sources: (
-                        assess_requirements(model, row, definitions, selection, corroboration, stale_sources)
-                    ),
-                )
-                if requirements is not None:
-                    model.requirements[row["id"]] = requirements
+            if provenance is None:
+                continue
+            model.provenance[row["id"]], selection, corroboration = provenance
+            stale_sources = _retain_excluded_controls(model, task_path, excluded)
+            inputs = (model, row, definitions, selection, corroboration, stale_sources)
+            requirements = check(f"content.tasks[{index}].requirement_review", partial(assess_requirements, *inputs))
+            if requirements is None:
+                continue
+            model.requirements[row["id"]] = requirements
+            resistance = check("content.verifier_review.checks", partial(assess_resistance, *inputs))
+            if resistance is not None:
+                model.resistance[row["id"]] = resistance
     for path, value in prose_fields(data, visible_only=True):
         for match in FINDING_REFERENCE.finditer(value):
             if match[1] not in findings:
@@ -607,6 +615,7 @@ def _controls(model: Content):
     if not model.tasks:
         return
     core = core_module()
+
     task_paths = [model.source(task["source"]) for task in model.tasks.values()]
     review = core.Review(model.repo, list(model.paths.values()))
     selected = set(task_paths)
@@ -614,13 +623,20 @@ def _controls(model: Content):
         if source["kind"] == "receipt":
             model.controls.append(
                 core.inspect_receipt(
-                    review, model.source(identifier), model.values[identifier], selected, verify_historical=True
+                    review,
+                    model.source(identifier),
+                    model.values[identifier],
+                    selected,
+                    verify_historical=True,
+                    outcomes=model.outcomes,
                 )
             )
         elif source["kind"] == "manifest":
             review.manifests[model.source(identifier)] = model.values[identifier]
+    # A receipt with a mismatched manifest digest cannot account for a declared case.
+    bound_receipts = [row for row in model.controls if row.get("task_revision")]
     for path, manifest in list(review.manifests.items()):
-        model.controls.extend(core.inspect_manifest(review, path, manifest, selected, model.controls))
+        model.controls.extend(core.inspect_manifest(review, path, manifest, selected, bound_receipts))
     for task in task_paths:
         relative = task.relative_to(model.repo).as_posix()
         if not any(row.get("task") == relative and row["classification"] != "agent_run" for row in model.controls):

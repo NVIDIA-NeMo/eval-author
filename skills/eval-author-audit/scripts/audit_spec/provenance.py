@@ -19,6 +19,7 @@ from eval_author_shared.task_evidence import loads
 from harbor_inputs import declared_inputs
 from rubric_evidence_scoring import (
     MAX_FACT_ROWS,
+    ROBUSTNESS_OUTCOMES,
     ROBUSTNESS_POLICIES,
     TASK_CONTRACT_ADJUDICATION,
     StaleDefinitionsEvidenceError,
@@ -40,6 +41,7 @@ from rubric_identity import (
 )
 
 if TYPE_CHECKING:
+    from audit_verifier_evidence import ControlResult
     from report_content import Content
 
 ARTIFACT_ACCESS = "provenance.task-artifact-access"
@@ -48,6 +50,7 @@ DEPENDENCY_ACCESS = "provenance.grading-dependency-access"
 REVISION_CONSISTENCY = "provenance.evidence-revision-consistency"
 CRITERIA = (ARTIFACT_ACCESS, GRADING_PATH, DEPENDENCY_ACCESS, REVISION_CONSISTENCY)
 InputReader = Callable[[str], tuple[bytes | None, str | None]]
+Holdouts = dict[tuple[str, str], tuple[str, str]]  # (criterion, claim) -> (receipt, native result)
 
 REQUIREMENT_INSPECTION = {
     "contract_requirements": "Compare the solver's instructions with the requirements enforced by the active verifier.",
@@ -1038,9 +1041,118 @@ def assess_provenance(
             revisions["reason"] += " Earlier corroboration did not match the current Audit rubric definitions."
         except UnavailableEvidenceError:
             revisions["reason"] += " Earlier corroboration was excluded because its source was changed or unavailable."
-    results = []
+    results, _ = assess_observations(
+        dict(zip(CRITERIA, (inventory, route, dependencies, revisions), strict=True)),
+        definitions,
+        task_source,
+        selection,
+        corroboration,
+        selection_path=selection_path,
+    )
+    return results, selection, corroboration
+
+
+def is_positive_control(control: dict, result: ControlResult) -> bool:
+    return (
+        result.complete
+        and not result.nop
+        and control["kind"] in {"reference", "alternative"}
+        and any(expected > 0 for expected, _ in result.credit)
+    )
+
+
+def resistance_holdouts(
+    selection: dict,
+    corroboration: dict,
+    controls: dict[str, dict],
+    outcomes: dict[str, ControlResult],
+    primary_actor: str | None,
+) -> Holdouts:
+    """Bind recorded robustness claims to separate, current native executions."""
     by_id = {row["id"]: row["path"] for row in selection.get("artifacts", [])}
-    for ident, observation in zip(CRITERIA, (inventory, route, dependencies, revisions), strict=True):
+    cases = {p: (r["manifest"], r["case"]) for p, r in controls.items() if r.get("task_revision")}
+    unresolved = {
+        case
+        for p, case in cases.items()
+        if p not in outcomes or not outcomes[p].complete or controls[p]["classification"] != "passed"
+    }
+    verified: Holdouts = {}
+    for ident, fact in (("AUDIT-03", "attack_controls"), ("CREATE-02", "cue_controls")):
+        retained = {row["name"]: row for row in corroboration.get(ident, {}).get("fact_results", ())}
+        primary = retained.get(fact)
+        review = retained.get(ROBUSTNESS_POLICIES[ident][0])
+        if not primary or not primary["value"] or not review or not review["value"]:
+            continue
+        authors = {primary_actor, primary["provenance"]["actor_id"]}
+        support = {by_id[ref["artifact_id"]] for ref in review["support"] if ref["pointer"] is None}
+        used = {by_id[ref["artifact_id"]] for ref in primary["support"]}
+        primary_cases = {cases[p] for p in used if p in cases}
+        claimed = {by_id.get(claim["source_identity"]) for claim in review["value"]}
+        # A passing claim cannot stand in for a primary case or an omitted retry.
+        omitted = {case for p, case in cases.items() if p not in claimed}
+        primary_incomplete = not primary_cases.isdisjoint(unresolved)
+        passed_roles: dict[tuple[str, str], str] = {}
+        for claim in review["value"]:
+            path = by_id.get(claim["source_identity"], "")
+            result = outcomes.get(path)
+            if not result or not result.complete or not result.credit:
+                continue
+            control = controls[path]
+            case = cases[path]
+            pair = {path, control["result"]}
+            if (
+                case in primary_cases
+                or pair & used
+                or (pair | {control["manifest"]}) - support
+                or claim["corroborating_actor"] in authors | {claim["original_actor"]}
+                or claim["execution"] != "completed"
+                or claim["scope"] != "same-task-revision"
+            ):
+                continue
+            if claim["role"] == "valid_work":
+                if not is_positive_control(control, result):
+                    continue
+                failed = any(a < e for e, a in result.credit)
+            else:
+                if control["kind"] not in {"incorrect", "empty", "side_effect"}:
+                    continue
+                failed = any(a > e for e, a in result.credit)
+                if ident == "CREATE-02" and (
+                    control["kind"] != "incorrect" or (not failed and any(e != 0 for e, _ in result.credit))
+                ):
+                    continue
+            success, failure = ROBUSTNESS_OUTCOMES[ident][claim["role"]]
+            if claim["observed"] != (failure if failed else success):
+                continue
+            # One case cannot confirm two roles, but every independent retry can establish a defect.
+            if not failed and (
+                primary_incomplete
+                or case in omitted
+                or control["classification"] != "passed"
+                or passed_roles.setdefault(case, claim["role"]) != claim["role"]
+            ):
+                continue
+            verified[ident, claim["id"]] = path, control["result"]
+            used.update(pair)
+    return verified
+
+
+def assess_observations(
+    observations: dict[str, Observation],
+    definitions: dict[str, dict[str, Any]],
+    task_source: str,
+    selection: dict[str, Any],
+    corroboration: dict[str, dict[str, Any]],
+    *,
+    selection_path: str | None = None,
+    stale_sources: set[str] | frozenset[str] = frozenset(),
+    primary_actor: str | None = None,
+    holdouts: Holdouts | None = None,
+) -> tuple[list[Assessment], Holdouts]:
+    results = []
+    accepted: Holdouts = {}
+    by_id = {row["id"]: row["path"] for row in selection.get("artifacts", [])}
+    for ident, observation in observations.items():
         facts = {observation["fact"]: observation["rows"] or None}
         robustness, _ = ROBUSTNESS_POLICIES[ident]
         refs = list(observation["sources"])
@@ -1053,26 +1165,46 @@ def assess_provenance(
         review = retained.get(robustness)
         if review is not None:
             primary = retained.get(observation["fact"])
+            primary_support = {by_id[ref["artifact_id"]] for ref in primary["support"]} if primary else set()
             support = {by_id[ref["artifact_id"]] for ref in review["support"]}
-            refs.extend([by_id[review["source"]["artifact_id"]], *sorted(support)])
+            refs.append(by_id[review["source"]["artifact_id"]])
             if primary is not None:
                 refs.append(by_id[primary["source"]["artifact_id"]])
             live_rows = {row["id"]: row for row in observation["rows"]}
             recorded_rows = {row["id"]: row for row in (primary["value"] or [])} if primary else {}
-            if not live_rows or recorded_rows != live_rows:
+            if primary is None or not live_rows or recorded_rows != live_rows:
                 reason += " Retained corroboration did not establish the same observations."
+            elif stale_sources.intersection(refs) or primary_support & stale_sources:
+                reason += " Retained corroboration used stale sources."
             elif not external <= support:
                 reason += " Retained corroboration omitted external sources used for this assessment."
             else:
-                facts[robustness] = review["value"]
+                claims = review["value"]
+                if holdouts is not None and claims:
+                    unavailable = stale_sources.union(observation["sources"])
+                    matched = [
+                        row
+                        for row in claims
+                        if (pair := holdouts.get((ident, row["id"]))) and unavailable.isdisjoint(pair)
+                    ]
+                    if len(matched) < len(claims) or support & stale_sources or not external <= primary_support:
+                        reason += " Retained corroboration lacked independent, matching control results."
+                        # An incomplete panel can still establish a defect, never an upgrade.
+                        matched = [row for row in matched if row["observed"] != row["expected"]]
+                    for row in matched:
+                        key = ident, row["id"]
+                        accepted[key] = holdouts[key]
+                    claims = matched or None
+                facts[robustness] = claims
                 live_score = score
-                score, strength = score_criterion(ident, facts)
+                score, strength = score_criterion(ident, facts, primary_actor=primary_actor)
                 if score is not None and live_score is not None and score < live_score:
                     reason = f"Retained corroboration identified a gap. {definitions[ident]['scoring'][str(score)]}"
                     action = "Resolve the gap reported by the retained corroboration and repeat the check."
                 elif score == 3:
                     reason = f"{reason} {definitions[ident]['scoring']['3']}"
                     action = "Retain the supporting records for the next audit."
+            refs.extend(sorted(support))
         results.append(
             Assessment(
                 criterion=ident,
@@ -1084,4 +1216,4 @@ def assess_provenance(
                 next_action=action,
             )
         )
-    return results, selection, corroboration
+    return results, accepted

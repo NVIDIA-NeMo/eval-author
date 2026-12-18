@@ -119,6 +119,29 @@ def inputs(tmp_path):
     return manifest_path, case, source, trace
 
 
+@pytest.mark.parametrize(
+    "change", [{}, {"inputs": {}}, {"schema": "other"}, {"health": {"verdict": "unobserved", "ignored_checks": []}}]
+)
+def test_audit_retains_only_healthy_bound_gym_credit(tmp_path, inputs, change):
+    audit = importlib.import_module("audit_verifier_evidence")
+    manifest, _, source, _ = inputs
+    source.pop("loading")
+    command = [sys.executable, "-c", stage_native_outputs(source)]
+    src = dump(tmp_path / "source.json", source)
+    path, result = tmp_path / "receipt.json", tmp_path / "result.json"
+    receipt = evidence.run(manifest, "reference", "audit", path, result, None, command, gym_source=src)
+    if change:
+        dump(result, {**evidence.read(result), **change})
+        receipt["result_sha256"] = evidence.digest(result)
+        dump(path, receipt)
+    outcomes = {}
+    audit.inspect_receipt(audit.Review(tmp_path, [tmp_path]), path, receipt, {tmp_path / "task"}, outcomes=outcomes)
+    assert [r.credit for r in outcomes.values()] == ([] if change else [[(1, 1)]])
+    if not change:
+        fixture = {"gym_case": "wrong total", "gym_kind": "zero_reward"}
+        assert not audit._gym_control_matches(evidence.read(result), receipt, fixture)
+
+
 def test_native_rollout_binds_input_health_and_trace_loading(inputs):
     manifest, case, source, trace = inputs
     result = gym.build(source, evidence.read(manifest), case, "closure", trace)
@@ -239,6 +262,13 @@ def test_fixture_cases_have_no_rollout_or_trace_requirement(inputs, tmp_path):
     result = gym.build(source, evidence.read(manifest), case, "closure", None)
     assert result["native_run_id"].startswith("fixture:")
     assert result["reward"] == 1
+    audit = importlib.import_module("audit_verifier_evidence")
+    receipt = {"gym_source": source}
+    assert audit._gym_control_matches(result, receipt, case)
+    assert not audit._gym_control_matches(dict(result, mode="rollout"), receipt, case)
+    for change in ({"name": "wrong"}, {"kind": "zero_reward"}, {"observed_rewards": [0.0]}):
+        altered = dict(result, case=result["case"] | change)
+        assert not audit._gym_control_matches(altered, receipt, case)
     case.update(gym_case="bad-input", gym_kind="malformed")
     result = gym.build(source, evidence.read(manifest), case, "closure", None)
     assert "reward" not in result and result["case"]["kind"] == "malformed"

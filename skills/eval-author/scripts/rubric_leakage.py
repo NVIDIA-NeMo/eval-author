@@ -16,6 +16,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Literal, TypedDict
 
+from eval_author_shared.task_evidence import IGNORED
 from rubric_identity import diagnostic, finish, read_selected, text
 from rubric_layout import join, label_task
 
@@ -44,6 +45,14 @@ class Finding(TypedDict):
     lines: list[int] | None
     allowed: bool
     allowed_reason: str | None
+
+
+class LeakageSummary(TypedDict):
+    supported: bool
+    incomplete: bool
+    unreviewed: int
+    permitted: int
+    exposed: int
 
 
 class TaskText(TypedDict):
@@ -265,8 +274,12 @@ def scan_task(root: Path, selected: object, reconstruction: dict | None = None) 
     if not isinstance(selected, dict) or not {"task"} <= set(selected) <= {"task", "allowed_overlap"}:
         raise ValueError("invalid leakage selection")
     layout = label_task(root, {"task": selected["task"]})
+    allowed = _allowed(selected.get("allowed_overlap", []), layout["task"])
+    return _scan_layout(root, layout, allowed, reconstruction)
+
+
+def _scan_layout(root: Path, layout: dict, allowed: dict[tuple[str, str], str], reconstruction: dict | None) -> dict:
     task = layout["task"]
-    allowed = _allowed(selected.get("allowed_overlap", []), task)
     result: dict = {
         "task": task,
         "normalization": NORMALIZATION,
@@ -338,6 +351,49 @@ def scan_task(root: Path, selected: object, reconstruction: dict | None = None) 
     if result["unscanned"]:
         diagnostics.append(diagnostic("leakage.unscanned_files", task, "unknown"))
     return {**result, **_status(diagnostics)}
+
+
+def audit_leakage(root: Path, task_path: str, review: dict | None = None) -> LeakageSummary:
+    """Apply a current task revision's review without publishing paths, values or review prose."""
+    review = review or {}
+    try:
+        layout = label_task(root, {"task": task_path})
+        task = layout["task"]
+        allowed = _allowed(review.get("allowed_overlap", []), task)
+        scan = _scan_layout(root, layout, allowed, None)
+    except (OSError, ValueError):
+        return {"supported": False, "incomplete": True, "unreviewed": 0, "permitted": 0, "exposed": 0}
+
+    # Caches are outside the task digest. Their matches stay visible but cannot be reviewed.
+    files = {}
+    unscanned = set(scan["unscanned"])
+    for row in layout["files"]:
+        if IGNORED.isdisjoint(PurePosixPath(row["relative"]).parts):
+            files[row["path"]] = row["visibility"]
+        elif row["visibility"] == "private":
+            unscanned.discard(row["path"])
+    incomplete = bool(layout["diagnostics"] or unscanned) or not {"public", "private"} <= set(files.values())
+
+    # Multiple JSON values can match the same public line. Review those coordinates together.
+    def coordinates(row: dict, prefix: str = ".") -> tuple:
+        pair = join(prefix, row["private"]), join(prefix, row["public"])
+        return pair, row["kind"], row["method"], tuple(row["lines"] or ())
+
+    findings = {coordinates(row) for row in scan["findings"]}
+    exposures = {coordinates(row, task) for row in review.get("answer_exposures", [])}
+    bound = {key for key in findings if all(path in files for path in key[0])}
+    permitted = {key for key in bound if key[0] in allowed}
+    conflicting = permitted & exposures
+    unmatched = exposures - bound or allowed.keys() - {key[0] for key in permitted}
+    exposed = (bound & exposures) - conflicting
+    permitted -= conflicting
+    return {
+        "supported": layout["format"] == "harbor",
+        "incomplete": incomplete or bool(unmatched or conflicting),
+        "unreviewed": len(findings) - len(permitted) - len(exposed),
+        "permitted": len(permitted),
+        "exposed": len(exposed),
+    }
 
 
 def _finding(kind: Kind, method: str, private: str, public: str, lines: list[int] | None) -> Finding:

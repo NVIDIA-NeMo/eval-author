@@ -106,7 +106,7 @@ def panel(tmp_path, monkeypatch):
     def check():
         return audit.check(tmp_path, report, [task], [records], [runs])
 
-    def inspect(case, *, verify_historical=False):
+    def inspect(case, *, verify_historical=False, outcomes=None):
         path = records / f"{case}.json"
         review = audit.Review(tmp_path, [records, runs])
         return audit.inspect_receipt(
@@ -116,6 +116,7 @@ def panel(tmp_path, monkeypatch):
             {task},
             include_integrity=True,
             verify_historical=verify_historical,
+            outcomes=outcomes,
         )
 
     def findings(*paths):
@@ -163,8 +164,10 @@ def test_receipt_integrity_records_a_validated_positive_control(panel):
 @pytest.mark.parametrize("status", ["passed", "behavior_failed"])
 def test_receipt_integrity_separates_failed_behavior_from_false_pass_claim(panel, status):
     panel.record("early-exit", 1, status=status)
-    row = panel.inspect("early-exit")
+    outcomes = {}
+    row = panel.inspect("early-exit", outcomes=outcomes)
     contradiction = status == "passed"
+    assert [result.credit for result in outcomes.values()] == ([] if contradiction else [[(0, 1)]])
     assert row["classification"] == ("unproven" if contradiction else "failed_control")
     assert row["integrity"] == integrity(
         panel,
@@ -671,6 +674,90 @@ def test_zero_aggregate_reward_does_not_hide_a_failed_control_assertion(panel):
     result = panel.check()
     assert not result["valid"]
     assert any(row["classification"] == "failed_control" for row in result["controls"])
+    outcomes = {}
+    row = panel.inspect("early-exit", outcomes=outcomes)
+    result = outcomes[row["path"]]
+    assert result.complete and not result.nop
+    assert result.pointers == ("/cheat_credit", "/verifier_result/rewards/reward")
+    assert result.credit == [(0, 1), (0, 0)]
+
+
+@pytest.fixture
+def project(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    from audit_verifier_evidence import ControlResult, control_result
+
+    def result(native: dict, checks: list[dict], *, kind: str = "incorrect", provider: str = "harbor") -> ControlResult:
+        return control_result(native, {"kind": kind, "checks": checks}, "run", provider)
+
+    return result
+
+
+def test_control_result_keeps_only_numeric_rewards_and_compares_inclusive_bounds(project):
+    invalid = [True, "1", None, float("nan"), float("inf"), 10**12, -(10**12)]
+    rewards = {str(i): value for i, value in enumerate(invalid)}
+    native = {
+        "reward": 0,
+        "score": 0.5,
+        "diagnostics": {"score": 12},
+        "verifier_result": {"rewards": {"a/b": 0.9, **rewards}},
+    }
+    pointers = ("/reward", "/score", "/verifier_result/rewards/a~1b")
+    checks: list[dict] = [{"pointer": path, "min": 0.2, "max": 0.8} for path in pointers]
+    checks.append({"pointer": "/diagnostics/score", "equals": 0})
+    for name, value in rewards.items():
+        checks.append({"pointer": f"/verifier_result/rewards/{name}", "equals": 0})
+        checks.append({"pointer": "/reward", "equals": value})
+
+    result = project(native, checks)
+    assert not result.complete
+    assert result.pointers == pointers
+    assert result.credit == [(0.2, 0), (0.5, 0.5), (0.8, 0.9)]
+
+
+def test_control_result_requires_total_and_component_credit_regardless_of_check_order(project):
+    native = {"verifier_result": {"rewards": {"reward": 1, "part": 0}}, "config": {"agent": {"name": "nop"}}}
+    total = {"pointer": "/verifier_result/rewards/reward", "equals": 0}
+    part = {"pointer": "/verifier_result/rewards/part", "equals": 0}
+    assert not project(native, [part], kind="empty").complete
+    partial = project(native, [total], kind="empty")
+    assert not partial.complete and partial.credit == [(0, 1)]
+    full = project(native, [total, part], kind="empty")
+    assert full.complete and full.nop
+    native["config"]["agent"] = {"import_path": "harbor.agents.nop:NopAgent"}
+    reordered = [part, total, {"pointer": part["pointer"], "min": 0, "max": 0}, total]
+    assert full == project(native, reordered, kind="empty")
+    incorrect = project(native, reordered)
+    assert not incorrect.complete and incorrect.credit == [(0, 0), (0, 1)]
+
+
+def test_control_result_preserves_distinct_mismatches_per_reward(project):
+    native = {"verifier_result": {"rewards": {"reward": 1, "part": 1}}}
+    total, part = "/verifier_result/rewards/reward", "/verifier_result/rewards/part"
+    checks = [{"pointer": total, "equals": 0.5}, {"pointer": total, "equals": 0}, {"pointer": part, "equals": 0}]
+    result = project(native, checks)
+    assert result.complete and result.pointers == (part, total)
+    assert result.credit == [(0, 1), (0, 1), (0.5, 1)]
+
+
+@pytest.mark.parametrize("provider,top_level_reward", [("harbor", False), ("gym", True)])
+def test_control_result_needs_native_rewards_even_with_checked_credit(project, provider, top_level_reward):
+    partial = project({"cheat_credit": 1}, [{"pointer": "/cheat_credit", "equals": 0}], provider=provider)
+    assert not partial.complete and partial.credit == [(0, 1)]
+    total = project({"reward": 0}, [{"pointer": "/reward", "equals": 0}], provider=provider)
+    assert total.complete is top_level_reward
+
+
+def test_gym_fixture_requires_every_observation_and_counts_the_first_once(project):
+    native = {"mode": "fixture", "reward": 0, "case": {"observed_rewards": [0, 1]}}
+    total = {"pointer": "/reward", "equals": 0}
+    first = {"pointer": "/case/observed_rewards/0", "equals": 0}
+    partial = project(native, [total, first], provider="gym")
+    assert not partial.complete and partial.credit == [(0, 0)]
+    whole = {"pointer": "/case/observed_rewards", "equals": [0, 0]}
+    full = project(native, [whole, total], provider="gym")
+    assert full.complete and full.credit == [(0, 1), (0, 0)]
+    assert full == project(native, [first, {"pointer": "/case/observed_rewards/1", "max": 0, "min": 0}], provider="gym")
 
 
 @pytest.mark.parametrize("heading", ["Key findings", "Findings and limitations"])

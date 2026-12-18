@@ -260,8 +260,8 @@ selection. Leave it out for every other recommendation, and never set it without
 "notes": []
 ```
 
-The task’s Rubric cell opens its scores under Task requirements and Artifact
-provenance. The renderer derives them from the [verifier
+The task’s Rubric cell opens three groups of scores. They cover task requirements,
+verifier cheating and task shortcuts, and artifact provenance. The renderer derives them from the [verifier
 inspection](coverage-report.md#inspect-verifier-behavior-and-retained-controls)
 and [provenance assessment](provenance.md). For each Unassessed requirement,
 record what evidence or decision would resolve it in the verifier inspection.

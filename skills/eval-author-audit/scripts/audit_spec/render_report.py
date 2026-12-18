@@ -341,8 +341,8 @@ def rubric_anchor(task_id: str) -> str:
     return "rubric-" + task_id.encode("ascii").hex()
 
 
-def rubric_summary(requirements: list[Assessment], provenance: list[Assessment]) -> str:
-    scores = [row["score"] for row in requirements]
+def rubric_summary(model: content.Content, task_id: str) -> str:
+    scores = [row["score"] for row in model.requirements[task_id]]
     unknown = scores.count(None)
     if unknown == len(scores):
         parts = [f"{unknown} requirements Unassessed"]
@@ -355,6 +355,15 @@ def rubric_summary(requirements: list[Assessment], provenance: list[Assessment])
             parts.append(f"{gaps} {'needs' if gaps == 1 else 'need'} work")
         if unknown:
             parts.append(f"{unknown} Unassessed")
+    resistance = model.resistance[task_id]
+    if all(row["score"] is None for row in resistance):
+        parts.append("Cheating and shortcuts Unassessed")
+    else:
+        for row in resistance:
+            label = "Shortcut resistance" if row["criterion"] == "CREATE-02" else row["title"]
+            score = row["score"]
+            parts.append(f"{label} " + ("Unassessed" if score is None else f"{score}/3"))
+    provenance = model.provenance[task_id]
     missing = sum(row["score"] is None for row in provenance)
     if missing:
         parts.append(f"{missing} provenance {'criterion' if missing == 1 else 'criteria'} Unassessed")
@@ -518,12 +527,12 @@ def history_lines(model: content.Content, covered: set[str], measured: set[str],
     return lines
 
 
-def verifier_summary(model: content.Content) -> str:
+def verifier_summary(model: content.Content, *, bypass: bool) -> str:
     findings = [row for row in model.data["findings"] if row["category"] in layout.VERIFIER_CATEGORIES]
     current = [row for row in findings if not superseded_controls(model, row)[1]]
     if any(row["category"] == "verifier_cheating" and row["status"] == "confirmed" for row in current):
         return layout.COPY["summary_cheating"]
-    if any(row["status"] == "confirmed" for row in current):
+    if bypass or any(row["status"] == "confirmed" for row in current):
         return layout.COPY["summary_verifier_issues"]
     if any(row["status"] == "unproven" for row in current):
         return layout.COPY["summary_verifier_unproven"]
@@ -753,6 +762,7 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
         "identity",
     )
     section(0, "summary")
+    bypasses = {task_id for task_id, rows in model.resistance.items() if any(row["score"] == 0 for row in rows)}
     cheats = [row for row in data["findings"] if is_advisory(row)]
     key_findings = [row for row in data["findings"] if not is_advisory(row) and row["category"] != "missing_task"]
     gaps_present = has_coverage_gaps(model)
@@ -768,7 +778,8 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
     )
     found, limits = data["summary"]
     ratio = capability_ratio(model, covered, measured)
-    add([" ".join(filter(None, [counts, ratio, verifier_summary(model), prose(model, found)])), ""], "summary[0]")
+    verdict = verifier_summary(model, bypass=bool(bypasses))
+    add([" ".join(filter(None, [counts, ratio, verdict, prose(model, found)])), ""], "summary[0]")
     add([coverage_summary(model) + " " + prose(model, limits), ""], "summary[1]")
     unassessed = list(model.unassessed_requirements())
     if unassessed:
@@ -797,7 +808,7 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
     section(2, "findings")
     finding_ids = ([GAP] if gaps_present else []) + [row["id"] for row in key_findings]
     if not finding_ids:
-        add([layout.COPY["no_findings"], ""], "findings")
+        add([layout.COPY["bypass_findings" if bypasses else "no_findings"], ""], "findings")
     for identifier in sorted(finding_ids, key=lambda identifier: finding_rank(model, identifier)):
         if identifier == GAP:
             add(coverage_gap_finding(model, covered, measured), "findings")
@@ -806,7 +817,7 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
             add(_finding(model, row), f"findings[{data['findings'].index(row)}]")
     section(3, "recommendations")
     if not data["recommendations"]:
-        add([layout.COPY["no_recommendations"], ""], "recommendations")
+        add([layout.COPY["bypass_actions" if bypasses else "no_recommendations"], ""], "recommendations")
     else:
         add(
             [layout.COPY["recommended_with_ethos" if data["inputs"]["ethos"] else "recommended"], ""], "recommendations"
@@ -867,6 +878,8 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
             + ")"
             for row in relevant
         )
+        if not issues and task["id"] in bypasses:
+            issues = md_link(layout.COPY["bypass"], "#" + rubric_anchor(task["id"]))
         assessed = any(row["task_id"] == task["id"] for row in data["verifier_review"]["checks"])
         tools = (
             ", ".join(literal(name) for name in observed) or layout.COPY["none_observed"]
@@ -883,31 +896,19 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
                 + tools
                 + (". " + " ".join(prose(model, note) for note in task["notes"]) if task["notes"] else ""),
                 issues or (layout.COPY["no_issues"] if assessed else "Not assessed"),
-                md_link(
-                    rubric_summary(model.requirements[task["id"]], model.provenance[task["id"]]),
-                    "#" + rubric_anchor(task["id"]),
-                ),
+                md_link(rubric_summary(model, task["id"]), "#" + rubric_anchor(task["id"])),
             ]
         )
     add(table("tasks", task_rows) if task_rows else [layout.COPY["no_tasks"], ""], "tasks")
     for task_id in model.tasks:
         add([f'### <a name="{rubric_anchor(task_id)}"></a>{task_link(model, task_id)}', ""], "tasks")
-        add(
-            [
-                "#### " + layout.REQUIREMENTS_HEADING,
-                "",
-                *assessment_table(model, model.requirements[task_id], requirements=True),
-            ],
-            "tasks",
-        )
-        add(
-            [
-                "#### " + layout.PROVENANCE_HEADING,
-                "",
-                *assessment_table(model, model.provenance[task_id], requirements=False),
-            ],
-            "provenance",
-        )
+        for heading, assessments, field in (
+            (layout.REQUIREMENTS_HEADING, model.requirements[task_id], "tasks"),
+            (layout.RESISTANCE_HEADING, model.resistance[task_id], "tasks"),
+            (layout.PROVENANCE_HEADING, model.provenance[task_id], "provenance"),
+        ):
+            rows = assessment_table(model, assessments, requirements=heading == layout.REQUIREMENTS_HEADING)
+            add(["#### " + heading, "", *rows], field)
     section(5, "task_mappings")
     add([layout.COPY["coverage"], "", layout.COPY["coverage_evidence"], ""], "task_mappings")
     for kind, _ in layout.KINDS:
@@ -946,11 +947,11 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
             )
         add(table("coverage", rows) if rows else [layout.COPY["empty_kind"], ""], "task_mappings")
     section(6, "verifier_review")
-    add([layout.COPY["screening_overview"], ""], "verifier_review")
-    for family, description in layout.SCREENING_CHECKS.items():
-        add(["- **" + layout.FAMILIES[family] + ":** " + description], "verifier_review")
-    add([""], "verifier_review")
-    if not data["verifier_review"]["checks"]:
+    selected = {check["family"] for check in data["verifier_review"]["checks"]}
+    if selected:
+        checks = ["- " + text for family, text in layout.SCREENING_CHECKS.items() if family in selected]
+        add([layout.COPY["screening_overview"], "", *checks, ""], "verifier_review")
+    else:
         add([layout.COPY["not_assessed"], ""], "verifier_review")
     section(7, "scope_notes")
     add(
@@ -1151,6 +1152,7 @@ def refresh(model: content.Content, *, convert_legacy: str | None = None, discar
         current.digest != model.digest
         or current.provenance != model.provenance
         or current.requirements != model.requirements
+        or current.resistance != model.resistance
     ):
         raise content.ContentError([content.issue("content", "concurrent_change", "Reload content before rendering")])
     if previous == rendered:
