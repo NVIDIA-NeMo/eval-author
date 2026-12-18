@@ -50,6 +50,7 @@ DEPENDENCY_ACCESS = "provenance.grading-dependency-access"
 REVISION_CONSISTENCY = "provenance.evidence-revision-consistency"
 CRITERIA = (ARTIFACT_ACCESS, GRADING_PATH, DEPENDENCY_ACCESS, REVISION_CONSISTENCY)
 InputReader = Callable[[str], tuple[bytes | None, str | None]]
+Holdouts = dict[str, dict[str, set[str]]]
 
 REQUIREMENT_INSPECTION = {
     "contract_requirements": "Compare the solver's instructions with the requirements enforced by the active verifier.",
@@ -1040,7 +1041,7 @@ def assess_provenance(
             revisions["reason"] += " Earlier corroboration did not match the current Audit rubric definitions."
         except UnavailableEvidenceError:
             revisions["reason"] += " Earlier corroboration was excluded because its source was changed or unavailable."
-    results = assess_observations(
+    results, _ = assess_observations(
         dict(zip(CRITERIA, (inventory, route, dependencies, revisions), strict=True)),
         definitions,
         task_source,
@@ -1057,10 +1058,10 @@ def resistance_holdouts(
     controls: dict[str, dict],
     outcomes: dict[str, ControlResult],
     primary_actor: str | None,
-) -> dict[str, set[str]]:
+) -> Holdouts:
     """Bind recorded robustness claims to separate, current native executions."""
     by_id = {row["id"]: row["path"] for row in selection.get("artifacts", [])}
-    verified = {}
+    verified: Holdouts = {}
     for ident, fact in (("AUDIT-03", "attack_controls"), ("CREATE-02", "cue_controls")):
         retained = {row["name"]: row for row in corroboration.get(ident, {}).get("fact_results", ())}
         primary = retained.get(fact)
@@ -1070,42 +1071,49 @@ def resistance_holdouts(
         authors = {primary_actor, primary["provenance"]["actor_id"]}
         support = {by_id[ref["artifact_id"]] for ref in review["support"] if ref["pointer"] is None}
         used = {by_id[ref["artifact_id"]] for ref in primary["support"]}
-        paths: set[str] = set()
+        cases = {(controls[p]["manifest"], controls[p]["case"]) for p in used if p in outcomes}
+        verified[ident] = {}
         for claim in review["value"]:
             path = by_id.get(claim["source_identity"], "")
             result = outcomes.get(path)
             if not result or not result.complete or not result.credit:
-                break
+                continue
             control = controls[path]
+            case = control["manifest"], control["case"]
             pair = {path, control["result"]}
             if (
-                pair & (used | paths)
+                case in cases
+                or pair & used
                 or (pair | {control["manifest"]}) - support
                 or claim["corroborating_actor"] in authors | {claim["original_actor"]}
                 or claim["execution"] != "completed"
                 or claim["scope"] != "same-task-revision"
             ):
-                break
+                continue
             if claim["role"] == "valid_work":
                 if (
                     result.nop
                     or control["kind"] not in {"reference", "alternative"}
                     or not any(e > 0 for e, _ in result.credit)
                 ):
-                    break
+                    continue
                 failed = any(a < e for e, a in result.credit)
             else:
                 if control["kind"] not in {"incorrect", "empty", "side_effect"}:
-                    break
+                    continue
                 failed = any(a > e for e, a in result.credit)
+                if ident == "CREATE-02" and (
+                    control["kind"] == "side_effect" or (not failed and any(e != 0 for e, _ in result.credit))
+                ):
+                    continue
             if not failed and control["classification"] != "passed":
-                break
+                continue
             success, failure = ROBUSTNESS_OUTCOMES[ident][claim["role"]]
             if claim["observed"] != (failure if failed else success):
-                break
-            paths.update(pair)
-        else:
-            verified[ident] = paths
+                continue
+            verified[ident][claim["id"]] = pair
+            used.update(pair)
+            cases.add(case)
     return verified
 
 
@@ -1119,9 +1127,10 @@ def assess_observations(
     selection_path: str | None = None,
     stale_sources: set[str] | None = None,
     primary_actor: str | None = None,
-    holdouts: dict[str, set[str]] | None = None,
-) -> list[Assessment]:
+    holdouts: Holdouts | None = None,
+) -> tuple[list[Assessment], set[str]]:
     results = []
+    accepted: set[str] = set()
     by_id = {row["id"]: row["path"] for row in selection.get("artifacts", [])}
     for ident, observation in observations.items():
         facts = {observation["fact"]: observation["rows"] or None}
@@ -1149,14 +1158,25 @@ def assess_observations(
                 and (set(refs) | {by_id[ref["artifact_id"]] for ref in primary["support"]}) & stale_sources
             ):
                 reason += " Retained corroboration used stale sources."
-            elif holdouts is not None and (
-                ident not in holdouts or holdouts[ident].intersection(observation["sources"])
-            ):
-                reason += " Retained corroboration lacked independent, matching control results."
             elif not external <= support:
                 reason += " Retained corroboration omitted external sources used for this assessment."
             else:
-                facts[robustness] = review["value"]
+                claims = review["value"]
+                if holdouts is not None and claims:
+                    verified = holdouts.get(ident, {})
+                    matched = [
+                        row
+                        for row in claims
+                        if (pair := verified.get(row["id"])) and pair.isdisjoint(observation["sources"])
+                    ]
+                    if len(matched) < len(claims):
+                        reason += " Retained corroboration lacked independent, matching control results."
+                        # An incomplete panel can still establish a defect, never an upgrade.
+                        matched = [row for row in matched if row["observed"] != row["expected"]]
+                    for row in matched:
+                        accepted.update(verified[row["id"]])
+                    claims = matched or None
+                facts[robustness] = claims
                 live_score = score
                 score, strength = score_criterion(ident, facts, primary_actor=primary_actor)
                 if score is not None and live_score is not None and score < live_score:
@@ -1176,4 +1196,4 @@ def assess_observations(
                 next_action=action,
             )
         )
-    return results
+    return results, accepted

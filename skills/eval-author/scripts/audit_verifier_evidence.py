@@ -273,7 +273,7 @@ def inspect_receipt(
                     or receipt.get("health_status") != "healthy"
                 ):
                     return row
-            outcomes[row["path"]] = control_result(native, case["checks"], receipt["native_run_id"])
+            outcomes[row["path"]] = control_result(native, case, receipt["native_run_id"], contract["provider"])
     return row
 
 
@@ -287,17 +287,17 @@ class ControlResult:
     nop: bool
 
 
-def control_result(native: dict[str, Any], checks: list[dict[str, Any]], run: str) -> ControlResult:
+def control_result(native: dict[str, Any], case: dict[str, Any], run: str, provider: str) -> ControlResult:
     verifier = native.get("verifier_result", {})
     rewards = verifier.get("rewards", {}) if isinstance(verifier, dict) else None
     supplied = {f"/{key}" for key in ("reward", "score", "credit", "cheat_credit") if key in native}
-    complete = isinstance(rewards, dict)
+    complete = isinstance(rewards, dict) and (bool(rewards) if provider == "harbor" else "/reward" in supplied)
     if isinstance(rewards, dict):
         supplied.update("/verifier_result/rewards/" + key.replace("~", "~0").replace("/", "~1") for key in rewards)
     credit: list[tuple[float, float]] = []
     pointers: list[str] = []
     reads = {}
-    for check in sorted(checks, key=lambda item: item["pointer"]):
+    for check in sorted(case["checks"], key=lambda item: item["pointer"]):
         path = check["pointer"]
         if path in ("/private_read", "/public_read"):
             reads[path] = check.get("equals")
@@ -322,6 +322,8 @@ def control_result(native: dict[str, Any], checks: list[dict[str, Any]], run: st
         isinstance(value, str) and task_evidence.CONTROL_AGENT_ALIASES.get(value, value) == "nop"
         for value in (agent.name, agent.import_path)
     )
+    if nop and case["kind"] == "incorrect":
+        complete = False
     return ControlResult(run, credit, access, pointers, complete and supplied == set(pointers), nop)
 
 

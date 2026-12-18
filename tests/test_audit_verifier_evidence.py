@@ -702,7 +702,7 @@ def test_control_result_keeps_only_numeric_rewards_and_compares_inclusive_bounds
         checks.append({"pointer": f"/verifier_result/rewards/{name}", "equals": 0})
         checks.append({"pointer": "/reward", "equals": value})
 
-    result = audit_module(monkeypatch).control_result(native, checks, "run")
+    result = audit_module(monkeypatch).control_result(native, {"checks": checks, "kind": "incorrect"}, "run", "harbor")
     assert not result.complete
     assert result.pointers == pointers
     assert result.credit == [(0.2, 0), (0.5, 0.5), (0.8, 0.9)]
@@ -713,13 +713,29 @@ def test_control_result_requires_total_and_component_credit_regardless_of_check_
     native = {"verifier_result": {"rewards": {"reward": 1, "part": 0}}, "config": {"agent": {"name": "nop"}}}
     total = {"pointer": "/verifier_result/rewards/reward", "equals": 0}
     part = {"pointer": "/verifier_result/rewards/part", "equals": 0}
-    assert not project(native, [part], "run").complete
-    partial = project(native, [total], "run")
+    case = {"kind": "empty", "checks": [part]}
+    assert not project(native, case, "run", "harbor").complete
+    case["checks"] = [total]
+    partial = project(native, case, "run", "harbor")
     assert not partial.complete and partial.credit == [(0, 1)]
-    full = project(native, [total, part], "run")
+    case["checks"] = [total, part]
+    full = project(native, case, "run", "harbor")
     assert full.complete and full.nop
     native["config"]["agent"] = {"import_path": "harbor.agents.nop:NopAgent"}
-    assert full == project(native, [part, total], "run")
+    case["checks"] = [part, total]
+    assert full == project(native, case, "run", "harbor")
+    incorrect = project(native, dict(case, kind="incorrect"), "run", "harbor")
+    assert not incorrect.complete and incorrect.credit == [(0, 0), (0, 1)]
+
+
+@pytest.mark.parametrize("provider,top_level_reward", [("harbor", False), ("gym", True)])
+def test_control_result_needs_native_rewards_even_with_checked_credit(monkeypatch, provider, top_level_reward):
+    project = audit_module(monkeypatch).control_result
+    case = {"kind": "incorrect", "checks": [{"pointer": "/cheat_credit", "equals": 0}]}
+    partial = project({"cheat_credit": 1}, case, "run", provider)
+    assert not partial.complete and partial.credit == [(0, 1)]
+    case["checks"] = [{"pointer": "/reward", "equals": 0}]
+    assert project({"reward": 0}, case, "run", provider).complete is top_level_reward
 
 
 @pytest.mark.parametrize("heading", ["Key findings", "Findings and limitations"])
