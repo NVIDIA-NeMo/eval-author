@@ -88,29 +88,6 @@ def test_example_schema_layout_and_authored_values_are_consistent(audit_report):
     assert_markdown_links(text, renderer)
 
 
-def test_catalog_distinguishes_forbidden_credit_from_an_unassessed_shortcut(audit_report):
-    content, renderer, _ = audit_report
-    model = load(audit_report)
-    credit, shortcut = model.resistance["T1"]
-    credit.update(
-        score=0,
-        strength="E2",
-        reason="The verifier awarded credit for an empty submission.",
-        sources=["report-sources/tasks/source-answer/verify.py"],
-        next_action="Check the submitted answer and rerun the empty submission.",
-    )
-    assert shortcut["score"] is None
-    text = renderer.render(model)[0].decode()
-    assert "Forbidden-credit resistance 0/3 · Shortcut resistance Unassessed" in text
-    details = text.split("#### Verifier cheating and task shortcuts\n", 1)[1].split("#### Artifact provenance", 1)[0]
-    assert "| Forbidden-credit resistance | 0 / 3 | E2 · Recorded | The verifier awarded credit" in details
-    assert "**Sources** [verify.py](../../report-sources/tasks/source-answer/verify.py)" in details
-    assert "**Next** Check the submitted answer and rerun the empty submission." in details
-    assert "| Task-irrelevant shortcuts | Unassessed |" in details
-    with pytest.raises(content.ContentError, match="concurrent_change"):
-        renderer.refresh(model)
-
-
 def markdown_tokens(text):
     pending = MarkdownIt("commonmark").enable("table").parse(text)
     while pending:

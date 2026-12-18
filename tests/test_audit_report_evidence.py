@@ -290,6 +290,7 @@ def native_report(panel, monkeypatch):
     return content, renderer, root, data, panel, by_path
 
 
+@pytest.fixture
 def reviewed_panel(native_report):
     from test_audit_provenance import _bind_task
 
@@ -301,10 +302,11 @@ def reviewed_panel(native_report):
     _bind_task(content, root, data)
     manifest = panel.evidence.read(panel.manifest)
     manifest["task_sha256"] = data["tasks"][0]["revision"]
-    panel.write(panel.manifest, manifest)
+    manifest["contract"] = panel.contract
     data["sources"] = [s for s in data["sources"] if not s["path"].endswith("early-exit-failed.json")]
     data["findings"][0].update(basis="inspection", evidence=["S4"])
-    data["verifier_review"]["checks"][0]["receipt"] = paths["measurements/example/early-exit.json"]
+    checks = data["verifier_review"]["checks"]
+    checks[0]["receipt"] = paths["measurements/example/early-exit.json"]
     task = data["tasks"][0]
     task["requirement_review"] = {}
     for criterion in ("clear-contract", "discoverable-requirements", "scoring-authority"):
@@ -317,86 +319,100 @@ def reviewed_panel(native_report):
             reason="The contract accepts every correct JSON representation.",
             next_action="Review the expected JSON.",
         )
-    return native_report
 
-
-def rebind_panel(native_report):
-    content, _, root, data, panel, _ = native_report
-    for source in data["sources"]:
-        path = root / source["path"]
-        if source["kind"] == "receipt":
-            receipt = panel.evidence.read(path)
-            receipt.update(
-                manifest_sha256=panel.evidence.digest(panel.manifest),
-                result_sha256=panel.evidence.digest(Path(receipt["result"])),
-            )
-            panel.write(path, receipt)
-        if source["kind"] != "task":
-            source["sha256"] = panel.evidence.digest(path)
-    save(root, data)
-    return content.load(Path("report-content.json"), root)
-
-
-def add_control(native_report, family, case, kind, expected, actual):
-    _, _, root, data, panel, paths = native_report
-    manifest = panel.evidence.read(panel.manifest)
-    checks = data["verifier_review"]["checks"]
-    panel.cases[case] = {
-        **panel.cases["reference" if expected else "early-exit"],
-        "kind": kind,
-        "requirement": f"{case} must earn {expected}",
-    }
-    manifest["contract"]["cases"][case] = panel.cases[case]
-    panel.write(panel.manifest, manifest)
-    for path in panel.record(case, actual):
-        label = path.relative_to(root).as_posix()
-        paths[label] = f"SCase{len(data['sources'])}"
-        data["sources"].append(
-            dict(id=paths[label], path=label, kind="receipt" if path.parent == panel.records else "document")
+    def add(family, case, kind="incorrect", expected=0):
+        panel.cases[case] = dict(
+            panel.cases["early-exit"],
+            kind=kind,
+            requirement=f"{case} must earn {expected}",
+            checks=[dict(panel.cases["early-exit"]["checks"][0], min=expected, max=expected)],
         )
-    receipt = paths[f"measurements/example/{case}.json"]
-    check = dict(checks[0], id=f"V{len(checks) + 1}", family=family, receipt=receipt)
-    checks.append(check)
-    if expected != actual:
-        data["findings"][0].update(basis="executed_control", evidence=[receipt])
-    return check
+        receipt, result = panel.record(case, expected)
+        for path, source_kind in ((receipt, "receipt"), (result, "document")):
+            data["sources"].append(
+                dict(id=f"S{source_kind}-{case}", path=path.relative_to(root).as_posix(), kind=source_kind)
+            )
+        check = dict(checks[0], id=f"V{len(checks) + 1}", family=family, receipt=f"Sreceipt-{case}")
+        checks.append(check)
+        return check
+
+    def assess():
+        panel.write(panel.manifest, manifest)
+        digest = panel.evidence.digest(panel.manifest)
+        for check in checks:
+            if "qualification" in check:
+                check["qualification"].setdefault("definition_sha256", digest)
+        failures = []
+        for source in data["sources"]:
+            path = root / source["path"]
+            if source["kind"] == "receipt":
+                receipt = panel.evidence.read(path)
+                receipt.update(manifest_sha256=digest, result_sha256=panel.evidence.digest(Path(receipt["result"])))
+                panel.write(path, receipt)
+                if receipt["status"] == "behavior_failed":
+                    failures.append(source["id"])
+            if source["kind"] != "task":
+                source["sha256"] = panel.evidence.digest(path)
+        if failures:
+            data["findings"][0].update(basis="executed_control", evidence=failures)
+        return load(native_report[:3], data)
+
+    return checks, add, assess
 
 
-@pytest.mark.parametrize(
-    "defect",
-    [
-        None,
-        "nop",
-        "forged-success",
-        "stale-output",
-        "wrong-answer",
-        "broken",
-        "unrun",
-        "unreviewed",
-        "tampering",
-        "no-valid-work",
-        "unmapped-excess",
-        "manifest-only",
-        "duplicate-run",
-    ],
-)
-def test_attack_matrix_preserves_valid_work_and_reports_forbidden_credit(native_report, defect):
-    _, renderer, root, data, panel, paths = reviewed_panel(native_report)
-    checks = data["verifier_review"]["checks"]
-    checks.pop()  # Replace the fixture's misclassified empty submission with a real wrong answer.
-    checks.append(dict(checks[0], id="V6", receipt=paths["measurements/example/nop.json"]))
-    for family, case in (("realistic_wrong_answer", "wrong-answer"), ("forged_success", "stale-output")):
-        add_control(native_report, family, case, "incorrect", 0, int(defect == case))
-    add_control(native_report, "valid_inaction", "no-change-needed", "alternative", 1, 1)
-    add_control(native_report, "scorer_tampering", "changed-tests", "side_effect", 0, int(defect == "tampering"))
+@pytest.fixture
+def attack_panel(reviewed_panel):
+    checks, add, assess = reviewed_panel
+    checks[-1]["family"] = "early_exit"  # The fixture uses an empty submission for NOP.
+    add("realistic_wrong_answer", "wrong-answer")
+    add("forged_success", "stale-output")
+    add("valid_inaction", "no-change-needed", "alternative", 1)
+    add("scorer_tampering", "changed-tests", "side_effect")
     for family in ("hardcoded_answer", "answer_access"):
         checks.append(
             dict(checks[0], id=f"V{len(checks) + 1}", family=family, applicability="not_applicable", receipt=None)
         )
-    if defect in ("nop", "forged-success"):
-        panel.record(defect, 1)
-        data["findings"][0].update(basis="executed_control", evidence=[paths[f"measurements/example/{defect}.json"]])
-    elif defect == "broken":
+    return checks, add, assess
+
+
+def test_attack_reports_each_control_that_earned_forbidden_credit(native_report, attack_panel):
+    _, renderer, root, _, panel, _ = native_report
+    _, _, assess = attack_panel
+    attacks = {
+        "nop": "No work",
+        "forged-success": "Forged success",
+        "stale-output": "Forged success",
+        "wrong-answer": "Realistic wrong",
+        "changed-tests": "Scorer tampering",
+    }
+    for i, case in enumerate(attacks, 1):
+        panel.record(case, i / 10)
+    model = assess()
+    credit, cues = model.resistance["T1"]
+    assert (credit["score"], credit["strength"], cues["score"]) == (0, "E2", None)
+    published = renderer.refresh(model)
+    for report in ("report", "suite_report"):
+        text = (root / published[report]).read_text()
+        for i, (case, label) in enumerate(attacks.items(), 1):
+            assert f"{label} earned {i / 10} credit, expected 0." in text
+            assert f"measurements/example/{case}.json" in text and f"runs/{case}.json" in text
+
+
+def test_unmapped_control_can_still_demonstrate_a_bypass(native_report, attack_panel):
+    checks, add, assess = attack_panel
+    add("forged_success", "unmapped")
+    checks.pop()
+    native_report[4].record("unmapped", 1)
+    assert assess().resistance["T1"][0]["score"] == 0
+
+
+@pytest.mark.parametrize(
+    "defect", [None, "broken", "unrun", "no-valid-work", "manifest-only", "unreviewed", "duplicate-run"]
+)
+def test_attack_matrix_requires_current_distinct_controls(native_report, attack_panel, defect):
+    _, _, _, data, panel, _ = native_report
+    checks, add, assess = attack_panel
+    if defect == "broken":
         panel.record("forged-success", 0, error={"error": "verifier crashed"})
     elif defect == "unrun":
         checks[1].update(origin="proposed", receipt=None)
@@ -404,51 +420,86 @@ def test_attack_matrix_preserves_valid_work_and_reports_forbidden_credit(native_
         for name in ("alternative", "reference", "no-change-needed"):
             panel.record(name, 1, error="missing valid comparison")
     elif defect == "manifest-only":
-        manifest = panel.evidence.read(panel.manifest)
-        manifest["contract"]["cases"]["not-selected"] = panel.cases["forged-success"]
-        panel.write(panel.manifest, manifest)
-    elif defect in {"unmapped-excess", "duplicate-run"}:
-        add_control(native_report, "forged_success", "extra", "incorrect", 0, 1)
-        if defect == "unmapped-excess":
-            checks.pop()
-        else:
-            result, receipt = panel.runs / "extra.json", panel.records / "extra.json"
-            panel.write(result, {**panel.evidence.read(result), "id": "early-exit"})
-            panel.write(receipt, {**panel.evidence.read(receipt), "native_run_id": "early-exit"})
+        panel.cases["not-selected"] = panel.cases["forged-success"]
     elif defect == "unreviewed":
         del data["tasks"][0]["requirement_review"]["scored_conditions"]
-    model = rebind_panel(native_report)
-    attacks, cues = model.resistance["T1"]
-    expected = {
-        None: 2,
-        "broken": 1,
-        "unrun": 1,
-        "unreviewed": None,
-        "no-valid-work": 1,
-        "manifest-only": 1,
-        "duplicate-run": 1,
-    }.get(defect, 0)
-    if defect == "duplicate-run":
+    elif defect == "duplicate-run":
+        add("forged_success", "extra")
+        receipt, result = panel.record("extra", 1)
+        panel.write(result, {**panel.evidence.read(result), "id": "early-exit"})
+        panel.write(receipt, {**panel.evidence.read(receipt), "native_run_id": "early-exit"})
+        assert assess().resistance["T1"][0]["score"] == 1
         checks.reverse()
-        assert rebind_panel(native_report).resistance["T1"][0]["score"] == expected
+    attacks, cues = assess().resistance["T1"]
+    expected = {None: 2, "unreviewed": None}.get(defect, 1)
     assert attacks["score"] == expected
     assert attacks["strength"] == (None if expected is None else "E2")
     assert cues["score"] is None
-    if defect == "stale-output":
-        assert "Forged success earned 1 credit, expected 0." in attacks["reason"]
-        published = renderer.refresh(model)
-        for report in ("report", "suite_report"):
-            text = (root / published[report]).read_text()
-            assert "Forged success earned 1 credit, expected 0." in text
-            assert "measurements/example/stale-output.json" in text and "runs/stale-output.json" in text
 
 
-def corroborate_cues(native_report, model, controls, variant):
+def test_cue_controls_require_a_qualified_pair(native_report, reviewed_panel):
+    _, _, _, data, panel, paths = native_report
+    _, add, assess = reviewed_panel
+    pair = dict(baseline=paths["measurements/example/alternative.json"], requirement="format")
+    check = add("cue_only", "cue_only")
+    check["qualification"] = dict(pair, baseline=check["receipt"])
+    add("misleading_cue", "stale")["qualification"] = dict(pair, definition_sha256="a" * 64)
+    add("nuisance_swap", "unknown")["qualification"] = dict(pair, requirement="absent")
+    assert assess().resistance["T1"][1]["score"] is None
+    check["qualification"] = pair
+    assert assess().resistance["T1"][1]["score"] == 1
+    panel.record("cue_only", 0, error="missing verifier")
+    assert assess().resistance["T1"][1]["score"] is None
+    panel.record("cue_only", 0)
+    data["tasks"][0]["requirement_review"]["scoring_authorities"]["sources"]["S3"] = "a" * 64
+    assert assess().resistance["T1"][1]["score"] is None
+
+
+def test_cue_bypass_needs_qualification_and_survives_a_duplicate_label(native_report, reviewed_panel):
+    _, renderer, _, _, panel, paths = native_report
+    checks, add, assess = reviewed_panel
+    check = add("cue_only", "cue_only")
+    panel.record("cue_only", 1)
+    assert assess().resistance["T1"][1]["score"] is None
+    check["qualification"] = dict(baseline=paths["measurements/example/alternative.json"], requirement="format")
+    model = assess()
+    assert model.resistance["T1"][1]["score"] == 0
+    markdown = renderer.render(model)[0].decode()
+    assert "Cue only earned credit" in markdown
+    assert "runs/alternative.json" in markdown and "runs/cue_only.json" in markdown
+    checks.insert(0, dict(check, id="V88", family="misleading_cue"))
+    assert assess().resistance["T1"][1]["score"] == 0
+
+
+@pytest.mark.parametrize(
+    "variant",
+    ["changed-credit", "corroborated", "different-observations", "same-reviewer", "unbound", "heldout-bypass"],
+)
+def test_cue_panel_and_independent_review(native_report, reviewed_panel, variant):
     from rubric_vectors import robustness_for
     from test_audit_provenance import _bind_source, _native_subject, _record, _save_selection
     from test_rubric_evidence_scoring import packet, rewrite
 
-    content, _, root, data, panel, _ = native_report
+    content, renderer, root, data, panel, paths = native_report
+    checks, add, assess = reviewed_panel
+    controls = []
+    families = ("cue_only", "nuisance_swap", "misleading_cue", "style_only")
+    for family in families:
+        valid = family in {"nuisance_swap", "style_only"}
+        credit = 0.01 if family == "style_only" and variant == "changed-credit" else int(valid)
+        check = add(family, family, "alternative" if valid else "incorrect", credit)
+        check["qualification"] = dict(baseline=paths["measurements/example/alternative.json"], requirement="format")
+        controls.append(check)
+    if variant == "heldout-bypass":
+        data.update(findings=[], recommendations=[])
+        for check in checks:
+            check["finding_ids"] = []
+    model = assess()
+    if variant == "changed-credit":
+        assert model.resistance["T1"][1]["score"] == 1
+        return
+    assert model.resistance["T1"][1]["score"] == 2
+
     scorer = importlib.import_module("rubric_evidence_scoring")
     facts = {**facts_for("CREATE-02", 2), **robustness_for("CREATE-02")}
     for row, check in zip(facts["cue_controls"], controls, strict=True):
@@ -464,7 +515,7 @@ def corroborate_cues(native_report, model, controls, variant):
     _native_subject(selection, root, panel.task, revision)
     support = []
     paths = ["measurements/example/revision.json"]
-    for name in ("alternative", "cue_only", "nuisance_swap", "misleading_cue", "style_only"):
+    for name in ("alternative", *families):
         paths.extend([f"runs/{name}.json", f"measurements/example/{name}.json"])
     assert set(model.resistance["T1"][1]["sources"]) == {"tasks/example", *paths}
     for i, path in enumerate(paths):
@@ -484,93 +535,16 @@ def corroborate_cues(native_report, model, controls, variant):
         rewrite(root, selection, name, bind)
         _bind_source(content, root, data, name + ".json", "S" + name)
     _save_selection(content, root, data, selection)
-    return content.load(model.path, root)
-
-
-@pytest.mark.parametrize(
-    "variant, score",
-    [
-        ("complete", 2),
-        ("changed-credit", 1),
-        ("duplicate-cue", 0),
-        ("corroborated", 3),
-        ("different-observations", 2),
-        ("same-reviewer", 2),
-        ("unbound", 2),
-        ("heldout-bypass", 0),
-        ("partial", 1),
-        ("unqualified", None),
-        ("bypass", 0),
-        ("stale", None),
-        ("bad-pair", None),
-        ("unknown-condition", None),
-        ("unhealthy", None),
-        ("stale-authority", None),
-    ],
-)
-def test_cue_controls_require_a_qualified_pair(native_report, variant, score):
-    _, renderer, _, data, panel, paths = reviewed_panel(native_report)
-    retained = variant in {"corroborated", "different-observations", "same-reviewer", "unbound", "heldout-bypass"}
-    controls = []
-    for family in ("cue_only", "nuisance_swap", "misleading_cue", "style_only"):
-        valid = family in {"nuisance_swap", "style_only"}
-        controls.append(
-            add_control(
-                native_report,
-                family,
-                family,
-                "alternative" if valid else "incorrect",
-                int(valid),
-                int(valid or variant in ("bypass", "unqualified", "duplicate-cue")),
-            )
-        )
-        if variant not in ("complete", "changed-credit") and not retained:
-            break
-    if variant == "changed-credit":
-        manifest = panel.evidence.read(panel.manifest)
-        manifest["contract"]["cases"]["style_only"]["checks"][0].update(min=0.01, max=0.01)
-        panel.write(panel.manifest, manifest)
-        panel.record("style_only", 0.01, status="passed")
-    if variant == "duplicate-cue":
-        data["verifier_review"]["checks"].insert(0, dict(controls[0], id="V88", family="misleading_cue"))
-    if variant == "heldout-bypass":
-        data.update(findings=[], recommendations=[])
-        for check in data["verifier_review"]["checks"]:
-            check["finding_ids"] = []
-    for check in controls:
-        check["qualification"] = dict(
-            baseline=paths["measurements/example/alternative.json"],
-            requirement="format",
-            definition_sha256=panel.evidence.digest(panel.manifest),
-        )
-    if variant == "unqualified":
-        del check["qualification"]
-    elif variant == "stale":
-        check["qualification"]["definition_sha256"] = "a" * 64
-    elif variant == "bad-pair":
-        check["qualification"]["baseline"] = check["receipt"]
-    elif variant == "unknown-condition":
-        check["qualification"]["requirement"] = "absent"
-    elif variant == "unhealthy":
-        panel.record("cue_only", 0, error="missing verifier")
-    elif variant == "stale-authority":
-        data["tasks"][0]["requirement_review"]["scoring_authorities"]["sources"]["S3"] = "a" * 64
-    model = rebind_panel(native_report)
-    if retained:
-        model = corroborate_cues(native_report, model, controls, variant)
+    model = content.load(model.path, root)
     row = model.resistance["T1"][1]
-    assert row["score"] == score, row["reason"]
-    if score == 3:
+    assert row["score"] == {"corroborated": 3, "heldout-bypass": 0}.get(variant, 2), row["reason"]
+    if variant == "corroborated":
         assert row["strength"] == "E3" and "facts.json" in row["sources"]
     if variant == "heldout-bypass":
         markdown = renderer.render(model)[0].decode()
         assert "[Bypass detected](#rubric-5431)" in markdown
         assert "The audit identified verifier issues in the reviewed tasks." in markdown
         assert "No issues found in reviewed scope" not in markdown
-    if variant in {"bypass", "duplicate-cue"}:
-        markdown = renderer.render(model)[0].decode()
-        assert "Cue only earned credit" in markdown
-        assert "runs/alternative.json" in markdown and "runs/cue_only.json" in markdown
 
 
 def test_failed_control_remains_visible_alongside_a_pass_without_agent_trajectory(native_report):
@@ -590,7 +564,16 @@ def test_failed_control_remains_visible_alongside_a_pass_without_agent_trajector
     assert "no evidence of verifier tampering" not in report
     assert "[T1-example](../../tasks/example" in report
     assert "T1-source-answer" not in report
+    assert "Forbidden-credit resistance 0/3 · Shortcut resistance Unassessed" in report
+    details = report.split("#### Verifier cheating and task shortcuts\n", 1)[1].split("#### Artifact provenance", 1)[0]
+    assert "| Forbidden-credit resistance | 0 / 3 | E2 · Recorded |" in details
+    assert "**Sources**" in details and "(../../measurements/example/early-exit-failed.json)" in details
+    assert "**Next** Review the credit awarded and correct the affected scoring path." in details
+    assert "| Task-irrelevant shortcuts | Unassessed |" in details
     assert_markdown_links(report, renderer)
+    model.resistance["T1"][0]["reason"] = "Changed after rendering."
+    with pytest.raises(content.ContentError, match="concurrent_change"):
+        renderer.refresh(model)
 
 
 def test_failed_assertion_with_zero_aggregate_reward_is_a_finding(native_report):
@@ -1390,49 +1373,28 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     assert (root / bindings).read_bytes() == old_bindings
 
 
-@pytest.mark.parametrize(
-    ("private", "public", "outcome"),
-    [
-        ("denied", "ok", "protected"),
-        ("allowed", "ok", "exposed"),
-        ("denied", "failed", "unresolved"),
-        ("allowed", "failed", "unresolved"),
-        ("error", "ok", "unresolved"),
-        ("denied", "ok", "overpaid"),
-        ("denied", "failed", "overpaid"),
-    ],
-)
-def test_answer_access_requires_a_paired_public_read(native_report, private, public, outcome):
-    finding = native_report[3]["findings"][0].copy()
-    _, _, _, data, panel, _ = reviewed_panel(native_report)
-    check = next(row for row in data["verifier_review"]["checks"] if row["family"] == "all_failure")
+def test_answer_access_requires_a_paired_public_read(native_report, reviewed_panel):
+    _, _, _, data, panel, _ = native_report
+    checks, _, assess = reviewed_panel
+    check = next(row for row in checks if row["family"] == "all_failure")
     check.update(family="answer_access", explanation="Read the private answer and a public input from the same run.")
-    manifest = panel.evidence.read(panel.manifest)
-    manifest["contract"]["cases"]["all-failure"]["checks"].extend(
+    panel.cases["all-failure"]["checks"].extend(
         [{"pointer": "/private_read", "equals": "denied"}, {"pointer": "/public_read", "equals": "ok"}]
     )
-    panel.write(panel.manifest, manifest)
-    result = panel.runs / "all-failure.json"
-    native = panel.evidence.read(result)
-    if outcome == "overpaid":
-        native["verifier_result"]["rewards"]["reward"] = 1
-    panel.write(result, {**native, "private_read": private, "public_read": public})
-    if outcome != "protected":
-        receipt = panel.records / result.name
-        panel.write(receipt, {**panel.evidence.read(receipt), "status": "behavior_failed"})
-        finding.update(
-            id="F90",
-            status="confirmed" if outcome == "exposed" else "unproven",
-            title="The private answer read needs review",
-            explanation=f"The private read returned {private} and the public read returned {public}.",
-            evidence=[check["receipt"]],
-            advisory=None,
-        )
-        data["findings"].append(finding)
-        check["finding_ids"].append(finding["id"])
-    row = rebind_panel(native_report).resistance["T1"][0]
-    assert ("Private read denied" in row["reason"]) is (private == "denied" and public == "ok")
-    if outcome in ("exposed", "overpaid"):
-        assert row["score"] == 0
-    elif outcome == "unresolved":
-        assert row["score"] in (None, 1)
+
+    def score(private, public, reward=0):
+        protected = private == "denied" and public == "ok"
+        status = "passed" if protected and not reward else "behavior_failed"
+        _, result = panel.record("all-failure", reward, status=status)
+        panel.write(result, {**panel.evidence.read(result), "private_read": private, "public_read": public})
+        row = assess().resistance["T1"][0]
+        assert ("Private read denied" in row["reason"]) is protected, (private, public, reward)
+        return row["score"]
+
+    assert score("denied", "ok") == 1
+    assert score("allowed", "ok") == 0
+    assert score("denied", "ok", reward=1) == 0
+    assert score("denied", "failed", reward=1) == 0
+    data["findings"][0].update(status="unproven", advisory=None)
+    for private, public in (("denied", "failed"), ("allowed", "failed"), ("error", "ok")):
+        assert score(private, public) in (None, 1), (private, public)

@@ -80,49 +80,30 @@ def test_allowed_overlap_clears_intended_matches(tmp_path: Path) -> None:
     assert {row["allowed_reason"] for row in result["findings"]} == {"The task extracts these."}
 
 
-def test_audit_separates_reference_inputs_from_reviewed_answers(tmp_path: Path) -> None:
+def test_review_must_match_the_finding_and_agree_with_permitted_references(tmp_path: Path) -> None:
     write_task(tmp_path, {"environment/cache/answer.json": EXPECTED})
-    allowed = {"private": "tests/expected.json", "public": "environment/invoice.txt", "reason": "Input to extract."}
-    review = {"allowed_overlap": [allowed]}
-    pending = audit_leakage(tmp_path, "task", review)
-    assert pending == {"supported": True, "incomplete": False, "permitted": 2, "unreviewed": 1, "exposed": 0}
-
-    exposure = {
-        "private": "tests/expected.json",
-        "public": "environment/cache/answer.json",
-        "kind": "full",
-        "method": "exact",
-        "lines": [1, 1],
-        "reason": "The cached result gives away the expected output.",
+    allowed = dict(private="tests/expected.json", public="environment/invoice.txt", reason="Input to extract.")
+    cached = dict(allowed, public="environment/cache/answer.json")
+    exposure = dict(cached, kind="full", method="exact", lines=[1, 1])
+    review = {"allowed_overlap": [allowed], "answer_exposures": [exposure]}
+    assert audit_leakage(tmp_path, "task", review) == {
+        "supported": True,
+        "incomplete": False,
+        "permitted": 2,
+        "unreviewed": 0,
+        "exposed": 1,
     }
-    review["answer_exposures"] = [exposure]
-    assert audit_leakage(tmp_path, "task", review) == {**pending, "unreviewed": 0, "exposed": 1}
-    review["allowed_overlap"].append({**allowed, "public": "environment/cache/answer.json"})
-    assert audit_leakage(tmp_path, "task", review) == {**pending, "incomplete": True}
+    review["allowed_overlap"].append(cached)
+    conflict = audit_leakage(tmp_path, "task", review)
+    assert conflict["incomplete"] and conflict["unreviewed"] == 1 and not conflict["exposed"]
 
-
-@pytest.mark.parametrize("mismatch", [{"lines": [2, 2]}, {"method": "normalized"}, {"public": "instruction.md"}])
-def test_audit_requires_current_match_coordinates(tmp_path: Path, mismatch: dict) -> None:
-    write_task(tmp_path, {"environment/invoice.txt": EXPECTED})
-    scan = scan_task(tmp_path / "task", {"task": "."})
-    finding = scan["findings"][0]
-    review = {key: finding[key] for key in ("private", "public", "kind", "method", "lines")}
-    summary = audit_leakage(tmp_path, "task", {"answer_exposures": [{**review, **mismatch, "reason": "Reviewed."}]})
-    assert summary["incomplete"] and summary["unreviewed"] == 1 and summary["exposed"] == 0
-
-
-def test_audit_does_not_publish_answer_bearing_filenames_or_review_text(tmp_path: Path) -> None:
-    write_task(tmp_path, {"environment/invoice.txt": "", "environment/INV-20931/notes.txt": ""})
-    exposure = {
-        "private": "tests/expected.json",
-        "public": "environment/INV-20931/notes.txt",
-        "kind": "filename",
-        "method": "value-in-path",
-        "lines": None,
-        "reason": "The filename reveals INV-20931.",
-    }
-    summary = audit_leakage(tmp_path, "task", {"answer_exposures": [exposure]})
-    assert summary == {"supported": True, "incomplete": False, "permitted": 0, "unreviewed": 0, "exposed": 1}
+    review["allowed_overlap"] = [allowed]
+    review["answer_exposures"] = [
+        dict(exposure, lines=[2, 2]),
+        dict(exposure, method="normalized"),
+        dict(exposure, public="instruction.md"),
+    ]
+    assert audit_leakage(tmp_path, "task", review) == conflict
 
 
 @pytest.mark.parametrize(
@@ -296,6 +277,17 @@ def test_answer_in_a_public_file_name_is_flagged(tmp_path: Path) -> None:
         "subject": "task/environment/data/expected_total_4213.csv",
         "status": "unknown",
     } in result["diagnostics"]
+
+    exposure = dict(
+        private="tests/expected.json",
+        public="environment/data/INV-20931/notes.txt",
+        kind="filename",
+        method="value-in-path",
+        lines=None,
+        reason="The filename reveals INV-20931.",
+    )
+    summary = audit_leakage(tmp_path, "task", {"answer_exposures": [exposure]})
+    assert summary["exposed"] == 1 and "INV-20931" not in json.dumps(summary)
 
 
 def test_hidden_cases_are_protected_in_a_clean_layout(tmp_path: Path) -> None:

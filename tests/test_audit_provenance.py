@@ -160,47 +160,34 @@ def test_ordinary_task_review_publishes_four_assessments_and_resumes(task_review
     assert renderer.refresh(resumed)["written"] is False
 
 
-@pytest.mark.parametrize(
-    ("case", "summary"),
-    [
-        ("unreviewed", "Unreviewed matches: 1."),
-        ("permitted", "Permitted references: 1."),
-        ("exposed", "Reviewed answer exposures: 1."),
-        ("stale", "Unreviewed matches: 1."),
-    ],
-)
-def test_audit_reports_reviewed_overlap_without_publishing_answers_or_claiming_a_bypass(task_review, case, summary):
+def test_audit_reports_reviewed_overlap_without_publishing_answers_or_claiming_a_bypass(task_review):
     fixture, data, task = task_review
     content, renderer, root = fixture
     private = "tests/private-quotation.txt"
-    public = "environment/project.txt" if case == "permitted" else "environment/cached-output.txt"
     answer = "WITHHELD-QUOTATION-791"
-    for path in (private, public):
+    for path in (private, "environment/project.txt", "environment/cache.txt", "environment/other.txt"):
         (task / path).write_text(answer)
     _bind_task(content, root, data)
     subject = data["tasks"][0]
-    reason = "The task asks for this source text." if case == "permitted" else "The cache contains the exact answer."
-    pair = {"private": private, "public": public, "reason": reason}
-    if case != "unreviewed":
-        review = subject["leakage_review"] = {"task_revision": subject["revision"]}
-        if case == "permitted":
-            review["allowed_overlap"] = [pair]
-        else:
-            review["answer_exposures"] = [{**pair, "kind": "full", "method": "exact", "lines": [1, 1]}]
-    if case == "stale":
-        (task / "tests/test.sh").write_text("# revised verifier\n")
-        _bind_task(content, root, data)
-
+    pair = {"private": private, "reason": "Private review notes."}
+    subject["leakage_review"] = {
+        "task_revision": subject["revision"],
+        "allowed_overlap": [dict(pair, public="environment/project.txt")],
+        "answer_exposures": [dict(pair, public="environment/cache.txt", kind="full", method="exact", lines=[1, 1])],
+    }
     model = load(fixture, data)
-    shortcut = model.resistance["T1"][1]
-    assert shortcut["score"] is None
-    assert summary in shortcut["reason"]
+    assert model.resistance["T1"][1]["score"] is None
     result = renderer.refresh(model)
     suite, _ = renderer.suite_report.previous_report(root / result["suite_report"])
     for report in ((root / result["report"]).read_text(), suite["audit"]["html"]):
-        assert summary in report
-        for secret in (answer, private, reason):
+        assert "Permitted references: 1. Unreviewed matches: 1. Reviewed answer exposures: 1." in report
+        for secret in (answer, private, pair["reason"]):
             assert secret not in report
+
+    (task / "tests/test.sh").write_text("# revised verifier\n")
+    _bind_task(content, root, data)
+    shortcut = load(fixture, data).resistance["T1"][1]
+    assert shortcut["score"] is None and "Unreviewed matches: 3." in shortcut["reason"]
 
 
 @pytest.mark.parametrize(

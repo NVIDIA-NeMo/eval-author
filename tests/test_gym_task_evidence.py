@@ -119,44 +119,26 @@ def inputs(tmp_path):
     return manifest_path, case, source, trace
 
 
-@pytest.mark.parametrize("change", ["healthy", "unobserved", "inputs", "unknown-format"])
+@pytest.mark.parametrize(
+    "change", [{}, {"inputs": {}}, {"schema": "other"}, {"health": {"verdict": "unobserved", "ignored_checks": []}}]
+)
 def test_audit_retains_only_healthy_bound_gym_credit(tmp_path, inputs, monkeypatch, change):
     from test_audit_verifier_evidence import audit_module
 
     audit = audit_module(monkeypatch)
-    manifest_path, _, source, _ = inputs
-    manifest = evidence.read(manifest_path)
-    case = manifest["contract"]["cases"]["reference"]
-    native = gym.build(source, manifest, case, "closure", None)
-    if change == "inputs":
-        native["inputs"] = {}
-    elif change == "unknown-format":
-        native["schema"] = "other"
-    elif change == "unobserved":
-        native["health"]["verdict"] = "unobserved"
-    result = dump(tmp_path / "result.json", native)
-    receipt = dict(
-        schema=evidence.SCHEMA,
-        manifest=str(manifest_path),
-        manifest_sha256=evidence.digest(manifest_path),
-        case="reference",
-        purpose="closure",
-        returncode=0,
-        status="passed",
-        health_status=native["health"]["verdict"],
-        result=str(result),
-        result_sha256=evidence.digest(result),
-        native_run_id=native["native_run_id"],
-    )
+    manifest, _, source, _ = inputs
+    source.pop("loading")
+    command = [sys.executable, "-c", stage_native_outputs(source)]
+    src = dump(tmp_path / "source.json", source)
+    path, result = tmp_path / "receipt.json", tmp_path / "result.json"
+    receipt = evidence.run(manifest, "reference", "audit", path, result, None, command, gym_source=src)
+    if change:
+        dump(result, {**evidence.read(result), **change})
+        receipt["result_sha256"] = evidence.digest(result)
+        dump(path, receipt)
     outcomes = {}
-    audit.inspect_receipt(
-        audit.Review(tmp_path, [tmp_path]),
-        dump(tmp_path / "receipt.json", receipt),
-        receipt,
-        {tmp_path / "task"},
-        outcomes=outcomes,
-    )
-    assert [r.credit for r in outcomes.values()] == ([[(1, 1)]] if change == "healthy" else [])
+    audit.inspect_receipt(audit.Review(tmp_path, [tmp_path]), path, receipt, {tmp_path / "task"}, outcomes=outcomes)
+    assert [r.credit for r in outcomes.values()] == ([] if change else [[(1, 1)]])
 
 
 def test_native_rollout_binds_input_health_and_trace_loading(inputs):

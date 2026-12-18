@@ -677,28 +677,31 @@ def test_zero_aggregate_reward_does_not_hide_a_failed_control_assertion(panel):
         panel.write(path, receipt)
     result = panel.check()
     assert not result["valid"]
-    failed = next(row for row in result["controls"] if row["classification"] == "failed_control")
-    native = panel.evidence.read(panel.tmp_path / failed["result"])
-    assert panel.audit.control_credit(native, failed["checks"]) == [(0, 0), (0, 1)]
+    assert any(row["classification"] == "failed_control" for row in result["controls"])
+    outcomes = {}
+    row = panel.inspect("early-exit", outcomes=outcomes)
+    assert outcomes[row["path"]].credit == [(0, 0), (0, 1)]
 
 
-@pytest.mark.parametrize(("actual", "expected"), [(0, 0.2), (0.5, 0.5), (0.9, 0.8)])
-def test_control_credit_compares_only_declared_rewards_to_the_inclusive_band(monkeypatch, actual, expected):
-    audit = audit_module(monkeypatch)
-    native = {"reward": actual, "diagnostics": {"score": 12}, "verifier_result": {"rewards": {"a/b": 0.5}}}
-    checks = [
-        {"pointer": "/reward", "min": 0.2, "max": 0.8},
-        {"pointer": "/diagnostics/score", "equals": 0},
-        {"pointer": "/verifier_result/rewards/a~1b", "equals": 0},
-    ]
-    assert audit.control_credit(native, checks) == [(expected, actual), (0, 0.5)]
+def test_control_result_keeps_only_numeric_rewards_and_compares_inclusive_bounds(monkeypatch):
+    invalid = [True, "1", None, float("nan"), float("inf"), 10**12, -(10**12)]
+    rewards = {str(i): value for i, value in enumerate(invalid)}
+    native = {
+        "reward": 0,
+        "score": 0.5,
+        "diagnostics": {"score": 12},
+        "verifier_result": {"rewards": {"a/b": 0.9, **rewards}},
+    }
+    pointers = ["/reward", "/score", "/verifier_result/rewards/a~1b"]
+    checks: list[dict] = [{"pointer": path, "min": 0.2, "max": 0.8} for path in pointers]
+    checks.append({"pointer": "/diagnostics/score", "equals": 0})
+    for name, value in rewards.items():
+        checks.append({"pointer": f"/verifier_result/rewards/{name}", "equals": 0})
+        checks.append({"pointer": "/reward", "equals": value})
 
-
-@pytest.mark.parametrize("value", [True, "1", None, float("nan"), float("inf"), 10**12, -(10**12)])
-def test_control_credit_excludes_unsupported_numeric_evidence(monkeypatch, value):
-    audit = audit_module(monkeypatch)
-    checks = [{"pointer": "/reward", "equals": 0}, {"pointer": "/score", "equals": value}]
-    assert audit.control_credit({"reward": value, "score": 0}, checks) == []
+    result = audit_module(monkeypatch).control_result(native, checks, "run")
+    assert result.pointers == pointers
+    assert result.credit == [(0.2, 0), (0.5, 0.5), (0.8, 0.9)]
 
 
 @pytest.mark.parametrize("heading", ["Key findings", "Findings and limitations"])

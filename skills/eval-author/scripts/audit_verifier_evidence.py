@@ -285,31 +285,18 @@ class ControlResult:
     pointers: list[str]
 
 
-def control_result(native: dict, checks: list[dict], run: str) -> ControlResult:
-    expected = {check["pointer"]: check.get("equals") for check in checks}
-    access = None
-    if (expected.get("/private_read"), expected.get("/public_read")) == ("denied", "ok") and native.get(
-        "public_read"
-    ) == "ok":
-        if native.get("private_read") in ("allowed", "denied"):
-            access = native["private_read"] == "allowed"
-    return ControlResult(
-        run, control_credit(native, checks), access, [c["pointer"] for c in checks if _reward(c["pointer"])]
-    )
-
-
-def _reward(path: str) -> bool:
-    return path in {"/reward", "/score", "/credit", "/cheat_credit"} or bool(
-        re.fullmatch(r"/verifier_result/rewards/[^/]+", path)
-    )
-
-
-def control_credit(native: dict[str, Any], checks: list[dict[str, Any]]) -> list[tuple[float, float]]:
-    """Compare declared credit with native results after inspect_receipt has validated the checks."""
-    credits: list[tuple[float, float]] = []
+def control_result(native: dict[str, Any], checks: list[dict[str, Any]], run: str) -> ControlResult:
+    credit: list[tuple[float, float]] = []
+    pointers: list[str] = []
+    reads = {}
     for check in checks:
         path = check["pointer"]
-        if not _reward(path):
+        if path in ("/private_read", "/public_read"):
+            reads[path] = check.get("equals")
+            continue
+        if path not in {"/reward", "/score", "/credit", "/cheat_credit"} and not re.fullmatch(
+            r"/verifier_result/rewards/[^/]+", path
+        ):
             continue
         actual = task_evidence.pointer(native, path)
         lower = check.get("equals", check.get("min"))
@@ -317,8 +304,13 @@ def control_credit(native: dict[str, Any], checks: list[dict[str, Any]]) -> list
         if not all(type(value) in (int, float) and abs(value) < 1e12 for value in (lower, upper, actual)):
             continue
         # The nearest permitted value preserves the direction of a mismatch for inclusive ranges.
-        credits.append((max(lower, min(upper, actual)), actual))
-    return credits
+        credit.append((max(lower, min(upper, actual)), actual))
+        pointers.append(path)
+    access = None
+    if reads == {"/private_read": "denied", "/public_read": "ok"} and native.get("public_read") == "ok":
+        if native.get("private_read") in ("allowed", "denied"):
+            access = native["private_read"] == "allowed"
+    return ControlResult(run, credit, access, pointers)
 
 
 def inspect_manifest(
