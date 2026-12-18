@@ -17,6 +17,10 @@ update-licenses: ## Update the OSV dependency license disclosures
 check-licenses: ## Check that the third-party dependency license disclosures are current
 	uv run --locked python tools/generate_third_party_licenses.py --check
 
+.PHONY: check-harbor-tasks
+check-harbor-tasks: ## Lint all Harbor task directories in the repository
+	uv run --locked python tools/check_harbor_tasks.py
+
 COMMIT_MSG ?=
 
 .PHONY: hooks

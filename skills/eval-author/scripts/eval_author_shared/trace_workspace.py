@@ -109,7 +109,9 @@ from .task_evidence import (
     _validation_from_jobs as _validation_from_jobs,
 )
 from .verifier_lint import uses_submission_capture as uses_submission_capture
-from .verifier_lint import verifier_advisories  # noqa: E402
+from .verifier_lint import (
+    verifier_advisories,  # noqa: E402
+)
 from .workspace_contract import (
     _BEARER_BYTES as _BEARER_BYTES,
 )
@@ -1355,11 +1357,17 @@ def _validate_task_issues(task_dir: Path) -> tuple[list[dict[str, str]], list[di
         )
         issues.append({"code": code, "path": "task", "hint": f"{message} — {hint}"})
     grammar_issues, advisories = _check_grammar_issues(task_dir)
+    harbor_issues: list[dict[str, str]] = []
+    harbor_advisories: list[dict[str, str]] = []
+    if (root / "task.toml").is_file() and not (root / "task.toml").is_symlink():
+        from .verifier_lint import lint_harbor_task
+
+        harbor_issues, harbor_advisories = lint_harbor_task(root, path_prefix="task/")
     try:
         _construction_context(task_dir)
     except ContractError as error:
         issues.append({"code": "construction_contract", "path": construction.PATH, "hint": str(error)})
-    return issues + grammar_issues, advisories + verifier_advisories(task_dir)
+    return issues + harbor_issues + grammar_issues, advisories + harbor_advisories + verifier_advisories(task_dir)
 
 
 def _validate_task_cmd(args: argparse.Namespace) -> dict[str, Any]:

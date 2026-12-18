@@ -3497,6 +3497,22 @@ def test_validate_task_flags_copyable_literals_and_syntax_only_checks(tmp_path: 
     assert "syntax_only_check" in codes
 
 
+def test_validate_task_flags_harbor_schema_errors(tmp_path: Path) -> None:
+    task_dir, _ = _workspace(tmp_path)
+    _candidate(task_dir)
+    _ready_environment(task_dir)
+    toml_path = task_dir / "task" / "task.toml"
+    toml_path.write_text(toml_path.read_text(encoding="utf-8") + "\nunknown_harbor_field = true\n", encoding="utf-8")
+
+    code, result = _run("validate-task", "--task-dir", str(task_dir))
+
+    assert code == 1
+    assert result["ok"] is False
+    assert any(
+        issue["code"] == "harbor_task_schema" and "unknown_harbor_field" in issue["hint"] for issue in result["issues"]
+    )
+
+
 def test_probe_adopts_diagnostic_jobs_and_caches_by_task_digest(tmp_path: Path) -> None:
     task_dir, _ = _workspace(tmp_path)
     _candidate(task_dir)

@@ -70,7 +70,12 @@ def sse_reply(events: list[dict[str, Any]]) -> Callable[[BaseHTTPRequestHandler,
 def start() -> Iterator[Callable[..., tuple[Any, Upstream]]]:
     servers: list[Any] = []
 
-    def run(respond: Callable[..., None], budget: float = 100, prices: str = DOLLAR_PER_OUTPUT_TOKEN):
+    def run(
+        respond: Callable[..., None],
+        budget: float = 100,
+        prices: str = DOLLAR_PER_OUTPUT_TOKEN,
+        upstream_path: str = "",
+    ):
         upstream = Upstream(respond)
         config = proxy.load_config(
             {
@@ -79,7 +84,7 @@ def start() -> Iterator[Callable[..., tuple[Any, Upstream]]]:
                 "OMP_REVIEW_MAX_TOKENS": "64",
                 "OMP_REVIEW_BUDGET_USD": str(budget),
                 "OMP_REVIEW_PRICES": prices,
-                "OMP_REVIEW_UPSTREAM": f"http://127.0.0.1:{upstream.server.server_address[1]}",
+                "OMP_REVIEW_UPSTREAM": f"http://127.0.0.1:{upstream.server.server_address[1]}{upstream_path}",
             }
         )
         server = proxy.ProxyServer(("127.0.0.1", 0), config)
@@ -323,3 +328,53 @@ def test_concurrent_calls_wait_instead_of_jointly_overshooting(start):
 
     assert results == [200, 200] and peak[0] == 1 and len(upstream.requests) == 2
     assert server.meter.snapshot()["spent_usd"] == 4 and server.meter.snapshot()["peak_in_flight"] == 1
+
+
+def test_forwards_with_upstream_base_path(start):
+    server, upstream = start(json_reply(1), upstream_path="/api/")
+    assert call(server, "/v1/messages?beta=true")[0] == 200
+    assert upstream.requests[0][0] == "/api/v1/messages?beta=true"
+
+
+def test_empty_upstream_env_uses_default():
+    config = proxy.load_config(
+        {
+            "OMP_REVIEW_INFERENCE_HUB_API_KEY": "sk-real",
+            "OMP_REVIEW_MODEL": MODEL,
+            "OMP_REVIEW_MAX_TOKENS": "64",
+            "OMP_REVIEW_BUDGET_USD": "15",
+            "OMP_REVIEW_PRICES": DOLLAR_PER_OUTPUT_TOKEN,
+            "OMP_REVIEW_UPSTREAM": "",
+        }
+    )
+    assert (config.upstream_https, config.upstream_host, config.upstream_port, config.upstream_path) == (
+        True,
+        "inference-api.nvidia.com",
+        None,
+        "",
+    )
+
+
+@pytest.mark.parametrize(
+    "upstream",
+    [
+        "ftp://openrouter.ai/api",
+        "https://user:pass@openrouter.ai/api",
+        "https://openrouter.ai/api?foo=bar",
+        "https://openrouter.ai/api#frag",
+        "https://openrouter.ai/api/../v2",
+        "https://openrouter.ai/api/bad\npath",
+    ],
+)
+def test_rejects_invalid_upstream_urls(upstream: str):
+    with pytest.raises(ValueError, match="OMP_REVIEW_UPSTREAM"):
+        proxy.load_config(
+            {
+                "OMP_REVIEW_INFERENCE_HUB_API_KEY": "sk-real",
+                "OMP_REVIEW_MODEL": MODEL,
+                "OMP_REVIEW_MAX_TOKENS": "64",
+                "OMP_REVIEW_BUDGET_USD": "15",
+                "OMP_REVIEW_PRICES": DOLLAR_PER_OUTPUT_TOKEN,
+                "OMP_REVIEW_UPSTREAM": upstream,
+            }
+        )

@@ -15,7 +15,11 @@ from packaging.version import Version
 ROOT = Path(__file__).resolve().parents[1]
 
 PROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text())
-SECURITY_CONSTRAINTS = [Requirement(value) for value in PROJECT["tool"]["uv"]["constraint-dependencies"]]
+SECURITY_CONSTRAINTS = [
+    Requirement(value)
+    for key in ("constraint-dependencies", "override-dependencies")
+    for value in PROJECT["tool"]["uv"].get(key, [])
+]
 
 
 @pytest.mark.parametrize("constraint", SECURITY_CONSTRAINTS, ids=str)
