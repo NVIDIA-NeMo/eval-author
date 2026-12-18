@@ -23,7 +23,7 @@
       "id": "S3",
       "kind": "task",
       "path": "report-sources/tasks/source-answer",
-      "sha256": "bfdc8b56703599a179679460f409193df1fb2de5fd077d192e81754fa42dfc76"
+      "sha256": "e6a57e8b5d4ce3d6502c087ae75157d53deffc13f9d4f866b6be5e6788fbf2f9"
     },
     {
       "id": "S4",
@@ -51,7 +51,7 @@
     {
       "id": "T1",
       "source": "S3",
-      "revision": "bfdc8b56703599a179679460f409193df1fb2de5fd077d192e81754fa42dfc76",
+      "revision": "e6a57e8b5d4ce3d6502c087ae75157d53deffc13f9d4f866b6be5e6788fbf2f9",
       "title": "Source answer",
       "behavior": "Answer with a quotation from the project source.",
       "notes": [
@@ -119,7 +119,7 @@
       "tasks": [
         {
           "task_id": "T1",
-          "revision": "bfdc8b56703599a179679460f409193df1fb2de5fd077d192e81754fa42dfc76"
+          "revision": "e6a57e8b5d4ce3d6502c087ae75157d53deffc13f9d4f866b6be5e6788fbf2f9"
         }
       ],
       "items": [
@@ -157,7 +157,7 @@
       "tasks": [
         {
           "task_id": "T1",
-          "revision": "bfdc8b56703599a179679460f409193df1fb2de5fd077d192e81754fa42dfc76"
+          "revision": "e6a57e8b5d4ce3d6502c087ae75157d53deffc13f9d4f866b6be5e6788fbf2f9"
         }
       ],
       "items": [],
@@ -176,7 +176,7 @@
       "tasks": [
         {
           "task_id": "T1",
-          "revision": "bfdc8b56703599a179679460f409193df1fb2de5fd077d192e81754fa42dfc76"
+          "revision": "e6a57e8b5d4ce3d6502c087ae75157d53deffc13f9d4f866b6be5e6788fbf2f9"
         }
       ],
       "items": [

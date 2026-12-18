@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-[eval-author-audit-report]: urn:eval-author:audit-report:%7B%22body_sha256%22%3A%20%227541f573fd497a082b4786ba0ca7bbd9cbbedb6dfcfece30235aa3382751d579%22%2C%20%22content_sha256%22%3A%20%224ac97454cee3e6dd1a9894962e205422f81e54038319d63826d48b814115181c%22%2C%20%22renderer_version%22%3A%201%2C%20%22sources_sha256%22%3A%20%22c3f754c65550da88c25a6f2457ee1139d23bc0181574efe31c2cdec19c9d535b%22%2C%20%22validator_version%22%3A%201%7D
+[eval-author-audit-report]: urn:eval-author:audit-report:%7B%22body_sha256%22%3A%20%227541f573fd497a082b4786ba0ca7bbd9cbbedb6dfcfece30235aa3382751d579%22%2C%20%22content_sha256%22%3A%20%22aa8e3dd6e698752e74add04797f9d8efdcb110109a1c5d0504f639b21ae74af6%22%2C%20%22renderer_version%22%3A%201%2C%20%22sources_sha256%22%3A%20%22452bb1f1d8211b5f80e53e6aebfdce8d93fe5c2c33165147ac91f1dc665d8e4e%22%2C%20%22validator_version%22%3A%201%7D
 
 # Audit coverage report: research-agent
 

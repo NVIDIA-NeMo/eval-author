@@ -180,7 +180,8 @@ Set its `OMP_REVIEW_INFERENCE_HUB_API_KEY` secret and these environment variable
 
 | Variable | Value |
 | --- | --- |
-| `OMP_REVIEW_MODEL` | Model ID on Inference Hub |
+| `OMP_REVIEW_MODEL` | Model ID on the configured upstream (for example `anthropic/claude-opus-5.5` on OpenRouter Pilot) |
+| `OMP_REVIEW_UPSTREAM` | Optional upstream base URL without `/v1` (default `https://inference-api.nvidia.com`; use `https://openrouter.ai/api` for NVIDIA OpenRouter Pilot) |
 | `OMP_REVIEW_CONTEXT_WINDOW` | Model context window in tokens |
 | `OMP_REVIEW_MAX_TOKENS` | Maximum output tokens per call |
 | `OMP_REVIEW_PRICES` | Model prices in USD per million tokens, for example `input=4,output=20,cache_write_5m=5,cache_write_1h=8,cache_read=0.2` |
