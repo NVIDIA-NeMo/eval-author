@@ -20,11 +20,11 @@ from harbor_inputs import declared_inputs
 from rubric_evidence_scoring import (
     MAX_FACT_ROWS,
     ROBUSTNESS_POLICIES,
+    TASK_CONTRACT_ADJUDICATION,
     StaleDefinitionsEvidenceError,
     StaleTaskEvidenceError,
     UnavailableEvidenceError,
     assess_evidence,
-    canonical_definitions,
     score_criterion,
     value_digest,
 )
@@ -48,6 +48,12 @@ DEPENDENCY_ACCESS = "provenance.grading-dependency-access"
 REVISION_CONSISTENCY = "provenance.evidence-revision-consistency"
 CRITERIA = (ARTIFACT_ACCESS, GRADING_PATH, DEPENDENCY_ACCESS, REVISION_CONSISTENCY)
 InputReader = Callable[[str], tuple[bytes | None, str | None]]
+
+REQUIREMENT_INSPECTION = {
+    "contract_requirements": "Compare the solver's instructions with the requirements enforced by the active verifier.",
+    "scored_conditions": "Map each material grading condition to a source the solver can read.",
+    "scoring_authorities": "Locate the correctness source and compare its expected result with the verifier's.",
+}
 
 ACCESS_FAILURES = {
     "artifact_missing": "missing",
@@ -813,7 +819,7 @@ def _revision_observation(
                 for line in lineage
             )
             excluded = native_stale or (revision_bound and material_changed)
-            if excluded and (receipt is not None or native_revisions is not None):
+            if excluded:
                 invalidated_controls.add(source)
             change = "material" if excluded else "unchanged" if settled else "unknown"
             observation["rows"].append(
@@ -905,7 +911,104 @@ def _revision_observation(
     return observation
 
 
-def assess_task(model: Content, task: dict[str, Any], *, excluded_controls: set[str] | None = None) -> list[Assessment]:
+def assess_requirements(
+    model: Content,
+    task: dict[str, Any],
+    definitions: dict[str, dict[str, Any]],
+    selection: dict[str, Any],
+    corroboration: dict[str, dict[str, Any]],
+    stale_sources: set[str],
+) -> list[Assessment]:
+    task_path = model.sources[task["source"]]["path"]
+    other_tasks = [model.source(other["source"]) for other in model.tasks.values() if other["id"] != task["id"]]
+    selected = {row["path"]: row for row in selection.get("artifacts", [])}
+    artifacts = {row["id"]: row["path"] for row in selected.values()}
+    results = []
+    for ident, (name, _) in TASK_CONTRACT_ADJUDICATION.items():
+        definition = definitions[ident]
+        result = Assessment(
+            criterion=ident,
+            title=definition["title"],
+            score=None,
+            strength=None,
+            reason="The verifier inspection has no evidence for this criterion.",
+            sources=[task_path],
+            next_action=REQUIREMENT_INSPECTION[name],
+        )
+        results.append(result)
+        review = task.get("requirement_review", {}).get(name)
+        if review is None:
+            continue
+        rows = review["rows"]
+        score, strength = score_criterion(ident, {name: rows}, primary_actor=review["reviewer"])
+        subject = selected.get(task_path)
+        stale = review["task_revision"] != task["revision"] or (
+            subject is not None and subject["digest"] != task["revision"]
+        )
+        cited = set()
+        for ref, digest in review["sources"].items():
+            source = model.source(ref)
+            record = model.sources[ref]
+            if record["kind"] not in {"document", "ethos"} and ref != task["source"]:
+                raise ValueError("Cite the selected task, a document or the Ethos for a task requirement")
+            if any(source.is_relative_to(other) for other in other_tasks):
+                raise ValueError("Requirement evidence belongs to a different selected task")
+            cited.add(record["path"])
+            approved = selected.get(record["path"])
+            stale |= record["sha256"] != digest or (
+                approved is not None and (approved["access"] != "available" or approved["digest"] != digest)
+            )
+        result["sources"].extend(sorted(cited - {task_path}))
+        if stale or cited & stale_sources:
+            result.update(
+                reason="The task or a cited source changed or is unavailable for this inspection.",
+                next_action="Inspect the current grading condition and refresh its requirement evidence.",
+            )
+            continue
+        result.update(
+            score=score,
+            strength=strength,
+            reason=review["reason"],
+            next_action="No follow-up needed." if score is not None and score >= 2 else review["next_action"],
+        )
+        retained = corroboration.get(ident, {})
+        facts = {row["name"]: row for row in retained.get("fact_results", [])}
+        primary = facts.get(name)
+        if not rows or not primary or retained["score"] is None:
+            continue
+        if {r["id"]: r for r in rows} != {r["id"]: r for r in primary["value"] or []}:
+            continue
+        support = {artifacts[ref["artifact_id"]] for ref in primary["support"]}
+        if task_path in cited and not any(PurePosixPath(path).is_relative_to(task_path) for path in support):
+            continue
+        accepted_paths = support | {artifacts[primary["source"]["artifact_id"]]}
+        if not (cited - {task_path}) <= support or accepted_paths & stale_sources:
+            continue
+        controls = facts.get(ROBUSTNESS_POLICIES[ident][0])
+        recorded_score, recorded_strength = retained["score"], retained["evidence_strength"]
+        if controls:
+            external = {path for path in cited if not PurePosixPath(path).is_relative_to(task_path)}
+            support = {artifacts[ref["artifact_id"]] for ref in controls["support"]}
+            control_paths = support | {artifacts[controls["source"]["artifact_id"]]}
+            self_corroboration = recorded_score == 3 and any(
+                row["corroborating_actor"] == review["reviewer"] for row in controls["value"] or []
+            )
+            if external <= support and not control_paths & stale_sources and not self_corroboration:
+                accepted_paths.update(control_paths)
+            else:
+                recorded_score, recorded_strength = score, strength
+        result["sources"].extend(sorted(accepted_paths - set(result["sources"])))
+        result.update(score=recorded_score, strength=recorded_strength)
+        if recorded_score is not None and recorded_score != score:
+            result["reason"] += f" Retained controls: {definition['scoring'][str(recorded_score)]}."
+            if recorded_score < 2:
+                result["next_action"] = definition["on_gap"]
+    return results
+
+
+def assess_provenance(
+    model: Content, task: dict[str, Any], definitions: dict[str, dict[str, Any]], excluded_controls: set[str]
+) -> tuple[list[Assessment], dict[str, Any], dict[str, dict[str, Any]]]:
     task_source = model.sources[task["source"]]["path"]
     receipts = {
         row["path"]: row
@@ -935,7 +1038,6 @@ def assess_task(model: Content, task: dict[str, Any], *, excluded_controls: set[
             revisions["reason"] += " Earlier corroboration did not match the current Audit rubric definitions."
         except UnavailableEvidenceError:
             revisions["reason"] += " Earlier corroboration was excluded because its source was changed or unavailable."
-    definitions = canonical_definitions()
     results = []
     by_id = {row["id"]: row["path"] for row in selection.get("artifacts", [])}
     for ident, observation in zip(CRITERIA, (inventory, route, dependencies, revisions), strict=True):
@@ -982,4 +1084,4 @@ def assess_task(model: Content, task: dict[str, Any], *, excluded_controls: set[
                 next_action=action,
             )
         )
-    return results
+    return results, selection, corroboration

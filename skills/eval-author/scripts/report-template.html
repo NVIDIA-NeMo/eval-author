@@ -39,7 +39,19 @@ dialog{width:min(680px,94vw);max-height:85vh;border:1px solid #bccbbf;border-rad
 tr.highlight td{background:#f6fbe9;transition:background .6s}tr.highlight td:first-child{box-shadow:inset 3px 0 #76b900}
 #audit-body{padding:8px 28px 24px;font-size:14px}#audit-body h1{font-size:24px;margin:18px 0 8px}#audit-body h2{font-size:20px;margin:30px 0 10px;padding-top:6px;border-top:1px solid #e4e7df}#audit-body h3{font-size:16px;margin:22px 0 8px}#audit-body h4{font-size:15px;margin:18px 0 6px}
 #audit-body table{display:block;overflow-x:auto;font-size:13px;margin:10px 0}#audit-body th,#audit-body td{padding:10px 12px;border:1px solid #e4e7df;min-width:120px}#audit-body code{font-family:ui-monospace,monospace;font-size:.92em;background:#f4f6f1;padding:1px 4px;border-radius:3px}
-#audit-body .audit-provenance-task{border-top:1px solid #e4e7df;padding:8px 0}#audit-body .audit-provenance-task summary{font-weight:650;cursor:pointer}
+#audit-body .audit-task-catalog{display:table;table-layout:fixed}#audit-body .audit-task-catalog>thead th:last-child{width:24%}
+#audit-body .audit-rubric-toggle{font-weight:600;text-decoration:none}.audit-rubric-toggle::before{content:'▸ ';display:inline}.audit-rubric-toggle[aria-expanded=true]::before{content:'▾ '}.audit-rubric-toggle small{display:block;font-weight:400;color:#526158}
+#audit-body .audit-task-catalog summary{cursor:pointer}#audit-body .audit-task-catalog details ul{padding-left:18px;margin:6px 0}
+#audit-body .audit-rubric-detail>td{border-left:3px solid #76b900;background:#f7faf4;padding:8px 20px 16px}
+#audit-body .audit-rubric-detail table{display:table}#audit-body .audit-rubric-detail th,#audit-body .audit-rubric-detail td{min-width:0}
+#audit-body .audit-rubric-detail :is(th,td):is(:nth-child(2),:nth-child(3)){min-width:15ch;overflow-wrap:normal}
+@media screen and (max-width:760px){#audit-body .audit-task-catalog,#audit-body .audit-task-catalog>tbody,#audit-body .audit-task-catalog>tbody>tr,#audit-body .audit-task-catalog>tbody>tr>td{display:block}#audit-body .audit-task-catalog>thead{display:none}#audit-body .audit-task-catalog td[data-label]{border-bottom:0;padding:5px 10px}#audit-body .audit-task-catalog td[data-label]::before{content:attr(data-label);display:block;font-size:12px;font-weight:600;color:#65736b}}
+@media screen and (max-width:760px){#audit-body .audit-rubric-detail table{display:block}#audit-body .audit-rubric-detail :is(th,td):first-child{min-width:17ch}#audit-body .audit-rubric-detail :is(th,td):last-child{min-width:32ch}}
+@media print{
+  #audit-body .audit-task-catalog>tbody>.audit-rubric-detail[hidden]{display:table-row!important}
+  #audit-body .audit-task-catalog details::details-content{content-visibility:visible}
+  #audit-body .audit-rubric-detail :is(th,td):first-child{overflow-wrap:normal}
+}
 #audit-body h1:target,#audit-body h2:target,#audit-body h3:target,#audit-body h4:target{background:#f6fbe9}
 @media(max-width:1100px){header{flex-wrap:wrap}nav{width:100%;flex-wrap:wrap;gap:12px}}@media(max-width:650px){header,main{padding:18px}h1{font-size:26px}.section-header{align-items:stretch;flex-direction:column}#search{width:100%}}
 @media print{nav,#search,#settings,dialog{display:none!important}[role=tabpanel]{display:block!important}body{background:white}}
@@ -67,7 +79,7 @@ const byId=id=>document.getElementById(id);
 function element(tag,text,className){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node;}
 const tabs=[...document.querySelectorAll('[role=tab]')];let lastContentTab=tabs[0];
 function activate(tab,focus=false,updateURL=true){if(tab.id!=='tab-settings')lastContentTab=tab;for(const item of tabs){const active=item===tab;item.setAttribute('aria-selected',String(active));item.tabIndex=active?0:-1;byId(item.getAttribute('aria-controls')).hidden=!active;}const hash='#'+tab.getAttribute('aria-controls');if(updateURL&&location.hash!==hash)history.pushState(null,'',hash);if(focus)tab.focus();}
-function reveal(target){if(!target)return;target.scrollIntoView({block:'center'});if(target.tagName==='TR'){target.classList.add('highlight');setTimeout(()=>target.classList.remove('highlight'),2400);}}
+function reveal(target,block='center'){if(!target)return;target.scrollIntoView({block});if(target.tagName==='TR'){target.classList.add('highlight');setTimeout(()=>target.classList.remove('highlight'),2400);}}
 // Deep links from the Audit tab: #task:<id>, #run:<path>, and #audit-<heading>. #results:<path> is a run's page.
 function fromURL(){
   const hash=location.hash;let key='';try{key=decodeURIComponent(hash.slice(hash.indexOf(':')+1));}catch(_){}
@@ -75,7 +87,7 @@ function fromURL(){
   showRun(null);
   if(hash.startsWith('#results:')){activate(byId('tab-runs'),false,false);showRun([...data.runs,...data.standalone_trials].find(run=>run.path===key));return;}
   if(hash.startsWith('#run:')){activate(byId('tab-runs'),false,false);const row=[...document.querySelectorAll('#runs tr[data-path]')].find(item=>item.dataset.path===key);if(row&&row.closest('details'))row.closest('details').open=true;reveal(row);return;}
-  if(hash.startsWith('#audit-')){activate(byId('tab-audit'),false,false);let id=hash.slice(1);try{id=decodeURIComponent(id);}catch(_){}reveal(document.getElementById(id));return;}
+  if(hash.startsWith('#audit-')){activate(byId('tab-audit'),false,false);let id=hash.slice(1);try{id=decodeURIComponent(id);}catch(_){}const target=byId(id);const panel=target?.closest('tr.audit-rubric-detail');if(panel)showAuditRubric(panel);reveal(target,panel?'start':'center');return;}
   activate(tabs.find(t=>'#'+t.getAttribute('aria-controls')===hash)||tabs[0],false,false);
 }
 addEventListener('hashchange',fromURL);
@@ -360,24 +372,74 @@ function drawAudit(){
   if(audit.edited)notices.append(element('p','The audit Markdown was edited after it was generated. This tab shows the edited file; ask Eval Author to regenerate it from the audit content.','notice'));
   if(!audit.generated)notices.append(element('p','This audit report was written by hand rather than generated, so its links and coverage tables may not follow the current format.','notice'));
   byId('audit-body').replaceChildren(...safeNodes(new DOMParser().parseFromString(audit.html,'text/html').body.childNodes));
-  if(audit.generated)groupArtifactProvenance(byId('audit-body'));
+  if(audit.generated&&!audit.edited)groupCatalogRubrics(byId('audit-body'));
 }
-function groupArtifactProvenance(body){
-  const heading=body.querySelector('h2#audit-artifact-provenance');
-  if(!heading)return;
-  let open=true;
-  for(let node=heading.nextElementSibling;node&&node.tagName!=='H2';){
-    const table=node.nextElementSibling;
-    if(node.tagName!=='H3'||table?.tagName!=='TABLE'){node=table;continue;}
-    const next=table.nextElementSibling;
-    const group=element('details',undefined,'audit-provenance-task');
-    const summary=element('summary',node.textContent);
-    group.id=node.id;
-    group.open=open;
-    open=false;
-    node.replaceWith(group);
-    group.append(summary,table);
-    node=next;
+function showAuditRubric(panel){
+  const current=byId('audit-body').querySelector('tr.audit-rubric-detail:not([hidden])');
+  if(current===panel)return;
+  for(const row of [current,panel]){
+    if(!row)continue;
+    row.hidden=row!==panel;
+    row.previousElementSibling.querySelector('.audit-rubric-toggle').setAttribute('aria-expanded',String(!row.hidden));
+  }
+}
+function groupCatalogFindings(cell){
+  const nodes=Array.from(cell.childNodes);
+  if(nodes.length<4||nodes.length%2)return;
+  const findings=[],counts=new Map();
+  for(let i=0;i<nodes.length;i+=2){
+    const link=nodes[i],suffix=nodes[i+1];
+    if(!link.matches?.('a[href^="#audit-finding-"]')||suffix.nodeType!==Node.TEXT_NODE)return;
+    const status=/^ \((confirmed|unproven|resolved)(, historical)?\)(; )?$/.exec(suffix.textContent);
+    if(!status||Boolean(status[3])!==(i+2<nodes.length))return;
+    const label=status[1]+(status[2]||'');
+    findings.push([link,label]);
+    counts.set(label,(counts.get(label)||0)+1);
+  }
+  const details=element('details'),list=element('ul');
+  details.append(element('summary',Array.from(counts,([label,n])=>n+' '+label).join(' · ')),list);
+  for(const [link,label] of findings){
+    const item=element('li');item.append(link,' ('+label+')');list.append(item);
+  }
+  cell.replaceChildren(details);
+}
+function groupCatalogRubrics(body){
+  let table=body.querySelector('h2#audit-task-catalog')?.nextElementSibling;
+  while(table?.tagName==='P')table=table.nextElementSibling;
+  if(table?.tagName!=='TABLE')return;
+  const headers=Array.from(table.tHead?.rows[0]?.cells||[],cell=>cell.textContent);
+  if(headers.at(-1)!=='Rubric')return;
+  for(const link of table.querySelectorAll('tbody > tr > td:last-child > a[href^="#audit-rubric-"]')){
+    const id=link.hash.slice(1),heading=byId(id)?.parentElement;
+    if(heading?.tagName!=='H3'||heading.parentElement!==body)continue;
+    const row=link.closest('tr');
+    if(row.cells.length!==headers.length)continue;
+    const panel=element('tr',undefined,'audit-rubric-detail'),cell=panel.insertCell();
+    cell.colSpan=row.cells.length;
+    while(heading.nextElementSibling&&!/^H[123]$/.test(heading.nextElementSibling.tagName)){
+      cell.append(heading.nextElementSibling);
+    }
+    const button=element('button',link.textContent,'text-link audit-rubric-toggle');
+    const summary=/^(.+) · (\d+ (?:of \d+ provenance criteria assessed|provenance criteri(?:on|a) Unassessed))$/.exec(link.textContent);
+    if(summary)button.replaceChildren(summary[1],element('small',summary[2]));
+    button.type='button';
+    button.setAttribute('aria-label','Rubric for '+heading.textContent.trim()+': '+link.textContent);
+    button.setAttribute('aria-controls',id);
+    button.setAttribute('aria-expanded','false');
+    button.addEventListener('click',()=>{
+      const next=panel.hidden?panel:null;
+      showAuditRubric(next);
+      history.replaceState(null,'',next?'#'+id:'#audit');
+    });
+    link.replaceWith(button);
+    heading.remove();
+    panel.id=id;panel.hidden=true;
+    row.after(panel);
+    table.classList.add('audit-task-catalog');
+    for(const cell of row.cells){
+      cell.dataset.label=headers[cell.cellIndex];
+      if(cell.dataset.label==='Findings')groupCatalogFindings(cell);
+    }
   }
 }
 // The audit HTML comes from Markdown rendered with raw HTML disabled; still import only plain document markup.

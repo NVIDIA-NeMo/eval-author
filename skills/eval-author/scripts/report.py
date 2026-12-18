@@ -1494,20 +1494,20 @@ def heading_slug(title: str) -> str:
     return re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
 
 
-AUDIT_FINDING_ANCHOR = re.compile(r'<a name="(finding-(?:f[1-9][0-9]*|coverage-gaps))"></a>')
+AUDIT_ANCHOR = re.compile(r'<a name="(finding-(?:f[1-9][0-9]*|coverage-gaps)|rubric-(?:[0-9a-f]{2}){1,200})"></a>')
 
 
 def audit_finding_anchor_id(identifier: str) -> str:
     return "finding-" + identifier.lower()
 
 
-def parse_audit_finding_anchor(state: StateInline, silent: bool) -> bool:
-    match = AUDIT_FINDING_ANCHOR.match(state.src, 0, state.posMax) if state.pos == 0 else None
+def parse_audit_anchor(state: StateInline, silent: bool) -> bool:
+    match = AUDIT_ANCHOR.match(state.src, 0, state.posMax) if state.pos == 0 else None
     if match is None:
         return False
     if not silent:
-        state.push("audit_finding_anchor_open", "a", 1).attrSet("id", "audit-" + match[1])
-        state.push("audit_finding_anchor_close", "a", -1)
+        state.push("audit_anchor_open", "a", 1).attrSet("id", "audit-" + match[1])
+        state.push("audit_anchor_close", "a", -1)
     state.pos = match.end()
     return True
 
@@ -1551,7 +1551,7 @@ def render_audit_html(
 ) -> str:
     """Render the generated audit Markdown for the Audit tab, linking tasks and runs to their report rows."""
     renderer = markdown_renderer()
-    renderer.inline.ruler.before("html_inline", "audit_finding_anchor", parse_audit_finding_anchor)
+    renderer.inline.ruler.before("html_inline", "audit_anchor", parse_audit_anchor)
     targets: dict[str, str] = {}
     for run in runs:
         targets[PurePosixPath(run["path"]).as_posix()] = "#run:" + quote(run["path"], safe="")
@@ -1568,28 +1568,41 @@ def render_audit_html(
             targets[task["readme_path"]] = anchor
     tokens = renderer.parse(source)
     used: dict[str, int] = {}
-    provenance_section = False
-    provenance_table = False
+    evidence_section = False
+    evidence_table = False
+    task_rubric = False
     for index, token in enumerate(tokens):
         if token.type == "heading_open":
             inline = tokens[index + 1]
             children = inline.children or []
-            if not any(child.type == "audit_finding_anchor_open" for child in children):
+            anchor = next((child.attrGet("id") for child in children if child.type == "audit_anchor_open"), None)
+            if anchor is None:
                 title = "".join(child.content for child in children if child.type in {"text", "code_inline"})
                 slug = heading_slug(title)
                 count = used.get(slug, 0)
                 used[slug] = count + 1
                 token.attrSet("id", "audit-" + slug + (f"-{count}" if count else ""))
+            if token.level == 0 and token.tag in ("h1", "h2", "h3"):
+                task_rubric = generated and str(anchor or "").startswith("audit-rubric-")
             if token.level == 0 and token.tag in ("h1", "h2"):
-                provenance_section = generated and token.attrGet("id") == "audit-artifact-provenance"
+                evidence_section = generated and token.attrGet("id") in {
+                    "audit-artifact-provenance",
+                    "audit-task-requirements",
+                }
         elif token.type == "table_open":
-            provenance_table = provenance_section
+            evidence_table = evidence_section
         elif token.type == "table_close":
-            provenance_table = False
-        for child in token.children or []:
+            evidence_table = False
+        source_links = False
+        children = token.children or []
+        for position, child in enumerate(children):
+            if task_rubric and child.type == "strong_open" and position + 1 < len(children):
+                source_links = children[position + 1].content == "Sources"
             if child.type == "link_open":
                 href, external = audit_link(
-                    str(child.attrGet("href") or ""), posixpath.dirname(path), {} if provenance_table else targets
+                    str(child.attrGet("href") or ""),
+                    posixpath.dirname(path),
+                    {} if evidence_table or source_links else targets,
                 )
                 child.attrSet("href", href)
                 if external:

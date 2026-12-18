@@ -21,6 +21,7 @@ SKILL = ROOT / "skills/eval-author-audit"
 SCRIPTS = SKILL / "scripts/audit_spec"
 EXAMPLE = SKILL / "examples"
 FINDING_ANCHOR = re.compile(r'<a name="(finding-(?:f[1-9][0-9]*|coverage-gaps))"></a>')
+RUBRIC_ANCHOR = re.compile(r'<a name="(rubric-[0-9a-f]+)"></a>')
 
 
 @pytest.fixture
@@ -69,7 +70,6 @@ def test_example_schema_layout_and_authored_values_are_consistent(audit_report):
         "Key findings",
         "Recommended next actions",
         "Task catalog",
-        "Artifact provenance",
         "Coverage report",
         "Verifier cheat screening",
         "Scope and Execution Evidence",
@@ -77,7 +77,7 @@ def test_example_schema_layout_and_authored_values_are_consistent(audit_report):
     ]
     for header in [
         ("Functionality", "Intended check and required evidence"),
-        ("Task", "Behavior", "Capabilities and tools", "Findings"),
+        ("Task", "Behavior", "Capabilities and tools", "Findings", "Rubric"),
         ("Functionality", "Intended check and required evidence", "Tasks", "Run evidence"),
     ]:
         assert "| " + " | ".join(header) + " |" in text
@@ -97,9 +97,9 @@ def markdown_tokens(text):
 
 
 def assert_markdown_links(text, renderer):
-    authored_anchors = FINDING_ANCHOR.findall(text)
+    authored_anchors = FINDING_ANCHOR.findall(text) + RUBRIC_ANCHOR.findall(text)
     assert len(authored_anchors) == len(set(authored_anchors))
-    tokens = list(markdown_tokens(FINDING_ANCHOR.sub("", text)))
+    tokens = list(markdown_tokens(RUBRIC_ANCHOR.sub("", FINDING_ANCHOR.sub("", text))))
     assert not any(token.type in {"html_block", "html_inline"} for token in tokens)
     unlinked_task_ids = []
     task_id = re.compile(r"\bT\d+-[a-z0-9]+(?:-[a-z0-9]+)*\b")
@@ -185,8 +185,11 @@ def test_summary_holds_coverage_history_then_advisories_before_key_findings(audi
     summary, key = report.split("## Summary\n\n", 1)[1].split("## Key findings\n\n", 1)
     key = key.split("## Recommended next actions", 1)[0]
     paragraphs = summary.split("### Evaluation coverage", 1)[0].strip().split("\n\n")
-    assert len(paragraphs) == 2
-    found, limits = paragraphs
+    assert len(paragraphs) == 3
+    required = next(paragraph for paragraph in paragraphs if "Unassessed requirements" in paragraph)
+    found, limits = [paragraph for paragraph in paragraphs if paragraph != required]
+    assert "1 of 1" in required and "(#rubric-" in required
+    assert "Compare the solver's instructions" in required
     assert found.startswith("This audit includes ")
     assert "have at least one mapped task." in found
     assert found.index("The audit uncovered evidence of verifier cheating.") < found.index("The suite's only verifier")
@@ -201,6 +204,15 @@ def test_summary_holds_coverage_history_then_advisories_before_key_findings(audi
     assert key.startswith('### <a name="finding-coverage-gaps"></a>Coverage gaps (Medium)\n')
     assert '\n- <a name="finding-f2"></a>**The suite lacks a missing-evidence task (Medium).** ' in key
     assert "\n  - Proposed task: Supply a source without an answer" in key
+
+
+def test_summary_counts_task_sources_consistently_with_the_findings_handoff(audit_report):
+    _, renderer, root = audit_report
+    data = example_data(root)
+    data["tasks"].append(dict(data["tasks"][0], id="TAlias", run_ids=[]))
+    model = load(audit_report, data)
+    assert len({row["task"] for row in model.result()["unassessed_requirements"]}) == 1
+    assert "1 of 1 task has Unassessed requirements" in renderer.build(model)[0]
 
 
 def test_coverage_task_column_retains_intended_mappings_before_measurement(audit_report):
@@ -596,6 +608,19 @@ def test_refresh_changes_only_generated_audit_and_is_idempotent(audit_report):
     assert "revised summary" in output.read_text()
     assert all((root / name).read_bytes() == value for name, value in untouched.items())
     assert not (root / ".eval-author/.working/audit/history").exists()
+
+
+def test_audit_exceeding_html_read_limit_links_to_markdown(audit_report, monkeypatch):
+    _, renderer, root = audit_report
+    monkeypatch.setattr(renderer.suite_report, "MAX_AUDIT_BYTES", 1024)
+    result = renderer.refresh(load(audit_report))
+    assert result["suite_report"] is None
+    assert result["report"] in result["suite_report_error"]
+    report = (root / result["report"]).read_text()
+    rubric = RUBRIC_ANCHOR.search(report)
+    assert rubric and f"](#{rubric[1]})" in report
+    assert "#### Task requirements" in report and "#### Artifact provenance" in report
+    assert (root / renderer.suite_report.REPORT_HTML).is_file()
 
 
 def test_direct_markdown_edits_refuse_refresh_show_diff_and_name_field(audit_report):
@@ -1042,10 +1067,23 @@ def test_finding_references_use_titles_and_other_braces_pass_through(audit_repor
     _, renderer, root = audit_report
     data = example_data(root)
     data["findings"][2]["explanation"] += " See {F4}. The F1 score and {kind, label} stay as written."
+    task = data["tasks"][0]
+    task["requirement_review"] = {
+        "scoring_authorities": {
+            "reviewer": "audit-agent",
+            "task_revision": task["revision"],
+            "sources": {task["source"]: task["revision"]},
+            "rows": None,
+            "reason": "See {F4} for the unresolved requirement.",
+            "next_action": "Inspect the verifier for T1.",
+        }
+    }
     save(root, data)
     text = renderer.render(load(audit_report))[0].decode()
     assert "See Quotation accuracy is unchecked." in finding_body(text, "f3")
     assert "The F1 score and \\{kind, label\\} stay as written." in text
+    assert "See Quotation accuracy is unchecked for the unresolved requirement." in text
+    assert "**Next** Inspect the verifier for [T1-source-answer](" in text
 
 
 def test_unknown_braced_identifier_in_audit_spec_stays_literal(audit_report):

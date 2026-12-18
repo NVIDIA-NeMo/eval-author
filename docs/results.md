@@ -396,13 +396,18 @@ better coverage. If task files change, earlier audit measurements need review
 before they can describe the changed tasks. Eval Author retains the original
 findings and explains that limit; it does not automatically repeat the audit.
 
-### Artifact provenance
+### Task catalog
 
-After the Task catalog, each selected task has four assessments covering artifact
-access, grading-path identification, grading dependency access, and evidence
-revision consistency. Each row shows the score or **Unassessed**, evidence
-strength, supporting sources, and the next action. Expand a task in the HTML
-report to see its evidence.
+Each task has a **Rubric** cell alongside its behavior, capabilities, tools,
+and findings. The cell summarizes the task’s requirement and provenance scores.
+Select it in HTML to expand the scores beneath the row. In Markdown, follow
+the cell’s link to the same task’s scores, supporting sources, and next actions.
+
+#### Artifact provenance
+
+Audit assesses artifact access, grading-path identification, grading dependency
+access, and evidence revision consistency for each selected task. Each
+criterion has its own score and evidence strength.
 
 A zero records a confirmed defect under the criterion's rules. Unassessed means
 the selected evidence cannot establish a score. Audit can give full grading-path
@@ -413,6 +418,17 @@ full credit for evidence revision consistency. Retained corroboration must
 agree with the current observations to affect the score. A row can link to
 earlier evidence and say why it was invalidated. Both Audit approaches assess
 provenance independently of coverage measurement.
+
+#### Task requirements
+
+Audit scores each selected task for clarity, discoverability of its requirements,
+and agreement between its verifier and the source of its expected results.
+A **2 · Meets requirements** shows what the verifier checks, how it agrees with
+the task, and where to verify that comparison. If Audit cannot score a criterion,
+the **Unassessed** row names the missing evidence or asks the specific question
+that would resolve it. The report summary and the findings message give the
+number of tasks with Unassessed requirements and a concrete next action for
+one of them. You can reply after Audit finishes.
 
 ### Identity-aware coverage results
 

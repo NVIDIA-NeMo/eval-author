@@ -9,6 +9,7 @@ import importlib.util
 import json
 import re
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -188,11 +189,15 @@ class Content:
     evidence: list[dict] = field(default_factory=list)
     warnings: list[dict] = field(default_factory=list)
     provenance: dict[str, list[Assessment]] = field(default_factory=dict)
+    requirements: dict[str, list[Assessment]] = field(default_factory=dict)
 
     def source(self, identifier: str) -> Path:
         if identifier not in self.paths:
             raise ValueError(f"Unknown saved source {identifier!r}")
         return self.paths[identifier]
+
+    def unassessed_requirements(self) -> Iterator[tuple[str, Assessment]]:
+        return ((task_id, row) for task_id, rows in self.requirements.items() for row in rows if row["score"] is None)
 
     def result(self) -> dict:
         return {
@@ -200,6 +205,14 @@ class Content:
             "validator_version": VERSION,
             "content_sha256": self.digest,
             "warnings": self.warnings,
+            "unassessed_requirements": [
+                {
+                    "task": self.sources[self.tasks[task_id]["source"]]["path"],
+                    "criterion": row["title"],
+                    "next_action": row["next_action"],
+                }
+                for task_id, row in self.unassessed_requirements()
+            ],
             "bindings": [
                 {"path": row["path"], "digest": row["sha256"], "kind": "task" if row["kind"] == "task" else "file"}
                 for row in self.data["sources"]
@@ -387,7 +400,7 @@ def _references(model: Content) -> list[dict]:
 
     def check(path, action):
         try:
-            action()
+            return action()
         except (OSError, ValueError, KeyError, TypeError) as exc:
             errors.append(issue(path, "reference", str(exc)))
 
@@ -507,14 +520,28 @@ def _references(model: Content) -> list[dict]:
     if not errors:
         check("content.verifier_review", lambda: _controls(model))
     if not errors and model.tasks:
-        excluded_by_task: dict[str, set[str]] = {}
+        from provenance import assess_provenance, assess_requirements
+        from rubric_evidence_scoring import canonical_definitions
+
+        definitions = canonical_definitions()
         for index, row in enumerate(data["tasks"]):
-            check(
+            task_path = model.sources[row["source"]]["path"]
+            excluded: set[str] = set()
+            provenance = check(
                 f"content.tasks[{index}].provenance_selection",
-                lambda row=row: _task_provenance(model, row, excluded_by_task),
+                lambda row=row, excluded=excluded: assess_provenance(model, row, definitions, excluded),
             )
-        if not errors:
-            _retain_excluded_controls(model, excluded_by_task)
+            if provenance is not None:
+                model.provenance[row["id"]], selection, corroboration = provenance
+                stale_sources = _retain_excluded_controls(model, task_path, excluded)
+                requirements = check(
+                    f"content.tasks[{index}].requirement_review",
+                    lambda row=row, selection=selection, corroboration=corroboration, stale_sources=stale_sources: (
+                        assess_requirements(model, row, definitions, selection, corroboration, stale_sources)
+                    ),
+                )
+                if requirements is not None:
+                    model.requirements[row["id"]] = requirements
     for path, value in prose_fields(data, visible_only=True):
         for match in FINDING_REFERENCE.finditer(value):
             if match[1] not in findings:
@@ -528,21 +555,13 @@ def _references(model: Content) -> list[dict]:
     return errors
 
 
-def _task_provenance(model: Content, task: dict, excluded_by_task: dict[str, set[str]]) -> None:
-    from provenance import assess_task
-
-    task_path = model.sources[task["source"]]["path"]
-    excluded = excluded_by_task.setdefault(task_path, set())
-    model.provenance[task["id"]] = assess_task(model, task, excluded_controls=excluded)
-
-
-def _retain_excluded_controls(model: Content, excluded_by_task: dict[str, set[str]]) -> None:
+def _retain_excluded_controls(model: Content, task_path: str, excluded: set[str]) -> set[str]:
+    stale_sources = excluded.copy()
     for row in model.controls:
-        excluded = excluded_by_task.get(row.get("task"))
-        if (
-            excluded
-            and row["classification"] in {"passed", "failed_control", "false_rejection"}
-            and (row["path"] in excluded or row.get("result") in excluded)
+        if row.get("task") != task_path:
+            continue
+        if row["classification"] in {"passed", "failed_control", "false_rejection"} and (
+            row["path"] in excluded or row.get("result") in excluded
         ):
             row.update(
                 classification="stale",
@@ -550,6 +569,11 @@ def _retain_excluded_controls(model: Content, excluded_by_task: dict[str, set[st
                 reason="Material sources changed after this control ran",
                 provenance_excluded=True,
             )
+        if row["classification"] == "stale":
+            stale_sources.add(row["path"])
+            if row.get("result"):
+                stale_sources.add(row["result"])
+    return stale_sources
 
 
 def _manifest_task(model: Content, value: dict) -> Path | None:

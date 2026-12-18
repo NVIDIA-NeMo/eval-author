@@ -1178,6 +1178,7 @@ def assess_evidence(
         facts: dict[str, Any] = {}
         fact_results: list[dict[str, Any]] = []
         adjudication = TASK_CONTRACT_ADJUDICATION.get(ident)
+        audit_requirement = task_tree is not None and adjudication is not None
         primary_actor = None
         decision_actors: set[str | None] = set()
         human_review = False
@@ -1192,7 +1193,7 @@ def assess_evidence(
             try:
                 value = reader.reference(record["source"])
             except UnavailableEvidenceError:
-                if control:
+                if control or audit_requirement:
                     continue
                 raise
             source_role = reader.records[record["source"]["artifact_id"]].get("role")

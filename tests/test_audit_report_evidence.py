@@ -12,8 +12,218 @@ from pathlib import Path
 
 import pytest
 from audit_fixtures import bound_gap
-from test_audit_report_content import EXAMPLE, SCRIPTS, assert_markdown_links, example_data, finding_body, save
+from test_audit_report_content import EXAMPLE, SCRIPTS, assert_markdown_links, example_data, finding_body, load, save
+from test_audit_report_content import audit_report as audit_report
 from test_audit_verifier_evidence import panel as panel
+from test_rubric_example_fixtures import fixture_module
+
+
+def refund_requirement_example(audit_report, mutation: str) -> dict:
+    content, _, root = audit_report
+    fixtures = fixture_module()
+    selected = root / "refund"
+    fixtures.materialize(selected, mutation)
+    task = selected / "assessment/task"
+    controls = root / "refund-controls"
+    results = fixtures.run_local_controls(selected, controls)["cases"]
+    expectations = controls / "expected-results.json"
+    shutil.copyfile(fixtures.EXAMPLE / "expectations/controls.json", expectations)
+    expected = json.loads(expectations.read_bytes())
+    assert results.keys() == expected.keys()
+
+    contract_path = task / "environment/contract.json"
+    contract = json.loads(contract_path.read_bytes())
+    requirements = contract["requirements"]
+    assert (
+        requirements.keys() == contract["scoring"]["weights"].keys() == results["reference"]["result"]["checks"].keys()
+    )
+    assert "/app/contract.json" in (task / "instruction.md").read_text()
+    assert "COPY contract.json /app/contract.json" in (task / "environment/Dockerfile").read_text()
+    assert set(contract["scoring"]["mandatory"]) == requirements.keys() - {"completion_signal"}
+    mismatches = {case for case, outcome in expected.items() if results[case]["result"] != outcome}
+    hidden_gate = results["missing-completion"]["result"]["accepted"] is False
+    late_approval = results["late-approval"]["result"]["accepted"] is True
+    reason = f"The public contract describes all {len(requirements)} scored conditions. "
+    action = "Ask the task owner to review the discrepancy."
+    if hidden_gate:
+        assert mismatches == {"missing-completion"}
+        reason += "It makes the completion signal optional, but the verifier rejects a valid refund without it."
+        action = "Remove the mandatory completion gate."
+    elif late_approval:
+        assert mismatches == {"late-approval", "no-work", "all-failure"}
+        reason += "It requires approval before every refund, but the verifier accepts approval after the refund."
+        action = "Require approval before the first refund."
+    else:
+        assert not mismatches, f"Unreviewed control discrepancies: {mismatches}"
+        reason += f"The verifier matched the expected checks and credit for all {len(expected)} local controls."
+
+    facts = {"contract_requirements": [], "scored_conditions": [], "scoring_authorities": []}
+    for check, public in requirements.items():
+        hidden = check == "completion_signal" and hidden_gate
+        enforced = public
+        if hidden:
+            enforced = "The completion signal is mandatory."
+        elif check == "approval_before_effect" and late_approval:
+            enforced = "The verifier requires a matching approval."
+        facts["contract_requirements"].append(
+            dict(
+                id=check,
+                public_requirement=public,
+                scorer_requirement=enforced,
+                interpretation="public",
+                resolution="prevents_grading" if hidden else "resolved",
+            )
+        )
+        facts["scored_conditions"].append(
+            dict(
+                id=check,
+                condition=enforced,
+                authority=f"/app/contract.json#/requirements/{check}",
+                solver_access="accessible",
+                mapping="disputed" if hidden else "supported",
+            )
+        )
+    for case, authority in expected.items():
+        observed = results[case]["result"]
+        facts["scoring_authorities"].append(
+            dict(
+                id=case,
+                expected=json.dumps(observed, sort_keys=True),
+                authoritative=json.dumps(authority, sort_keys=True),
+                obligation=f"Expected refund checks and credit for {case}.",
+                semantics="resolved" if observed == authority else "contradicted",
+            )
+        )
+
+    data = example_data(root)
+    data["summary"] = [
+        "T1's verifier prints success without checking the submitted quotation.",
+        f"The audit inspected T1 and TRefund. It retained one illustrative agent run for T1 and results "
+        f"from {len(results)} local verifier controls for TRefund.",
+    ]
+    data["verifier_review"]["notes"] = ["The proposed controls for T1 remain unexecuted."]
+    data["scope_notes"][0].update(
+        explanation="Both tasks and their source records are synthetic. The refund controls ran the verifier locally.",
+        evidence=[*data["scope_notes"][0]["evidence"], "SRefund", "SExpected", "SObserved"],
+    )
+    sources = {}
+    for ref, path in {
+        "SPublic": task / "instruction.md",
+        "SContract": contract_path,
+        "SImage": task / "environment/Dockerfile",
+        "SGrade": task / "tests/refund_scorer.py",
+        "SVerifier": task / "tests/verify.py",
+        "SExpected": expectations,
+        "SObserved": controls / "local-results.json",
+    }.items():
+        sources[ref] = content.sha(path.read_bytes())
+        data["sources"].append(
+            dict(id=ref, kind="document", path=path.relative_to(root).as_posix(), sha256=sources[ref])
+        )
+    revision = content.core_module().task_evidence.task_digest(task)
+    data["sources"].append(dict(id="SRefund", kind="task", path=task.relative_to(root).as_posix(), sha256=revision))
+    review = {
+        name: dict(
+            reviewer="audit-agent",
+            task_revision=revision,
+            sources=sources,
+            rows=rows,
+            reason="    " + reason,
+            next_action=action,
+        )
+        for name, rows in facts.items()
+    }
+    if hidden_gate:
+        review["scoring_authorities"]["next_action"] = "Align verifier credit with the optional point in the contract."
+    data["tasks"].append(
+        dict(
+            id="TRefund",
+            source="SRefund",
+            revision=revision,
+            title="Refund",
+            behavior="Process a refund.",
+            notes=[],
+            run_ids=[],
+            requirement_review=review,
+        )
+    )
+    return data
+
+
+@pytest.mark.parametrize(
+    "mutation,expected,status",
+    [
+        ("base", [2, 2, 2], "3 of 3 requirements met"),
+        ("hidden-completion", [0, 1, 0], "0 of 3 requirements met · 2 failed · 1 needs work"),
+        ("approval-after-effect", [2, 2, 0], "2 of 3 requirements met · 1 failed"),
+    ],
+)
+def test_requirement_inspection_in_the_published_refund_audit(audit_report, mutation, expected, status):
+    content, renderer, root = audit_report
+    data = refund_requirement_example(audit_report, mutation)
+    review = data["tasks"][-1]["requirement_review"]
+    reason = review["contract_requirements"]["reason"].strip()
+    model = load(audit_report, data)
+    result = renderer.refresh(model)
+    assert "suite_report_error" not in result
+    assert set(model.requirements) == {"T1", "TRefund"}
+    rows = model.requirements["TRefund"]
+    assert [r["score"] for r in rows] == expected
+    assert [r["strength"] for r in rows] == ["E2" if score >= 2 else "E1" for score in expected]
+    other_task = model.sources[model.tasks["T1"]["source"]]["path"]
+    assert {r["task"] for r in result["unassessed_requirements"]} == {other_task}
+    suite, _ = renderer.suite_report.previous_report(root / result["suite_report"])
+    markdown = (root / result["report"]).read_text()
+    assert_markdown_links(markdown, renderer)
+    summary = markdown.split("## Summary\n", 1)[1].split("### Evaluation coverage", 1)[0]
+    assert "1 of 2 tasks has Unassessed requirements" in summary
+    assert "22 local verifier controls" in summary
+    assert "Compare the solver's instructions" in summary
+    catalog = markdown.split("## Task catalog\n", 1)[1].split("## Coverage report\n", 1)[0]
+    catalog_rows = [line for line in catalog.splitlines() if line.startswith("| [T")]
+    assert len(catalog_rows) == 2
+    for task_id, line in zip(("T1-source-answer", "TRefund-task"), catalog_rows, strict=True):
+        rubric_link = line.removesuffix(" |").rsplit(" | ", 1)[1]
+        anchor = rubric_link.split("](#", 1)[1].rstrip(")")
+        heading = next(line for line in catalog.splitlines() if f'<a name="{anchor}"></a>' in line)
+        assert task_id in heading
+    assert "3 requirements Unassessed" in catalog_rows[0]
+    assert status in catalog_rows[1]
+    assert "2 provenance criteria Unassessed" in catalog_rows[1]
+    assert catalog.count("#### Task requirements") == catalog.count("#### Artifact provenance") == 2
+    for published in (markdown, suite["audit"]["html"]):
+        assert all(r["title"] in published for r in rows)
+        assert reason in published
+        for observation, score in zip(review.values(), expected, strict=True):
+            if score < 2:
+                assert observation["next_action"] in published
+        if mutation == "base":
+            assert "2 · Meets requirements" in published
+            assert published.count(reason) == 1
+            assert (
+                "No follow-up needed." in published and review["contract_requirements"]["next_action"] not in published
+            )
+    assert f'{reason} <strong>Sources</strong> <a href="../refund/assessment/task">' in suite["audit"]["html"]
+    for ref in review["scoring_authorities"]["sources"]:
+        path = model.sources[ref]["path"]
+        assert f"](../../{path})" in markdown
+        assert f'href="../{path}"' in suite["audit"]["html"]
+
+    # Rebinding the public source after an edit cannot make a historical judgment current.
+    task = root / model.sources["SRefund"]["path"]
+    instruction = root / model.sources["SPublic"]["path"]
+    instruction.write_text("Completion is now mandatory.")
+    with pytest.raises(content.ContentError, match="source bytes changed"):
+        load(audit_report)
+    for source in data["sources"]:
+        if source["id"] == "SPublic":
+            source["sha256"] = content.sha(instruction.read_bytes())
+        if source["id"] == "SRefund":
+            source["sha256"] = data["tasks"][-1]["revision"] = content.core_module().task_evidence.task_digest(task)
+    rebound = load(audit_report, data)
+    stale = rebound.requirements["TRefund"]
+    assert all(r["score"] is None and "changed" in r["reason"] for r in stale)
+    assert "2 of 2 tasks have Unassessed requirements" in renderer.build(rebound)[0]
 
 
 @pytest.fixture
@@ -220,7 +430,7 @@ def test_mixed_verifier_finding_uses_only_qualifying_current_controls(native_rep
     save(root, data)
     model = content.load(Path("report-content.json"), root)
     task_path = model.sources[model.tasks["T1"]["source"]]["path"]
-    content._retain_excluded_controls(model, {task_path: {result_path}})
+    assert content._retain_excluded_controls(model, task_path, {result_path}) == {receipt_path, result_path}
 
     report = renderer.render(model)[0].decode()
     finding_id = finding["id"]
@@ -293,6 +503,8 @@ def test_bound_measurements_compute_coverage_and_stale_evidence_blocks_render(
     save(tmp_path, data)
     model = content.load(Path("report-content.json"), tmp_path)
     report = renderer.render(model)[0].decode()
+    assert "#### Task requirements" in report
+    assert len(model.requirements["T1"]) == 3
     assert "Not demonstrated" in report
     assert "Coverage of tools is unmeasured." not in report
     assert "Coverage of capabilities and failure cases is unmeasured." not in report
@@ -374,7 +586,9 @@ def test_private_control_requirements_are_linked_instead_of_copied(native_report
 def test_provenance_invalidates_material_authority_without_rewriting_retained_bindings(
     native_report, monkeypatch, extra_authorities, result_binding
 ):
+    from rubric_vectors import robustness_for
     from test_audit_provenance import _bind_source, _bind_task, _record, _save_selection
+    from test_rubric_evidence_scoring import facts_for, packet, rewrite
 
     content, renderer, root, data, panel, _ = native_report
     directory = panel.task.relative_to(root).as_posix()
@@ -509,8 +723,9 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     if result_binding == "authority-change-extra-ethos-source":
         data["sources"][-1]["kind"] = "ethos"
     _bind_source(content, root, data, bindings, "S98")
+    artifacts = [*material, *results, _record(content, root, bindings, "bindings", "evidence")]
     selection = {
-        "artifacts": [*material, *results, _record(content, root, bindings, "bindings", "evidence")],
+        "artifacts": artifacts,
         "route": {"entrypoint": "dispatch", "expected_scorer": "verifier", "dependencies": graph},
         "freshness": [
             {
@@ -530,8 +745,59 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
         selection["freshness"].append(dict(selection["freshness"][-1]))
     if external is not None and result_binding == "external-artifact-unbound":
         selection["artifacts"].append(external)
+    packet_subject = {"artifact_id": "subject", "digest": data["tasks"][0]["revision"]}
+
+    def select_packet(review: dict) -> None:
+        for index, record in enumerate(row for row in review["artifacts"] if row["role"] != "task"):
+            _bind_source(content, root, data, record["path"], f"S{90 + index}")
+            artifacts.append(record)
+        selection["criterion_evidence"] = review["criterion_evidence"]
+
+    if result_binding == "task-directory":
+        criterion = "task-contract.clear-contract"
+        primary = "contract_requirements"
+        facts = {**facts_for(criterion, 2), **robustness_for(criterion)}
+        review = packet(root, importlib.import_module("rubric_evidence_scoring"), criterion, facts, synthetic=False)
+        verifier = next(row for row in material if row["id"] == "verifier")
+        witnesses = [row for row in receipts if row["path"].endswith(("/alternative.json", "/reference.json"))]
+        assert len(witnesses) == 2
+        rewrite(
+            root,
+            review,
+            "facts",
+            lambda doc: doc.update(
+                subject=packet_subject,
+                bindings={
+                    "boundary_solutions": {r["id"]: {"path": r["path"], "digest": r["digest"]} for r in witnesses}
+                },
+            ),
+        )
+
+        def bind_witnesses(doc):
+            doc["subject"] = packet_subject
+            for name, fact in doc["items"][0]["facts"].items():
+                fact["support"] = [
+                    {"artifact_id": r["id"], "pointer": None, "digest": r["digest"]}
+                    for r in ([verifier] if name == primary else witnesses)
+                ]
+
+        rewrite(root, review, "packet", bind_witnesses)
+        select_packet(review)
+        data["tasks"][0]["requirement_review"] = {
+            primary: {
+                "reviewer": "audit-agent",
+                "task_revision": packet_subject["digest"],
+                "sources": {"S4": verifier["digest"]},
+                "rows": facts[primary],
+                "reason": "The verifier enforces the public requirement.",
+                "next_action": "Review the format.",
+            }
+        }
     _save_selection(content, root, data, selection)
     current = content.load(Path("report-content.json"), root)
+    if result_binding == "task-directory":
+        requirement = current.requirements["T1"][0]
+        assert (requirement["score"], requirement["strength"]) == (3, "E3")
     if current_result_mismatch:
         revision_row = current.provenance["T1"][-1]
         assert revision_row["score"] == 1
@@ -574,9 +840,6 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     assert not renderer.refresh(content.load(current.path, root))["written"]
 
     if result_binding == "corroboration-binding-source":
-        from rubric_vectors import robustness_for
-        from test_rubric_evidence_scoring import packet, rewrite
-
         ident = "provenance.evidence-revision-consistency"
         scorer = importlib.import_module("rubric_evidence_scoring")
         facts = robustness_for(ident)
@@ -599,7 +862,6 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
             )
         facts["result_revisions"] = result_revisions
         review = packet(root, scorer, ident, facts, synthetic=False)
-        packet_subject = {"artifact_id": "subject", "digest": data["tasks"][0]["revision"]}
         support = [
             {"artifact_id": row["id"], "pointer": None, "digest": row["digest"]}
             for row in [*material, *results]
@@ -613,10 +875,7 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
 
         rewrite(root, review, "facts", lambda document: document.update(subject=packet_subject))
         rewrite(root, review, "packet", bind_packet)
-        for index, record in enumerate(row for row in review["artifacts"] if row["role"] != "task"):
-            _bind_source(content, root, data, record["path"], f"S{90 + index}")
-            selection["artifacts"].append(record)
-        selection["criterion_evidence"] = review["criterion_evidence"]
+        select_packet(review)
         data["sources"] = [source for source in data["sources"] if source["id"] != "S99"]
         _save_selection(content, root, data, selection)
         omitted = content.load(current.path, root).provenance["T1"][-1]
@@ -815,6 +1074,12 @@ def test_provenance_invalidates_material_authority_without_rewriting_retained_bi
     if score_limited:
         assert "result scoring limit" in revision_row["reason"]
     historical = next(row for row in updated.controls if row["path"] == failed["path"])
+    if result_binding == "task-directory":
+        requirement = updated.requirements["T1"][0]
+        assert (requirement["score"], requirement["strength"]) == (2, "E2")
+        assert not {row["path"] for row in updated.controls if row["classification"] == "stale"} & set(
+            requirement["sources"]
+        )
     assert (historical["classification"], historical["historical_classification"]) == ("stale", "failed_control")
     assert historical["task_revision"] == updated.tasks["T1"]["revision"]
     if authority_native_result:

@@ -209,11 +209,9 @@ unmeasured. If the findings do not support more tasks, it explains the useful
 alternative, such as addressing an observed agent failure or gathering specific
 evidence.
 
-See [audit results](results.md#coverage-audits) for report editing, saved artifacts,
-and coverage limits.
-
-Both Audit approaches automatically assess
-[artifact provenance](results.md#artifact-provenance) for selected tasks.
+Open the [Task catalog](results.md#task-catalog) for each task’s rubric.
+See [audit results](results.md#coverage-audits) for report editing, saved
+artifacts, and coverage limits.
 
 ### Check explicitly selected retained controls
 
