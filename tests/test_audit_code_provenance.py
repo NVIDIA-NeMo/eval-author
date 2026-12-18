@@ -1224,8 +1224,10 @@ def test_trace_byte_limit_reuses_shared_trace_loading_module(monkeypatch: pytest
     monkeypatch.syspath_prepend(str(AUDIT_SCRIPTS))
     prov_mod = importlib.import_module("code_provenance")
     trace_loading_mod = prov_mod.trace_loading_module()
-    assert prov_mod._max_trace_bytes() == trace_loading_mod.MAX_RECORD_BYTES
     assert prov_mod.sys.modules["trace_loading"] is trace_loading_mod
+    sentinel = 123_456
+    monkeypatch.setattr(trace_loading_mod, "MAX_RECORD_BYTES", sentinel)
+    assert prov_mod._max_trace_bytes() == sentinel
 
 
 def test_source_line_numbers_split_on_newlines_only(tmp_path: Path) -> None:
@@ -1446,6 +1448,9 @@ def test_report_content_binds_direct_trace_over_8mb(tmp_path: Path, monkeypatch:
         ]
     )
     data["inputs"]["code_provenance"] = "S_PROV"
+    # Also cite the >8 MB trace from content.runs[] and content.tasks[].run_ids.
+    data["runs"].append({"id": "run-large", "task_id": "T1", "source": "S_LARGE_TRACE"})
+    data["tasks"][0]["run_ids"].append("run-large")
     save(tmp_path, data)
 
     model = content_mod.load(Path("report-content.json"), tmp_path)

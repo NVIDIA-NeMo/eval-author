@@ -88,9 +88,9 @@ def local(repo: Path, name: str) -> Path:
     return path
 
 
-def read_bytes(path: Path) -> bytes:
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
-        raise ValueError(f"Select a regular file of at most {MAX_BYTES} bytes: {path}")
+def read_bytes(path: Path, *, max_bytes: int = MAX_BYTES) -> bytes:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > max_bytes:
+        raise ValueError(f"Select a regular file of at most {max_bytes} bytes: {path}")
     return path.read_bytes()
 
 
@@ -464,7 +464,10 @@ def _references(model: Content) -> list[dict]:
             unique(row["id"])
             known([row["task_id"]], model.tasks)
             _kind(model, row["source"], "run")
-            native = model.values[row["source"]]
+            if row["source"] in model.values:
+                native = model.values[row["source"]]
+            else:
+                native = decode(read_bytes(model.source(row["source"]), max_bytes=trace_max_bytes()))
             aliases = []
             if model.aggregate is not None:
                 for entry in model.aggregate["input_reports"]:
