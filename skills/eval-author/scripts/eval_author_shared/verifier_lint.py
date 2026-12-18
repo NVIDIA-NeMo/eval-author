@@ -223,19 +223,15 @@ def lint_harbor_task(
     prefix = path_prefix.rstrip("/")
     root_label = prefix or "."
     toml_label = f"{prefix}/task.toml" if prefix else "task.toml"
-
     if task_dir.is_symlink() or not task_dir.is_dir():
         return [{"code": "harbor_task_error", "path": root_label, "hint": f"Not a directory: {task_dir}"}], []
-
     toml_path = task_dir / "task.toml"
     if toml_path.is_symlink() or not toml_path.is_file():
         return [{"code": "harbor_task_error", "path": toml_label, "hint": "Missing regular task.toml."}], []
-
     try:
         config_data = tomllib.loads(toml_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         return [{"code": "harbor_task_schema", "path": toml_label, "hint": f"Invalid UTF-8 TOML: {error}"}], []
-
     try:
         task_config_model = importlib.import_module("harbor.models.task.config").TaskConfig
         task_model = importlib.import_module("harbor.models.task.task").Task
@@ -247,7 +243,6 @@ def lint_harbor_task(
             "hint": f"Harbor Python package is not installed ({error}); run with the Harbor Python environment.",
         }
         return ([item], []) if require_harbor else ([], [item])
-
     native_lint = lint_models = default_rules = None
     try:
         native_lint = importlib.import_module("harbor.lint")
@@ -258,7 +253,6 @@ def lint_harbor_task(
             default_rules = getattr(lint_models, "DEFAULT_RULES", None)
     except ImportError:
         lint_models = None
-
     resolved_root = task_dir.resolve()
     if native_lint is not None and lint_models is not None:
         selected = set(default_rules if default_rules is not None else lint_models.LintRule)
@@ -304,7 +298,6 @@ def lint_harbor_task(
                 task_model(task_dir, disable_verification=disable_verification)
             except Exception as error:
                 found.append(("harbor_task_error", root_label, f"Harbor Task validation failed: {error}"))
-
     traj_candidates = [task_dir / "trajectory.json"]
     steps = config_data.get("steps")
     for step in steps if isinstance(steps, list) else ():
@@ -330,5 +323,4 @@ def lint_harbor_task(
         if not valid:
             for detail in validator.errors:
                 found.append(("harbor_trajectory_schema", traj_label, f"ATIF trajectory validation failed: {detail}"))
-
     return [{"code": code, "path": path, "hint": hint} for code, path, hint in found], []
