@@ -1360,10 +1360,7 @@ def _validate_task_issues(task_dir: Path) -> tuple[list[dict[str, str]], list[di
     harbor_issues: list[dict[str, str]] = []
     harbor_advisories: list[dict[str, str]] = []
     if (root / "task.toml").is_file() and not (root / "task.toml").is_symlink():
-        env_scripts = str(Path(__file__).resolve().parents[3] / "eval-author-environment" / "scripts")
-        if env_scripts not in sys.path:
-            sys.path.insert(0, env_scripts)
-        from harbor_lint import lint_harbor_task
+        from .verifier_lint import lint_harbor_task
 
         harbor_issues, harbor_advisories = lint_harbor_task(root, path_prefix="task/")
     try:

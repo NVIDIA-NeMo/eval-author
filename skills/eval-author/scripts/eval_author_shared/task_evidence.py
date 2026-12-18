@@ -306,10 +306,7 @@ def prepare(
         resolved_task = task.resolve()
         manifest["harbor_task_checksum"] = Task(resolved_task).checksum
         if (resolved_task / "task.toml").is_file():
-            env_scripts = str(Path(__file__).resolve().parents[3] / "eval-author-environment" / "scripts")
-            if env_scripts not in sys.path:
-                sys.path.insert(0, env_scripts)
-            from harbor_lint import lint_harbor_task
+            from .verifier_lint import lint_harbor_task
 
             harbor_issues, _ = lint_harbor_task(resolved_task, require_harbor=True)
             if harbor_issues:
