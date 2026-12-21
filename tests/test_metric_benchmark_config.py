@@ -196,9 +196,28 @@ def test_library_configuration_rejects_non_json_values(value):
         (Agent, {"agent_bundle_id": "agent", "revision": "1", "harbor": {"nested": [value]}}),
         (CoverageConfig, {"system_id": "tool", "system_revision": "1", "command": ["tool"], "settings": {"v": value}}),
         (LocalExecution, {"environment": {"v": value}}),
+        (LocalExecution, {"user_agent": {"kwargs": {"v": value}}}),
     ]:
         with pytest.raises(ValueError):
             model.model_validate(fields)
+
+
+def test_user_agent_joins_serialized_execution_settings_only_when_set():
+    from metric_benchmark.config import LocalExecution
+
+    # Unset, the settings keep their earlier bytes, so saved execution identities still match.
+    unset = {
+        "backend": "local_harbor",
+        "harbor_version": "0.24.0",
+        "n_concurrent_trials": 1,
+        "environment": {"type": "docker"},
+    }
+    assert LocalExecution().model_dump() == LocalExecution().model_dump(mode="json") == unset
+    block = {"import_path": "customer:Customer", "model_name": "provider/customer"}
+    assert LocalExecution.model_validate({"user_agent": block}).model_dump(mode="json") == {
+        **unset,
+        "user_agent": block,
+    }
 
 
 def test_mutated_configuration_cannot_serialize_invalid_json():

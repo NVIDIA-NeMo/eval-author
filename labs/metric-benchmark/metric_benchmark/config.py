@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal, Self
 
 import yaml
-from pydantic import Field, JsonValue, TypeAdapter, model_validator
+from pydantic import Field, JsonValue, SerializerFunctionWrapHandler, TypeAdapter, model_serializer, model_validator
 
 from metric_benchmark.io import digest_bytes, json_bytes, read_json, verify_input
 from metric_benchmark.io import file_manifest as file_manifest
@@ -177,6 +177,16 @@ class LocalExecution(Model):
     harbor_version: Literal["0.24.0"] = "0.24.0"
     n_concurrent_trials: int = Field(default=1, ge=1)
     environment: dict[str, JsonValue] = Field(default_factory=lambda: dict[str, JsonValue](type="docker"))
+    # One native Harbor user agent, such as a simulated customer, applied to every agent's job.
+    user_agent: dict[str, JsonValue] | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_user_agent(self, handler: SerializerFunctionWrapHandler) -> dict[str, JsonValue]:
+        # Settings without a user agent keep the identity they had before the field existed.
+        data = handler(self)
+        if data.get("user_agent") is None:
+            data.pop("user_agent", None)
+        return data
 
 
 class CaseAnalysis(Model):

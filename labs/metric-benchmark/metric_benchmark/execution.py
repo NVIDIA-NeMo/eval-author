@@ -9,7 +9,7 @@ from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
 
-from harbor.models.job.config import JobConfig
+from harbor.models.job.config import JobConfig, UserAgentConfig
 from harbor.models.trial.config import EnvironmentConfig
 from harbor.models.trial.result import TrialResult
 
@@ -59,6 +59,8 @@ def job_configuration(
     settings = loaded.settings
     if set(settings.environment) - EnvironmentConfig.model_fields.keys():
         raise ValueError("unknown Harbor environment setting")
+    if settings.user_agent is not None and set(settings.user_agent) - UserAgentConfig.model_fields.keys():
+        raise ValueError("unknown Harbor user agent setting")
     return JobConfig.model_validate(
         {
             "job_name": "run-0001",
@@ -74,6 +76,7 @@ def job_configuration(
             ],
             "tasks": [{"path": str(path)} for path in paths],
             "quiet": True,
+            **({"user_agent": settings.user_agent} if settings.user_agent is not None else {}),
         }
     )
 
