@@ -1444,7 +1444,8 @@ def test_ci_runs_native_context_policy_regressions_without_models():
             {"pair_count": 523776, "scalar_work": 523776 * 65536, "limit": 536346624},
             {"pair_count": 523776, "scalar_work": 523776 * 65536, "limit": 536346624},
         ),
-        ("duplicate", {"pair_count": 1, "limit": 1}, None),
+        ("llm_cluster_count_limit", {"actual": 51, "limit": 50}, {}),
+        ("duplicate", {"pair_count": 1, "limit": 1}, {}),
         ("scalar_comparison_limit", None, None),
         ("scalar_comparison_limit", [1, 2], None),
         (

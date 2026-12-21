@@ -483,7 +483,8 @@ The all-dimensions-unmeasured case is a synthetic summary-contract boundary,
 not a demonstrated completed default-native run: v0.7.0 never marks its default
 security metric N/A.
 
-Context guard diagnostics retain only observed, bounded integer metadata:
+Context guard diagnostics read `results[].work_limit`, keeping `check_name` and
+only observed, bounded integer metadata: `chunk_count`, `effective_chunk_limit`,
 `pair_count`, `vector_dimension`, `scalar_work`, and `limit` for scalar-work
 rejection, or `actual` and `limit` for chunk-count rejection. Missing or invalid
 values are omitted, not estimated; raw provider and source metadata is excluded.

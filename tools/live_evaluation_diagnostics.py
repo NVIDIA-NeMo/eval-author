@@ -94,7 +94,7 @@ def diagnostics(report, target):
                     entries.append(f"{path}.{key}: {json.dumps(child, ensure_ascii=True)}")
                 elif key == "work_limit" and isinstance(child, dict):
                     check_name = child.get("check_name")
-                    if isinstance(check_name, str) and check_name in GUARD_METADATA_BOUNDS:
+                    if isinstance(check_name, str) and check_name:
                         selected = {"check_name": check_name}
                         safe = _bounded_guard_metadata(check_name, child)
                         if safe:
@@ -104,9 +104,6 @@ def diagnostics(report, target):
                     for finding in child[:20]:
                         if isinstance(finding, dict):
                             selected = {k: v for k, v in finding.items() if k in FIELDS}
-                            safe = _bounded_guard_metadata(finding.get("check_name"), finding.get("metadata"))
-                            if safe:
-                                selected["metadata"] = safe
                             entries.append(f"{path}.finding: {json.dumps(selected, ensure_ascii=True)}")
                 elif key in ("agents", "conditions", "results") or path != "report":
                     walk(child, f"{path}.{key}", depth + 1)
