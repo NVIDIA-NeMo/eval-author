@@ -21,12 +21,8 @@ older reports that split the ID and title. Verifier shows the type of verifier a
 verifier description as defined in the task README.
 
 Its Runs tab lists one row per native Harbor job with date/time, the exact on-disk
-directory name and project-relative path, role, status, aggregate reward, and one
-result cell per task. Every job shares the one grid, newest first, whether it
-attempted one task or several. A cell counts passed
-attempts only under the job's documented `pass_value`, and otherwise shows the mean
-reward. A row opens the run's page, whose Harbor viewer actions open the job and its
-individual trials. Standalone results appear separately under
+directory name and project-relative path, role, status, aggregate reward, and a result per task.
+Its run page's Harbor viewer actions open the job and its individual trials. Standalone results appear separately under
 the collapsed Individual attempts section; a folder of trials does not establish a
 single job or evaluation invocation. Both show available warnings
 and missing-data states. Settings configures browser viewer addresses only.
@@ -43,9 +39,7 @@ The same generator writes each content tab as Markdown in `.eval-author/report_m
 for agents and reviews: `tasks.md` (a status summary that counts Proposed, Draft,
 Accepted, and Unknown tasks with their meaning, then the task table) and `runs.md`
 (jobs, then Individual attempts as an H2). Tables keep the same records and ordering as
-the HTML, and native score labels replace visual bars and task cells. The one exception
-is a run's own task table: the HTML run page lists tasks lowest result first, and
-`runs.md` lists them by name. Preserve statuses,
+the HTML except a run's tasks, listed by name; native score labels replace visual bars. Preserve statuses,
 warnings, record diagnostics, and missing-data labels. Links resolve from
 `report_markdown/`. Until the first audit it also writes a placeholder
 `audits.md`, marked by its first line, so every link to it works; it never
