@@ -1,0 +1,141 @@
+{
+  "schema": "nemo.eval_author.audit_provenance.v1",
+  "config": {
+    "arg_keys": [
+      "cell_source",
+      "cmd",
+      "code",
+      "command",
+      "content",
+      "diff",
+      "file_content",
+      "file_text",
+      "macro",
+      "new_str",
+      "new_string",
+      "patch",
+      "program",
+      "script",
+      "source"
+    ],
+    "tools": null,
+    "min_line_chars": 8
+  },
+  "sources": [
+    {
+      "label": "skills/freecad/SKILL.md",
+      "path": "/workspace/agent/skills/freecad/SKILL.md",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "total_lines": 24,
+      "non_trivial_lines": 12
+    },
+    {
+      "label": "prompts/system.md",
+      "path": "/workspace/agent/prompts/system.md",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "total_lines": 15,
+      "non_trivial_lines": 8
+    }
+  ],
+  "warnings": [],
+  "summary": {
+    "trace_count": 1,
+    "traces_with_code": 1,
+    "tool_calls_scanned": 1,
+    "code_arguments_scanned": 1,
+    "total_lines": 8,
+    "trivial_lines": 2,
+    "non_trivial_lines": 6,
+    "matched_lines": 5,
+    "original_lines": 1,
+    "copied_line_share": 0.833333,
+    "longest_matched_block_lines": 5,
+    "by_source": [
+      {
+        "source": "skills/freecad/SKILL.md",
+        "matched_lines": 5,
+        "matched_line_share": 0.833333,
+        "traces_matched": 1
+      }
+    ]
+  },
+  "traces": [
+    {
+      "subject": {
+        "trace": "/workspace/runs/bracket-01/agent/trajectory.json",
+        "trace_format": "nemo-compass-trace",
+        "source_kind": "atif",
+        "task_id": "bracket-01",
+        "run_id": "trial-001",
+        "evidence_class": "agent_under_test"
+      },
+      "trace_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "summary": {
+        "tool_calls_scanned": 1,
+        "code_arguments_scanned": 1,
+        "total_lines": 8,
+        "trivial_lines": 2,
+        "non_trivial_lines": 6,
+        "matched_lines": 5,
+        "original_lines": 1,
+        "copied_line_share": 0.833333,
+        "longest_matched_block_lines": 5,
+        "by_source": [
+          {
+            "source": "skills/freecad/SKILL.md",
+            "matched_lines": 5,
+            "matched_line_share": 0.833333
+          }
+        ]
+      },
+      "arguments": [
+        {
+          "tool": "run_freecad",
+          "span_id": "trajectory/step/2/tool/0",
+          "tool_call_id": "call-001",
+          "trace_id": "root-trajectory",
+          "arg_path": "$.code",
+          "total_lines": 8,
+          "trivial_lines": 2,
+          "non_trivial_lines": 6,
+          "matched_lines": 5,
+          "original_lines": 1,
+          "copied_line_share": 0.833333,
+          "longest_matched_block_lines": 5,
+          "matched_sources": [
+            {
+              "source": "skills/freecad/SKILL.md",
+              "matched_lines": 5,
+              "matched_line_share": 0.833333,
+              "source_line_numbers": [
+                10,
+                11,
+                12,
+                13,
+                14
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "binding": {
+    "sources": [
+      {
+        "path": "/workspace/agent/skills/freecad/SKILL.md",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "path": "/workspace/agent/prompts/system.md",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "traces": [
+      {
+        "path": "/workspace/runs/bracket-01/agent/trajectory.json",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    ]
+  }
+}

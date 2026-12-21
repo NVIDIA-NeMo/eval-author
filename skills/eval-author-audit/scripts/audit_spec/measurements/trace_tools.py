@@ -16,21 +16,30 @@ if TYPE_CHECKING:
 JsonObject: TypeAlias = dict[str, Any]
 
 
-def collect_tool_calls(trace: Trace) -> list[JsonObject]:
+def iter_tool_spans(trace: Trace) -> list[Span]:
     """Return every named TOOL span in depth-first order, including nested agent spans."""
     from trace_ingest import SpanKind
 
-    calls: list[JsonObject] = []
-    trace_id = optional_string(trace.id)
+    spans: list[Span] = []
     stack: list[Span] = list(reversed(trace.root_spans))
     while stack:
         span = stack.pop()
         stack.extend(reversed(span.children))
         if span.kind is not SpanKind.TOOL:
             continue
-        tool = optional_string(span.tool_name)
-        if tool is None:
+        if optional_string(span.tool_name) is None:
             continue
+        spans.append(span)
+    return spans
+
+
+def collect_tool_calls(trace: Trace) -> list[JsonObject]:
+    """Return every named TOOL span in depth-first order, including nested agent spans."""
+    calls: list[JsonObject] = []
+    trace_id = optional_string(trace.id)
+    for span in iter_tool_spans(trace):
+        tool = optional_string(span.tool_name)
+        assert tool is not None
         call: JsonObject = {"tool": tool, "span_id": span.id}
         tool_call_id = optional_string(span.tool_call.call_id) if span.tool_call is not None else None
         if tool_call_id is not None:

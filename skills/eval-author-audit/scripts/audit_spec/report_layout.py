@@ -50,6 +50,7 @@ TABLES = {
     "tasks": ("Task", "Behavior", "Capabilities and tools", "Findings"),
     "provenance": ("Criterion", "Score", "Evidence strength", "Evidence and next action"),
     "coverage": ("Functionality", "Intended check and required evidence", "Tasks", "Run evidence"),
+    "code_provenance": ("Run", "Task", "Non-trivial lines", "Copied verbatim", "Longest block", "Matched sources"),
     "recommendations": ("Priority", "Finding / Advisory", "Affected coverage", "Description"),
     "history": ("", "Current audit", "Previous audit", "Change"),
 }
@@ -144,6 +145,12 @@ COPY = {
         "The Tasks column lists the tasks mapped to each item, including boundary-only relationships. "
         "Run evidence shows whether selected runs demonstrated the item. For tools, demonstration establishes invocation only."
     ),
+    "code_provenance_heading": "Code provenance",
+    "code_provenance_intro": (
+        "This table compares non-trivial lines in trace tool-call arguments against declared agent sources. "
+        "It provides descriptive evidence beside coverage, not a pass or fail check."
+    ),
+    "code_provenance_no_matches": "None",
     "catalog": (
         "The catalog lists inspected runnable tasks, their intended behavior, and their audit mappings. "
         "Observed tools come from selected measurements. Findings link to each recorded issue."

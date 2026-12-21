@@ -285,6 +285,21 @@ coverage. Without either identity flag, ordinary coverage measurement is unchang
 activate rubric assessment. See [identity-aware coverage results](results.md#identity-aware-coverage-results)
 for the retained envelope and its limits.
 
+### Check code provenance against agent skills and prompts
+
+When your agent's skills or system prompt contain example code, a passing trace can paste that code into tool calls. Run the optional code provenance probe to compare code in trace tool-call arguments against your declared source files or directories.
+
+```bash
+uv run --with-requirements <skills>/eval-author-audit/requirements.txt \
+  <skills>/eval-author-audit/scripts/audit_spec/code_provenance.py \
+  --coverage-report .eval-author/audit-coverage-report.json \
+  --source skills/ \
+  --source prompts/system.md \
+  --out .eval-author/audit-provenance-report.json
+```
+
+Use `--trace` or `--trial-dir` instead of `--coverage-report` to probe individual runs directly, and `--verify-existing` to re-check a saved report against current files. The probe writes line counts, the share of copied lines, the longest matched block from one source, and source line numbers. It omits raw trace text and assigns no pass or fail verdict. To include these results in the Audit coverage report, add the provenance report, its traces, and its source files to `.eval-author/.working/audit/report-content.json`. Set `inputs.code_provenance` to that source ID, and the rendered report adds a **Code provenance** table next to the coverage tables.
+
 ## Propose new evaluations
 
 ```text

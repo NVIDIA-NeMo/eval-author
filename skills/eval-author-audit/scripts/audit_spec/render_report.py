@@ -858,6 +858,32 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
                 ]
             )
         add(table("coverage", rows) if rows else [layout.COPY["empty_kind"], ""], "task_mappings")
+    if model.code_provenance is not None:
+        add(
+            ["### " + layout.COPY["code_provenance_heading"], "", layout.COPY["code_provenance_intro"], ""],
+            "inputs.code_provenance",
+        )
+        aliases = task_aliases(model)
+        prov_rows = []
+        for entry in model.code_provenance["traces"]:
+            subject = entry["subject"]
+            summary = entry["summary"]
+            task_id = subject["task_id"]
+            resolved_task = aliases.get(task_id) or task_for_run.get(subject["run_id"])
+            task_cell = task_link(model, resolved_task) if resolved_task is not None else cell(task_id)
+            non_trivial = summary["non_trivial_lines"]
+            matched = summary["matched_lines"]
+            share = summary["copied_line_share"]
+            copied_cell = f"{matched} / {non_trivial} ({share:.0%})" if share is not None else "-"
+            block_cell = str(summary["longest_matched_block_lines"]) if non_trivial > 0 else "-"
+            sources_cell = (
+                ", ".join(f"{cell(item['source'])} ({item['matched_line_share']:.0%})" for item in summary["by_source"])
+                or layout.COPY["code_provenance_no_matches"]
+            )
+            prov_rows.append(
+                [cell(subject["run_id"]), task_cell, str(non_trivial), copied_cell, block_cell, sources_cell]
+            )
+        add(table("code_provenance", prov_rows), "inputs.code_provenance")
     section(6, "verifier_review")
     add([layout.COPY["screening_overview"], ""], "verifier_review")
     for family, description in layout.SCREENING_CHECKS.items():
@@ -884,6 +910,11 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
             )
             + "."
             + (" " + layout.COPY["measure_coverage"] if declared_kinds - measured else ""),
+            *(
+                ["- **Code provenance JSON:** " + link(model, data["inputs"]["code_provenance"]) + "."]
+                if data["inputs"].get("code_provenance")
+                else []
+            ),
             "- **Evaluations inspected:** " + (", ".join(jump(task["id"]) for task in data["tasks"]) or "None") + ".",
             "- **Run Evidence:** " + run_roots(model) + ".",
             "",
@@ -925,6 +956,8 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
     for warning in model.warnings:
         if warning["rule"] == "measurement_warning":
             add(["- **Evidence warning:** " + literal(warning["fix"]), ""], "inputs.measurement")
+        elif warning["rule"] == "code_provenance_warning":
+            add(["- **Code provenance warning:** " + literal(warning["fix"]), ""], "inputs.code_provenance")
     section(8, "definitions")
     add([f"- **{name}:** {description}" for name, description in layout.DEFINITIONS.items()] + [""], "definitions")
     return "\n".join(lines).rstrip() + "\n", owners
@@ -1060,7 +1093,11 @@ def refresh(model: content.Content, *, convert_legacy: str | None = None, discar
                 )
     if previous == rendered:
         current = content.load(model.path, model.repo)
-        if current.digest != model.digest or current.provenance != model.provenance:
+        if (
+            current.digest != model.digest
+            or current.provenance != model.provenance
+            or current.code_provenance != model.code_provenance
+        ):
             raise content.ContentError(
                 [content.issue("content", "concurrent_change", "Reload content before rendering")]
             )
@@ -1073,7 +1110,11 @@ def refresh(model: content.Content, *, convert_legacy: str | None = None, discar
         }
     # Revalidate input bytes immediately before publication, including source bindings.
     current = content.load(model.path, model.repo)
-    if current.digest != model.digest or current.provenance != model.provenance:
+    if (
+        current.digest != model.digest
+        or current.provenance != model.provenance
+        or current.code_provenance != model.code_provenance
+    ):
         raise content.ContentError([content.issue("content", "concurrent_change", "Reload content before rendering")])
     output.parent.mkdir(parents=True, exist_ok=True)
     if backup_kind:

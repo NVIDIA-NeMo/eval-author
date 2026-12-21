@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import re
 import sys
@@ -17,7 +16,13 @@ if TYPE_CHECKING:
     from provenance import Assessment
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _schema import load_audit_spec, validate_audit_spec  # noqa: E402
+from _schema import (  # noqa: E402
+    decode_json_object,
+    load_audit_spec,
+    load_module,
+    trace_loading_module,
+    validate_audit_spec,
+)
 
 VERSION = 1
 FINDING_REFERENCE = re.compile(r"\{(F[1-9][0-9]*)\}")
@@ -44,19 +49,6 @@ def is_published_path(path: str) -> bool:
 
 def issue(path: str, rule: str, fix: str) -> dict:
     return {"field": path, "rule": rule, "fix": fix}
-
-
-def load_module(name: str, path: Path):
-    existing = sys.modules.get(name)
-    if existing is not None and existing.__file__ is not None and Path(existing.__file__).resolve() == path.resolve():
-        return existing
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise ValueError(f"Cannot load bundled module: {path}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def core_scripts() -> Path:
@@ -96,9 +88,9 @@ def local(repo: Path, name: str) -> Path:
     return path
 
 
-def read_bytes(path: Path) -> bytes:
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
-        raise ValueError(f"Select a regular file of at most {MAX_BYTES} bytes: {path}")
+def read_bytes(path: Path, *, max_bytes: int = MAX_BYTES) -> bytes:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > max_bytes:
+        raise ValueError(f"Select a regular file of at most {max_bytes} bytes: {path}")
     return path.read_bytes()
 
 
@@ -106,22 +98,26 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def trace_max_bytes() -> int:
+    return int(trace_loading_module().MAX_RECORD_BYTES)
+
+
+def sha_file(path: Path, *, max_bytes: int = MAX_BYTES) -> str:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > max_bytes:
+        raise ValueError(f"Select a regular file of at most {max_bytes} bytes: {path}")
+    digest = hashlib.sha256()
+    read_total = 0
+    with path.open("rb") as handle:
+        while chunk := handle.read(65536):
+            read_total += len(chunk)
+            if read_total > max_bytes:
+                raise ValueError(f"Select a regular file of at most {max_bytes} bytes: {path}")
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def decode(data: bytes) -> dict:
-    def pairs(entries):
-        result = {}
-        for key, value in entries:
-            if key in result:
-                raise ValueError(f"Duplicate JSON key: {key}")
-            result[key] = value
-        return result
-
-    def constant(value):
-        raise ValueError(f"Nonfinite JSON value: {value}")
-
-    value = json.loads(data, object_pairs_hook=pairs, parse_constant=constant)
-    if not isinstance(value, dict):
-        raise ValueError("Expected a JSON object")
-    return value
+    return decode_json_object(data, label="JSON", error_cls=ValueError)
 
 
 def shape_errors(content: dict) -> list[dict]:
@@ -184,6 +180,7 @@ class Content:
     tasks: dict[str, dict] = field(default_factory=dict)
     spec: dict = field(default_factory=dict)
     aggregate: dict | None = None
+    code_provenance: dict | None = None
     controls: list[dict] = field(default_factory=list)
     evidence: list[dict] = field(default_factory=list)
     warnings: list[dict] = field(default_factory=list)
@@ -263,10 +260,18 @@ def _sources(model: Content) -> list[dict]:
                 )
             if row["kind"] == "task":
                 actual = core_module().task_evidence.task_digest(source)
+            elif (
+                row["kind"] in {"run", "document"}
+                and not source.is_symlink()
+                and source.is_file()
+                and source.stat().st_size > MAX_BYTES
+            ):
+                # Large traces up to trace_loading.MAX_RECORD_BYTES bind by streaming digest without JSON decode.
+                actual = sha_file(source, max_bytes=trace_max_bytes())
             else:
                 raw = read_bytes(source)
                 actual = sha(raw)
-                if row["kind"] in {"receipt", "manifest", "measurement", "run"}:
+                if row["kind"] in {"receipt", "manifest", "measurement", "code_provenance", "run"}:
                     model.values[row["id"]] = decode(raw)
             if actual != row["sha256"]:
                 raise ValueError("Saved source bytes changed. Review the change and update its digest")
@@ -302,6 +307,10 @@ def _sources(model: Content) -> list[dict]:
         if measurement is not None:
             _kind(model, measurement, "measurement")
             _measurement(model, measurement)
+        code_provenance = model.data["inputs"].get("code_provenance")
+        if code_provenance is not None:
+            _kind(model, code_provenance, "code_provenance")
+            _code_provenance(model, code_provenance)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         errors.append(issue("content.inputs", "source_binding", str(exc)))
     return errors
@@ -352,6 +361,54 @@ def agent_measurement_inputs(model: Content) -> list[dict]:
         return []
     # The aggregate's agent bucket also folds in unlabeled inputs.
     return [row for row in report["input_reports"] if row["subject"].get("evidence_class") == "agent_under_test"]
+
+
+def _code_provenance(model: Content, identifier: str):
+    report = model.values[identifier]
+    path = model.source(identifier)
+    module = load_module("audit_content_code_provenance", Path(__file__).with_name("code_provenance.py"))
+    module._validate_report(report)
+    binding = report["binding"]
+    artifacts = binding.get("artifacts", {})
+    report_parent = path.parent
+
+    def check_selected(original: str) -> Path:
+        resolved = module._resolve_mapped_artifact(
+            original, base=report_parent, artifacts=artifacts, label="bound provenance artifact"
+        )
+        if not resolved.is_relative_to(model.repo):
+            raise ValueError("Code provenance artifacts must stay inside the repository")
+        checked = local(model.repo, resolved.relative_to(model.repo).as_posix())
+        if checked not in model.paths.values():
+            raise ValueError(f"Select the bound code provenance source before reading it: {checked}")
+        return checked
+
+    for mapped_key in artifacts:
+        check_selected(mapped_key)
+    for entry in binding["sources"] + report["sources"]:
+        check_selected(entry["path"])
+    for entry in binding["traces"]:
+        check_selected(entry["path"])
+    for entry in report["traces"]:
+        check_selected(entry["subject"]["trace"])
+    if "coverage_report" in binding:
+        check_selected(binding["coverage_report"]["path"])
+    if "coverage_report" in report:
+        resolved_cov = check_selected(report["coverage_report"]["path"])
+        if model.aggregate is None:
+            raise ValueError("Code provenance report binds a coverage report, so inputs.measurement must select it")
+        if resolved_cov != model.source(model.data["inputs"]["measurement"]):
+            raise ValueError("Code provenance report references a different coverage measurement report")
+    module.verify_existing(path)
+    model.code_provenance = report
+    if report.get("warnings"):
+        model.warnings.append(
+            issue(
+                "content.inputs.code_provenance",
+                "code_provenance_warning",
+                "Review the provenance probe's warnings",
+            )
+        )
 
 
 def trace_path(model: Content, entry: dict) -> Path:
@@ -407,7 +464,10 @@ def _references(model: Content) -> list[dict]:
             unique(row["id"])
             known([row["task_id"]], model.tasks)
             _kind(model, row["source"], "run")
-            native = model.values[row["source"]]
+            if row["source"] in model.values:
+                native = model.values[row["source"]]
+            else:
+                native = decode(read_bytes(model.source(row["source"]), max_bytes=trace_max_bytes()))
             aliases = []
             if model.aggregate is not None:
                 for entry in model.aggregate["input_reports"]:
@@ -661,7 +721,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.source_digest is not None:
             source = local(args.repo.resolve(strict=True), args.source_digest)
-            digest = core_module().task_evidence.task_digest(source) if args.task_tree else sha(read_bytes(source))
+            digest = (
+                core_module().task_evidence.task_digest(source)
+                if args.task_tree
+                else sha_file(source, max_bytes=trace_max_bytes())
+            )
             result = {"valid": True, "path": args.source_digest, "sha256": digest}
         else:
             result = load(args.content, args.repo, lint=args.lint_prose).result()
