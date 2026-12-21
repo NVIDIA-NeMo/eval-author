@@ -14,14 +14,14 @@ from patched_opencode_runtime import EVALUATOR_REVISION
 
 LOCKS = Path(__file__).resolve().parent / "evaluator-locks"
 EXTRAS = ("security", "tier2", "tier3")
-# Repins must review the version/provenance and exact requirement below together
-# with patched_opencode_runtime.EVALUATOR_REVISION, all profile .in files and
-# llm-overrides.in; then regenerate locks and exercise every installed extra.
-# Even after the upstream cap changes, retain active-extra dependency validation.
+# Repins must review the version/provenance below together with
+# patched_opencode_runtime.EVALUATOR_REVISION and all profile .in files;
+# then regenerate locks and exercise every installed extra.
+# Retain active-extra dependency validation across upgrades.
 
 
 def validate_environment(extra: str, distributions=None) -> None:
-    """Check dependencies for the selected extras. Allow only the reviewed LiteLLM exception."""
+    """Check dependencies for the selected extras recursively without exceptions."""
     import importlib.metadata
     import json
 
@@ -41,33 +41,14 @@ def validate_environment(extra: str, distributions=None) -> None:
         raise RuntimeError("missing evaluator")
     provenance = json.loads(evaluator.read_text("direct_url.json") or "{}")
     if (
-        evaluator.version != "0.7.0"
+        evaluator.version != "1.5.0"
         or provenance.get("url") != "https://github.com/NVIDIA/SkillEvaluator.git"
         or provenance.get("vcs_info", {}).get("vcs") != "git"
         or provenance.get("vcs_info", {}).get("commit_id") != EVALUATOR_REVISION
     ):
         raise RuntimeError("unreviewed evaluator provenance")
-    overrides = [
-        Requirement(line)
-        for line in (LOCKS / "llm-overrides.in").read_text().splitlines()
-        if line.strip() and not line.startswith("#")
-    ]
-    if (
-        len(overrides) != 1
-        or overrides[0].name != "litellm"
-        or overrides[0].url
-        or overrides[0].marker
-        or overrides[0].extras
-    ):
-        raise RuntimeError("unreviewed override policy")
-    specs = list(overrides[0].specifier)
-    if len(specs) != 1 or specs[0].operator != "==" or "*" in specs[0].version:
-        raise RuntimeError("override must pin one exact version")
-    pin = specs[0].version
-    exception = Requirement('litellm<1.94.0.dev0,>=1.92.0; extra == "llm"')
     pending = [(name, "") for name in installed] + [(canonicalize_name("skillevaluator"), extra)]
     visited = set()
-    admitted = False
     while pending:
         name, active_extra = pending.pop()
         if active_extra:
@@ -86,21 +67,9 @@ def validate_environment(extra: str, distributions=None) -> None:
             target = installed.get(dependency)
             if target is None:
                 raise RuntimeError(f"missing active dependency: {name} -> {requirement}")
-            if name == "skillevaluator" and dependency == "litellm" and extra in ("tier2", "tier3"):
-                if requirement != exception or target.version != pin:
-                    raise RuntimeError("unreviewed evaluator LiteLLM combination")
-                admitted = True
-            elif requirement.url or target.version not in requirement.specifier:
+            if requirement.url or target.version not in requirement.specifier:
                 raise RuntimeError(f"incompatible active dependency: {name} -> {requirement}")
             pending.extend((dependency, selected) for selected in requirement.extras)
-    if extra in ("tier2", "tier3"):
-        if not admitted:
-            raise RuntimeError("expected evaluator LiteLLM requirement missing")
-        print(
-            f"Compatibility policy passed with intentional upstream metadata conflict: "
-            f"skillevaluator[llm] requires {exception.specifier}; locally pinned litellm=={pin}. "
-            "This is not metadata consistency or live-provider acceptance."
-        )
 
 
 def installation_environment() -> dict[str, str]:

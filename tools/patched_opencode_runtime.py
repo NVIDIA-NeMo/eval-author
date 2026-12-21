@@ -21,22 +21,22 @@ from pathlib import Path
 from threading import Event, Lock, RLock
 from types import CodeType
 
-EVALUATOR_REVISION = "3fd2cf57e4a2af01f282e001f7515b6e76f18ec7"
+EVALUATOR_REVISION = "29deb79c358789b415f474922db81139fb5b1f3e"
 SOURCE_HASHES = {
-    "harbor/models/task/config.py": "f9cd1d01960de82f1ec025c285a7367cec5eb8e3a2bb0b8e6313e7bce3283e5e",
-    "harbor/models/task/task.py": "6b87b99d62b438b8e2692f7a03c12b2f14a9ecf26a667efd7c2c16b970254211",
-    "harbor/trial/trial.py": "3bb2c0b9dd7553022ba98da96ef5188abc27e2c8475ac949d541f47c5d86ecc6",
-    "skillevaluator/tier3/harbor/adapter.py": "45135d18ea50fb3fd995df0c94167a75395f0a3621a6bdde099bd3ddd40425e1",
+    "harbor/models/task/config.py": "887faa0f16839b170bc79a098dfe70078a29f45675aa895a6786b76cac310406",
+    "harbor/models/task/task.py": "774291c33eb02525da252c2fcb8a791053b2c8b08522018d9bbe13bb5aedfd61",
+    "harbor/trial/trial.py": "b4befac4c9beeb8fcbf6d6e107a25d39551caa7a6e1369d5f67436da2559fcc2",
+    "skillevaluator/tier3/harbor/adapter.py": "98c36e4774b88d1d46be19fa3fb5d14d5b78642cd01b999c6584efb3052aef65",
     "harbor/environments/definition.py": "6bb4a9bb5747fd3c8dcc92dfa57f4637749fef1dbf3adf932e7400dbe6b0e3ff",
-    "harbor/agents/installed/opencode.py": "589eab12accc9f08469f392366b8bd14d1d8f6816fc38ed6f5720e7cb4517e2c",
-    "harbor/agents/installed/base.py": "31a7721e0cfa5522f85056439495b9741e2232869537f9ec21fb9ac95b611647",
-    "skillevaluator/tier3/harbor/runner.py": "448414c43e0f67d3c853e9bbd9c92a57834668eed06f19dcdb01abedecea46e4",
-    "skillevaluator/tier3/harbor/secure_docker_environment.py": "fd5ac97179d5b345c4c52b0ea9d2cfaf3fef8ce87333e0c3449d8fbda8298bd4",
-    "skillevaluator/tier3/harbor/runtime_preflight.py": "4ee498033103db9cf8fd1ce760dfdd54553b48adad8bb4ed89aa780e3396fe3f",
-    "skillevaluator/tier3/harbor/local_agents.py": "2e75af940679128a0e899ce13789c34093a52198243fc2834db48e3c22863a07",
-    "harbor/environments/base.py": "b677e2376b0e4ee2a9c63220ea1108e4e4917797da2ee48c4177dc1aa3efe1d0",
-    "harbor/environments/docker/docker.py": "77911f4df7fe29850d006ec969786a920302668fa7cdf35ff7c31cc96337bf65",
-    "skillevaluator/tier3/harbor/__init__.py": "2891fe068ab02dca57a96ca481cfa984d38ab0ff5d41354c7f7d28faa7a7a3d9",
+    "harbor/agents/installed/opencode.py": "961a507d37a23ba4dfaf6e7b65da7058da5f66a70a7f4d70b6c6c3a04288e58d",
+    "harbor/agents/installed/base.py": "2421d6fdaa4294c290048ddbbf499b5bc5616dcca3cc4ae7f7a96111a6de2da2",
+    "skillevaluator/tier3/harbor/runner.py": "65c3bdc4e35f7b23aff8e5cd94feba384ca4dadacb7d3fd5d2cfa1c780847e3f",
+    "skillevaluator/tier3/harbor/secure_docker_environment.py": "9a0c680cf9a3f37b14fb006ef45e88a7d8ed945fe30f84c27b6bf36d500b1390",
+    "skillevaluator/tier3/harbor/runtime_preflight.py": "481af02b52480034812c0769b23950014a2571a6bba2046d983655d150c85626",
+    "skillevaluator/tier3/harbor/local_agents.py": "844531ce6c24dbd3704b43d70c1a2bd501fad7f091f483d8dce73da1a4089d42",
+    "harbor/environments/base.py": "fc9c156f77c64780e6de15743ad7dcd579af12d3e18400a1708bc20ad84f1be2",
+    "harbor/environments/docker/docker.py": "55c6f0dfd41fdb07dc8e84d4d28eaf2aa774a07e7896b6568f1da849012276ba",
+    "skillevaluator/tier3/harbor/__init__.py": "fb430178acc8a92b625fb66298ffbed942e2756038be97078b6f26649ce3bcb1",
 }
 
 CONFIGURED_VERSION = "1.19.5"
@@ -1311,7 +1311,7 @@ def _codes(code):
 
 def verify_contract():
     evaluator = distribution("skillevaluator")
-    if evaluator.version != "0.7.0" or distribution("harbor").version != "0.24.0":
+    if evaluator.version != "1.5.0" or distribution("harbor").version != "0.27.0":
         raise RuntimeError("patched OpenCode package version contract changed")
     origin = json.loads(evaluator.read_text("direct_url.json") or "{}")
     if (

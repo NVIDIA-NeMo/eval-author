@@ -11,13 +11,13 @@ from importlib.metadata import distribution
 
 from collect_skill_evaluations import EVALUATOR_REVISION
 
-UPSTREAM_CONTEXT_CHUNK_LIMIT = 512
-UPSTREAM_CONTEXT_SCALAR_LIMIT = 25_000_000
-# 660 * 659 / 2 pairs at an assumed 2048 dimensions require 445,378,560 scalars.
-# Actual dimensions remain provider-observed and subject to the scalar guard.
-CONTEXT_CHUNK_LIMIT = 660
-CONTEXT_SCALAR_LIMIT = 450_000_000
-CONTEXT_POLICY = "full-pairwise-660chunks-450m-v1"
+UPSTREAM_CONTEXT_CHUNK_LIMIT = 1024
+UPSTREAM_CONTEXT_SCALAR_LIMIT = 536_346_624
+# v1.5.0 raised the upstream ceiling to 1,024 chunks and 536,346,624 scalars,
+# exceeding our previous 660-chunk / 450M-scalar CI allowance.
+CONTEXT_CHUNK_LIMIT = UPSTREAM_CONTEXT_CHUNK_LIMIT
+CONTEXT_SCALAR_LIMIT = UPSTREAM_CONTEXT_SCALAR_LIMIT
+CONTEXT_POLICY = "upstream-1024chunks-536m-v1"
 
 
 def main() -> None:
@@ -29,8 +29,8 @@ def main() -> None:
     intra_skill_validator = import_module("skillevaluator.deduplication.intra_skill.intra_skill_validator")
 
     semantic_clustering = import_module("skillevaluator.deduplication.intra_skill.semantic_clustering")
-    # v0.7.0 independently guards both embedding admission and actual clustering.
-    # Check every contract before mutating either module or the SPDX binding.
+    # v1.5.0 independently guards both embedding admission and actual clustering.
+    # Check every contract before mutating the SPDX binding.
     limits = (
         ("CONTENT_DEDUP_MAX_CHUNKS", UPSTREAM_CONTEXT_CHUNK_LIMIT, CONTEXT_CHUNK_LIMIT),
         ("CONTENT_DEDUP_MAX_SCALAR_COMPARISONS", UPSTREAM_CONTEXT_SCALAR_LIMIT, CONTEXT_SCALAR_LIMIT),
@@ -48,7 +48,7 @@ def main() -> None:
     def recognize_spdx(text: str) -> bool:
         if original_spdx(text):
             return True
-        # v0.7.0 accepts one SPDX comment, but our header tool emits two.
+        # v1.5.0 accepts one SPDX comment, but our header tool emits two.
         match = re.fullmatch(r"\s*<!--([^<>]*?)-->\s*<!--([^<>]*?)-->\s*", text)
         return bool(match and original_spdx(f"<!-- {match[1].strip()}\n{match[2].strip()} -->"))
 

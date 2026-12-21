@@ -90,11 +90,11 @@ def require_native():
     from importlib.metadata import distribution
 
     native = distribution("skillevaluator")
-    assert native.version == "0.7.0"
-    assert distribution("harbor").version == "0.24.0"
+    assert native.version == "1.5.0"
+    assert distribution("harbor").version == "0.27.0"
     direct_url = native.read_text("direct_url.json")
     assert direct_url is not None
-    assert json.loads(direct_url)["vcs_info"]["commit_id"] == "3fd2cf57e4a2af01f282e001f7515b6e76f18ec7"
+    assert json.loads(direct_url)["vcs_info"]["commit_id"] == "29deb79c358789b415f474922db81139fb5b1f3e"
 
 
 def run_case(root, env, mode, termination, image="", project=""):

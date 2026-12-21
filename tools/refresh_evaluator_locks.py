@@ -37,7 +37,7 @@ def refresh_locks(*, check: bool = False, upgrades: tuple[str, ...] = (), locks:
         relative = Path("tools/evaluator-locks")
         staged = root / relative
         staged.mkdir(parents=True)
-        for filename in ("llm-overrides.in", *(f"{extra}.{suffix}" for extra in EXTRAS for suffix in ("in", "txt"))):
+        for filename in (f"{extra}.{suffix}" for extra in EXTRAS for suffix in ("in", "txt")):
             shutil.copyfile(locks / filename, staged / filename)
         for extra in EXTRAS:
             command = [
@@ -55,8 +55,6 @@ def refresh_locks(*, check: bool = False, upgrades: tuple[str, ...] = (), locks:
                 "--no-emit-package",
                 "skillevaluator",
             ]
-            if extra != "security":
-                command.extend(["--overrides", str(relative / "llm-overrides.in")])
             output = [str(relative / f"{extra}.in"), "-o", str(relative / f"{extra}.txt")]
             if upgrades:
                 # Record the steady-state command so a targeted update passes the

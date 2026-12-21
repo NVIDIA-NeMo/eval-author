@@ -121,7 +121,7 @@ def test_generated_closure_is_pinned_hashed_and_includes_build_backend(extra):
     assert "skillevaluator" not in names
     assert ("harbor" in names) == (extra == "tier3")
     if extra == "tier3":
-        assert "harbor==0.24.0" in text
+        assert "harbor==0.27.0" in text
 
 
 def test_corrupt_dependency_wheel_fails_before_git_install(tmp_path, monkeypatch, capfd):
@@ -163,10 +163,11 @@ def test_corrupt_dependency_wheel_fails_before_git_install(tmp_path, monkeypatch
     assert result.stdout.strip() == "[]"
 
 
-def test_llm_profiles_pin_reviewed_security_override():
+def test_llm_profiles_have_no_local_override_file():
     from packaging.requirements import Requirement
 
     module = installer()
+    assert not (module.LOCKS / "llm-overrides.in").exists()
     for extra in ("tier2", "tier3"):
         text = (module.LOCKS / f"{extra}.txt").read_text().replace("\\\n", " ")
         requirements = [
@@ -174,13 +175,11 @@ def test_llm_profiles_pin_reviewed_security_override():
             for line in text.splitlines()
             if line.strip() and not line.startswith("#")
         ]
-        assert [str(r.specifier) for r in requirements if r.name == "litellm"] == ["==1.101.3"]
-    source = (module.LOCKS / "llm-overrides.in").read_text()
-    requirements = [Requirement(line) for line in source.splitlines() if line and not line.startswith("#")]
-    assert [str(requirement) for requirement in requirements] == ["litellm==1.101.3"]
+        litellm = [str(r.specifier) for r in requirements if r.name == "litellm"]
+        assert len(litellm) == 1 and litellm[0].startswith("==1.110.")
 
 
-def policy_distributions(module, *, litellm="1.101.3", requirement=None, revision=None):
+def policy_distributions(module, *, litellm="1.110.4", requirement=None, revision=None):
     import json
     from email.message import Message
     from types import SimpleNamespace
@@ -194,11 +193,11 @@ def policy_distributions(module, *, litellm="1.101.3", requirement=None, revisio
 
     evaluator = dist(
         "skillevaluator",
-        "0.7.0",
+        "1.5.0",
         [
             'skillevaluator[llm]; extra == "tier2"',
             'skillevaluator[llm]; extra == "tier3"',
-            requirement or 'litellm<1.94.0.dev0,>=1.92.0; extra == "llm"',
+            requirement or 'litellm<1.111.0.dev0,>=1.110.2; extra == "llm"',
         ],
         extras=("security", "tier2", "tier3", "llm"),
     )
@@ -220,21 +219,18 @@ def policy_distributions(module, *, litellm="1.101.3", requirement=None, revisio
 
 
 @pytest.mark.parametrize("extra", ["tier2", "tier3"])
-def test_compatibility_policy_reports_exact_metadata_exception(extra, capsys):
+def test_compatibility_policy_accepts_consistent_metadata(extra, capsys):
     module = installer()
     module.validate_environment(extra, policy_distributions(module))
-    assert "intentional upstream metadata conflict" in capsys.readouterr().out
+    assert not capsys.readouterr().out
 
 
-@pytest.mark.parametrize(
-    "mutation", ["old-pin", "other-pin", "new-cap", "revision", "missing", "transitive", "other-parent"]
-)
+@pytest.mark.parametrize("mutation", ["old-pin", "new-cap", "revision", "missing", "transitive", "other-parent"])
 def test_compatibility_policy_rejects_every_unreviewed_conflict(mutation):
     module = installer()
     kwargs = {
-        "old-pin": {"litellm": "1.93.2"},
-        "other-pin": {"litellm": "1.101.4"},
-        "new-cap": {"requirement": 'litellm<1.95; extra == "llm"'},
+        "old-pin": {"litellm": "1.101.3"},
+        "new-cap": {"requirement": 'litellm<1.110; extra == "llm"'},
         "revision": {"revision": "0" * 40},
     }.get(mutation, {})
     distributions = policy_distributions(module, **kwargs)
@@ -243,7 +239,7 @@ def test_compatibility_policy_rejects_every_unreviewed_conflict(mutation):
     if mutation == "transitive":
         distributions[-1].version = "2"
     if mutation == "other-parent":
-        distributions[-1].requires = ["litellm<1.94"]
+        distributions[-1].requires = ["litellm<1.110"]
     with pytest.raises(RuntimeError):
         module.validate_environment("tier3", distributions)
 
@@ -294,31 +290,11 @@ def test_security_profile_has_no_metadata_exception(capsys):
     assert not capsys.readouterr().out
 
 
-def test_compatibility_policy_requires_declared_exception():
-    module = installer()
-    distributions = policy_distributions(module)
-    distributions[0].requires = []
-    with pytest.raises(RuntimeError, match="requirement missing"):
-        module.validate_environment("tier2", distributions)
-
-
 def test_compatibility_policy_ignores_inactive_markers():
     module = installer()
     distributions = policy_distributions(module)
     distributions[-1].requires = ['absent; python_version < "2"', 'absent; extra == "unused"']
     module.validate_environment("tier2", distributions)
-
-
-@pytest.mark.parametrize(
-    "override",
-    ["litellm>=1.101.3", "litellm==1.101.*", "other==1", "litellm==1.101.3\nother==1", "litellm[proxy]==1.101.3"],
-)
-def test_compatibility_policy_rejects_broad_overrides(tmp_path, monkeypatch, override):
-    module = installer()
-    (tmp_path / "llm-overrides.in").write_text(override)
-    monkeypatch.setattr(module, "LOCKS", tmp_path)
-    with pytest.raises(RuntimeError, match="override"):
-        module.validate_environment("tier2", policy_distributions(module))
 
 
 def test_lock_refresh_checks_all_profiles_without_upgrading_or_writing(tmp_path, monkeypatch):
@@ -350,7 +326,7 @@ def test_lock_refresh_checks_all_profiles_without_upgrading_or_writing(tmp_path,
         assert argv[argv.index("--only-binary") + 1] == ":all:"
         assert argv[argv.index("--python-version") + 1] == "3.12"
         assert argv[-2:] == ["-o", f"tools/evaluator-locks/{extra}.txt"]
-        assert ("--overrides" in argv) == (extra != "security")
+        assert "--overrides" not in argv
         assert kwargs["cwd"] != ROOT
         assert "HTTPS_PROXY" not in kwargs["env"] and "UV_OVERRIDE" not in kwargs["env"]
         assert kwargs["check"] is True

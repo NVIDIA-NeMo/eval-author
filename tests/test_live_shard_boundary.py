@@ -550,9 +550,9 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from importlib.metadata import distribution
 import json
-assert distribution('skillevaluator').version == '0.7.0'
-assert distribution('harbor').version == '0.24.0'
-assert json.loads(distribution('skillevaluator').read_text('direct_url.json'))['vcs_info']['commit_id']=='3fd2cf57e4a2af01f282e001f7515b6e76f18ec7'
+assert distribution('skillevaluator').version == '1.5.0'
+assert distribution('harbor').version == '0.27.0'
+assert json.loads(distribution('skillevaluator').read_text('direct_url.json'))['vcs_info']['commit_id']=='29deb79c358789b415f474922db81139fb5b1f3e'
 from skillevaluator.tier3.harbor.runner import _run_bounded_harbor_process
 root=Path(sys.argv[1])
 pool=ThreadPoolExecutor(max_workers=1)
