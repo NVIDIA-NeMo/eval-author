@@ -219,17 +219,39 @@ CODE_PROVENANCE_READING_GUIDE = (
 CODE_PROVENANCE_DEFINITIONS_HEADING = "Code provenance terms"
 
 
+def _code_span(value: str) -> str:
+    """Wrap *value* in a CommonMark code span that cannot be broken by embedded backticks."""
+    cleaned = " ".join(value.splitlines())
+    longest = 0
+    run = 0
+    for ch in cleaned:
+        if ch == "`":
+            run += 1
+            if run > longest:
+                longest = run
+        else:
+            run = 0
+    fence = "`" * (longest + 1)
+    if (
+        cleaned.startswith("`")
+        or cleaned.endswith("`")
+        or (cleaned.startswith(" ") and cleaned.endswith(" ") and cleaned.strip())
+    ):
+        return f"{fence} {cleaned} {fence}"
+    return f"{fence}{cleaned}{fence}"
+
+
 def code_provenance_definitions(config: dict) -> dict[str, str]:
     """Return Code provenance term definitions reflecting the bound report's probe config."""
     min_chars = int(config["min_line_chars"])
     raw_keys = config["arg_keys"]
     if len(raw_keys) <= 4:
-        keys_text = ", ".join(f"`{key}`" for key in raw_keys)
+        keys_text = ", ".join(_code_span(key) for key in raw_keys)
     else:
-        keys_text = ", ".join(f"`{key}`" for key in raw_keys[:4]) + ", and the other configured keys"
+        keys_text = ", ".join(_code_span(key) for key in raw_keys[:4]) + ", and the other configured keys"
     raw_tools = config.get("tools")
     if isinstance(raw_tools, list) and raw_tools:
-        tool_scope = "matching tool call (" + ", ".join(f"`{tool}`" for tool in raw_tools) + ")"
+        tool_scope = "matching tool call (" + ", ".join(_code_span(tool) for tool in raw_tools) + ")"
     else:
         tool_scope = "tool call"
     return {

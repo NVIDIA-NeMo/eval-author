@@ -820,18 +820,66 @@ def bind_code_provenance(
         else:
             _collect_referenced_ids(section_value, used_ids, referenced_ids)
 
+    protected_paths: set[Path] = set()
+    measurement_id = inputs.get("measurement")
+    if isinstance(measurement_id, str) and measurement_id in by_id:
+        meas_row = by_id[measurement_id]
+        if isinstance(meas_row.get("path"), str):
+            try:
+                meas_path = local(resolved_repo, meas_row["path"])
+                agg = decode(read_bytes(meas_path))
+                agg_binding = agg.get("binding") or {}
+                agg_artifacts = agg_binding.get("artifacts", {})
+
+                def _resolve_meas(original: str, base: Path = meas_path.parent, amap: dict = agg_artifacts) -> Path:
+                    cand = (base / amap[original]) if original in amap else Path(original)
+                    if not cand.is_absolute():
+                        cand = resolved_repo / cand
+                    return cand.resolve()
+
+                if isinstance(agg.get("audit"), dict) and isinstance(agg["audit"].get("path"), str):
+                    protected_paths.add(_resolve_meas(agg["audit"]["path"]))
+                for entry in agg_binding.get("inputs", []):
+                    if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+                        continue
+                    cov_file = _resolve_meas(entry["path"])
+                    protected_paths.add(cov_file)
+                    if cov_file.is_file() and not cov_file.is_symlink():
+                        payload = decode(read_bytes(cov_file))
+                        p_artifacts = (payload.get("binding") or {}).get("artifacts", {})
+                        subj = payload.get("subject") or {}
+                        if isinstance(subj.get("trace"), str):
+                            protected_paths.add(_resolve_meas(subj["trace"], cov_file.parent, p_artifacts))
+                            protected_paths.add(_resolve_meas(subj["trace"], meas_path.parent, agg_artifacts))
+                        for judgment in (payload.get("binding") or {}).get("judgments", []):
+                            if isinstance(judgment, dict) and isinstance(judgment.get("path"), str):
+                                protected_paths.add(_resolve_meas(judgment["path"], cov_file.parent, p_artifacts))
+                                protected_paths.add(_resolve_meas(judgment["path"], meas_path.parent, agg_artifacts))
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+
+    def _is_protected_path(row_path: Any) -> bool:
+        if not isinstance(row_path, str):
+            return False
+        try:
+            return (resolved_repo / row_path).resolve() in protected_paths
+        except OSError:
+            return False
+
     required_paths = {rel for rel, _, _ in required}
-    if inputs.get("code_provenance") is not None:
-        # Drop orphaned rows created by a previous provenance bind when nothing else cites them.
+    prev_prov_id = inputs.get("code_provenance")
+    if prev_prov_id is not None:
+        # Drop orphaned rows owned by a previous provenance bind when nothing else cites them by ID or path.
         sources = [
             row
             for row in sources
             if not (
                 isinstance(row, dict)
                 and isinstance(row.get("id"), str)
-                and row["id"].startswith("S_CP_")
+                and (row["id"].startswith("S_CP_") or row["id"] == prev_prov_id)
                 and row["id"] not in referenced_ids
                 and row.get("path") not in required_paths
+                and not _is_protected_path(row.get("path"))
             )
         ]
         by_path = {row["path"]: row for row in sources if isinstance(row, dict) and "path" in row}
@@ -858,7 +906,7 @@ def bind_code_provenance(
                 existing["kind"] = "code_provenance"
                 existing["sha256"] = digest
             elif existing.get("sha256") != digest:
-                if existing["id"] in referenced_ids:
+                if existing["id"] in referenced_ids or checked in protected_paths:
                     raise ValueError(
                         f"Source {existing['id']} ({rel}) changed on disk and is cited elsewhere in "
                         "report-content.json. Review the change and update its digest before rebinding "

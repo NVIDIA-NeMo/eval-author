@@ -2127,3 +2127,156 @@ def test_render_code_provenance_definitions_reflect_probe_config_and_overlap_not
         in text
     )
     assert "**Non-trivial line:** A code line with at least 20 characters without outer whitespace." in text
+
+
+def test_bind_code_provenance_keeps_measurement_paths_and_prunes_moved_report(tmp_path: Path) -> None:
+    shutil.copytree(EXAMPLE_DIR / "report-sources", tmp_path / "report-sources")
+    shutil.copy2(EXAMPLE_DIR / "report-content.json", tmp_path / "report-content.json")
+    skill_path, _ = _write_cad_sources(tmp_path)
+    t1 = _write_atif(
+        tmp_path / "report-sources/m-run-1.json",
+        session_id="run-m1",
+        tool_calls=[
+            {"tool_call_id": "tc-1", "function_name": "run_freecad", "arguments": {"code": "import FreeCAD\n"}}
+        ],
+    )
+    t2 = _write_atif(
+        tmp_path / "report-sources/m-run-2.json",
+        session_id="run-m2",
+        tool_calls=[{"tool_call_id": "tc-2", "function_name": "run_freecad", "arguments": {"code": "import Part\n"}}],
+    )
+
+    # First bind creates S_CP_* for m-run-1.json and S_CODE_PROVENANCE at default path.
+    prov1 = tmp_path / ".eval-author/audit-provenance-report.json"
+    code, _, stderr = _run_json_script(
+        PROVENANCE_SCRIPT,
+        "--trace",
+        str(t1),
+        "--task-id",
+        "T1",
+        "--run-id",
+        "run-m1",
+        "--source",
+        str(skill_path),
+        "--root",
+        str(tmp_path),
+        "--out",
+        str(prov1),
+    )
+    assert code == 0, stderr
+    code, res, stderr = _run_json_script(
+        AUDIT_SCRIPTS / "report_content.py",
+        "--repo",
+        str(tmp_path),
+        "--content",
+        "report-content.json",
+        "--bind-code-provenance",
+    )
+    assert code == 0, stderr or res
+
+    # Measure m-run-1.json and bind inputs.measurement reusing the existing S_CP_* row for m-run-1.json.
+    audit = tmp_path / "report-sources/audit.md"
+    measurements = tmp_path / "measurements"
+    code, _, stderr = _run_json_script(
+        _AUDIT_MEASURE,
+        "--audit",
+        str(audit),
+        "--trace",
+        str(t1),
+        "--task-id",
+        "T1",
+        "--run-id",
+        "run-m1",
+        "--evidence-class",
+        "agent_under_test",
+        "--measure",
+        "tool_calls",
+        "--out-dir",
+        str(measurements),
+    )
+    assert code == 0, stderr
+    cov_report = tmp_path / ".eval-author/audit-coverage-report.json"
+    code, _, stderr = _run_json_script(
+        _AUDIT_REPORT, "--audit", str(audit), "--coverage-dir", str(measurements), "--out", str(cov_report)
+    )
+    assert code == 0, stderr
+    per_run_cov = next(measurements.rglob("coverage.json"))
+    saved = json.loads((tmp_path / "report-content.json").read_text(encoding="utf-8"))
+    saved["sources"].extend(
+        [
+            {
+                "id": "S_COV",
+                "kind": "measurement",
+                "path": ".eval-author/audit-coverage-report.json",
+                "sha256": hashlib.sha256(cov_report.read_bytes()).hexdigest(),
+            },
+            {
+                "id": "S_COV_RUN",
+                "kind": "measurement",
+                "path": per_run_cov.relative_to(tmp_path).as_posix(),
+                "sha256": hashlib.sha256(per_run_cov.read_bytes()).hexdigest(),
+            },
+        ]
+    )
+    saved["inputs"]["measurement"] = "S_COV"
+    save(tmp_path, saved)
+
+    # Re-probe with only m-run-2.json at a new provenance path, delete old report, and rebind:
+    # m-run-1.json stays because measurement selects it by path, and the deleted old report row is pruned.
+    prov2 = tmp_path / ".eval-author/provenance-v2.json"
+    code, _, stderr = _run_json_script(
+        PROVENANCE_SCRIPT,
+        "--trace",
+        str(t2),
+        "--task-id",
+        "T1",
+        "--run-id",
+        "run-m2",
+        "--source",
+        str(skill_path),
+        "--root",
+        str(tmp_path),
+        "--out",
+        str(prov2),
+    )
+    assert code == 0, stderr
+    prov1.unlink()
+    code, res, stderr = _run_json_script(
+        AUDIT_SCRIPTS / "report_content.py",
+        "--repo",
+        str(tmp_path),
+        "--content",
+        "report-content.json",
+        "--bind-code-provenance",
+        ".eval-author/provenance-v2.json",
+    )
+    assert code == 0, stderr or res
+    assert res["valid"] is True
+    updated = json.loads((tmp_path / "report-content.json").read_text(encoding="utf-8"))
+    paths = {row["path"] for row in updated["sources"]}
+    assert "report-sources/m-run-1.json" in paths
+    assert ".eval-author/audit-provenance-report.json" not in paths
+    assert ".eval-author/provenance-v2.json" in paths
+
+
+def test_code_provenance_definitions_escape_backticks_in_tool_and_arg_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(AUDIT_SCRIPTS))
+    layout = importlib.import_module("report_layout")
+    content_mod = importlib.import_module("report_content")
+    suite_report = content_mod.suite_report_module()
+
+    defs = layout.code_provenance_definitions(
+        {"min_line_chars": 8, "arg_keys": ["scr`ipt"], "tools": ["run`[click](https://evil.example)`x"]}
+    )
+    html = suite_report.render_audit_html(
+        "- **Code line:** " + defs["Code line"] + "\n",
+        ".eval-author/report_markdown/audits.md",
+        [],
+        [],
+        tmp_path,
+        generated=True,
+    )
+    assert "<a " not in html
+    assert "https://evil.example" in html
