@@ -486,8 +486,10 @@ security metric N/A.
 Context guard diagnostics read `results[].work_limit`, keeping `check_name` and
 only observed, bounded integer metadata: `chunk_count`, `effective_chunk_limit`,
 `pair_count`, `vector_dimension`, `scalar_work`, and `limit` for scalar-work
-rejection, or `actual` and `limit` for chunk-count rejection. Missing or invalid
-values are omitted, not estimated; raw provider and source metadata is excluded.
+rejection, or `actual` and `limit` for chunk-count rejection. Other `work_limit`
+check names (such as LLM-review or plugin limits) appear with `check_name` only
+and no metadata. Missing or invalid values are omitted, not estimated; raw
+provider and source metadata is excluded.
 
 Public diagnostics contain bounded counters and fixed failure categories, not
 raw logs. `observed_signature: bun_node_epipe` means the retained output matched

@@ -43,17 +43,6 @@ GUARD_METADATA_BOUNDS = {
 }
 
 
-def _bounded_guard_metadata(check_name, source):
-    if not isinstance(check_name, str) or not isinstance(source, dict):
-        return {}
-    bounds = GUARD_METADATA_BOUNDS.get(check_name, {})
-    return {
-        field: source[field]
-        for field, (minimum, maximum) in bounds.items()
-        if type(source.get(field)) is int and minimum <= source[field] <= maximum
-    }
-
-
 def redact(text):
     # Redact before truncating: a boundary must not expose half a credential.
     for name, value in os.environ.items():
@@ -96,7 +85,11 @@ def diagnostics(report, target):
                     check_name = child.get("check_name")
                     if isinstance(check_name, str) and check_name:
                         selected = {"check_name": check_name}
-                        safe = _bounded_guard_metadata(check_name, child)
+                        safe = {
+                            field: child[field]
+                            for field, (minimum, maximum) in GUARD_METADATA_BOUNDS.get(check_name, {}).items()
+                            if type(child.get(field)) is int and minimum <= child[field] <= maximum
+                        }
                         if safe:
                             selected["metadata"] = safe
                         entries.append(f"{path}.work_limit: {json.dumps(selected, ensure_ascii=True)}")
