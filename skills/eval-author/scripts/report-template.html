@@ -7,16 +7,21 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NeMo Eval Author Report</title>
 <style>
-:root{font:15px/1.55 system-ui,sans-serif;color:#203029;background:#f2f3f0;color-scheme:light}
-*{box-sizing:border-box}body{margin:0;background:linear-gradient(225deg,rgb(239,247,223),#f2f3f0 65%) no-repeat;background-size:100% 340px}
-header,main{max-width:1360px;margin:auto;padding:28px}header{display:flex;align-items:center;justify-content:space-between;gap:24px;padding-bottom:8px}
-h1{font-size:30px;margin:0}h2{font-size:23px;margin:28px 0 14px}p{margin:8px 0}.muted{color:#65736b}header p{margin-bottom:0}
-nav{display:flex;gap:18px;flex-shrink:0}button,input,select{font:inherit}button,a{touch-action:manipulation}button{cursor:pointer}
-[role=tab]{border:0;border-bottom:2px solid transparent;background:transparent;padding:10px 5px;white-space:nowrap;color:#65736b}
-[role=tab][aria-selected=true]{color:#355300;border-color:#76b900;background:rgb(239,247,223)}:focus-visible{outline:2px solid #76b900;outline-offset:3px}
-[hidden]{display:none!important}.section-header{display:flex;align-items:center;justify-content:space-between;gap:20px}.section-header h2{margin:0}.task-path{font-family:ui-monospace,monospace}
-input,select{padding:10px;border:1px solid #cdd5cb;border-radius:5px;background:white;max-width:100%}#search{width:320px}
-.card{background:white;border:1px solid #dce1d8;border-radius:8px;padding:20px}.table-card{padding:0;overflow-x:auto;margin-top:14px}
+:root{font:13px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:#151714;background:#fafaf9;color-scheme:light}
+*{box-sizing:border-box}body{margin:0;height:100vh;display:grid;grid-template:48px minmax(0,1fr)/56px minmax(0,1fr)}
+header{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding-right:16px;border-bottom:1px solid #e6e7e3;background:white;min-width:0}
+.brand{flex:none;width:56px;align-self:stretch;display:grid;place-items:center;border-right:1px solid #e6e7e3;margin-right:6px}.logo{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,transparent 50%,rgba(0,0,0,.18) 50%),#76b900}
+h1{font-size:13px;font-weight:600;margin:0;white-space:nowrap}h2{font-size:20px;font-weight:600;letter-spacing:-.01em;margin:0 0 12px}p{margin:8px 0}.muted{color:#6f746d}header p{margin:0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#report-source{margin-left:auto;flex:none}
+nav{position:relative;z-index:6;display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 0;border-right:1px solid #e6e7e3;background:white}button,input,select{font:inherit}button,a{touch-action:manipulation}button{cursor:pointer}
+main{min-width:0;overflow:auto;padding:24px 28px 64px}main>*{max-width:1440px;margin-inline:auto}
+[role=tab]{position:relative;display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:8px;background:none;padding:0;color:#6f746d}[role=tab] svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+[role=tab]:hover{background:#f2f3ef;color:#151714}[role=tab][aria-selected=true]{background:#151714;color:white}#tab-settings{margin-top:auto}:focus-visible{outline:2px solid #4a7a00;outline-offset:2px}
+.tab-tip{position:absolute;left:46px;top:50%;transform:translateY(-50%);padding:4px 8px;border-radius:6px;background:#151714;color:white;font-size:12px;white-space:nowrap;pointer-events:none;visibility:hidden;opacity:0;transition:opacity .12s}[role=tab]:hover .tab-tip,[role=tab]:focus-visible .tab-tip{visibility:visible;opacity:1}
+[hidden]{display:none!important}.task-path{font-family:ui-monospace,monospace}
+input,select{padding:10px;border:1px solid #c9ccc4;border-radius:8px;background:white;max-width:100%}
+.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 12px}.segmented{display:inline-flex;flex-wrap:wrap;gap:2px;padding:3px;border:1px solid #e6e7e3;border-radius:8px;background:#f2f3ef}.segmented button{border:1px solid transparent;border-radius:6px;background:none;padding:3px 10px;color:#4b504a;font-size:12px}.segmented button:hover{color:#151714}.segmented button[aria-pressed=true]{background:white;border-color:#d6d8d2;color:#151714;font-weight:500}
+.search{display:flex;align-items:center;gap:8px;color:#6f746d}.search svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}#search{width:220px;height:30px;padding:0 10px}
+.card{background:white;border:1px solid #e6e7e3;border-radius:10px;padding:20px}.table-card{padding:0;overflow-x:auto;margin-top:14px}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;border-bottom:1px solid #e4e7df;padding:16px 12px;overflow-wrap:anywhere}
 th{font-size:12px;color:#65736b;background:#fafbf8}tr:last-child td{border-bottom:0}.case-table{min-width:960px;table-layout:fixed;font-size:13px}
 .case-table td:nth-child(3),.case-table td:nth-child(4){white-space:pre-line}
@@ -24,7 +29,13 @@ th{font-size:12px;color:#65736b;background:#fafbf8}tr:last-child td{border-botto
 .badge{display:inline-block;padding:2px 10px;border-radius:999px;border:1px solid;font-size:12px;font-weight:650;line-height:1.6;cursor:default}.badge:focus-visible{outline:2px solid #4b7400;outline-offset:2px}.badge-draft{background:#eceeeb;color:#4f5b54;border-color:#c9cfc9}.badge-accepted{background:#e4f3c8;color:#2f5500;border-color:#a9d45a}.badge-unknown{background:#fff3d6;color:#7a4a0c;border-color:#e3b765}.readiness-note{position:fixed;z-index:5;top:0;left:0;width:240px;max-width:calc(100vw - 24px);margin:0;padding:8px 10px;border-radius:6px;background:#203029;color:white;font-size:12px;line-height:1.5;box-shadow:0 4px 14px rgba(0,0,0,.18);visibility:hidden;opacity:0;transition:opacity .12s}.task-readiness:hover .readiness-note,.badge:focus+.readiness-note{visibility:visible;opacity:1}
 .small{font-size:12px}.grader-kind{font-weight:650}.case-name{font-weight:650;font-family:ui-monospace,monospace}.text-link{font:inherit;color:#4b7400;text-decoration:underline;text-underline-offset:3px;border:0;background:none;padding:0;text-align:left;overflow-wrap:anywhere}
 .run-table{min-width:760px}.run-table th:first-child{width:22%}.run-table th:nth-child(2){width:40%}.run-date{white-space:pre-line;font-size:13px}.run-table td:nth-child(n+3),.run-table th:nth-child(n+3){text-align:center;vertical-align:middle}.run-table td{padding:24px 12px}.run-table tbody tr{cursor:pointer}.run-table tbody tr:hover{background:#f6f9ef}
-.result-table{min-width:640px}.result-table td:nth-child(n+3),.result-table th:nth-child(n+3){text-align:center}.run-heading{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap;margin:12px 0 4px}.run-heading h2{margin:0}
+.grid-card{padding:14px 18px 10px}.run-grid{width:auto;min-width:0;border-collapse:separate;border-spacing:5px}.run-grid th,.run-grid td{border:0;background:none;padding:4px 8px;vertical-align:middle}.run-grid td:nth-child(n+3),.run-grid th:nth-child(n+3){text-align:left}.run-grid th,.run-grid th:nth-child(n+3){vertical-align:bottom;white-space:nowrap}.run-grid th.task-end{min-width:100px}.run-grid td:first-child{min-width:130px}.run-grid td:nth-child(2){min-width:220px}.run-grid td:nth-child(3){min-width:160px;max-width:220px}.run-grid .score{margin:0;width:160px}
+.run-grid th.task-col{position:relative;height:190px;width:56px;min-width:56px;padding:0}.task-col span{position:absolute;left:28px;bottom:6px;transform-origin:left bottom;transform:rotate(-55deg);white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis;font-weight:400}.task-col.selected span{color:#203029;font-weight:650}.run-grid td.task-cell{padding:0}
+.score-box{display:grid;place-items:center;width:56px;height:34px;border:0;border-radius:4px;background:#eceeeb;color:#4f5b54;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}.score-extra{font-size:11px;line-height:1.3;color:#6f746d;margin-left:8px}.task-cell{position:relative}.task-cell .score-extra{position:absolute;left:0;right:0;top:calc(50% + 20px);margin:0;text-align:center}.score-box.scaled{color:#0b1a05}.score-box.outside{background:transparent;color:#44403c;box-shadow:inset 0 0 0 1.5px #dc2626}button.score-box:hover,.task-cell.selected .score-box{outline:2px solid #203029;outline-offset:1px}.score-box.small{display:inline-grid;width:auto;min-width:44px;height:24px;padding:0 8px}
+.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0}.summary .card{padding:16px 18px}.summary strong{display:block;font-size:20px;overflow-wrap:anywhere}.summary span{font-size:12px;color:#65736b}
+.run-tasks{margin-top:16px}.result-table{min-width:560px}.result-table th,.result-table>tbody>tr:not(.task-detail)>td:nth-child(n+2),.trial-table td:nth-child(n+3){white-space:nowrap}.result-table>tbody>tr>td:first-child{width:50%}.result-table>tbody>tr:not(.task-detail){cursor:pointer}.result-table>tbody>tr:not(.task-detail):hover,.result-table tr.selected>td{background:#f6f9ef}.task-detail>td{padding:14px 18px 18px;background:#fbfcf8;box-shadow:inset 3px 0 0 #76b900}.task-detail p{margin:0 0 8px}.trial-table{margin-top:12px;font-size:13px}.trial-table th,.trial-table td{padding:8px 10px;background:none}.trial-table .score-extra{display:block;margin:4px 0 0}.attempt-scores{display:flex;gap:12px}
+
+.run-heading{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap;margin:12px 0 4px}.run-heading h2{margin:0}
 .score{width:240px;max-width:100%;margin:auto}.score-track{height:6px;border-radius:3px;outline:1px solid #d2d7cf;background:transparent;overflow:hidden}.score-fill{display:block;height:100%;background:#76b900}
 .score-label{display:block;margin-top:8px;font-size:13px}.score-unavailable{font-size:13px;color:#65736b}.run-path{display:block;margin-top:6px;font:12px/1.5 ui-monospace,monospace;color:#65736b}.legacy-trials{margin-top:28px}.legacy-trials summary{cursor:pointer;font-weight:600}.status{display:block;margin-top:6px;font-size:12px;color:#65736b}.notice{padding:12px 16px;border-left:3px solid #ffb020;margin-bottom:16px;background:#fff3d6}
 .settings-row{display:flex;gap:16px;align-items:end;flex-wrap:wrap}.settings-row label{display:block;font-size:13px;font-weight:600;margin-bottom:6px}.settings-row>div{flex:1;min-width:220px}.settings-row input,.settings-row select{width:100%}.settings-row select{margin-top:8px}.action{padding:10px 16px;border:1px solid #bccbbf;border-radius:5px;background:rgb(239,247,223)}#settings-status:empty{display:none}
@@ -35,23 +46,24 @@ dialog{width:min(680px,94vw);max-height:85vh;border:1px solid #bccbbf;border-rad
 .badge-proposed{background:#edf1fa;color:#354f7c;border-color:#bccbe3}
 #readme-preview{width:min(960px,94vw)}#readme-path{overflow-wrap:anywhere}#readme-frame{display:block;width:100%;height:65vh;border:0;background:white}
 #audit-body a,.agent-md a{color:#4b7400;text-underline-offset:3px}.panel-intro{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin:0 0 12px}.panel-intro p{margin:0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.agent-md{flex:none;font-size:13px;white-space:nowrap}
-.status-summary{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin:10px 0 0;font-size:13px}.status-summary .badge{margin-right:6px}
 tr.highlight td{background:#f6fbe9;transition:background .6s}tr.highlight td:first-child{box-shadow:inset 3px 0 #76b900}
 #audit-body{padding:8px 28px 24px;font-size:14px}#audit-body h1{font-size:24px;margin:18px 0 8px}#audit-body h2{font-size:20px;margin:30px 0 10px;padding-top:6px;border-top:1px solid #e4e7df}#audit-body h3{font-size:16px;margin:22px 0 8px}#audit-body h4{font-size:15px;margin:18px 0 6px}
 #audit-body table{display:block;overflow-x:auto;font-size:13px;margin:10px 0}#audit-body th,#audit-body td{padding:10px 12px;border:1px solid #e4e7df;min-width:120px}#audit-body code{font-family:ui-monospace,monospace;font-size:.92em;background:#f4f6f1;padding:1px 4px;border-radius:3px}
 #audit-body .audit-provenance-task{border-top:1px solid #e4e7df;padding:8px 0}#audit-body .audit-provenance-task summary{font-weight:650;cursor:pointer}
 #audit-body h1:target,#audit-body h2:target,#audit-body h3:target,#audit-body h4:target{background:#f6fbe9}
-@media(max-width:1100px){header{flex-wrap:wrap}nav{width:100%;flex-wrap:wrap;gap:12px}}@media(max-width:650px){header,main{padding:18px}h1{font-size:26px}.section-header{align-items:stretch;flex-direction:column}#search{width:100%}}
-@media print{nav,#search,#settings,dialog{display:none!important}[role=tabpanel]{display:block!important}body{background:white}}
+@media(max-width:650px){main{padding:16px}header p{display:none}#search{width:100%}.search{flex:1}}
+@media print{nav,#search,#settings,dialog{display:none!important}[role=tabpanel]{display:block!important}body{display:block;height:auto;background:white}main{overflow:visible}}
 </style>
 </head>
 <body>
-<header><div><h1>NeMo Eval Author Report</h1><p class="muted">Eval suite documentation, run results, test case directory, and audit coverage.</p></div>
-<nav role="tablist" aria-label="Evaluation report"><button role="tab" id="tab-cases" aria-controls="cases" aria-selected="true" tabindex="0">Tasks</button><button role="tab" id="tab-runs" aria-controls="runs" aria-selected="false" tabindex="-1">Runs</button><button role="tab" id="tab-audit" aria-controls="audit" aria-selected="false" tabindex="-1">Audit</button><button role="tab" id="tab-settings" aria-controls="settings" aria-selected="false" tabindex="-1">Settings</button></nav></header>
+<header><span class="brand"><span class="logo" aria-hidden="true"></span></span><h1>NeMo Eval Author Report</h1><p class="muted">Eval suite documentation, run results, test case directory, and audit coverage.</p><p id="report-source" class="muted"></p></header>
+<nav role="tablist" aria-label="Evaluation report" aria-orientation="vertical"><button role="tab" id="tab-cases" aria-controls="cases" aria-label="Tasks" aria-selected="true" tabindex="0"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5l1.5 1.5L6.5 4M2.5 12l1.5 1.5L6.5 11M9.5 5.5h6M9.5 12.5h6"/></svg><span class="tab-tip" aria-hidden="true">Tasks</span></button><button role="tab" id="tab-runs" aria-controls="runs" aria-label="Runs" aria-selected="false" tabindex="-1"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5.5 3.5v11l9-5.5z"/></svg><span class="tab-tip" aria-hidden="true">Runs</span></button><button role="tab" id="tab-audit" aria-controls="audit" aria-label="Audit" aria-selected="false" tabindex="-1"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2l6 2v4.5c0 3.5-2.4 6.2-6 7.5-3.6-1.3-6-4-6-7.5V4z"/><path d="M6.5 9l2 2 3.2-3.8"/></svg><span class="tab-tip" aria-hidden="true">Audit</span></button><button role="tab" id="tab-settings" aria-controls="settings" aria-label="Settings" aria-selected="false" tabindex="-1"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5.5h6M13.5 5.5h2M2.5 12.5h2M9.5 12.5h6"/><circle cx="11" cy="5.5" r="2"/><circle cx="7" cy="12.5" r="2"/></svg><span class="tab-tip" aria-hidden="true">Settings</span></button></nav>
 <main><div id="warnings" role="status"><!--REPORT_WARNINGS--></div><p id="copy-status" class="visually-hidden" role="status"></p>
-<section id="cases" role="tabpanel" aria-labelledby="tab-cases"><div class="section-header"><h2>Tasks</h2><input id="search" type="search" aria-label="Search tasks" placeholder="Search tasks…"></div><div class="panel-intro"><p class="muted">Every task in the suite, grouped by status, with its behavior and verifier.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/tasks.md">tasks.md</a></span></div><div id="case-tables"></div><p id="no-cases" class="empty muted" hidden>No tasks match.</p></section>
-<section id="runs" role="tabpanel" aria-labelledby="tab-runs" hidden><div id="run-list"><h2>Runs</h2><div class="panel-intro"><p class="muted">One row per evaluation job. Rewards combine the scored trials within that job. Select a row to see each task's trial scores.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/runs.md">runs.md</a></span></div>
-<div class="card table-card"><table class="run-table"><thead><tr><th>Date / time</th><th>Job</th><th>Reward</th><th>Actions</th></tr></thead><tbody id="run-rows"></tbody></table></div><p id="no-runs" class="empty muted" hidden>No recorded evaluation jobs.</p>
+<section id="cases" role="tabpanel" aria-labelledby="tab-cases"><h2>Tasks</h2><div class="panel-intro"><p class="muted">Every task in the suite with its status, behavior, and verifier.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/tasks.md">tasks.md</a></span></div>
+<div class="toolbar"><div id="status-filter" class="segmented" role="group" aria-label="Task status"></div><label class="search"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="6" cy="6" r="4.2"/><path d="M9.2 9.2l3.3 3.3"/></svg><input id="search" type="search" aria-label="Search tasks" placeholder="Search tasks"></label></div>
+<div id="case-tables"></div><p id="no-cases" class="empty muted" hidden>No tasks match.</p></section>
+<section id="runs" role="tabpanel" aria-labelledby="tab-runs" hidden><div id="run-list"><h2>Runs</h2><div class="panel-intro"><p class="muted">One row per evaluation job, newest first, with a result for each task. Select a row or a cell to see the attempts.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/runs.md">runs.md</a></span></div>
+<div id="job-grid"></div><p id="no-runs" class="empty muted" hidden>No recorded evaluation jobs.</p>
 <details id="legacy-trials" class="legacy-trials" hidden><summary id="legacy-summary">Individual attempts</summary><p class="muted">Standalone trials are not evaluation jobs.</p><div class="card table-card"><table class="run-table"><thead><tr><th>Date / time</th><th>Trial</th><th>Reward</th><th>Actions</th></tr></thead><tbody id="legacy-rows"></tbody></table></div></details></div><div id="run-detail" hidden></div></section>
 <section id="audit" role="tabpanel" aria-labelledby="tab-audit" hidden><h2>Audit</h2><div class="panel-intro"><p class="muted">The latest audit coverage report. Task names open their rows in Tasks, and run evidence opens Runs.</p><span class="agent-md muted">Agent markdown: <a id="audit-md" href="report_markdown/audits.md">audits.md</a></span></div><div id="audit-notices"></div><div id="audit-body" class="card" hidden></div><p id="no-audit" class="empty muted" hidden>No audit has been recorded for this suite yet. Ask Eval Author to audit your evals; the report appears here and in report_markdown/audits.md.</p></section>
 <section id="settings" role="tabpanel" aria-labelledby="tab-settings" hidden><h2>Harbor viewer settings</h2><form id="settings-form" class="card"><div class="settings-row"><div><label for="jobs-url">Jobs viewer URL</label><input id="jobs-url" type="url" required></div><div><label for="tasks-url">Task viewer URL</label><input id="tasks-url" type="url" required></div><button type="submit" class="action">Save settings</button></div><p id="settings-status" class="muted" role="status"></p></form></section>
@@ -71,15 +83,19 @@ function reveal(target){if(!target)return;target.scrollIntoView({block:'center'}
 // Deep links from the Audit tab: #task:<id>, #run:<path>, and #audit-<heading>. #results:<path> is a run's page.
 function fromURL(){
   const hash=location.hash;let key='';try{key=decodeURIComponent(hash.slice(hash.indexOf(':')+1));}catch(_){}
-  if(hash.startsWith('#task:')){activate(byId('tab-cases'),false,false);if(byId('search').value){byId('search').value='';drawCases();}reveal([...document.querySelectorAll('#case-tables tr[data-task]')].find(row=>row.dataset.task===key));return;}
+  if(hash.startsWith('#task:')){activate(byId('tab-cases'),false,false);if(byId('search').value||statusFilter!=='all'){byId('search').value='';statusFilter='all';drawCases();}reveal([...document.querySelectorAll('#case-tables tr[data-task]')].find(row=>row.dataset.task===key));return;}
   showRun(null);
-  if(hash.startsWith('#results:')){activate(byId('tab-runs'),false,false);showRun([...data.runs,...data.standalone_trials].find(run=>run.path===key));return;}
+  if(hash.startsWith('#results:')){
+    // #results:<path>&task=<column> also opens that task's attempts; both parts are percent-encoded.
+    const [path,task]=hash.slice(9).split('&task=').map(part=>{try{return decodeURIComponent(part);}catch(_){return '';}});
+    activate(byId('tab-runs'),false,false);showRun([...data.runs,...data.standalone_trials].find(run=>run.path===path),task);return;
+  }
   if(hash.startsWith('#run:')){activate(byId('tab-runs'),false,false);const row=[...document.querySelectorAll('#runs tr[data-path]')].find(item=>item.dataset.path===key);if(row&&row.closest('details'))row.closest('details').open=true;reveal(row);return;}
   if(hash.startsWith('#audit-')){activate(byId('tab-audit'),false,false);let id=hash.slice(1);try{id=decodeURIComponent(id);}catch(_){}reveal(document.getElementById(id));return;}
   activate(tabs.find(t=>'#'+t.getAttribute('aria-controls')===hash)||tabs[0],false,false);
 }
 addEventListener('hashchange',fromURL);
-tabs.forEach((tab,index)=>{tab.addEventListener('click',()=>{showRun(null);activate(tab);});tab.addEventListener('keydown',event=>{const choices={ArrowRight:(index+1)%tabs.length,ArrowLeft:(index+tabs.length-1)%tabs.length,Home:0,End:tabs.length-1};if(event.key in choices){event.preventDefault();activate(tabs[choices[event.key]],true);}});});
+tabs.forEach((tab,index)=>{tab.addEventListener('click',()=>{showRun(null);activate(tab);});tab.addEventListener('keydown',event=>{const next=(index+1)%tabs.length,previous=(index+tabs.length-1)%tabs.length;const choices={ArrowDown:next,ArrowRight:next,ArrowUp:previous,ArrowLeft:previous,Home:0,End:tabs.length-1};if(event.key in choices){event.preventDefault();activate(tabs[choices[event.key]],true);}});});
 const parent=path=>path.includes('/')?path.slice(0,path.lastIndexOf('/')):'.';
 const displayTaskPath=path=>path.replace(/^\.eval-author\//,'');
 const settingsKey='eval-author.report.viewers:'+location.pathname;
@@ -205,16 +221,29 @@ function copyPathAction(task){
     reset=setTimeout(()=>{button.textContent=label;},1500);
   });return button;
 }
+// The status the task list is filtered to.
+let statusFilter='all';
+const taskStatus=task=>task.readiness in data.readiness_labels?task.readiness:'unknown';
+function drawStatusFilter(){
+  const filter=byId('status-filter');filter.replaceChildren();
+  const counts={proposed:0,draft:0,accepted:0,unknown:0};for(const task of data.tasks)counts[taskStatus(task)]++;
+  const choices=[['all','All','Every task in the suite.',data.tasks.length]];
+  // Unknown appears only when a task has no recorded status.
+  for(const key of ['proposed','draft','accepted','unknown'])if(key!=='unknown'||counts.unknown)choices.push([key,...data.readiness_labels[key],counts[key]]);
+  for(const [key,label,meaning,count] of choices){
+    const button=element('button',label+' '+count);button.type='button';button.title=meaning;button.dataset.status=key;
+    button.setAttribute('aria-pressed',String(key===statusFilter));
+    button.addEventListener('click',()=>{statusFilter=key;drawCases();});
+    filter.append(button);
+  }
+}
 function drawCases(){
   const container=byId('case-tables');container.replaceChildren();
   const statuses=data.readiness_labels;
-  const counts={proposed:0,draft:0,accepted:0,unknown:0};for(const task of data.tasks)counts[task.readiness in counts?task.readiness:'unknown']++;
-  const summary=element('div',undefined,'status-summary');summary.setAttribute('aria-label','Task status summary');
-  for(const [key,[label,meaning]] of Object.entries(statuses)){const item=element('span');item.title=meaning;item.append(element('strong',label,'badge badge-'+key),element('span',String(counts[key])));summary.append(item);}
-  container.append(summary);
+  drawStatusFilter();
   if(data.plan_counts)container.append(element('p','Saved plan: '+['proposed','authored','validated','executed'].map(key=>data.plan_counts[key]+' '+key).join(' · ')+'.','muted plan-counts'));
   const query=byId('search').value.toLowerCase();
-  const tasks=data.tasks.filter(t=>[t.display_id,t.plan_task_id,t.title,t.name,t.path,t.behavior,t.expected_outcome,t.grading_kind,t.grading_summary,t.grading_rule,t.proposed_grading,t.readiness].filter(Boolean).join(' ').toLowerCase().includes(query));
+  const tasks=data.tasks.filter(t=>(statusFilter==='all'||taskStatus(t)===statusFilter)&&[t.display_id,t.plan_task_id,t.title,t.name,t.path,t.behavior,t.expected_outcome,t.grading_kind,t.grading_summary,t.grading_rule,t.proposed_grading,t.readiness].filter(Boolean).join(' ').toLowerCase().includes(query));
   byId('no-cases').hidden=tasks.length>0;
   if(!tasks.length)return;
   const card=element('div',undefined,'card table-card');
@@ -231,7 +260,7 @@ function drawCases(){
     if(task.status==='unverified')name.append(element('span','Inventory unverified','status'));
     if(task.path)name.append(element('p',displayTaskPath(task.path),'small muted task-path'));name.title=task.issues.join('\n');
     const readiness=element('td',undefined,'task-readiness');
-    const state=task.readiness in statuses?task.readiness:'unknown';
+    const state=taskStatus(task);
     const badge=element('strong',statuses[state][0],'badge badge-'+state);
     const note=element('p',task.readiness_reason||'No task acceptance has been recorded.','readiness-note');
     note.id='readiness-note-'+row.dataset.task.replace(/[^A-Za-z0-9_-]/g,'-');note.setAttribute('role','tooltip');
@@ -259,14 +288,10 @@ function drawCases(){
   }
   table.append(body);card.append(table);container.append(card);
 }
-function runRow(run){
-  const row=element('tr');row.dataset.path=run.path;row.dataset.kind=run.kind;
-  // The whole row opens the run page; its buttons keep their own actions.
-  row.addEventListener('click',event=>{if(!event.target.closest('button,a'))openRun(run);});
+function runCells(run,name){
   const date=element('td',undefined,'run-date');
   if(run.date){const time=element('time',run.date.replace('T','\n'));time.dateTime=run.date;date.append(time);}else date.textContent='Date not recorded';
-  const name=element('td');name.append(viewerAction(run.name,'jobs',run.viewer_root,run.route,run.status!=='unverified',run),element('span',run.path,'run-path'));
-  name.append(element('span',runLabels(run),'status'));name.title=run.issues.join('\n');
+  const job=element('td');job.append(name,element('span',run.path,'run-path'),element('span',runLabels(run),'status'));job.title=run.issues.join('\n');
   const score=element('td');
   if(run.reward_sum!==null&&run.score_min!==null&&run.score_max!==null&&run.status!=='unverified'){
     const chart=element('div',undefined,'score');const track=element('div',undefined,'score-track');
@@ -276,9 +301,16 @@ function runRow(run){
     const fill=element('span',undefined,'score-fill');fill.style.width=(100*(run.reward_sum-run.score_min)/(run.score_max-run.score_min))+'%';
     track.append(fill);chart.append(track,element('span',run.score_label,'score-label'));score.append(chart);
   }else score.append(element('span',run.status==='unverified'?'Inventory unverified':run.score_label,'score-unavailable'));
+  return [date,job,score];
+}
+const harborAction=(run,label)=>viewerAction(label,'jobs',run.viewer_root,run.route,run.status!=='unverified',run);
+function runRow(run){
+  const row=element('tr');row.dataset.path=run.path;row.dataset.kind=run.kind;
+  // The whole row opens the run page; its buttons keep their own actions.
+  row.addEventListener('click',event=>{if(!event.target.closest('button,a'))openRun(run);});
   const results=element('button','Task results','text-link');results.type='button';results.addEventListener('click',()=>openRun(run));
-  const action=element('td');action.append(results,element('br'),viewerAction('Harbor viewer','jobs',run.viewer_root,run.route,run.status!=='unverified',run));
-  row.append(date,name,score,action);return row;
+  const action=element('td');action.append(results,element('br'),harborAction(run,'Harbor viewer'));
+  row.append(...runCells(run,harborAction(run,run.name)),action);return row;
 }
 function runLabels(run){
   const labels=[run.role==='unknown'?'Role not documented':run.role,run.status,run.completed+' completed'];
@@ -288,7 +320,7 @@ function runLabels(run){
   if(run.passed!==null)labels.push(run.passed+'/'+run.scored+' passed',run.failed+' failed');
   return labels.join(' · ');
 }
-function openRun(run){location.hash='#results:'+encodeURIComponent(run.path);}
+function openRun(run,task){location.hash='#results:'+encodeURIComponent(run.path)+(task?'&task='+encodeURIComponent(task):'');}
 function attemptScore(attempt,key){
   if(attempt.execution==='error')return 'error';
   if(attempt.invalid_reason!==null)return 'invalid';
@@ -303,50 +335,190 @@ function taskResults(run){
   for(const attempt of attempts){
     const name=attempt.task_name||attempt.task_path||'Task not recorded',source=[attempt.task_path,(attempt.task_checksum||'').slice(0,12)].filter(Boolean).join(' ');
     const key=JSON.stringify([name,attempt.task_path,attempt.task_checksum]);
-    if(!tasks.has(key)){tasks.set(key,{name,source,attempts:[]});shared.set(name,(shared.get(name)||0)+1);}
+    if(!tasks.has(key)){tasks.set(key,{name,source,path:attempt.task_path,attempts:[]});shared.set(name,(shared.get(name)||0)+1);}
     tasks.get(key).attempts.push(attempt);
   }
-  return [...tasks.values()].map(task=>[shared.get(task.name)>1&&task.source?task.name+' ('+task.source+')':task.name,task.attempts]).sort((a,b)=>a[0].localeCompare(b[0]));
+  return [...tasks.values()].map(task=>({...task,label:shared.get(task.name)>1&&task.source?task.name+' ('+task.source+')':task.name})).sort((a,b)=>a.label.localeCompare(b.label));
 }
-function showRun(run){
+// A grid column is one task across jobs. The suite's own task supplies its title when the job names its path.
+const taskColumn=row=>row.path||row.name;
+const suiteTask=row=>row.path?data.tasks.find(task=>task.path===row.path):undefined;
+function taskTitle(row){const task=suiteTask(row);return task?task.display_id||task.title||task.name:row.label;}
+const scoreStops=[[0,[196,64,20]],[.25,[214,104,18]],[.4,[218,160,14]],[.55,[208,206,16]],[.7,[148,204,48]],[.85,[86,186,80]],[1,[14,168,28]]];
+function scoreColor(level){
+  for(let i=1;i<scoreStops.length;i++){
+    const [end,to]=scoreStops[i],[start,from]=scoreStops[i-1];
+    if(level<=end)return 'rgb('+from.map((value,k)=>Math.round(value+(to[k]-value)*(level-start)/(end-start))).join(',')+')';
+  }
+  return 'rgb(14,168,28)';
+}
+// A task's result in one job. Attempts count as passed only under the job's documented pass rule;
+// without one the cell shows the mean reward, colored only when the reward range is documented.
+// As in the job's own score, only scored attempts are counted; errors and other unscored attempts are named beside it.
+function taskScore(run,attempts){
+  if(run.status==='unverified')return {text:'—',level:null,note:'Inventory unverified'};
+  const rule=data.metadata.runs[run.path]||{},key=run.reward_key;
+  const values=attempts.filter(attempt=>!Number.isNaN(Number(attemptScore(attempt,key)))).map(attempt=>attempt.rewards[key]);
+  const states=attempts.map(attempt=>attemptScore(attempt,key)),count=state=>states.filter(value=>value===state).length;
+  const errors=count('error'),invalid=count('invalid'),unscored=attempts.length-values.length-errors-invalid;
+  const extra=[errors&&errors+(errors===1?' error':' errors'),invalid&&invalid+' invalid',unscored&&unscored+' not scored'].filter(Boolean),rest=extra.length?'; '+extra.join(', '):'';
+  if(!values.length)return {text:'—',level:null,extra,note:'No scored attempts'+rest};
+  if(rule.pass_value!==undefined&&run.passed!==null){
+    const passed=values.filter(value=>value===rule.pass_value).length;
+    return {text:passed+'/'+values.length,level:passed/values.length,order:passed/values.length,passed,scored:values.length,extra,note:passed+' of '+values.length+' scored attempts passed'+rest};
+  }
+  // A documented pass rule is not applied when the run's own score is unavailable.
+  const why=rule.pass_value===undefined?'; pass rule not documented':'; pass count unavailable for this run';
+  const mean=values.reduce((a,b)=>a+b,0)/values.length,low=rule.reward_min,high=rule.reward_max;
+  const ranged=low!==undefined&&high!==undefined&&high>low,text=String(Number(mean.toPrecision(3)));
+  // A reward outside the documented range contradicts the scale, so the cell is flagged, not placed on it.
+  // Its tooltip names the kind of problem; the task's attempts on the run page carry the full account.
+  if(ranged&&values.some(value=>value<low||value>high))return {text,order:mean,level:null,outside:true,extra,note:'Reward outside the documented range',issue:'This job documents '+key+' from '+low+' to '+high+', but '+values.filter(value=>value<low||value>high).length+' of '+values.length+' scored attempts recorded a value outside it. The mean '+text+' is shown without a color because it cannot be placed on that scale.'};
+  return {text,order:mean,level:ranged?Math.min(1,Math.max(0,(mean-low)/(high-low))):null,extra,note:'Mean '+key+' of '+values.length+' scored attempts'+rest+why};
+}
+// Errors and other unscored attempts sit under the result, outside its colored box.
+function scoreExtra(score){return score.extra&&score.extra.length?[element('span',score.extra.join(', '),'score-extra')]:[];}
+function scoreBox(score,tag,small){
+  const box=element(tag,score.text,'score-box'+(score.level===null?'':' scaled')+(score.outside?' outside':'')+(small?' small':''));
+  if(score.level!==null)box.style.background=scoreColor(score.level);
+  box.title=score.note;if(tag==='button')box.type='button';
+  return box;
+}
+// One row per job and one column per task: the same task lines up across jobs.
+function runGrid(runs,selected){
+  const columns=new Map(),cells=new Map();
+  for(const run of runs){
+    const row=new Map();cells.set(run,row);
+    for(const task of taskResults(run)){
+      const key=taskColumn(task);
+      if(!columns.has(key))columns.set(key,taskTitle(task));
+      row.set(key,[...(row.get(key)||[]),...task.attempts]);
+    }
+  }
+  const order=[...columns].sort((a,b)=>a[1].localeCompare(b[1]));
+  const card=element('div',undefined,'card table-card grid-card'),table=element('table',undefined,'run-table run-grid'),head=element('tr'),body=element('tbody');
+  for(const label of ['Date / time','Job','Reward'])head.append(element('th',label));
+  for(const [key,title] of order){const cell=element('th',undefined,'task-col'+(key===selected?' selected':''));const label=element('span',title);label.title=title;cell.append(label);head.append(cell);}
+  // Room for the last slanted label.
+  head.append(element('th',undefined,'task-end'));
+  for(const run of runs){
+    const row=element('tr');row.dataset.path=run.path;row.dataset.kind=run.kind;
+    // The whole row opens the run page; a cell opens that task's attempts.
+    row.addEventListener('click',event=>{if(!event.target.closest('button,a'))openRun(run);});
+    const name=element('button',run.name,'text-link case-name');name.type='button';name.addEventListener('click',()=>openRun(run));
+    row.append(...runCells(run,name));
+    for(const [key,title] of order){
+      const cell=element('td',undefined,'task-cell'+(key===selected?' selected':'')),attempts=cells.get(run).get(key);
+      if(attempts){const score=taskScore(run,attempts),box=scoreBox(score,'button');box.dataset.task=key;box.setAttribute('aria-label',title+': '+box.title);box.addEventListener('click',()=>openRun(run,key));cell.append(box,...scoreExtra(score));}
+      row.append(cell);
+    }
+    body.append(row);
+  }
+  const top=element('thead');top.append(head);table.append(top,body);card.append(table);return card;
+}
+const duration=seconds=>seconds<90?Math.round(seconds)+'s':Math.round(seconds/60)+' min';
+const recorded=(attempts,field)=>attempts.filter(attempt=>attempt[field]!==undefined).map(attempt=>attempt[field]);
+const total=values=>values.reduce((a,b)=>a+b,0);
+function summaryCard(value,label){const card=element('div',undefined,'card');card.append(element('strong',value),element('span',label));return card;}
+function runSummary(run,rows){
+  const summary=element('div',undefined,'summary');
+  const scores=rows.map(row=>taskScore(run,row.attempts));
+  if(run.passed!==null){
+    summary.append(summaryCard(run.passed+'/'+run.scored,'scored attempts passed'));
+    const all=scores.filter(score=>score.scored&&score.passed===score.scored).length,none=scores.filter(score=>score.passed===0).length;
+    summary.append(summaryCard(all+'/'+rows.length,'tasks passed on every scored attempt; '+none+' failed on every scored attempt'));
+  }else summary.append(summaryCard(String(rows.length),(rows.length===1?'task attempted; ':'tasks attempted; ')+((data.metadata.runs[run.path]||{}).pass_value===undefined?'pass rule not documented':'pass count unavailable for this run')));
+  const models=[...new Set(recorded(run.attempts,'model'))];
+  if(models.length)summary.append(summaryCard(models.join(', '),'agent model'));
+  if(run.user_model)summary.append(summaryCard(run.user_model,'model playing the customer'));
+  const times=recorded(run.attempts,'agent_seconds');
+  if(times.length)summary.append(summaryCard(duration(total(times)/times.length),'mean agent time per attempt'));
+  const tokens=[...recorded(run.attempts,'input_tokens'),...recorded(run.attempts,'output_tokens')],costs=recorded(run.attempts,'cost_usd');
+  if(costs.length)summary.append(summaryCard('$'+total(costs).toFixed(2),'recorded cost of '+costs.length+' attempts'+(tokens.length?' · '+total(tokens).toLocaleString('en-US')+' tokens':'')));
+  else if(tokens.length)summary.append(summaryCard(total(tokens).toLocaleString('en-US'),'tokens in and out; no cost recorded'));
+  return summary;
+}
+function trialScore(run,attempt){
+  const score=attemptScore(attempt,run.reward_key);
+  // A score opens that trial in Harbor's viewer when the run has a viewer route.
+  return run.kind==='job'&&run.route&&attempt.route?viewerAction(score,'jobs',run.viewer_root,run.route+'/'+attempt.route,true,attempt):element('span',score);
+}
+// A selected task's attempts open under its row: any warning, what the task tests, then one row per trial.
+// The row above already names the task.
+function taskDetail(run,row,score,columns){
+  const line=element('tr',undefined,'task-detail'),cell=element('td'),task=suiteTask(row),key=run.reward_key,rule=data.metadata.runs[run.path]||{},unverified=run.status==='unverified';
+  cell.colSpan=columns;line.append(cell);
+  if(score.issue)cell.append(element('p',score.issue,'notice'));
+  if(task){
+    if(task.behavior)cell.append(element('p',task.behavior));
+    if(task.grading_summary)cell.append(element('p',task.grading_summary,'small muted'));
+    const open=element('a','Open task','text-link');open.href='#task:'+encodeURIComponent(task.id);cell.append(open);
+  }
+  const low=rule.reward_min,high=rule.reward_max,ranged=low!==undefined&&high!==undefined&&high>low;
+  const tokens=attempt=>recorded([attempt],'input_tokens').concat(recorded([attempt],'output_tokens'));
+  // Usage columns appear only when some attempt of this task records them.
+  const optional=[['Tokens',attempt=>tokens(attempt).length?total(tokens(attempt)).toLocaleString('en-US'):null],['Cost',attempt=>attempt.cost_usd!==undefined?'$'+attempt.cost_usd.toFixed(4):null],['Model',attempt=>attempt.model||null]].filter(([,value])=>!unverified&&row.attempts.some(attempt=>value(attempt)!==null));
+  const table=element('table',undefined,'trial-table'),head=element('tr'),body=element('tbody');
+  for(const label of ['Attempt','Result','Started','Agent time',...optional.map(([label])=>label),'Actions'])head.append(element('th',label));
+  row.attempts.forEach((attempt,index)=>{
+    const item=element('tr'),name=element('td'),result=element('td'),actions=element('td'),value=attemptScore(attempt,key);
+    name.append(element('div','Attempt '+(index+1),'case-name'),element('span',attempt.path,'run-path'));
+    // Retained records of an unverified run keep their place but show no score, usage, or viewer link.
+    if(unverified){item.append(name,element('td','Inventory unverified'),element('td','—'),element('td','—'),actions);body.append(item);return;}
+    const scored=!Number.isNaN(Number(value)),passes=scored&&rule.pass_value!==undefined&&run.passed!==null?attempt.rewards[key]===rule.pass_value:null;
+    const outside=scored&&passes===null&&ranged&&(attempt.rewards[key]<low||attempt.rewards[key]>high);
+    result.append(scoreBox({text:passes===null?value:passes?'Pass':'Fail',level:passes===null?null:Number(passes),outside,note:outside?'Reward outside the documented range':scored?key+' '+value:value},'span',true));
+    if(attempt.invalid_reason!==null)result.append(element('span','Invalid: '+attempt.invalid_reason,'score-extra'));
+    item.append(name,result,element('td',attempt.started_at?attempt.started_at.replace('T',' '):'—'),element('td',attempt.agent_seconds!==undefined?duration(attempt.agent_seconds):'—'));
+    for(const [,read] of optional)item.append(element('td',read(attempt)===null?'—':read(attempt)));
+    if(run.kind==='job'&&run.route&&attempt.route)actions.append(viewerAction('Open in Harbor viewer','jobs',run.viewer_root,run.route+'/'+attempt.route,true,attempt));
+    item.append(actions);body.append(item);
+  });
+  const top=element('thead');top.append(head);table.append(top,body);cell.append(table);
+  return line;
+}
+function showRun(run,selected){
   const page=byId('run-detail');byId('run-list').hidden=Boolean(run);page.hidden=!run;page.replaceChildren();
   if(!run)return;
   // Retained scores of a run the latest scan could not verify are not shown as results.
   const unverified=run.status==='unverified';
   const back=element('button','← All runs','text-link');back.type='button';back.addEventListener('click',()=>{location.hash='#runs';});
   const heading=element('div',undefined,'run-heading');
-  heading.append(element('h2',run.name),viewerAction('Harbor viewer','jobs',run.viewer_root,run.route,run.status!=='unverified',run));
+  heading.append(element('h2',run.name),harborAction(run,'Harbor viewer'));
   page.append(back,heading,element('span',run.path,'run-path'),element('p',[run.date?run.date.replace('T',' '):'Date not recorded',runLabels(run),unverified?'Inventory unverified':run.score_label].join(' · '),'muted'));
   for(const issue of run.issues)page.append(element('p',issue,'notice'));
   const rows=taskResults(run);
   if(!rows.length){page.append(element('p','No trials were retained for this run.','empty muted'));return;}
-  const trials=Math.max(...rows.map(row=>row[1].length));
-  const card=element('div',undefined,'card table-card'),table=element('table',undefined,'result-table'),head=element('tr'),body=element('tbody');
-  for(const label of ['Task','Interaction',...Array.from({length:trials},(_,index)=>'Trial '+(index+1)),'Mean'])head.append(element('th',label));
-  for(const [name,attempts] of rows){
-    const row=element('tr');row.dataset.task=name;
-    const kinds=[...new Set(attempts.map(attempt=>attempt.interaction_type).filter(Boolean))];
-    row.append(element('td',name,'case-name'),element('td',kinds.length===1?data.interaction_labels[kinds[0]]:'Not recorded'));
-    const values=[];
-    for(let index=0;index<trials;index++){
-      const cell=element('td'),attempt=attempts[index];
-      if(attempt){
-        const score=unverified?'Inventory unverified':attemptScore(attempt,run.reward_key);
-        if(!Number.isNaN(Number(score)))values.push(Number(score));
-        // A score opens that trial in Harbor's viewer when the run has a viewer route.
-        if(run.kind==='job'&&run.route&&attempt.route&&!unverified)cell.append(viewerAction(score,'jobs',run.viewer_root,run.route+'/'+attempt.route,true,attempt));
-        else cell.textContent=score;
-      }
-      row.append(cell);
-    }
-    row.append(element('td',values.length?String(Number((values.reduce((a,b)=>a+b,0)/values.length).toPrecision(3))):'—'));
-    body.append(row);
+  if(!unverified)page.append(runSummary(run,rows));
+  page.append(runGrid([run],selected));
+  // Lowest result first; tasks without a result keep their name order after them.
+  const scored=rows.map(row=>({row,score:taskScore(run,row.attempts)})).sort((a,b)=>(a.score.order===undefined)-(b.score.order===undefined)||(a.score.order||0)-(b.score.order||0));
+  const card=element('div',undefined,'card table-card run-tasks'),table=element('table',undefined,'result-table'),head=element('tr'),body=element('tbody'),labels=['Task','Interaction','Result','Attempts','Agent time'];
+  for(const label of labels)head.append(element('th',label));
+  let chosen=null;
+  for(const {row,score} of scored){
+    const line=element('tr'),column=taskColumn(row);line.dataset.task=row.label;
+    if(column===selected&&!chosen){chosen=row;line.className='selected';}
+    line.addEventListener('click',event=>{if(!event.target.closest('button,a'))openRun(run,column===selected?undefined:column);});
+    const kinds=[...new Set(row.attempts.map(attempt=>attempt.interaction_type).filter(Boolean))];
+    const name=element('td');name.append(element('div',taskTitle(row),'case-name'));
+    if(taskTitle(row)!==row.label)name.append(element('span',row.label,'run-path'));
+    const result=element('td');result.append(scoreBox(score,'span',true),...scoreExtra(score));
+    const attempts=element('td'),list=element('div',undefined,'attempt-scores');
+    for(const attempt of row.attempts)list.append(unverified?element('span','Inventory unverified'):trialScore(run,attempt));
+    attempts.append(list);
+    const times=recorded(row.attempts,'agent_seconds');
+    line.append(name,element('td',kinds.length===1?data.interaction_labels[kinds[0]]:'Not recorded'),result,attempts,element('td',times.length&&!unverified?duration(total(times)/times.length):'—'));
+    body.append(line);
+    if(chosen===row)body.append(taskDetail(run,row,score,labels.length));
   }
   const top=element('thead');top.append(head);table.append(top,body);card.append(table);page.append(card);
 }
+// Every job shares one grid in the report's run order, however many tasks it attempted.
 function drawRuns(){
-  const body=byId('run-rows');body.replaceChildren();byId('no-runs').hidden=data.runs.length>0;
-  for(const run of data.runs)body.append(runRow(run));
+  byId('no-runs').hidden=data.runs.length>0;
+  byId('job-grid').replaceChildren();
+  if(data.runs.length)byId('job-grid').append(runGrid(data.runs));
   const legacy=byId('legacy-rows');legacy.replaceChildren();byId('legacy-trials').hidden=data.standalone_trials.length===0;
   byId('legacy-summary').textContent='Individual attempts ('+data.standalone_trials.length+')';
   for(const trial of data.standalone_trials)legacy.append(runRow(trial));
@@ -356,6 +528,7 @@ function drawAudit(){
   const notices=byId('audit-notices');notices.replaceChildren();
   if(!audit)return;
   const auditMd=byId('audit-md'),auditPath=audit.path.replace(/^\.eval-author\//,'');auditMd.textContent=auditPath.split('/').pop();auditMd.href=auditPath.split('/').map(encodeURIComponent).join('/');
+  byId('report-source').textContent=[audit.title,audit.date].filter(Boolean).join(' · ');
   if(audit.legacy_location)notices.append(element('p','This audit was saved before audit reports moved to report_markdown/audits.md. The next audit writes it there.','notice'));
   if(audit.edited)notices.append(element('p','The audit Markdown was edited after it was generated. This tab shows the edited file; ask Eval Author to regenerate it from the audit content.','notice'));
   if(!audit.generated)notices.append(element('p','This audit report was written by hand rather than generated, so its links and coverage tables may not follow the current format.','notice'));
