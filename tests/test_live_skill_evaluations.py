@@ -1365,15 +1365,13 @@ def test_context_guard_metadata_survives_collection(
             assert argv[:2] == ["skillevaluator", "context-optimization-check"]
         data = tier2()
         row = data["results"][0]
-        row.update(status="failed", passed=False)
+        row.update(status="failed", passed=False, incomplete_scans=["context-deduplication"], findings=[])
         row["summary"].update(errors=1, critical_count=1)
-        row["findings"] = [
-            {
-                "check_name": "scalar_comparison_limit",
-                "severity": "critical",
-                "metadata": {**metadata, "provider_payload": "DO-NOT-EXPORT"},
-            }
-        ]
+        row["work_limit"] = {
+            "check_name": "scalar_comparison_limit",
+            **metadata,
+            "provider_payload": "DO-NOT-EXPORT",
+        }
         path = Path(argv[-1]) / "result.json"
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps(data))
@@ -1419,11 +1417,25 @@ def test_ci_runs_native_context_policy_regressions_without_models():
     [
         (
             "scalar_comparison_limit",
-            {"pair_count": 0, "vector_dimension": 65536, "scalar_work": 0, "limit": 1},
-            {"pair_count": 0, "vector_dimension": 65536, "scalar_work": 0, "limit": 1},
+            {
+                "chunk_count": 725,
+                "effective_chunk_limit": 724,
+                "pair_count": 0,
+                "vector_dimension": 65536,
+                "scalar_work": 0,
+                "limit": 1,
+            },
+            {
+                "chunk_count": 725,
+                "effective_chunk_limit": 724,
+                "pair_count": 0,
+                "vector_dimension": 65536,
+                "scalar_work": 0,
+                "limit": 1,
+            },
         ),
-        ("chunk_count_limit", {"actual": 513, "limit": 512, "source": "PRIVATE"}, {"actual": 513, "limit": 512}),
-        ("chunk_count_limit", {"actual": 661, "limit": 660, "source": "PRIVATE"}, {"actual": 661, "limit": 660}),
+        ("chunk_count_limit", {"actual": 513, "limit": 512, "file_path": "PRIVATE"}, {"actual": 513, "limit": 512}),
+        ("chunk_count_limit", {"actual": 1025, "limit": 1024, "file_path": "PRIVATE"}, {"actual": 1025, "limit": 1024}),
         ("chunk_count_limit", {"actual": 65537, "limit": 1025}, {}),
         ("scalar_comparison_limit", {"vector_dimension": 0, "limit": 0}, {}),
         ("scalar_comparison_limit", {"vector_dimension": 2048, "scalar_work": "PRIVATE"}, {"vector_dimension": 2048}),
@@ -1432,27 +1444,41 @@ def test_ci_runs_native_context_policy_regressions_without_models():
             {"pair_count": 523776, "scalar_work": 523776 * 65536, "limit": 536346624},
             {"pair_count": 523776, "scalar_work": 523776 * 65536, "limit": 536346624},
         ),
-        ("duplicate", {"pair_count": 1, "limit": 1}, {}),
-        ("scalar_comparison_limit", None, {}),
-        ("scalar_comparison_limit", [1, 2], {}),
+        ("duplicate", {"pair_count": 1, "limit": 1}, None),
+        ("scalar_comparison_limit", None, None),
+        ("scalar_comparison_limit", [1, 2], None),
         (
             "scalar_comparison_limit",
-            {"pair_count": 523777, "vector_dimension": 65537, "scalar_work": 523776 * 65536 + 1, "limit": 536346625},
+            {
+                "chunk_count": 1025,
+                "effective_chunk_limit": 1025,
+                "pair_count": 523777,
+                "vector_dimension": 65537,
+                "scalar_work": 523776 * 65536 + 1,
+                "limit": 536346625,
+            },
             {},
         ),
     ],
 )
 def test_diagnostics_only_export_observed_bounded_guard_metadata(live, check, metadata, expected):
-    text = live.diagnostics({"results": [{"findings": [{"check_name": check, "metadata": metadata}]}]}, None)
-    finding = json.loads(text.split(": ", 1)[1])
-    assert finding == {"check_name": check, **({"metadata": expected} if expected else {})}
+    work_limit = {"check_name": check, **metadata} if isinstance(metadata, dict) else metadata
+    text = live.diagnostics({"results": [{"work_limit": work_limit}]}, None)
+    if expected is None:
+        assert text == ""
+    else:
+        entry = json.loads(text.split(": ", 1)[1])
+        assert entry == {"check_name": check, **({"metadata": expected} if expected else {})}
 
 
 @pytest.mark.parametrize("value", [True, False, -1, 1.5, "2048", {"secret": 1}, [1], None])
 def test_diagnostics_reject_non_integer_or_negative_guard_metadata(live, value):
-    metadata = dict.fromkeys(("pair_count", "vector_dimension", "scalar_work", "limit", "actual"), value)
+    metadata = dict.fromkeys(
+        ("chunk_count", "effective_chunk_limit", "pair_count", "vector_dimension", "scalar_work", "limit", "actual"),
+        value,
+    )
     for check in ("scalar_comparison_limit", "chunk_count_limit"):
-        text = live.diagnostics({"results": [{"findings": [{"check_name": check, "metadata": metadata}]}]}, None)
+        text = live.diagnostics({"results": [{"work_limit": {"check_name": check, **metadata}}]}, None)
         assert json.loads(text.split(": ", 1)[1]) == {"check_name": check}
 
 

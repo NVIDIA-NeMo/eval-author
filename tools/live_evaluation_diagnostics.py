@@ -31,6 +31,8 @@ FIELDS = {
 MAX_CONTEXT_PAIRS = CONTEXT_CHUNK_LIMIT * (CONTEXT_CHUNK_LIMIT - 1) // 2
 GUARD_METADATA_BOUNDS = {
     "scalar_comparison_limit": {
+        "chunk_count": (0, CONTEXT_CHUNK_LIMIT),
+        "effective_chunk_limit": (0, CONTEXT_CHUNK_LIMIT),
         "pair_count": (0, MAX_CONTEXT_PAIRS),
         "vector_dimension": (1, 65536),
         "scalar_work": (0, MAX_CONTEXT_PAIRS * 65536),
@@ -39,6 +41,17 @@ GUARD_METADATA_BOUNDS = {
     # 65,536 is a diagnostic sanity cap, not a supported chunk count; omit larger actuals.
     "chunk_count_limit": {"actual": (0, 65536), "limit": (1, CONTEXT_CHUNK_LIMIT)},
 }
+
+
+def _bounded_guard_metadata(check_name, source):
+    if not isinstance(check_name, str) or not isinstance(source, dict):
+        return {}
+    bounds = GUARD_METADATA_BOUNDS.get(check_name, {})
+    return {
+        field: source[field]
+        for field, (minimum, maximum) in bounds.items()
+        if type(source.get(field)) is int and minimum <= source[field] <= maximum
+    }
 
 
 def redact(text):
@@ -79,20 +92,21 @@ def diagnostics(report, target):
                     entries.append(f"{path}.{key}: {json.dumps(child, ensure_ascii=True)}")
                 elif key in ("execution_status", "expected_attempts", "scored_attempts"):
                     entries.append(f"{path}.{key}: {json.dumps(child, ensure_ascii=True)}")
+                elif key == "work_limit" and isinstance(child, dict):
+                    check_name = child.get("check_name")
+                    if isinstance(check_name, str) and check_name in GUARD_METADATA_BOUNDS:
+                        selected = {"check_name": check_name}
+                        safe = _bounded_guard_metadata(check_name, child)
+                        if safe:
+                            selected["metadata"] = safe
+                        entries.append(f"{path}.work_limit: {json.dumps(selected, ensure_ascii=True)}")
                 elif key == "findings" and isinstance(child, list):
                     for finding in child[:20]:
                         if isinstance(finding, dict):
                             selected = {k: v for k, v in finding.items() if k in FIELDS}
-                            bounds = GUARD_METADATA_BOUNDS.get(str(finding.get("check_name")), {})
-                            metadata = finding.get("metadata")
-                            if isinstance(metadata, dict):
-                                safe = {
-                                    field: metadata[field]
-                                    for field, (minimum, maximum) in bounds.items()
-                                    if type(metadata.get(field)) is int and minimum <= metadata[field] <= maximum
-                                }
-                                if safe:
-                                    selected["metadata"] = safe
+                            safe = _bounded_guard_metadata(finding.get("check_name"), finding.get("metadata"))
+                            if safe:
+                                selected["metadata"] = safe
                             entries.append(f"{path}.finding: {json.dumps(selected, ensure_ascii=True)}")
                 elif key in ("agents", "conditions", "results") or path != "report":
                     walk(child, f"{path}.{key}", depth + 1)

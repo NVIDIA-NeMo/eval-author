@@ -1340,6 +1340,7 @@ def verify_contract():
     functions = {
         "harbor.agents.installed.base": [
             "BaseInstalledAgent.setup",
+            "BaseInstalledAgent.ensure_system_dependencies",
             "BaseInstalledAgent._exec",
             "BaseInstalledAgent.exec_as_root",
             "BaseInstalledAgent.exec_as_agent",
@@ -1431,8 +1432,10 @@ def activate(manifest_path):
         self._ea_patched_ready = None
         validate(self, environment)
         # Keep native system dependencies; the standalone Bun CLI needs no NVM bootstrap.
+        # Call BaseInstalledAgent directly because SkillEvaluatorOpenCode strips nodejs/npm
+        # on glibc images expecting Harbor's NVM bootstrap to supply Node later.
         if prepared_check is None:
-            await self.ensure_system_dependencies(environment, SYSTEM_DEPENDENCIES)
+            await BaseInstalledAgent.ensure_system_dependencies(self, environment, SYSTEM_DEPENDENCIES)
         else:
             await prepared_check(self, environment)
         validate(self, environment)
