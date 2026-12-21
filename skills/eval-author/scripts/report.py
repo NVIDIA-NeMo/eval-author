@@ -1651,7 +1651,7 @@ def render_audit_html(
                     elif in_body and inner.type == "tr_open":
                         body_rows += 1
                     end += 1
-                if first_header == "Run" and body_rows > 10 and end < len(tokens):
+                if first_header in {"Trial", "Run"} and body_rows > 10 and end < len(tokens):
                     collapse_spans.append((index, end, body_rows))
         elif token.type == "table_close":
             provenance_table = False
@@ -1672,7 +1672,7 @@ def render_audit_html(
             "code_provenance_details_open",
             lambda _self, toks, idx, _opts, _env: (
                 f'<details class="code-provenance-runs">'
-                f"<summary>Per-run code provenance ({toks[idx].meta['rows']} runs)</summary>\n"
+                f"<summary>Per-trial code provenance ({toks[idx].meta['rows']} trials)</summary>\n"
             ),
         )
         renderer.add_render_rule(

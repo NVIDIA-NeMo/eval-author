@@ -861,21 +861,21 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
     if model.code_provenance is not None:
         prov_summary = model.code_provenance["summary"]
         trace_count = prov_summary["trace_count"]
-        run_word = "run" if trace_count == 1 else "runs"
+        trial_word = "trial" if trace_count == 1 else "trials"
         non_trivial_total = prov_summary["non_trivial_lines"]
         matched_total = prov_summary["matched_lines"]
         share_total = prov_summary["copied_line_share"]
         by_source_entries = prov_summary["by_source"]
         if non_trivial_total == 0 or share_total is None:
-            headline = layout.COPY["code_provenance_headline_no_code"].format(runs=trace_count, run_word=run_word)
+            headline = layout.COPY["code_provenance_headline_no_code"].format(trials=trace_count, trial_word=trial_word)
         elif matched_total == 0 or not by_source_entries:
             headline = layout.COPY["code_provenance_headline_no_matches"].format(
-                runs=trace_count, run_word=run_word, non_trivial=non_trivial_total
+                trials=trace_count, trial_word=trial_word, non_trivial=non_trivial_total
             )
         else:
             headline = layout.COPY["code_provenance_headline"].format(
-                runs=trace_count,
-                run_word=run_word,
+                trials=trace_count,
+                trial_word=trial_word,
                 matched=matched_total,
                 non_trivial=non_trivial_total,
                 share=share_total,

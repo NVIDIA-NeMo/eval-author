@@ -50,8 +50,8 @@ TABLES = {
     "tasks": ("Task", "Behavior", "Capabilities and tools", "Findings"),
     "provenance": ("Criterion", "Score", "Evidence strength", "Evidence and next action"),
     "coverage": ("Functionality", "Intended check and required evidence", "Tasks", "Run evidence"),
-    "code_provenance_by_source": ("Declared source", "Copied lines", "Copied-line share", "Runs with matches"),
-    "code_provenance": ("Run", "Task", "Non-trivial lines", "Copied verbatim", "Longest block", "Matched sources"),
+    "code_provenance_by_source": ("Declared source", "Copied lines", "Copied-line share", "Trials with matches"),
+    "code_provenance": ("Trial", "Task", "Non-trivial lines", "Copied verbatim", "Longest block", "Matched sources"),
     "recommendations": ("Priority", "Finding / Advisory", "Affected coverage", "Description"),
     "history": ("", "Current audit", "Previous audit", "Change"),
 }
@@ -148,14 +148,14 @@ COPY = {
     ),
     "code_provenance_heading": "Code provenance",
     "code_provenance_headline": (
-        "Across {runs} {run_word}, {matched:,} of {non_trivial:,} non-trivial code lines ({share:.0%}) "
+        "Across {trials} {trial_word}, {matched:,} of {non_trivial:,} non-trivial code lines ({share:.0%}) "
         "match declared agent sources. Most matches come from {top_source}."
     ),
     "code_provenance_headline_no_matches": (
-        "Across {runs} {run_word}, 0 of {non_trivial:,} non-trivial code lines (0%) match declared agent sources."
+        "Across {trials} {trial_word}, 0 of {non_trivial:,} non-trivial code lines (0%) match declared agent sources."
     ),
     "code_provenance_headline_no_code": (
-        "Across {runs} {run_word}, no non-trivial code lines appeared in the scanned tool-call arguments."
+        "Across {trials} {trial_word}, no non-trivial code lines appeared in the scanned tool-call arguments."
     ),
     "code_provenance_reading_guide_heading": "How to read this",
     "code_provenance_definitions_link": "See [Code provenance terms](#code-provenance-terms) in Definitions for each term.",
@@ -164,7 +164,7 @@ COPY = {
         "A line found in several declared sources counts once for each source, "
         "so rows can add up to more than the headline total."
     ),
-    "code_provenance_per_run_heading": "Per run",
+    "code_provenance_per_run_heading": "Per trial",
     "code_provenance_no_matches": "None",
     "catalog": (
         "The catalog lists inspected runnable tasks, their intended behavior, and their audit mappings. "
@@ -261,7 +261,7 @@ def code_provenance_definitions(config: dict) -> dict[str, str]:
             "Blank lines, punctuation-only lines, code fences, and line comments do not count."
         ),
         "Copied line": "A non-trivial line that matches a non-trivial line in a declared source exactly, without outer whitespace.",
-        "Copied-line share": "Copied lines divided by non-trivial lines. Empty when a run wrote no non-trivial code.",
+        "Copied-line share": "Copied lines divided by non-trivial lines. Empty when a trial wrote no non-trivial code.",
         "Longest copied block": "The longest run of consecutive copied lines from a single source.",
         "Declared source": "A skill, prompt, or helper file passed with `--source`. Lines that come from undeclared files count as original.",
     }

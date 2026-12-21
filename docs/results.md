@@ -303,21 +303,25 @@ definitions.
 
 ### Code provenance
 
-When the audit includes `.eval-author/audit-provenance-report.json`, the
-**Coverage report** section in `audits.md` and the HTML **Audit** tab adds a
-**Code provenance** subsection. It opens with a headline sentence that shows the
-suite-level copied-line share and main matched source. Next come interpretation
-notes, a **By declared source** table, and a **Per run** table sorted by
-copied-line share descending. In the HTML **Audit** tab, the **Per run** table
-collapses when there are more than 10 runs.
+Code provenance measures how much of an agent's tool-call code came verbatim
+from its own skills, prompts, or helper files. When an agent's instructions ship
+runnable code examples, a passing trial can paste that code instead of solving
+the task. Coverage counts those tool calls either way, so provenance exposes
+pasted code that scores alone hide.
 
-Read high copied-line shares alongside the task's checks. High overlap with long
-copied blocks is normal when a skill ships templates. It becomes an audit
-concern when a task's checks reward code the skill already contains. Low overlap
-does not prove originality because the probe checks exact trimmed line matches
-only. Code provenance is descriptive evidence and does not change coverage or
-any score. See **Code provenance terms** under **Definitions** in the report for
-metric definitions, and [code-provenance.md](../skills/eval-author-audit/references/code-provenance.md#definitions)
+Eval Author scores code provenance as descriptive evidence only, with no pass or
+fail threshold and no effect on coverage or task scores. For each trial, the
+probe counts non-trivial lines in tool-call code arguments that match a declared
+`--source` file verbatim without outer whitespace. It then reports the copied
+share and longest contiguous copied block.
+
+High overlap with long blocks is normal when a skill ships templates. It becomes
+an audit concern when a task's checks reward code the skill already supplies,
+because the task then tests paste recall rather than the audited capability. Low
+overlap does not prove originality, since exact line matching misses paraphrases
+and reformatting. A line present in several declared sources counts once for
+each source. See **Code provenance terms** under **Definitions** in the report
+for full metric definitions, and [code-provenance.md](../skills/eval-author-audit/references/code-provenance.md#definitions)
 for the JSON field mapping.
 
 The audit report is generated. Ask Eval Author to revise and regenerate it when

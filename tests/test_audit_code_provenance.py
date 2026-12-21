@@ -638,7 +638,7 @@ def test_audit_report_renders_bound_provenance_next_to_coverage(
     prov_pos = text.index("### Code provenance")
     screening_pos = text.index("## Verifier cheat screening")
     assert coverage_pos < prov_pos < screening_pos
-    assert "| Run | Task | Non-trivial lines | Copied verbatim | Longest block | Matched sources |" in text
+    assert "| Trial | Task | Non-trivial lines | Copied verbatim | Longest block | Matched sources |" in text
     assert "3 / 4 (75%)" in text
     assert "skills/freecad/SKILL.md (75%)" in text
     assert "- **Code provenance JSON:** [provenance.json]" in text
@@ -1520,7 +1520,7 @@ def test_render_code_provenance_headline_reading_guide_by_source_sorted_runs_and
     text = rendered.decode("utf-8")
 
     assert (
-        "Across 2 runs, 4 of 7 non-trivial code lines (57%) match declared agent sources. "
+        "Across 2 trials, 4 of 7 non-trivial code lines (57%) match declared agent sources. "
         "Most matches come from skills/freecad/SKILL.md." in text
     )
     assert "**How to read this**" in text
@@ -1528,9 +1528,9 @@ def test_render_code_provenance_headline_reading_guide_by_source_sorted_runs_and
     assert "[Code provenance terms](#code-provenance-terms)" in text
 
     by_source_pos = text.index("#### By declared source")
-    per_run_pos = text.index("#### Per run")
+    per_run_pos = text.index("#### Per trial")
     assert by_source_pos < per_run_pos
-    assert "| Declared source | Copied lines | Copied-line share | Runs with matches |" in text
+    assert "| Declared source | Copied lines | Copied-line share | Trials with matches |" in text
     assert "| skills/freecad/SKILL.md | 4 | 57% | 2 |" in text
     assert "| prompts/unused.md | 0 | 0% | 0 |" in text
 
@@ -1590,7 +1590,7 @@ def test_render_code_provenance_empty_code_runs(tmp_path: Path, monkeypatch: pyt
     rendered, _ = renderer_mod.render(model)
     text = rendered.decode("utf-8")
 
-    assert "Across 1 run, no non-trivial code lines appeared in the scanned tool-call arguments." in text
+    assert "Across 1 trial, no non-trivial code lines appeared in the scanned tool-call arguments." in text
     assert "| skills/freecad/SKILL.md | 0 | - | 0 |" in text
     assert "| run-empty |" in text
 
@@ -1638,7 +1638,7 @@ def test_render_code_provenance_no_matches(tmp_path: Path, monkeypatch: pytest.M
     rendered, _ = renderer_mod.render(model)
     text = rendered.decode("utf-8")
 
-    assert "Across 1 run, 0 of 2 non-trivial code lines (0%) match declared agent sources." in text
+    assert "Across 1 trial, 0 of 2 non-trivial code lines (0%) match declared agent sources." in text
     assert "| skills/freecad/SKILL.md | 0 | 0% | 0 |" in text
     assert "| 0 / 2 (0%) | 0 | None |" in text
 
@@ -1780,7 +1780,7 @@ def test_html_audit_tab_renders_code_provenance_and_collapses_over_10_runs(
     assert 'id="audit-code-provenance"' in html
     assert 'href="#audit-code-provenance-terms"' in html
     assert 'id="audit-code-provenance-terms"' in html
-    assert '<details class="code-provenance-runs"><summary>Per-run code provenance (12 runs)</summary>' in html
+    assert '<details class="code-provenance-runs"><summary>Per-trial code provenance (12 trials)</summary>' in html
     # The By declared source table remains visible outside the collapsed details block.
     assert html.index("Declared source") < html.index('<details class="code-provenance-runs">')
 
