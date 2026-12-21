@@ -183,8 +183,17 @@ def test_delivery_timeout_cancels_without_replaying(tmp_path: Path) -> None:
     assert status["customer_messages"] == status["model_responses"] == 0
 
 
-@pytest.mark.parametrize(("options", "expected"), [({}, None), ({"api_key_env": "CUSTOMER_KEY"}, "customer-key")])
-def test_customer_model_uses_the_provider_key_unless_one_is_selected(tmp_path: Path, monkeypatch, options, expected):
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({}, {}),
+        ({"api_key_env": "CUSTOMER_KEY"}, {"api_key": "customer-key"}),
+        ({"temperature": 0.0}, {"temperature": 0.0}),
+    ],
+)
+def test_customer_model_keeps_provider_defaults_unless_an_option_is_selected(
+    tmp_path: Path, monkeypatch, options, expected
+):
     import litellm
 
     monkeypatch.setenv("OPENAI_API_KEY", "openai-host-key")
@@ -197,7 +206,12 @@ def test_customer_model_uses_the_provider_key_unless_one_is_selected(tmp_path: P
 
     monkeypatch.setattr(litellm, "acompletion", acompletion)
     asyncio.run(customer(tmp_path, **options)._choose([{"role": "user", "content": "Next?"}]))
-    assert calls[0].get("api_key") == expected
+    assert {key: calls[0][key] for key in ("api_key", "temperature") if key in calls[0]} == expected
+
+
+def test_customer_temperature_outside_the_provider_range_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        customer(tmp_path, temperature=2.5)
 
 
 def test_missing_customer_model_fails_before_any_delivery(tmp_path: Path) -> None:
