@@ -434,7 +434,7 @@ function trialScore(run,attempt){
   return run.kind==='job'&&run.route&&attempt.route?viewerAction(score,'jobs',run.viewer_root,run.route+'/'+attempt.route,true,attempt):element('span',score);
 }
 function taskPanel(run,row){
-  const panel=element('aside',undefined,'card task-panel'),task=suiteTask(row),key=run.reward_key,rule=data.metadata.runs[run.path]||{};
+  const panel=element('aside',undefined,'card task-panel'),task=suiteTask(row),key=run.reward_key,rule=data.metadata.runs[run.path]||{},unverified=run.status==='unverified';
   const close=element('button','Close','action close');close.type='button';close.addEventListener('click',()=>openRun(run));
   const kinds=[...new Set(row.attempts.map(attempt=>attempt.interaction_type).filter(Boolean))];
   panel.append(close,element('h3',taskTitle(row)),element('p',[row.label,kinds.length===1?data.interaction_labels[kinds[0]]:null].filter(Boolean).join(' · '),'small muted'));
@@ -446,7 +446,10 @@ function taskPanel(run,row){
   row.attempts.forEach((attempt,index)=>{
     const item=element('div',undefined,'attempt'),head=element('div',undefined,'attempt-head'),score=attemptScore(attempt,key);
     const scored=!Number.isNaN(Number(score)),passes=scored&&rule.pass_value!==undefined&&run.passed!==null?attempt.rewards[key]===rule.pass_value:null;
-    head.append(element('span','Attempt '+(index+1)),scoreBox({text:passes===null?score:passes?'Pass':'Fail',level:passes===null?null:Number(passes),note:scored?key+' '+score:score},'span',true));
+    head.append(element('span','Attempt '+(index+1)),unverified?element('span','Inventory unverified','small muted'):scoreBox({text:passes===null?score:passes?'Pass':'Fail',level:passes===null?null:Number(passes),note:scored?key+' '+score:score},'span',true));
+    item.append(head);
+    // Retained records of an unverified run keep their place but show no score, usage, or viewer link.
+    if(unverified){item.append(element('span',attempt.path,'run-path'));panel.append(item);return;}
     const facts=[];
     if(attempt.started_at)facts.push('started '+attempt.started_at.replace('T',' '));
     if(attempt.agent_seconds!==undefined)facts.push(duration(attempt.agent_seconds)+' agent time');
@@ -454,7 +457,6 @@ function taskPanel(run,row){
     if(tokens.length)facts.push(total(tokens).toLocaleString('en-US')+' tokens');
     if(attempt.cost_usd!==undefined)facts.push('$'+attempt.cost_usd.toFixed(4));
     if(attempt.model)facts.push(attempt.model);
-    item.append(head);
     if(facts.length)item.append(element('p',facts.join(' · '),'muted'));
     if(attempt.invalid_reason!==null)item.append(element('p','Invalid: '+attempt.invalid_reason));
     if(run.kind==='job'&&run.route&&attempt.route)item.append(viewerAction('Open in Harbor viewer','jobs',run.viewer_root,run.route+'/'+attempt.route,true,attempt));

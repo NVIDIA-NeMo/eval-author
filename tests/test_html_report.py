@@ -782,6 +782,11 @@ context.twin=twin;vm.runInContext('showRun(twin);',context);
 assert.deepEqual(taskRows().map(row=>row.dataset.task),['org/refund (.eval-author/tasks/refund synthetic-ch)','org/refund (tasks/second/refund synthetic-ch)']);
 assert.deepEqual(taskRows()[1].children.slice(2).map(cell=>texts(cell)),[['—'],['Inventory unverified'],['—']]);
 assert(!descendants(ids['run-detail']).some(n=>n.className==='summary'));
+// Its attempt panel names the attempts without scores, usage, or viewer links.
+vm.runInContext('showRun(twin,task);',context);
+const stale=descendants(ids['run-detail']).find(n=>n.tag==='aside');
+assert.deepEqual(descendants(stale).filter(n=>n.className==='attempt').map(item=>texts(item)),[['Attempt 1','Inventory unverified','.eval-author/jobs/baseline/one'],['Attempt 2','Inventory unverified','.eval-author/jobs/baseline/three']]);
+assert(!descendants(stale).some(n=>n.route||n.textContent==='Open in Harbor viewer'));
 vm.runInContext('showRun(null);',context);
 assert.equal(ids['run-list'].hidden,false);
 assert.equal(ids['run-detail'].children.length,0);
