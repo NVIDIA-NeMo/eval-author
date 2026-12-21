@@ -28,7 +28,8 @@ four tabs:
 
 - **Tasks** lists every task with its status, the behavior it tests, its expected
   outcome, and its verifier, with **Draft** tasks first. A filter above the table
-  counts **Proposed**, **Draft**, **Accepted**, and **Unknown** tasks and narrows the list to one status. Open a task's README, or its
+  offers **All**, **Proposed**, **Draft**, and **Accepted** with their counts, plus
+  **Unknown** when any task lacks a status, and narrows the list to one status. Open a task's README, or its
   Harbor task viewer where available.
 - **Runs** lists each evaluation job with its role, completion, combined reward, and
   one result cell per task. Select a row to open that run's page: a summary, then
@@ -66,8 +67,9 @@ it does not run evaluations. Missing task descriptions show `Not documented`.
 The Runs table has one row per native Harbor job, using its exact directory name
 and path, and one column per task so the same task lines up across jobs. Every
 job is in the one table, newest first, whether it attempted one task or several.
-A task cell counts passed attempts, such as `2/3`, only when the job has a
-documented pass rule; otherwise it shows the task's mean reward, colored only
+A task cell counts passed attempts out of scored attempts, such as `2/3`, only
+when the job has a documented pass rule, and names errors and other unscored
+attempts under the cell, not in the count; otherwise it shows the task's mean reward, colored only
 when the reward range is documented. A red outline with no fill marks a mean
 whose attempts include a reward outside that range. The reward graph combines scored trial rewards, including partial
 credit, using the documented reward range. Execution completion and scored trial

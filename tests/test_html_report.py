@@ -731,7 +731,7 @@ assert.equal(location.hash,results);
 const cell=descendants(first).find(n=>n.dataset.task===task);
 assert.equal(cell.textContent,'1/3');
 assert.equal(cell.style.background,'rgb(216,135,16)');
-assert.equal(cell.title,'1 of 3 attempts passed');
+assert.equal(cell.title,'1 of 3 scored attempts passed');
 cell.onclick();
 assert.equal(location.hash,results+'&task='+encodeURIComponent(task));
 assert(descendants(first).some(n=>n.className==='run-path'&&n.textContent===path));
@@ -744,7 +744,7 @@ vm.runInContext('showRun(data.runs[0]);',context);
 assert.equal(ids['run-list'].hidden,true);
 assert.equal(ids['run-detail'].hidden,false);
 const cards=descendants(ids['run-detail']).filter(n=>n.className==='card'&&n.children.length===2).map(card=>card.children.map(n=>n.textContent));
-assert.deepEqual(cards,[['1/3','scored attempts passed'],['0/1','tasks passed on every attempt; 0 failed on every attempt'],['synthetic','agent model'],['60s','mean agent time per attempt'],['1,500','tokens in and out; no cost recorded']]);
+assert.deepEqual(cards,[['1/3','scored attempts passed'],['0/1','tasks passed on every scored attempt; 0 failed on every scored attempt'],['synthetic','agent model'],['60s','mean agent time per attempt'],['1,500','tokens in and out; no cost recorded']]);
 const taskRows=()=>descendants(ids['run-detail']).filter(n=>n.tag==='tr'&&n.dataset.task);
 assert.deepEqual(taskRows().map(row=>row.dataset.task),['org/refund']);
 const line=taskRows()[0];
@@ -780,6 +780,25 @@ assert.equal(flagged.style.background,undefined);
 assert(flagged.title.endsWith('; outside the documented range 0 to 1'));
 offscale.attempts[0].rewards[offscale.reward_key]=1;vm.runInContext('showRun(offscale);',context);
 assert.equal(descendants(taskRows()[0].children[2])[1].className,'score-box scaled small');
+// Errors stay out of the pass count and are named under the result, outside its box.
+const broken=structuredClone(input.data.runs[0]);
+broken.attempts[1].execution='error';broken.user_model='customer-model';
+context.broken=broken;vm.runInContext('showRun(broken);',context);
+assert.deepEqual(taskRows()[0].children[2].children.map(n=>[n.className,n.textContent]),[['score-box scaled small','1/2'],['score-extra','1 error']]);
+assert.equal(taskRows()[0].children[2].children[0].title,'1 of 2 scored attempts passed; 1 error');
+// The model playing the customer has its own card.
+assert(descendants(ids['run-detail']).filter(n=>n.className==='card').some(card=>card.children.map(n=>n.textContent).join('|')==='customer-model|model playing the customer'));
+// A task with no scored attempt has no count at all.
+broken.attempts.forEach(attempt=>{attempt.execution='error';});
+vm.runInContext('showRun(broken);',context);
+assert.deepEqual(taskRows()[0].children[2].children.map(n=>n.textContent),['—','3 errors']);
+assert(texts(ids['run-detail']).includes('tasks passed on every scored attempt; 0 failed on every scored attempt'));
+// A documented pass rule that the run's score could not apply is not called undocumented.
+const blocked=structuredClone(input.data.runs[0]);
+blocked.passed=null;
+context.blocked=blocked;vm.runInContext('showRun(blocked);',context);
+assert(texts(ids['run-detail']).includes('task attempted; pass count unavailable for this run'));
+assert(taskRows()[0].children[2].children[0].title.endsWith('; pass count unavailable for this run'));
 // Two tasks that share a name stay separate rows, and an unverified run shows no scores or summary.
 const twin=structuredClone(input.data.runs[0]);
 twin.attempts[2].task_path='tasks/second/refund';twin.status='unverified';
