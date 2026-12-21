@@ -48,6 +48,17 @@ Use `--trial-dir <harbor-trial-dir>` (repeatable) for Harbor trials that contain
 - Directory sources skip `.git`, `__pycache__`, symlinks, binary or non-UTF-8 files, and files over 1 MiB. The report records each skipped file in `warnings`.
 - Output JSON stays content-free. It records line counts, copied-line shares, the longest contiguous block from one source, span IDs, argument paths, and 1-based source line numbers without raw trace or prompt text.
 
+## Definitions
+
+| Term | Definition | JSON field |
+| --- | --- | --- |
+| **Code line** | One line of a code argument in a tool call (`code`, `command`, `script`, `new_str`, and the other default keys). | `total_lines` |
+| **Non-trivial line** | A code line with at least 8 characters without outer whitespace. Blank lines, punctuation-only lines, code fences, and line comments do not count. | `non_trivial_lines` |
+| **Copied line** | A non-trivial line that matches a non-trivial line in a declared source exactly, without outer whitespace. | `matched_lines` |
+| **Copied-line share** | Copied lines divided by non-trivial lines. Empty when a run wrote no non-trivial code. | `copied_line_share` |
+| **Longest copied block** | The longest run of consecutive copied lines from a single source. | `longest_matched_block_lines` |
+| **Declared source** | A skill, prompt, or helper file passed with `--source`. Lines that come from undeclared files count as original. | `sources` |
+
 ## Re-check and bind in the Audit coverage report
 
 Re-check a saved report against current source and trace bytes:
@@ -58,6 +69,15 @@ uv run --with-requirements <skill_dir>/requirements.txt \
   --verify-existing .eval-author/audit-provenance-report.json
 ```
 
-To show the summary under **Coverage report** in `.eval-author/report_markdown/audits.md`, add the JSON file to `report-content.json` under `sources` with `kind: "code_provenance"`. Add each bound trace with `kind: "run"` and each bound source file with `kind: "document"`, and compute their digests with `report_content.py --source-digest`. Then set `inputs.code_provenance` to the provenance source ID.
+When `.eval-author/audit-provenance-report.json` exists, bind it into `report-content.json` automatically before rendering:
 
-A directory `--source` expands to one bound file per readable file, up to 1,000 files. Because `report-content.json` caps `sources` at 1,000 entries total across all audit inputs, pass specific files or smaller directories when you bind a report into an audit. Every bound trace, declared source, and linked coverage report must stay inside the repository without symlinks and appear in `sources`. When the provenance file binds a coverage report, `inputs.measurement` must select that same report. The validator checks all bindings before it renders the report. The renderer adds a **Code provenance** table beside the coverage tables and links the JSON under **Scope and Execution Evidence**.
+```bash
+uv run --with-requirements <skill_dir>/requirements.txt \
+  <skill_dir>/scripts/audit_spec/report_content.py \
+  --repo . \
+  --bind-code-provenance
+```
+
+This command verifies the saved provenance report, adds the provenance JSON (`kind: "code_provenance"`), every bound trace (`kind: "run"`), and every declared source file (`kind: "document"`) with digests, and sets `inputs.code_provenance`. A directory `--source` expands to one bound file per readable file, up to 1,000 files. Because `report-content.json` caps `sources` at 1,000 entries total across all audit inputs, `--bind-code-provenance` exits with an error telling you to narrow `--source` when the total would exceed 1,000.
+
+Every bound trace, declared source, and linked coverage report must stay inside the repository without symlinks and appear in `sources`. When the provenance file binds a coverage report, `inputs.measurement` must select that same report. The renderer adds the **Code provenance** headline, interpretation notes, **By declared source** table, and **Per run** table beside the coverage tables. It also appends **Code provenance terms** under **Definitions** and links the JSON under **Scope and Execution Evidence**. In the HTML **Audit** tab, the **Per run** table collapses automatically when it has more than 10 runs.

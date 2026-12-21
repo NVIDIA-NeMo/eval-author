@@ -859,13 +859,75 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
             )
         add(table("coverage", rows) if rows else [layout.COPY["empty_kind"], ""], "task_mappings")
     if model.code_provenance is not None:
+        prov_summary = model.code_provenance["summary"]
+        trace_count = prov_summary["trace_count"]
+        run_word = "run" if trace_count == 1 else "runs"
+        non_trivial_total = prov_summary["non_trivial_lines"]
+        matched_total = prov_summary["matched_lines"]
+        share_total = prov_summary["copied_line_share"]
+        by_source_entries = prov_summary["by_source"]
+        if non_trivial_total == 0 or share_total is None:
+            headline = layout.COPY["code_provenance_headline_no_code"].format(runs=trace_count, run_word=run_word)
+        elif matched_total == 0 or not by_source_entries:
+            headline = layout.COPY["code_provenance_headline_no_matches"].format(
+                runs=trace_count, run_word=run_word, non_trivial=non_trivial_total
+            )
+        else:
+            headline = layout.COPY["code_provenance_headline"].format(
+                runs=trace_count,
+                run_word=run_word,
+                matched=matched_total,
+                non_trivial=non_trivial_total,
+                share=share_total,
+                top_source=literal(by_source_entries[0]["source"]),
+            )
         add(
-            ["### " + layout.COPY["code_provenance_heading"], "", layout.COPY["code_provenance_intro"], ""],
+            [
+                "### " + layout.COPY["code_provenance_heading"],
+                "",
+                headline,
+                "",
+                "**" + layout.COPY["code_provenance_reading_guide_heading"] + "**",
+                "",
+                *("- " + item for item in layout.CODE_PROVENANCE_READING_GUIDE),
+                "",
+                layout.COPY["code_provenance_definitions_link"],
+                "",
+            ],
             "inputs.code_provenance",
         )
+        matched_by_label = {item["source"]: item for item in by_source_entries}
+        by_source_rows = [
+            [
+                cell(item["source"]),
+                str(item["matched_lines"]),
+                f"{item['matched_line_share']:.0%}",
+                str(item["traces_matched"]),
+            ]
+            for item in by_source_entries
+        ]
+        declared_sources = model.code_provenance["sources"]
+        if len(declared_sources) <= 20:
+            zero_share = "0%" if non_trivial_total > 0 else "-"
+            for source_item in sorted(declared_sources, key=lambda item: item["label"]):
+                label = source_item["label"]
+                if label not in matched_by_label:
+                    by_source_rows.append([cell(label), "0", zero_share, "0"])
+        if by_source_rows:
+            add(["#### " + layout.COPY["code_provenance_by_source_heading"], ""], "inputs.code_provenance")
+            add(table("code_provenance_by_source", by_source_rows), "inputs.code_provenance")
         aliases = task_aliases(model)
+        sorted_traces = sorted(
+            model.code_provenance["traces"],
+            key=lambda entry: (
+                entry["summary"]["copied_line_share"] is None,
+                -(entry["summary"]["copied_line_share"] or 0.0),
+                entry["subject"]["run_id"],
+                entry["subject"]["task_id"],
+            ),
+        )
         prov_rows = []
-        for entry in model.code_provenance["traces"]:
+        for entry in sorted_traces:
             subject = entry["subject"]
             summary = entry["summary"]
             task_id = subject["task_id"]
@@ -883,6 +945,7 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
             prov_rows.append(
                 [cell(subject["run_id"]), task_cell, str(non_trivial), copied_cell, block_cell, sources_cell]
             )
+        add(["#### " + layout.COPY["code_provenance_per_run_heading"], ""], "inputs.code_provenance")
         add(table("code_provenance", prov_rows), "inputs.code_provenance")
     section(6, "verifier_review")
     add([layout.COPY["screening_overview"], ""], "verifier_review")
@@ -960,6 +1023,16 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
             add(["- **Code provenance warning:** " + literal(warning["fix"]), ""], "inputs.code_provenance")
     section(8, "definitions")
     add([f"- **{name}:** {description}" for name, description in layout.DEFINITIONS.items()] + [""], "definitions")
+    if model.code_provenance is not None:
+        add(
+            [
+                "### " + layout.CODE_PROVENANCE_DEFINITIONS_HEADING,
+                "",
+                *(f"- **{name}:** {description}" for name, description in layout.CODE_PROVENANCE_DEFINITIONS.items()),
+                "",
+            ],
+            "definitions",
+        )
     return "\n".join(lines).rstrip() + "\n", owners
 
 

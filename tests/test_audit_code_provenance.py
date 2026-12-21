@@ -1456,3 +1456,330 @@ def test_report_content_binds_direct_trace_over_8mb(tmp_path: Path, monkeypatch:
     model = content_mod.load(Path("report-content.json"), tmp_path)
     assert model.code_provenance is not None
     assert "report-sources/large-run.json" in {row["path"] for row in model.result()["bindings"]}
+
+
+def test_render_code_provenance_headline_reading_guide_by_source_sorted_runs_and_definitions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(AUDIT_SCRIPTS))
+    content_mod = importlib.import_module("report_content")
+    renderer_mod = content_mod.load_module("audit_markdown_renderer_prov_rich", AUDIT_SCRIPTS / "render_report.py")
+
+    shutil.copytree(EXAMPLE_DIR / "report-sources", tmp_path / "report-sources")
+    shutil.copy2(EXAMPLE_DIR / "report-content.json", tmp_path / "report-content.json")
+    skill_path, _ = _write_cad_sources(tmp_path)
+    unused_path = tmp_path / "prompts/unused.md"
+    unused_path.parent.mkdir(parents=True, exist_ok=True)
+    unused_path.write_text("unrelated_helper = compute_other(99)\n", encoding="utf-8")
+
+    low_trace = _write_atif(
+        tmp_path / "report-sources/run-low.json",
+        session_id="run-low",
+        tool_calls=[
+            {
+                "tool_call_id": "tc-1",
+                "function_name": "run_freecad",
+                "arguments": {
+                    "code": "import FreeCAD\ncustom_one = make_custom(1)\ncustom_two = make_custom(2)\ncustom_three = make_custom(3)\n"
+                },
+            }
+        ],
+    )
+    high_trace = _write_atif(
+        tmp_path / "report-sources/run-high.json",
+        session_id="run-high",
+        tool_calls=[
+            {
+                "tool_call_id": "tc-2",
+                "function_name": "run_freecad",
+                "arguments": {"code": "import FreeCAD\nimport Part\nbox = Part.makeBox(length, width, thickness)\n"},
+            }
+        ],
+    )
+    prov_path = tmp_path / ".eval-author/audit-provenance-report.json"
+    code, _, stderr = _run_json_script(
+        PROVENANCE_SCRIPT,
+        "--trace",
+        str(low_trace),
+        "--trace",
+        str(high_trace),
+        "--source",
+        str(skill_path),
+        "--source",
+        str(unused_path),
+        "--root",
+        str(tmp_path),
+        "--out",
+        str(prov_path),
+    )
+    assert code == 0, stderr
+
+    content_mod.bind_code_provenance(Path("report-content.json"), tmp_path, prov_path)
+    model = content_mod.load(Path("report-content.json"), tmp_path)
+    rendered, _ = renderer_mod.render(model)
+    text = rendered.decode("utf-8")
+
+    assert (
+        "Across 2 runs, 4 of 7 non-trivial code lines (57%) match declared agent sources. "
+        "Most matches come from skills/freecad/SKILL.md." in text
+    )
+    assert "**How to read this**" in text
+    assert "This is descriptive evidence. It does not change coverage or any score." in text
+    assert "[Code provenance terms](#code-provenance-terms)" in text
+
+    by_source_pos = text.index("#### By declared source")
+    per_run_pos = text.index("#### Per run")
+    assert by_source_pos < per_run_pos
+    assert "| Declared source | Copied lines | Copied-line share | Runs with matches |" in text
+    assert "| skills/freecad/SKILL.md | 4 | 57% | 2 |" in text
+    assert "| prompts/unused.md | 0 | 0% | 0 |" in text
+
+    # Per-run rows are sorted by copied-line share descending: run-high (100%) before run-low (25%).
+    per_run_block = text[per_run_pos : text.index("## Verifier cheat screening")]
+    assert per_run_block.index("| run-high |") < per_run_block.index("| run-low |")
+
+    # Definitions section includes all six terms under Code provenance terms.
+    defs_block = text[text.index("### Code provenance terms") :]
+    for term in (
+        "**Code line:**",
+        "**Non-trivial line:**",
+        "**Copied line:**",
+        "**Copied-line share:**",
+        "**Longest copied block:**",
+        "**Declared source:**",
+    ):
+        assert term in defs_block
+
+
+def test_render_code_provenance_empty_code_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(AUDIT_SCRIPTS))
+    content_mod = importlib.import_module("report_content")
+    renderer_mod = content_mod.load_module("audit_markdown_renderer_prov_empty", AUDIT_SCRIPTS / "render_report.py")
+
+    shutil.copytree(EXAMPLE_DIR / "report-sources", tmp_path / "report-sources")
+    shutil.copy2(EXAMPLE_DIR / "report-content.json", tmp_path / "report-content.json")
+    skill_path, _ = _write_cad_sources(tmp_path)
+
+    empty_trace = _write_atif(
+        tmp_path / "report-sources/run-empty.json",
+        session_id="run-empty",
+        tool_calls=[
+            {"tool_call_id": "tc-1", "function_name": "run_freecad", "arguments": {"code": "# only comment\n"}}
+        ],
+    )
+    prov_path = tmp_path / ".eval-author/audit-provenance-report.json"
+    code, _, stderr = _run_json_script(
+        PROVENANCE_SCRIPT,
+        "--trace",
+        str(empty_trace),
+        "--task-id",
+        "T1",
+        "--run-id",
+        "run-empty",
+        "--source",
+        str(skill_path),
+        "--root",
+        str(tmp_path),
+        "--out",
+        str(prov_path),
+    )
+    assert code == 0, stderr
+
+    content_mod.bind_code_provenance(Path("report-content.json"), tmp_path, prov_path)
+    model = content_mod.load(Path("report-content.json"), tmp_path)
+    rendered, _ = renderer_mod.render(model)
+    text = rendered.decode("utf-8")
+
+    assert "Across 1 run, no non-trivial code lines appeared in the scanned tool-call arguments." in text
+    assert "| skills/freecad/SKILL.md | 0 | - | 0 |" in text
+    assert "| run-empty |" in text
+
+
+def test_render_code_provenance_no_matches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(AUDIT_SCRIPTS))
+    content_mod = importlib.import_module("report_content")
+    renderer_mod = content_mod.load_module("audit_markdown_renderer_prov_nomatch", AUDIT_SCRIPTS / "render_report.py")
+
+    shutil.copytree(EXAMPLE_DIR / "report-sources", tmp_path / "report-sources")
+    shutil.copy2(EXAMPLE_DIR / "report-content.json", tmp_path / "report-content.json")
+    skill_path, _ = _write_cad_sources(tmp_path)
+
+    orig_trace = _write_atif(
+        tmp_path / "report-sources/run-orig.json",
+        session_id="run-orig",
+        tool_calls=[
+            {
+                "tool_call_id": "tc-1",
+                "function_name": "run_freecad",
+                "arguments": {"code": "custom_alpha = build_widget(10)\ncustom_beta = build_widget(20)\n"},
+            }
+        ],
+    )
+    prov_path = tmp_path / ".eval-author/audit-provenance-report.json"
+    code, _, stderr = _run_json_script(
+        PROVENANCE_SCRIPT,
+        "--trace",
+        str(orig_trace),
+        "--task-id",
+        "T1",
+        "--run-id",
+        "run-orig",
+        "--source",
+        str(skill_path),
+        "--root",
+        str(tmp_path),
+        "--out",
+        str(prov_path),
+    )
+    assert code == 0, stderr
+
+    content_mod.bind_code_provenance(Path("report-content.json"), tmp_path, prov_path)
+    model = content_mod.load(Path("report-content.json"), tmp_path)
+    rendered, _ = renderer_mod.render(model)
+    text = rendered.decode("utf-8")
+
+    assert "Across 1 run, 0 of 2 non-trivial code lines (0%) match declared agent sources." in text
+    assert "| skills/freecad/SKILL.md | 0 | 0% | 0 |" in text
+    assert "| 0 / 2 (0%) | 0 | None |" in text
+
+
+def test_bind_code_provenance_cli_round_trip_and_verify_existing(tmp_path: Path) -> None:
+    shutil.copytree(EXAMPLE_DIR / "report-sources", tmp_path / "report-sources")
+    shutil.copy2(EXAMPLE_DIR / "report-content.json", tmp_path / "report-content.json")
+    skill_path, _ = _write_cad_sources(tmp_path)
+
+    trace_path = _write_atif(
+        tmp_path / "report-sources/auto-run.json",
+        session_id="run-auto",
+        tool_calls=[
+            {"tool_call_id": "tc-1", "function_name": "run_freecad", "arguments": {"code": "import FreeCAD\n"}}
+        ],
+    )
+    prov_path = tmp_path / ".eval-author/audit-provenance-report.json"
+    code, _, stderr = _run_json_script(
+        PROVENANCE_SCRIPT,
+        "--trace",
+        str(trace_path),
+        "--task-id",
+        "T1",
+        "--run-id",
+        "run-auto",
+        "--source",
+        str(skill_path),
+        "--root",
+        str(tmp_path),
+        "--out",
+        str(prov_path),
+    )
+    assert code == 0, stderr
+
+    code, bind_res, stderr = _run_json_script(
+        AUDIT_SCRIPTS / "report_content.py",
+        "--repo",
+        str(tmp_path),
+        "--content",
+        "report-content.json",
+        "--bind-code-provenance",
+    )
+    assert code == 0, stderr or bind_res
+    assert bind_res["valid"] is True
+    assert bind_res["added_sources"] == 3
+
+    code, verify_res, stderr = _run_json_script(PROVENANCE_SCRIPT, "--verify-existing", str(prov_path))
+    assert code == 0, stderr
+    assert verify_res["valid"] is True
+
+
+def test_bind_code_provenance_rejects_over_source_cap_with_clear_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(AUDIT_SCRIPTS))
+    content_mod = importlib.import_module("report_content")
+
+    shutil.copytree(EXAMPLE_DIR / "report-sources", tmp_path / "report-sources")
+    shutil.copy2(EXAMPLE_DIR / "report-content.json", tmp_path / "report-content.json")
+    skill_path, _ = _write_cad_sources(tmp_path)
+    trace_path = _write_atif(
+        tmp_path / "report-sources/cap-run.json",
+        session_id="run-cap",
+        tool_calls=[{"tool_call_id": "tc-1", "function_name": "run", "arguments": {"code": "import FreeCAD\n"}}],
+    )
+    prov_path = tmp_path / ".eval-author/audit-provenance-report.json"
+    code, _, stderr = _run_json_script(
+        PROVENANCE_SCRIPT,
+        "--trace",
+        str(trace_path),
+        "--task-id",
+        "T1",
+        "--run-id",
+        "run-cap",
+        "--source",
+        str(skill_path),
+        "--root",
+        str(tmp_path),
+        "--out",
+        str(prov_path),
+    )
+    assert code == 0, stderr
+
+    before = (tmp_path / "report-content.json").read_bytes()
+    monkeypatch.setattr(content_mod, "MAX_SOURCES", 5)
+    with pytest.raises(ValueError, match="Narrow --source"):
+        content_mod.bind_code_provenance(Path("report-content.json"), tmp_path, prov_path)
+    assert (tmp_path / "report-content.json").read_bytes() == before
+
+
+def test_html_audit_tab_renders_code_provenance_and_collapses_over_10_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(AUDIT_SCRIPTS))
+    content_mod = importlib.import_module("report_content")
+    renderer_mod = content_mod.load_module("audit_markdown_renderer_prov_html", AUDIT_SCRIPTS / "render_report.py")
+    suite_report = content_mod.suite_report_module()
+
+    shutil.copytree(EXAMPLE_DIR / "report-sources", tmp_path / "report-sources")
+    shutil.copy2(EXAMPLE_DIR / "report-content.json", tmp_path / "report-content.json")
+    skill_path, _ = _write_cad_sources(tmp_path)
+
+    trace_args: list[str] = []
+    for index in range(12):
+        trace_path = _write_atif(
+            tmp_path / f"report-sources/run-{index:02d}.json",
+            session_id=f"run-{index:02d}",
+            tool_calls=[
+                {
+                    "tool_call_id": f"tc-{index}",
+                    "function_name": "run_freecad",
+                    "arguments": {"code": "import FreeCAD\n"},
+                }
+            ],
+        )
+        trace_args.extend(["--trace", str(trace_path)])
+
+    prov_path = tmp_path / ".eval-author/audit-provenance-report.json"
+    code, _, stderr = _run_json_script(
+        PROVENANCE_SCRIPT,
+        *trace_args,
+        "--source",
+        str(skill_path),
+        "--root",
+        str(tmp_path),
+        "--out",
+        str(prov_path),
+    )
+    assert code == 0, stderr
+
+    content_mod.bind_code_provenance(Path("report-content.json"), tmp_path, prov_path)
+    model = content_mod.load(Path("report-content.json"), tmp_path)
+    rendered, _ = renderer_mod.render(model)
+    body = rendered.decode("utf-8").split("\n\n", 1)[1]
+
+    html = suite_report.render_audit_html(
+        body, ".eval-author/report_markdown/audits.md", [], [], tmp_path, generated=True
+    )
+    assert 'id="audit-code-provenance"' in html
+    assert 'href="#audit-code-provenance-terms"' in html
+    assert 'id="audit-code-provenance-terms"' in html
+    assert '<details class="code-provenance-runs"><summary>Per-run code provenance (12 runs)</summary>' in html
+    # The By declared source table remains visible outside the collapsed details block.
+    assert html.index("Declared source") < html.index('<details class="code-provenance-runs">')

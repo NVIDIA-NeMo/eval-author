@@ -298,7 +298,7 @@ uv run --with-requirements <skills>/eval-author-audit/requirements.txt \
   --out .eval-author/audit-provenance-report.json
 ```
 
-Use `--trace` or `--trial-dir` instead of `--coverage-report` to probe individual runs directly, and `--verify-existing` to re-check a saved report against current files. The probe writes line counts, the share of copied lines, the longest matched block from one source, and source line numbers. It omits raw trace text and assigns no pass or fail verdict. To include these results in the Audit coverage report, add the provenance report, its traces, and its source files to `.eval-author/.working/audit/report-content.json`. Set `inputs.code_provenance` to that source ID, and the rendered report adds a **Code provenance** table next to the coverage tables.
+Use `--trace` or `--trial-dir` instead of `--coverage-report` to probe individual runs directly, and `--verify-existing` to re-check a saved report against current files. The probe writes line counts, the share of copied lines, the longest matched block from one source, and source line numbers. It omits raw trace text and assigns no pass or fail verdict. To include these results in the Audit coverage report, run `report_content.py --repo . --bind-code-provenance` before rendering. The rendered report adds a **Code provenance** headline, interpretation notes, **By declared source** table, and **Per run** table next to the coverage tables.
 
 ## Propose new evaluations
 

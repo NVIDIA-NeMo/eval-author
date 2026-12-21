@@ -458,9 +458,7 @@ Aggregate JSON shape, `coverage_by_evidence_class`, headline fields, and
 `uncovered_items` reasons are defined in
 [`scripts/audit_spec/README.md`](scripts/audit_spec/README.md). Hand labeled
 gaps to [`eval-author-task-create`](../eval-author-task-create/SKILL.md) using
-`coverage_by_evidence_class.agent_under_test` when present. To report how much
-trace-authored tool-call code matches the agent's skills or prompt alongside
-coverage, run the optional [code provenance probe](references/code-provenance.md).
+`coverage_by_evidence_class.agent_under_test` when present. When the agent under test has skills or prompts with code, offer the optional [code provenance probe](references/code-provenance.md). When `.eval-author/audit-provenance-report.json` exists, bind it with `scripts/audit_spec/report_content.py --bind-code-provenance` before rendering; record an advisory in Recommendations if task checks reward copied skill code.
 
 ## Audit coverage report
 

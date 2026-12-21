@@ -28,7 +28,9 @@ VERSION = 1
 FINDING_REFERENCE = re.compile(r"\{(F[1-9][0-9]*)\}")
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schemas/report_content.schema.json"
 CONTENT_PATH = ".eval-author/.working/audit/report-content.json"
+DEFAULT_CODE_PROVENANCE_PATH = ".eval-author/audit-provenance-report.json"
 MAX_BYTES = 8_000_000
+MAX_SOURCES = 1000
 
 
 class ContentError(ValueError):
@@ -708,6 +710,126 @@ def _controls(model: Content):
             raise ValueError(f"Finding {finding['id']} needs failed cheat-control evidence for its task revision")
 
 
+def bind_code_provenance(
+    content_path: Path,
+    repo: Path,
+    provenance_path: Path = Path(DEFAULT_CODE_PROVENANCE_PATH),
+) -> dict:
+    """Bind a verified code provenance report, its traces, and its sources into report-content.json."""
+    resolved_repo = repo.resolve(strict=True)
+    target_content = content_path if content_path.is_absolute() else resolved_repo / content_path
+    if not target_content.resolve().is_relative_to(resolved_repo):
+        raise ValueError("Report content path must stay inside the repository")
+    rel_content = target_content.resolve().relative_to(resolved_repo).as_posix()
+    local_content = local(resolved_repo, rel_content)
+
+    target_prov = provenance_path if provenance_path.is_absolute() else resolved_repo / provenance_path
+    if not target_prov.resolve().is_relative_to(resolved_repo):
+        raise ValueError("Code provenance report must stay inside the repository")
+    rel_prov = target_prov.resolve().relative_to(resolved_repo).as_posix()
+    local_prov = local(resolved_repo, rel_prov)
+
+    module = load_module("audit_content_code_provenance", Path(__file__).with_name("code_provenance.py"))
+    module.verify_existing(local_prov)
+    prov_raw = read_bytes(local_prov)
+    prov_report = decode(prov_raw)
+    binding = prov_report["binding"]
+    artifacts = binding.get("artifacts", {})
+    prov_parent = local_prov.parent
+
+    def repo_relative(original: str) -> tuple[str, Path]:
+        resolved = module._resolve_mapped_artifact(
+            original, base=prov_parent, artifacts=artifacts, label="bound provenance artifact"
+        )
+        if not resolved.is_relative_to(resolved_repo):
+            raise ValueError("Code provenance artifacts must stay inside the repository")
+        rel = resolved.relative_to(resolved_repo).as_posix()
+        return rel, local(resolved_repo, rel)
+
+    required: list[tuple[str, str, Path]] = [(rel_prov, "code_provenance", local_prov)]
+    seen_req: set[str] = {rel_prov}
+
+    def add_required(original: str, kind: str) -> str:
+        rel, checked = repo_relative(original)
+        if rel not in seen_req:
+            seen_req.add(rel)
+            required.append((rel, kind, checked))
+        return rel
+
+    for entry in binding["traces"]:
+        add_required(entry["path"], "run")
+    for entry in prov_report["traces"]:
+        add_required(entry["subject"]["trace"], "run")
+    for entry in binding["sources"] + prov_report["sources"]:
+        add_required(entry["path"], "document")
+    cov_rel: str | None = None
+    if "coverage_report" in binding:
+        cov_rel = add_required(binding["coverage_report"]["path"], "measurement")
+    if "coverage_report" in prov_report:
+        cov_rel = add_required(prov_report["coverage_report"]["path"], "measurement")
+
+    original_bytes = read_bytes(local_content)
+    data = decode(original_bytes)
+    sources: list[dict] = list(data.get("sources", []))
+    by_path = {row["path"]: row for row in sources if isinstance(row, dict) and "path" in row}
+    used_ids = {row["id"] for row in sources if isinstance(row, dict) and "id" in row}
+    next_index = 1
+
+    def allocate_id(preferred: str | None = None) -> str:
+        nonlocal next_index
+        if preferred is not None and preferred not in used_ids:
+            used_ids.add(preferred)
+            return preferred
+        while True:
+            candidate = f"S_CP_{next_index}"
+            next_index += 1
+            if candidate not in used_ids:
+                used_ids.add(candidate)
+                return candidate
+
+    added_sources = 0
+    for rel, kind, checked in required:
+        digest = sha_file(checked, max_bytes=trace_max_bytes()) if kind == "run" else sha(read_bytes(checked))
+        existing = by_path.get(rel)
+        if existing is not None:
+            if existing["path"] == rel_prov:
+                existing["kind"] = "code_provenance"
+                existing["sha256"] = digest
+            continue
+        source_id = allocate_id("S_CODE_PROVENANCE" if kind == "code_provenance" else None)
+        row = {"id": source_id, "kind": kind, "path": rel, "sha256": digest}
+        sources.append(row)
+        by_path[rel] = row
+        added_sources += 1
+
+    if len(sources) > MAX_SOURCES:
+        raise ValueError(
+            f"Binding code provenance requires {len(sources)} total sources in report-content.json, "
+            f"which exceeds the {MAX_SOURCES}-source cap. Narrow --source to specific skill or prompt files "
+            "and rerun code_provenance.py."
+        )
+
+    data["sources"] = sources
+    inputs = dict(data.get("inputs", {}))
+    inputs["code_provenance"] = by_path[rel_prov]["id"]
+    if cov_rel is not None and inputs.get("measurement") is None:
+        inputs["measurement"] = by_path[cov_rel]["id"]
+    data["inputs"] = inputs
+
+    local_content.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    try:
+        validated = load(local_content, resolved_repo)
+    except Exception:
+        local_content.write_bytes(original_bytes)
+        raise
+    return {
+        **validated.result(),
+        "code_provenance_source_id": by_path[rel_prov]["id"],
+        "added_sources": added_sources,
+        "total_sources": len(sources),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", type=Path, default=Path.cwd())
@@ -715,9 +837,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lint-prose", action="store_true")
     parser.add_argument("--source-digest", type=str, help="Read the digest of one selected repository-relative source")
     parser.add_argument("--task-tree", action="store_true", help="Use the native task revision digest")
+    parser.add_argument(
+        "--bind-code-provenance",
+        nargs="?",
+        const=DEFAULT_CODE_PROVENANCE_PATH,
+        default=None,
+        help=f"Bind a verified code provenance report and its inputs into report-content.json (default: {DEFAULT_CODE_PROVENANCE_PATH})",
+    )
     args = parser.parse_args(argv)
     if args.task_tree and args.source_digest is None:
         parser.error("--task-tree requires --source-digest")
+    if args.source_digest is not None and args.bind_code_provenance is not None:
+        parser.error("--source-digest and --bind-code-provenance cannot be combined")
     try:
         if args.source_digest is not None:
             source = local(args.repo.resolve(strict=True), args.source_digest)
@@ -727,6 +858,8 @@ def main(argv: list[str] | None = None) -> int:
                 else sha_file(source, max_bytes=trace_max_bytes())
             )
             result = {"valid": True, "path": args.source_digest, "sha256": digest}
+        elif args.bind_code_provenance is not None:
+            result = bind_code_provenance(args.content, args.repo, Path(args.bind_code_provenance))
         else:
             result = load(args.content, args.repo, lint=args.lint_prose).result()
     except ContentError as exc:

@@ -301,6 +301,24 @@ The Coverage report maps each audit item to its tasks and run evidence, followed
 catalog, verifier cheat screening, scope and execution evidence, and
 definitions.
 
+### Code provenance
+
+When the audit includes `.eval-author/audit-provenance-report.json`, the
+**Coverage report** section in `audits.md` and the HTML **Audit** tab adds a
+**Code provenance** subsection. It opens with a headline sentence that shows the
+suite-level copied-line share and main matched source. Next come interpretation
+notes, a **By declared source** table, and a **Per run** table sorted by
+copied-line share descending. In the HTML **Audit** tab, the **Per run** table
+collapses when there are more than 10 runs.
+
+Read high copied-line shares alongside the task's checks. High overlap with long
+copied blocks is normal when a skill ships templates. It becomes an audit
+concern when a task's checks reward code the skill already contains. Low overlap
+does not prove originality because the probe checks exact trimmed line matches
+only. Code provenance is descriptive evidence and does not change coverage or
+any score. See [Code provenance definitions](../skills/eval-author-audit/references/code-provenance.md#definitions)
+for metric definitions.
+
 The audit report is generated. Ask Eval Author to revise and regenerate it when
 you need changes. Editing the generated audit Markdown blocks audit regeneration
 until the edits are resolved. HTML refresh continues to display the edited report,

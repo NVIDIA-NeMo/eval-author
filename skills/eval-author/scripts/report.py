@@ -1614,7 +1614,11 @@ def render_audit_html(
     used: dict[str, int] = {}
     provenance_section = False
     provenance_table = False
-    for index, token in enumerate(tokens):
+    code_provenance_section = False
+    collapse_spans: list[tuple[int, int, int]] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
         if token.type == "heading_open":
             inline = tokens[index + 1]
             children = inline.children or []
@@ -1626,8 +1630,29 @@ def render_audit_html(
                 token.attrSet("id", "audit-" + slug + (f"-{count}" if count else ""))
             if token.level == 0 and token.tag in ("h1", "h2"):
                 provenance_section = generated and token.attrGet("id") == "audit-artifact-provenance"
+                code_provenance_section = False
+            elif token.level == 0 and token.tag == "h3":
+                code_provenance_section = token.attrGet("id") == "audit-code-provenance"
         elif token.type == "table_open":
             provenance_table = provenance_section
+            if code_provenance_section:
+                first_header = ""
+                body_rows = 0
+                in_body = False
+                end = index + 1
+                while end < len(tokens) and tokens[end].type != "table_close":
+                    inner = tokens[end]
+                    if inner.type == "th_open" and not first_header and end + 1 < len(tokens):
+                        first_header = tokens[end + 1].content.strip()
+                    elif inner.type == "tbody_open":
+                        in_body = True
+                    elif inner.type == "tbody_close":
+                        in_body = False
+                    elif in_body and inner.type == "tr_open":
+                        body_rows += 1
+                    end += 1
+                if first_header == "Run" and body_rows > 10 and end < len(tokens):
+                    collapse_spans.append((index, end, body_rows))
         elif token.type == "table_close":
             provenance_table = False
         for child in token.children or []:
@@ -1639,6 +1664,26 @@ def render_audit_html(
                 if external:
                     child.attrSet("target", "_blank")
                     child.attrSet("rel", "noopener noreferrer")
+        index += 1
+    if collapse_spans:
+        from markdown_it.token import Token
+
+        renderer.add_render_rule(
+            "code_provenance_details_open",
+            lambda _self, toks, idx, _opts, _env: (
+                f'<details class="code-provenance-runs">'
+                f"<summary>Per-run code provenance ({toks[idx].meta['rows']} runs)</summary>\n"
+            ),
+        )
+        renderer.add_render_rule(
+            "code_provenance_details_close", lambda _self, _toks, _idx, _opts, _env: "</details>\n"
+        )
+        for start, end, row_count in reversed(collapse_spans):
+            open_tok = Token("code_provenance_details_open", "details", 1)
+            open_tok.meta = {"rows": row_count}
+            close_tok = Token("code_provenance_details_close", "details", -1)
+            tokens.insert(end + 1, close_tok)
+            tokens.insert(start, open_tok)
     return renderer.renderer.render(tokens, renderer.options, {})
 
 

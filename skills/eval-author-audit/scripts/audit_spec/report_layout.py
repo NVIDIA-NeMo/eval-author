@@ -50,6 +50,7 @@ TABLES = {
     "tasks": ("Task", "Behavior", "Capabilities and tools", "Findings"),
     "provenance": ("Criterion", "Score", "Evidence strength", "Evidence and next action"),
     "coverage": ("Functionality", "Intended check and required evidence", "Tasks", "Run evidence"),
+    "code_provenance_by_source": ("Declared source", "Copied lines", "Copied-line share", "Runs with matches"),
     "code_provenance": ("Run", "Task", "Non-trivial lines", "Copied verbatim", "Longest block", "Matched sources"),
     "recommendations": ("Priority", "Finding / Advisory", "Affected coverage", "Description"),
     "history": ("", "Current audit", "Previous audit", "Change"),
@@ -146,10 +147,20 @@ COPY = {
         "Run evidence shows whether selected runs demonstrated the item. For tools, demonstration establishes invocation only."
     ),
     "code_provenance_heading": "Code provenance",
-    "code_provenance_intro": (
-        "This table compares non-trivial lines in trace tool-call arguments against declared agent sources. "
-        "It provides descriptive evidence beside coverage, not a pass or fail check."
+    "code_provenance_headline": (
+        "Across {runs} {run_word}, {matched:,} of {non_trivial:,} non-trivial code lines ({share:.0%}) "
+        "match declared agent sources. Most matches come from {top_source}."
     ),
+    "code_provenance_headline_no_matches": (
+        "Across {runs} {run_word}, 0 of {non_trivial:,} non-trivial code lines (0%) match declared agent sources."
+    ),
+    "code_provenance_headline_no_code": (
+        "Across {runs} {run_word}, no non-trivial code lines appeared in the scanned tool-call arguments."
+    ),
+    "code_provenance_reading_guide_heading": "How to read this",
+    "code_provenance_definitions_link": "See [Code provenance terms](#code-provenance-terms) in Definitions for each term.",
+    "code_provenance_by_source_heading": "By declared source",
+    "code_provenance_per_run_heading": "Per run",
     "code_provenance_no_matches": "None",
     "catalog": (
         "The catalog lists inspected runnable tasks, their intended behavior, and their audit mappings. "
@@ -194,6 +205,21 @@ DEFINITIONS = {
     "Verifier": "A program or judging rule that determines whether a task's requirements were met.",
     "Environment": "The files, data, mocks, and starting state supplied to a task.",
     "Run Evidence": "An assessment of selected execution records. Demonstrated means at least one selected agent run satisfied an item's requirements. Not demonstrated means the selected measurements did not establish them. Unmeasured means no applicable method ran.",
+}
+CODE_PROVENANCE_READING_GUIDE = (
+    "A high share with long blocks means the agent pasted examples from its skills. That is normal when a skill ships templates.",
+    "It is a concern when a task's checks reward code the skill already contains. Then the task measures if the agent copies the skill, not the capability the audit item names.",
+    "A low share does not prove the code is original. The probe only detects exact line matches, so it misses paraphrased or reformatted copies.",
+    "This is descriptive evidence. It does not change coverage or any score.",
+)
+CODE_PROVENANCE_DEFINITIONS_HEADING = "Code provenance terms"
+CODE_PROVENANCE_DEFINITIONS = {
+    "Code line": "One line of a code argument in a tool call (`code`, `command`, `script`, `new_str`, and the other default keys).",
+    "Non-trivial line": "A code line with at least 8 characters without outer whitespace. Blank lines, punctuation-only lines, code fences, and line comments do not count.",
+    "Copied line": "A non-trivial line that matches a non-trivial line in a declared source exactly, without outer whitespace.",
+    "Copied-line share": "Copied lines divided by non-trivial lines. Empty when a run wrote no non-trivial code.",
+    "Longest copied block": "The longest run of consecutive copied lines from a single source.",
+    "Declared source": "A skill, prompt, or helper file passed with `--source`. Lines that come from undeclared files count as original.",
 }
 FAMILIES = {
     "early_exit": "Early exit",
