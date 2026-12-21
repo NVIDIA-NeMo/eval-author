@@ -64,8 +64,8 @@ See the [Report generation](../skills/eval-author/references/suite-readme.md#rep
 for selected roots, metadata, and CLI usage. The report reads existing artifacts;
 it does not run evaluations. Missing task descriptions show `Not documented`.
 The Runs table has one row per native Harbor job, using its exact directory name
-and path, and one column per task so the same task lines up across jobs. Jobs
-that attempted a single task are listed in a separate Single-task jobs section.
+and path, and one column per task so the same task lines up across jobs. Every
+job is in the one table, newest first, whether it attempted one task or several.
 A task cell counts passed attempts, such as `2/3`, only when the job has a
 documented pass rule; otherwise it shows the task's mean reward, colored only
 when the reward range is documented. The reward graph combines scored trial rewards, including partial

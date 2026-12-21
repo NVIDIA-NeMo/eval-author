@@ -719,12 +719,7 @@ vm.createContext(context);vm.runInContext(input.helper+'\ndrawRuns();',context);
 const descendants=node=>[node,...node.children.flatMap(descendants)];
 const texts=node=>descendants(node).map(n=>n.textContent).filter(Boolean);
 const path=input.data.runs[0].path,results='#results:'+encodeURIComponent(path),task='.eval-author/tasks/refund';
-// A job that attempted one task is listed apart from jobs that attempted several.
-assert.equal(ids['suite-runs'].children.length,0);
-assert.equal(ids['single-jobs'].hidden,false);
-assert.equal(ids['single-jobs'].open,true);
-assert.equal(ids['single-summary'].textContent,'Single-task jobs (1)');
-const gridRows=()=>descendants(ids['single-runs']).filter(n=>n.tag==='tr'&&n.dataset.path);
+const gridRows=()=>descendants(ids['job-grid']).filter(n=>n.tag==='tr'&&n.dataset.path);
 // Selecting a row opens that run's page; its buttons keep their own actions.
 const first=gridRows()[0];
 assert.equal(first.dataset.kind,'job');
@@ -794,23 +789,22 @@ assert.equal(ids['legacy-rows'].children.length,1);
 assert.equal(ids['legacy-trials'].hidden,false);
 assert.equal(ids['legacy-summary'].textContent,'Individual attempts (1)');
 assert(!descendants(ids['legacy-rows']).some(n=>n.attrs.role==='meter'));
-// A job that attempted several tasks joins the shared grid, one column per task.
-twin.status='completed';input.data.runs.push(twin);
+// Jobs that attempted one task and several tasks share the grid in run order, one column per task.
+twin.status='completed';twin.path='jobs/twin';input.data.metadata.runs[twin.path]=input.data.metadata.runs[path];input.data.runs.push(twin);
 vm.runInContext('drawRuns();',context);
-const suite=descendants(ids['suite-runs']);
-assert.equal(suite.filter(n=>n.tag==='tr'&&n.dataset.path).length,1);
-assert.deepEqual(suite.filter(n=>n.className==='task-col').map(n=>n.children[0].textContent),['org/refund (tasks/second/refund synthetic-ch)','R1']);
-assert.deepEqual(suite.filter(n=>n.dataset.task).map(n=>n.textContent),['0/1','1/2']);
-assert.equal(ids['single-jobs'].open,false);
+assert.deepEqual(gridRows().map(row=>row.dataset.path),[path,'jobs/twin']);
+const grid=descendants(ids['job-grid']);
+assert.deepEqual(grid.filter(n=>n.className==='task-col').map(n=>n.children[0].textContent),['org/refund (tasks/second/refund synthetic-ch)','R1']);
+assert.deepEqual(grid.filter(n=>n.dataset.task).map(n=>n.textContent),['1/3','0/1','1/2']);
 input.data.runs=[input.data.runs[0]];input.data.runs[0].status='unverified';
 vm.runInContext('drawRuns();',context);
-assert(!descendants(ids['single-runs']).some(n=>n.attrs.role==='meter'));
-assert(descendants(ids['single-runs']).some(n=>n.textContent==='Inventory unverified'));
-assert.equal(descendants(ids['single-runs']).find(n=>n.dataset.task).textContent,'—');
+assert(!descendants(ids['job-grid']).some(n=>n.attrs.role==='meter'));
+assert(descendants(ids['job-grid']).some(n=>n.textContent==='Inventory unverified'));
+assert.equal(descendants(ids['job-grid']).find(n=>n.dataset.task).textContent,'—');
 input.data.runs=[];input.data.standalone_trials=[];
 vm.runInContext('drawRuns();',context);
 assert.equal(ids['no-runs'].hidden,false);
-assert.equal(ids['single-jobs'].hidden,true);
+assert.equal(ids['job-grid'].children.length,0);
 assert.equal(ids['legacy-trials'].hidden,true);
 """
     result = subprocess.run(
