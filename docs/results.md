@@ -71,7 +71,10 @@ A task cell counts passed attempts out of scored attempts, such as `2/3`, only
 when the job has a documented pass rule, and names errors and other unscored
 attempts under the cell, not in the count; otherwise it shows the task's mean reward, colored only
 when the reward range is documented. A red outline with no fill marks a mean
-whose attempts include a reward outside that range. The reward graph combines scored trial rewards, including partial
+whose attempts include a reward outside that range; its tooltip names the
+problem and the task's attempts explain it. On a run's page, selecting a task
+opens its attempts under its row: any warning, what the task tests, and one row
+per trial. The reward graph combines scored trial rewards, including partial
 credit, using the documented reward range. Execution completion and scored trial
 counts appear separately; an incomplete job's score is labeled partial. Missing
 rewards do not become zeroes. Without a documented reward range, the numeric

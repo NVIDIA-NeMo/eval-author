@@ -33,8 +33,8 @@ th{font-size:12px;color:#65736b;background:#fafbf8}tr:last-child td{border-botto
 .run-grid th.task-col{position:relative;height:190px;width:56px;min-width:56px;padding:0}.task-col span{position:absolute;left:28px;bottom:6px;transform-origin:left bottom;transform:rotate(-55deg);white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis;font-weight:400}.task-col.selected span{color:#203029;font-weight:650}.run-grid td.task-cell{padding:0}
 .score-box{display:grid;place-items:center;width:56px;height:34px;border:0;border-radius:4px;background:#eceeeb;color:#4f5b54;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}.score-extra{font-size:11px;line-height:1.3;color:#6f746d;margin-left:8px}.task-cell{position:relative}.task-cell .score-extra{position:absolute;left:0;right:0;top:calc(50% + 20px);margin:0;text-align:center}.score-box.scaled{color:#0b1a05}.score-box.outside{background:transparent;color:#44403c;box-shadow:inset 0 0 0 1.5px #dc2626}button.score-box:hover,.task-cell.selected .score-box{outline:2px solid #203029;outline-offset:1px}.score-box.small{display:inline-grid;width:auto;min-width:44px;height:24px;padding:0 8px}
 .summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0}.summary .card{padding:16px 18px}.summary strong{display:block;font-size:20px;overflow-wrap:anywhere}.summary span{font-size:12px;color:#65736b}
-.run-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start;margin-top:16px}.run-layout.open{grid-template-columns:minmax(0,1fr) minmax(320px,440px)}.run-layout .table-card{margin-top:0}.result-table{min-width:560px}.result-table th,.result-table td:nth-child(n+2){white-space:nowrap}.result-table td:first-child{width:50%}.result-table tbody tr{cursor:pointer}.result-table tbody tr:hover,.result-table tr.selected td{background:#f6f9ef}.attempt-scores{display:flex;gap:12px}
-.task-panel h3{margin:0 0 4px;font-size:17px;overflow-wrap:anywhere}.task-panel .close{margin:-6px -6px 8px 12px;padding:6px 12px}.attempt{border-top:1px solid #e4e7df;padding:12px 0}.attempt:last-child{padding-bottom:0}.attempt-head{display:flex;align-items:center;gap:10px;font-weight:650}.attempt p{margin:4px 0;font-size:13px}
+.run-tasks{margin-top:16px}.result-table{min-width:560px}.result-table th,.result-table>tbody>tr:not(.task-detail)>td:nth-child(n+2),.trial-table td:nth-child(n+3){white-space:nowrap}.result-table>tbody>tr>td:first-child{width:50%}.result-table>tbody>tr:not(.task-detail){cursor:pointer}.result-table>tbody>tr:not(.task-detail):hover,.result-table tr.selected>td{background:#f6f9ef}.task-detail>td{padding:14px 18px 18px;background:#fbfcf8;box-shadow:inset 3px 0 0 #76b900}.task-detail p{margin:0 0 8px}.trial-table{margin-top:12px;font-size:13px}.trial-table th,.trial-table td{padding:8px 10px;background:none}.trial-table .score-extra{display:block;margin:4px 0 0}.attempt-scores{display:flex;gap:12px}
+
 .run-heading{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap;margin:12px 0 4px}.run-heading h2{margin:0}
 .score{width:240px;max-width:100%;margin:auto}.score-track{height:6px;border-radius:3px;outline:1px solid #d2d7cf;background:transparent;overflow:hidden}.score-fill{display:block;height:100%;background:#76b900}
 .score-label{display:block;margin-top:8px;font-size:13px}.score-unavailable{font-size:13px;color:#65736b}.run-path{display:block;margin-top:6px;font:12px/1.5 ui-monospace,monospace;color:#65736b}.legacy-trials{margin-top:28px}.legacy-trials summary{cursor:pointer;font-weight:600}.status{display:block;margin-top:6px;font-size:12px;color:#65736b}.notice{padding:12px 16px;border-left:3px solid #ffb020;margin-bottom:16px;background:#fff3d6}
@@ -51,7 +51,7 @@ tr.highlight td{background:#f6fbe9;transition:background .6s}tr.highlight td:fir
 #audit-body table{display:block;overflow-x:auto;font-size:13px;margin:10px 0}#audit-body th,#audit-body td{padding:10px 12px;border:1px solid #e4e7df;min-width:120px}#audit-body code{font-family:ui-monospace,monospace;font-size:.92em;background:#f4f6f1;padding:1px 4px;border-radius:3px}
 #audit-body .audit-provenance-task{border-top:1px solid #e4e7df;padding:8px 0}#audit-body .audit-provenance-task summary{font-weight:650;cursor:pointer}
 #audit-body h1:target,#audit-body h2:target,#audit-body h3:target,#audit-body h4:target{background:#f6fbe9}
-@media(max-width:1100px){.run-layout.open{grid-template-columns:minmax(0,1fr)}}@media(max-width:650px){main{padding:16px}header p{display:none}#search{width:100%}.search{flex:1}}
+@media(max-width:650px){main{padding:16px}header p{display:none}#search{width:100%}.search{flex:1}}
 @media print{nav,#search,#settings,dialog{display:none!important}[role=tabpanel]{display:block!important}body{display:block;height:auto;background:white}main{overflow:visible}}
 </style>
 </head>
@@ -372,7 +372,8 @@ function taskScore(run,attempts){
   const mean=values.reduce((a,b)=>a+b,0)/values.length,low=rule.reward_min,high=rule.reward_max;
   const ranged=low!==undefined&&high!==undefined&&high>low,text=String(Number(mean.toPrecision(3)));
   // A reward outside the documented range contradicts the scale, so the cell is flagged, not placed on it.
-  if(ranged&&values.some(value=>value<low||value>high))return {text,order:mean,level:null,outside:true,extra,note:'Mean '+key+' of '+values.length+' scored attempts'+rest+why+'; outside the documented range '+low+' to '+high};
+  // Its tooltip names the kind of problem; the task's attempts on the run page carry the full account.
+  if(ranged&&values.some(value=>value<low||value>high))return {text,order:mean,level:null,outside:true,extra,note:'Reward outside the documented range',issue:'This job documents '+key+' from '+low+' to '+high+', but '+values.filter(value=>value<low||value>high).length+' of '+values.length+' scored attempts recorded a value outside it. The mean '+text+' is shown without a color because it cannot be placed on that scale.'};
   return {text,order:mean,level:ranged?Math.min(1,Math.max(0,(mean-low)/(high-low))):null,extra,note:'Mean '+key+' of '+values.length+' scored attempts'+rest+why};
 }
 // Errors and other unscored attempts sit under the result, outside its colored box.
@@ -442,37 +443,39 @@ function trialScore(run,attempt){
   // A score opens that trial in Harbor's viewer when the run has a viewer route.
   return run.kind==='job'&&run.route&&attempt.route?viewerAction(score,'jobs',run.viewer_root,run.route+'/'+attempt.route,true,attempt):element('span',score);
 }
-function taskPanel(run,row){
-  const panel=element('aside',undefined,'card task-panel'),task=suiteTask(row),key=run.reward_key,rule=data.metadata.runs[run.path]||{},unverified=run.status==='unverified';
-  const close=element('button','Close','action close');close.type='button';close.addEventListener('click',()=>openRun(run));
-  const kinds=[...new Set(row.attempts.map(attempt=>attempt.interaction_type).filter(Boolean))];
-  panel.append(close,element('h3',taskTitle(row)),element('p',[row.label,kinds.length===1?data.interaction_labels[kinds[0]]:null].filter(Boolean).join(' · '),'small muted'));
+// A selected task's attempts open under its row: any warning, what the task tests, then one row per trial.
+// The row above already names the task.
+function taskDetail(run,row,score,columns){
+  const line=element('tr',undefined,'task-detail'),cell=element('td'),task=suiteTask(row),key=run.reward_key,rule=data.metadata.runs[run.path]||{},unverified=run.status==='unverified';
+  cell.colSpan=columns;line.append(cell);
+  if(score.issue)cell.append(element('p',score.issue,'notice'));
   if(task){
-    if(task.behavior)panel.append(element('p',task.behavior));
-    if(task.grading_summary)panel.append(element('p',task.grading_summary,'small muted'));
-    const open=element('a','Open task','text-link');open.href='#task:'+encodeURIComponent(task.id);panel.append(open);
+    if(task.behavior)cell.append(element('p',task.behavior));
+    if(task.grading_summary)cell.append(element('p',task.grading_summary,'small muted'));
+    const open=element('a','Open task','text-link');open.href='#task:'+encodeURIComponent(task.id);cell.append(open);
   }
+  const low=rule.reward_min,high=rule.reward_max,ranged=low!==undefined&&high!==undefined&&high>low;
+  const tokens=attempt=>recorded([attempt],'input_tokens').concat(recorded([attempt],'output_tokens'));
+  // Usage columns appear only when some attempt of this task records them.
+  const optional=[['Tokens',attempt=>tokens(attempt).length?total(tokens(attempt)).toLocaleString('en-US'):null],['Cost',attempt=>attempt.cost_usd!==undefined?'$'+attempt.cost_usd.toFixed(4):null],['Model',attempt=>attempt.model||null]].filter(([,value])=>!unverified&&row.attempts.some(attempt=>value(attempt)!==null));
+  const table=element('table',undefined,'trial-table'),head=element('tr'),body=element('tbody');
+  for(const label of ['Attempt','Result','Started','Agent time',...optional.map(([label])=>label),'Actions'])head.append(element('th',label));
   row.attempts.forEach((attempt,index)=>{
-    const item=element('div',undefined,'attempt'),head=element('div',undefined,'attempt-head'),score=attemptScore(attempt,key);
-    const scored=!Number.isNaN(Number(score)),passes=scored&&rule.pass_value!==undefined&&run.passed!==null?attempt.rewards[key]===rule.pass_value:null;
-    head.append(element('span','Attempt '+(index+1)),unverified?element('span','Inventory unverified','small muted'):scoreBox({text:passes===null?score:passes?'Pass':'Fail',level:passes===null?null:Number(passes),note:scored?key+' '+score:score},'span',true));
-    item.append(head);
+    const item=element('tr'),name=element('td'),result=element('td'),actions=element('td'),value=attemptScore(attempt,key);
+    name.append(element('div','Attempt '+(index+1),'case-name'),element('span',attempt.path,'run-path'));
     // Retained records of an unverified run keep their place but show no score, usage, or viewer link.
-    if(unverified){item.append(element('span',attempt.path,'run-path'));panel.append(item);return;}
-    const facts=[];
-    if(attempt.started_at)facts.push('started '+attempt.started_at.replace('T',' '));
-    if(attempt.agent_seconds!==undefined)facts.push(duration(attempt.agent_seconds)+' agent time');
-    const tokens=recorded([attempt],'input_tokens').concat(recorded([attempt],'output_tokens'));
-    if(tokens.length)facts.push(total(tokens).toLocaleString('en-US')+' tokens');
-    if(attempt.cost_usd!==undefined)facts.push('$'+attempt.cost_usd.toFixed(4));
-    if(attempt.model)facts.push(attempt.model);
-    if(facts.length)item.append(element('p',facts.join(' · '),'muted'));
-    if(attempt.invalid_reason!==null)item.append(element('p','Invalid: '+attempt.invalid_reason));
-    if(run.kind==='job'&&run.route&&attempt.route)item.append(viewerAction('Open in Harbor viewer','jobs',run.viewer_root,run.route+'/'+attempt.route,true,attempt));
-    item.append(element('span',attempt.path,'run-path'));
-    panel.append(item);
+    if(unverified){item.append(name,element('td','Inventory unverified'),element('td','—'),element('td','—'),actions);body.append(item);return;}
+    const scored=!Number.isNaN(Number(value)),passes=scored&&rule.pass_value!==undefined&&run.passed!==null?attempt.rewards[key]===rule.pass_value:null;
+    const outside=scored&&passes===null&&ranged&&(attempt.rewards[key]<low||attempt.rewards[key]>high);
+    result.append(scoreBox({text:passes===null?value:passes?'Pass':'Fail',level:passes===null?null:Number(passes),outside,note:outside?'Reward outside the documented range':scored?key+' '+value:value},'span',true));
+    if(attempt.invalid_reason!==null)result.append(element('span','Invalid: '+attempt.invalid_reason,'score-extra'));
+    item.append(name,result,element('td',attempt.started_at?attempt.started_at.replace('T',' '):'—'),element('td',attempt.agent_seconds!==undefined?duration(attempt.agent_seconds):'—'));
+    for(const [,read] of optional)item.append(element('td',read(attempt)===null?'—':read(attempt)));
+    if(run.kind==='job'&&run.route&&attempt.route)actions.append(viewerAction('Open in Harbor viewer','jobs',run.viewer_root,run.route+'/'+attempt.route,true,attempt));
+    item.append(actions);body.append(item);
   });
-  return panel;
+  const top=element('thead');top.append(head);table.append(top,body);cell.append(table);
+  return line;
 }
 function showRun(run,selected){
   const page=byId('run-detail');byId('run-list').hidden=Boolean(run);page.hidden=!run;page.replaceChildren();
@@ -490,8 +493,8 @@ function showRun(run,selected){
   page.append(runGrid([run],selected));
   // Lowest result first; tasks without a result keep their name order after them.
   const scored=rows.map(row=>({row,score:taskScore(run,row.attempts)})).sort((a,b)=>(a.score.order===undefined)-(b.score.order===undefined)||(a.score.order||0)-(b.score.order||0));
-  const layout=element('div',undefined,'run-layout'),card=element('div',undefined,'card table-card'),table=element('table',undefined,'result-table'),head=element('tr'),body=element('tbody');
-  for(const label of ['Task','Interaction','Result','Attempts','Agent time'])head.append(element('th',label));
+  const card=element('div',undefined,'card table-card run-tasks'),table=element('table',undefined,'result-table'),head=element('tr'),body=element('tbody'),labels=['Task','Interaction','Result','Attempts','Agent time'];
+  for(const label of labels)head.append(element('th',label));
   let chosen=null;
   for(const {row,score} of scored){
     const line=element('tr'),column=taskColumn(row);line.dataset.task=row.label;
@@ -507,10 +510,9 @@ function showRun(run,selected){
     const times=recorded(row.attempts,'agent_seconds');
     line.append(name,element('td',kinds.length===1?data.interaction_labels[kinds[0]]:'Not recorded'),result,attempts,element('td',times.length&&!unverified?duration(total(times)/times.length):'—'));
     body.append(line);
+    if(chosen===row)body.append(taskDetail(run,row,score,labels.length));
   }
-  const top=element('thead');top.append(head);table.append(top,body);card.append(table);layout.append(card);
-  if(chosen){layout.className='run-layout open';layout.append(taskPanel(run,chosen));}
-  page.append(layout);
+  const top=element('thead');top.append(head);table.append(top,body);card.append(table);page.append(card);
 }
 // Every job shares one grid in the report's run order, however many tasks it attempted.
 function drawRuns(){

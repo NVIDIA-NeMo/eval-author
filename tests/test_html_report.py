@@ -750,15 +750,24 @@ assert.deepEqual(taskRows().map(row=>row.dataset.task),['org/refund']);
 const line=taskRows()[0];
 assert.deepEqual(line.children.map(cell=>texts(cell)),[['R1','org/refund'],['User Simulation'],['1/3'],['1','0','0.65'],['60s']]);
 assert.equal(descendants(line.children[3])[4].route,'jobs/baseline/trials/two');
-assert(!descendants(ids['run-detail']).some(n=>n.tag==='aside'));
-// Selecting the task lists its attempts beside the table; selecting it again closes them.
+const detail=()=>descendants(ids['run-detail']).find(n=>n.className==='task-detail');
+const trials=()=>descendants(detail()).find(n=>n.className==='trial-table').children.map(part=>part.children);
+assert.equal(detail(),undefined);
+// Selecting the task opens its attempts under its row; selecting it again closes them.
 line.onclick({target:{closest:()=>null}});
 assert.equal(location.hash,results+'&task='+encodeURIComponent(task));
 context.task=task;vm.runInContext('showRun(data.runs[0],task);',context);
-const panel=descendants(ids['run-detail']).find(n=>n.tag==='aside');
-assert.deepEqual(descendants(panel).filter(n=>n.className==='attempt-head').map(head=>head.children.map(n=>n.textContent)),[['Attempt 1','Pass'],['Attempt 2','Fail'],['Attempt 3','Fail']]);
-assert(texts(panel).includes('started 2026-10-01 10:00:00+00:00 · 60s agent time · 1,500 tokens · synthetic'));
-assert.equal(descendants(panel).find(n=>n.textContent==='Open task').href,'#task:'+encodeURIComponent(input.data.tasks[0].id));
+const tbody=descendants(ids['run-detail']).find(n=>n.className==='result-table').children[1];
+assert.equal(tbody.children[1],detail());
+assert.equal(detail().children[0].colSpan,5);
+// The row above names the task, so the detail starts with what it tests and does not repeat the name or path.
+assert(!texts(detail()).some(text=>text==='R1'||text==='org/refund'||text.includes('synthetic-ch')));
+assert.equal(descendants(detail()).find(n=>n.textContent==='Open task').href,'#task:'+encodeURIComponent(input.data.tasks[0].id));
+const [[trialHead],trialRows]=trials();
+assert.deepEqual(trialHead.children.map(n=>n.textContent),['Attempt','Result','Started','Agent time','Tokens','Model','Actions']);
+assert.deepEqual(trialRows.map(row=>texts(row.children[0]).concat(texts(row.children[1]))),[['Attempt 1','.eval-author/jobs/baseline/one','Pass'],['Attempt 2','.eval-author/jobs/baseline/three','Fail'],['Attempt 3','.eval-author/jobs/baseline/two','Fail']]);
+assert.deepEqual(trialRows[0].children.slice(2,6).map(n=>n.textContent),['2026-10-01 10:00:00+00:00','60s','1,500','synthetic']);
+assert.equal(descendants(trialRows[0].children[6])[1].route,'jobs/baseline/trials/one');
 assert.equal(taskRows()[0].className,'selected');
 taskRows()[0].onclick({target:{closest:()=>null}});
 assert.equal(location.hash,results);
@@ -769,7 +778,7 @@ context.undocumented=undocumented;vm.runInContext('showRun(undocumented,task);',
 assert.deepEqual(texts(taskRows()[0].children[2]),['0.55']);
 assert.equal(descendants(taskRows()[0].children[2])[1].style.background,undefined);
 assert(texts(ids['run-detail']).includes('task attempted; pass rule not documented'));
-assert.deepEqual(descendants(ids['run-detail']).filter(n=>n.className==='attempt-head').map(head=>head.children[1].textContent),['1','0','0.65']);
+assert.deepEqual(trials()[1].map(row=>texts(row.children[1])),[['1'],['0'],['0.65']]);
 // A reward outside the documented range is flagged with an outline and takes no color from the scale.
 const offscale=structuredClone(undocumented);
 offscale.path='jobs/offscale';offscale.attempts[0].rewards[offscale.reward_key]=5;input.data.metadata.runs[offscale.path]={reward_min:0,reward_max:1};
@@ -777,7 +786,13 @@ context.offscale=offscale;vm.runInContext('showRun(offscale);',context);
 const flagged=descendants(taskRows()[0].children[2])[1];
 assert.equal(flagged.className,'score-box outside small');
 assert.equal(flagged.style.background,undefined);
-assert(flagged.title.endsWith('; outside the documented range 0 to 1'));
+// The tooltip names the kind of problem; the task's attempts carry the warning and mark the attempt.
+assert.equal(flagged.title,'Reward outside the documented range');
+assert.equal(detail(),undefined);
+vm.runInContext('showRun(offscale,task);',context);
+assert.deepEqual(detail().children[0].children[0].className,'notice');
+assert.equal(detail().children[0].children[0].textContent,'This job documents reward from 0 to 1, but 1 of 3 scored attempts recorded a value outside it. The mean 1.88 is shown without a color because it cannot be placed on that scale.');
+assert.deepEqual(trials()[1].map(row=>row.children[1].children[0].className),['score-box outside small','score-box small','score-box small']);
 offscale.attempts[0].rewards[offscale.reward_key]=1;vm.runInContext('showRun(offscale);',context);
 assert.equal(descendants(taskRows()[0].children[2])[1].className,'score-box scaled small');
 // Errors stay out of the pass count and are named under the result, outside its box.
@@ -806,11 +821,11 @@ context.twin=twin;vm.runInContext('showRun(twin);',context);
 assert.deepEqual(taskRows().map(row=>row.dataset.task),['org/refund (.eval-author/tasks/refund synthetic-ch)','org/refund (tasks/second/refund synthetic-ch)']);
 assert.deepEqual(taskRows()[1].children.slice(2).map(cell=>texts(cell)),[['—'],['Inventory unverified'],['—']]);
 assert(!descendants(ids['run-detail']).some(n=>n.className==='summary'));
-// Its attempt panel names the attempts without scores, usage, or viewer links.
+// Its attempts are listed without scores, usage, or viewer links.
 vm.runInContext('showRun(twin,task);',context);
-const stale=descendants(ids['run-detail']).find(n=>n.tag==='aside');
-assert.deepEqual(descendants(stale).filter(n=>n.className==='attempt').map(item=>texts(item)),[['Attempt 1','Inventory unverified','.eval-author/jobs/baseline/one'],['Attempt 2','Inventory unverified','.eval-author/jobs/baseline/three']]);
-assert(!descendants(stale).some(n=>n.route||n.textContent==='Open in Harbor viewer'));
+assert.deepEqual(trials()[0][0].children.map(n=>n.textContent),['Attempt','Result','Started','Agent time','Actions']);
+assert.deepEqual(trials()[1].map(row=>texts(row)),[['Attempt 1','.eval-author/jobs/baseline/one','Inventory unverified','—','—'],['Attempt 2','.eval-author/jobs/baseline/three','Inventory unverified','—','—']]);
+assert(!descendants(detail()).some(n=>n.route||n.textContent==='Open in Harbor viewer'));
 vm.runInContext('showRun(null);',context);
 assert.equal(ids['run-list'].hidden,false);
 assert.equal(ids['run-detail'].children.length,0);
