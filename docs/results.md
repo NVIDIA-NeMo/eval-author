@@ -68,7 +68,8 @@ and path, and one column per task so the same task lines up across jobs. Every
 job is in the one table, newest first, whether it attempted one task or several.
 A task cell counts passed attempts, such as `2/3`, only when the job has a
 documented pass rule; otherwise it shows the task's mean reward, colored only
-when the reward range is documented. The reward graph combines scored trial rewards, including partial
+when the reward range is documented. A red outline with no fill marks a mean
+whose attempts include a reward outside that range. The reward graph combines scored trial rewards, including partial
 credit, using the documented reward range. Execution completion and scored trial
 counts appear separately; an incomplete job's score is labeled partial. Missing
 rewards do not become zeroes. Without a documented reward range, the numeric

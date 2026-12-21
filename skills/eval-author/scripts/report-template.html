@@ -31,7 +31,7 @@ th{font-size:12px;color:#65736b;background:#fafbf8}tr:last-child td{border-botto
 .run-table{min-width:760px}.run-table th:first-child{width:22%}.run-table th:nth-child(2){width:40%}.run-date{white-space:pre-line;font-size:13px}.run-table td:nth-child(n+3),.run-table th:nth-child(n+3){text-align:center;vertical-align:middle}.run-table td{padding:24px 12px}.run-table tbody tr{cursor:pointer}.run-table tbody tr:hover{background:#f6f9ef}
 .grid-card{padding:14px 18px 10px}.run-grid{width:auto;min-width:0;border-collapse:separate;border-spacing:5px}.run-grid th,.run-grid td{border:0;background:none;padding:4px 8px;vertical-align:middle}.run-grid td:nth-child(n+3),.run-grid th:nth-child(n+3){text-align:left}.run-grid th,.run-grid th:nth-child(n+3){vertical-align:bottom;white-space:nowrap}.run-grid th.task-end{min-width:100px}.run-grid td:first-child{min-width:130px}.run-grid td:nth-child(2){min-width:220px}.run-grid td:nth-child(3){min-width:160px;max-width:220px}.run-grid .score{margin:0;width:160px}
 .run-grid th.task-col{position:relative;height:190px;width:56px;min-width:56px;padding:0}.task-col span{position:absolute;left:28px;bottom:6px;transform-origin:left bottom;transform:rotate(-55deg);white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis;font-weight:400}.task-col.selected span{color:#203029;font-weight:650}.run-grid td.task-cell{padding:0}
-.score-box{display:grid;place-items:center;width:56px;height:34px;border:0;border-radius:4px;background:#eceeeb;color:#4f5b54;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}.score-box.scaled{color:#0b1a05}button.score-box:hover,.task-cell.selected .score-box{outline:2px solid #203029;outline-offset:1px}.score-box.small{display:inline-grid;width:auto;min-width:44px;height:24px;padding:0 8px}
+.score-box{display:grid;place-items:center;width:56px;height:34px;border:0;border-radius:4px;background:#eceeeb;color:#4f5b54;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}.score-box.scaled{color:#0b1a05}.score-box.outside{background:transparent;color:#44403c;box-shadow:inset 0 0 0 1.5px #dc2626}button.score-box:hover,.task-cell.selected .score-box{outline:2px solid #203029;outline-offset:1px}.score-box.small{display:inline-grid;width:auto;min-width:44px;height:24px;padding:0 8px}
 .summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0}.summary .card{padding:16px 18px}.summary strong{display:block;font-size:20px;overflow-wrap:anywhere}.summary span{font-size:12px;color:#65736b}
 .run-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start;margin-top:16px}.run-layout.open{grid-template-columns:minmax(0,1fr) minmax(320px,440px)}.run-layout .table-card{margin-top:0}.result-table{min-width:560px}.result-table th,.result-table td:nth-child(n+2){white-space:nowrap}.result-table td:first-child{width:50%}.result-table tbody tr{cursor:pointer}.result-table tbody tr:hover,.result-table tr.selected td{background:#f6f9ef}.attempt-scores{display:flex;gap:12px}
 .task-panel h3{margin:0 0 4px;font-size:17px;overflow-wrap:anywhere}.task-panel .close{margin:-6px -6px 8px 12px;padding:6px 12px}.attempt{border-top:1px solid #e4e7df;padding:12px 0}.attempt:last-child{padding-bottom:0}.attempt-head{display:flex;align-items:center;gap:10px;font-weight:650}.attempt p{margin:4px 0;font-size:13px}
@@ -365,11 +365,13 @@ function taskScore(run,attempts){
   }
   if(!values.length)return {text:'—',level:null,note:'No scored attempts'};
   const mean=values.reduce((a,b)=>a+b,0)/values.length,low=rule.reward_min,high=rule.reward_max;
-  const ranged=low!==undefined&&high!==undefined&&high>low;
-  return {text:String(Number(mean.toPrecision(3))),order:mean,level:ranged?Math.min(1,Math.max(0,(mean-low)/(high-low))):null,note:'Mean '+key+' of '+values.length+' scored attempts'+rest+(ranged?'':'; pass rule not documented')};
+  const ranged=low!==undefined&&high!==undefined&&high>low,text=String(Number(mean.toPrecision(3)));
+  // A reward outside the documented range contradicts the scale, so the cell is flagged, not placed on it.
+  if(ranged&&values.some(value=>value<low||value>high))return {text,order:mean,level:null,outside:true,note:'Mean '+key+' of '+values.length+' scored attempts'+rest+'; outside the documented range '+low+' to '+high};
+  return {text,order:mean,level:ranged?Math.min(1,Math.max(0,(mean-low)/(high-low))):null,note:'Mean '+key+' of '+values.length+' scored attempts'+rest+(ranged?'':'; pass rule not documented')};
 }
 function scoreBox(score,tag,small){
-  const box=element(tag,score.text,'score-box'+(score.level===null?'':' scaled')+(small?' small':''));
+  const box=element(tag,score.text,'score-box'+(score.level===null?'':' scaled')+(score.outside?' outside':'')+(small?' small':''));
   if(score.level!==null)box.style.background=scoreColor(score.level);
   box.title=score.note;if(tag==='button')box.type='button';
   return box;

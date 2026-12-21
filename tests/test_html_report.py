@@ -770,6 +770,16 @@ assert.deepEqual(texts(taskRows()[0].children[2]),['0.55']);
 assert.equal(descendants(taskRows()[0].children[2])[1].style.background,undefined);
 assert(texts(ids['run-detail']).includes('task attempted; pass rule not documented'));
 assert.deepEqual(descendants(ids['run-detail']).filter(n=>n.className==='attempt-head').map(head=>head.children[1].textContent),['1','0','0.65']);
+// A reward outside the documented range is flagged with an outline and takes no color from the scale.
+const offscale=structuredClone(undocumented);
+offscale.path='jobs/offscale';offscale.attempts[0].rewards[offscale.reward_key]=5;input.data.metadata.runs[offscale.path]={reward_min:0,reward_max:1};
+context.offscale=offscale;vm.runInContext('showRun(offscale);',context);
+const flagged=descendants(taskRows()[0].children[2])[1];
+assert.equal(flagged.className,'score-box outside small');
+assert.equal(flagged.style.background,undefined);
+assert(flagged.title.endsWith('; outside the documented range 0 to 1'));
+offscale.attempts[0].rewards[offscale.reward_key]=1;vm.runInContext('showRun(offscale);',context);
+assert.equal(descendants(taskRows()[0].children[2])[1].className,'score-box scaled small');
 // Two tasks that share a name stay separate rows, and an unverified run shows no scores or summary.
 const twin=structuredClone(input.data.runs[0]);
 twin.attempts[2].task_path='tasks/second/refund';twin.status='unverified';
