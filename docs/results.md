@@ -316,8 +316,9 @@ copied blocks is normal when a skill ships templates. It becomes an audit
 concern when a task's checks reward code the skill already contains. Low overlap
 does not prove originality because the probe checks exact trimmed line matches
 only. Code provenance is descriptive evidence and does not change coverage or
-any score. See [Code provenance definitions](../skills/eval-author-audit/references/code-provenance.md#definitions)
-for metric definitions.
+any score. See **Code provenance terms** under **Definitions** in the report for
+metric definitions, and [code-provenance.md](../skills/eval-author-audit/references/code-provenance.md#definitions)
+for the JSON field mapping.
 
 The audit report is generated. Ask Eval Author to revise and regenerate it when
 you need changes. Editing the generated audit Markdown blocks audit regeneration

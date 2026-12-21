@@ -1032,7 +1032,7 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
     section(8, "definitions")
     add([f"- **{name}:** {description}" for name, description in layout.DEFINITIONS.items()] + [""], "definitions")
     if model.code_provenance is not None:
-        prov_defs = layout.code_provenance_definitions(model.code_provenance.get("config"))
+        prov_defs = layout.code_provenance_definitions(model.code_provenance["config"])
         add(
             [
                 "### " + layout.CODE_PROVENANCE_DEFINITIONS_HEADING,

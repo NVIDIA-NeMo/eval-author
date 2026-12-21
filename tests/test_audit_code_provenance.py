@@ -1840,7 +1840,7 @@ def test_bind_code_provenance_from_coverage_report_requires_measurement_first(tm
             {"tool_call_id": "tc-1", "function_name": "run_freecad", "arguments": {"code": "import FreeCAD\n"}}
         ],
     )
-    audit = _write_audit(tmp_path)
+    audit = tmp_path / "report-sources/audit.md"
     measurements = tmp_path / "measurements"
     code, _, stderr = _run_json_script(
         _AUDIT_MEASURE,
@@ -1899,6 +1899,177 @@ def test_bind_code_provenance_from_coverage_report_requires_measurement_first(tm
     assert "inputs.measurement unset" in json.dumps(res)
     assert (tmp_path / "report-content.json").read_bytes() == before
 
+    # Mismatched inputs.measurement fails with an actionable error.
+    other_cov = tmp_path / ".eval-author/other-coverage-report.json"
+    other_cov.write_bytes(cov_report.read_bytes())
+    data = example_data(tmp_path)
+    data["sources"].append(
+        {
+            "id": "S_OTHER_COV",
+            "kind": "measurement",
+            "path": ".eval-author/other-coverage-report.json",
+            "sha256": hashlib.sha256(other_cov.read_bytes()).hexdigest(),
+        }
+    )
+    data["inputs"]["measurement"] = "S_OTHER_COV"
+    save(tmp_path, data)
+    code, res, _ = _run_json_script(
+        AUDIT_SCRIPTS / "report_content.py",
+        "--repo",
+        str(tmp_path),
+        "--content",
+        "report-content.json",
+        "--bind-code-provenance",
+    )
+    assert code != 0
+    assert "does not match inputs.measurement" in json.dumps(res)
+
+    # Matching inputs.measurement with its bound coverage.json and trace succeeds.
+    per_run_cov = next(measurements.rglob("coverage.json"))
+    per_run_rel = per_run_cov.relative_to(tmp_path).as_posix()
+    data = example_data(tmp_path)
+    data["sources"].extend(
+        [
+            {
+                "id": "S_COV",
+                "kind": "measurement",
+                "path": ".eval-author/audit-coverage-report.json",
+                "sha256": hashlib.sha256(cov_report.read_bytes()).hexdigest(),
+            },
+            {
+                "id": "S_COV_RUN",
+                "kind": "measurement",
+                "path": per_run_rel,
+                "sha256": hashlib.sha256(per_run_cov.read_bytes()).hexdigest(),
+            },
+            {
+                "id": "S_COV_TRACE",
+                "kind": "run",
+                "path": "report-sources/cov-run.json",
+                "sha256": hashlib.sha256(trace_path.read_bytes()).hexdigest(),
+            },
+        ]
+    )
+    data["inputs"]["measurement"] = "S_COV"
+    save(tmp_path, data)
+    code, res, stderr = _run_json_script(
+        AUDIT_SCRIPTS / "report_content.py",
+        "--repo",
+        str(tmp_path),
+        "--content",
+        "report-content.json",
+        "--bind-code-provenance",
+    )
+    assert code == 0, stderr or res
+    assert res["valid"] is True
+
+
+def test_bind_code_provenance_protects_cited_evidence_and_prunes_orphaned_rows(tmp_path: Path) -> None:
+    shutil.copytree(EXAMPLE_DIR / "report-sources", tmp_path / "report-sources")
+    shutil.copy2(EXAMPLE_DIR / "report-content.json", tmp_path / "report-content.json")
+    skill_path, _ = _write_cad_sources(tmp_path)
+    helper_path = tmp_path / "skills/freecad/helper.py"
+    helper_path.write_text("helper_call = compute_helper(7)\n", encoding="utf-8")
+    trace_path = _write_atif(
+        tmp_path / "report-sources/own-run.json",
+        session_id="run-own",
+        tool_calls=[
+            {"tool_call_id": "tc-1", "function_name": "run_freecad", "arguments": {"code": "import FreeCAD\n"}}
+        ],
+    )
+    prov_path = tmp_path / ".eval-author/audit-provenance-report.json"
+
+    # First bind with both SKILL.md and helper.py.
+    code, _, stderr = _run_json_script(
+        PROVENANCE_SCRIPT,
+        "--trace",
+        str(trace_path),
+        "--task-id",
+        "T1",
+        "--run-id",
+        "run-own",
+        "--source",
+        str(skill_path),
+        "--source",
+        str(helper_path),
+        "--root",
+        str(tmp_path),
+        "--out",
+        str(prov_path),
+    )
+    assert code == 0, stderr
+    code, bind_res, stderr = _run_json_script(
+        AUDIT_SCRIPTS / "report_content.py",
+        "--repo",
+        str(tmp_path),
+        "--content",
+        "report-content.json",
+        "--bind-code-provenance",
+    )
+    assert code == 0, stderr or bind_res
+
+    # Delete helper.py, rerun probe with SKILL.md only, and rebind: orphaned S_CP_* row is pruned cleanly.
+    helper_path.unlink()
+    code, _, stderr = _run_json_script(
+        PROVENANCE_SCRIPT,
+        "--trace",
+        str(trace_path),
+        "--task-id",
+        "T1",
+        "--run-id",
+        "run-own",
+        "--source",
+        str(skill_path),
+        "--root",
+        str(tmp_path),
+        "--out",
+        str(prov_path),
+    )
+    assert code == 0, stderr
+    code, bind_res, stderr = _run_json_script(
+        AUDIT_SCRIPTS / "report_content.py",
+        "--repo",
+        str(tmp_path),
+        "--content",
+        "report-content.json",
+        "--bind-code-provenance",
+    )
+    assert code == 0, stderr or bind_res
+    saved = json.loads((tmp_path / "report-content.json").read_text(encoding="utf-8"))
+    assert all(row["path"] != "skills/freecad/helper.py" for row in saved["sources"])
+
+    # Cite SKILL.md in a finding's evidence, edit SKILL.md, rerun probe, and rebind: must reject instead of overwriting.
+    skill_row = next(row for row in saved["sources"] if row["path"] == "skills/freecad/SKILL.md")
+    saved["findings"][0]["evidence"].append(skill_row["id"])
+    save(tmp_path, saved)
+    skill_path.write_text(skill_path.read_text(encoding="utf-8") + "\nnew_line = compute_more(9)\n", encoding="utf-8")
+    code, _, stderr = _run_json_script(
+        PROVENANCE_SCRIPT,
+        "--trace",
+        str(trace_path),
+        "--task-id",
+        "T1",
+        "--run-id",
+        "run-own",
+        "--source",
+        str(skill_path),
+        "--root",
+        str(tmp_path),
+        "--out",
+        str(prov_path),
+    )
+    assert code == 0, stderr
+    code, res, _ = _run_json_script(
+        AUDIT_SCRIPTS / "report_content.py",
+        "--repo",
+        str(tmp_path),
+        "--content",
+        "report-content.json",
+        "--bind-code-provenance",
+    )
+    assert code != 0
+    assert "cited elsewhere in report-content.json" in json.dumps(res)
+
 
 def test_render_code_provenance_definitions_reflect_probe_config_and_overlap_note(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1936,6 +2107,8 @@ def test_render_code_provenance_definitions_reflect_probe_config_and_overlap_not
         "20",
         "--arg-key",
         "script",
+        "--tool",
+        "run_freecad",
         "--root",
         str(tmp_path),
         "--out",
@@ -1949,5 +2122,8 @@ def test_render_code_provenance_definitions_reflect_probe_config_and_overlap_not
     text = rendered.decode("utf-8")
 
     assert "A line found in several declared sources counts once for each source" in text
-    assert "**Code line:** One line of a code argument in a tool call (`script`)." in text
+    assert (
+        "**Code line:** One line of a code argument (`script`) or a raw string input in a matching tool call (`run_freecad`)."
+        in text
+    )
     assert "**Non-trivial line:** A code line with at least 20 characters without outer whitespace." in text

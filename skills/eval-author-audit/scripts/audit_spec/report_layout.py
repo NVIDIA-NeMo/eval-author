@@ -219,19 +219,21 @@ CODE_PROVENANCE_READING_GUIDE = (
 CODE_PROVENANCE_DEFINITIONS_HEADING = "Code provenance terms"
 
 
-def code_provenance_definitions(config: dict | None = None) -> dict[str, str]:
+def code_provenance_definitions(config: dict) -> dict[str, str]:
     """Return Code provenance term definitions reflecting the bound report's probe config."""
-    min_chars = int(config.get("min_line_chars", 8)) if isinstance(config, dict) else 8
-    raw_keys = config.get("arg_keys") if isinstance(config, dict) else None
-    if isinstance(raw_keys, list) and raw_keys and all(isinstance(key, str) for key in raw_keys):
-        if len(raw_keys) <= 4:
-            keys_text = ", ".join(f"`{key}`" for key in raw_keys)
-        else:
-            keys_text = ", ".join(f"`{key}`" for key in raw_keys[:4]) + ", and the other configured keys"
+    min_chars = int(config["min_line_chars"])
+    raw_keys = config["arg_keys"]
+    if len(raw_keys) <= 4:
+        keys_text = ", ".join(f"`{key}`" for key in raw_keys)
     else:
-        keys_text = "`code`, `command`, `script`, `new_str`, and the other default keys"
+        keys_text = ", ".join(f"`{key}`" for key in raw_keys[:4]) + ", and the other configured keys"
+    raw_tools = config.get("tools")
+    if isinstance(raw_tools, list) and raw_tools:
+        tool_scope = "matching tool call (" + ", ".join(f"`{tool}`" for tool in raw_tools) + ")"
+    else:
+        tool_scope = "tool call"
     return {
-        "Code line": f"One line of a code argument in a tool call ({keys_text}).",
+        "Code line": f"One line of a code argument ({keys_text}) or a raw string input in a {tool_scope}.",
         "Non-trivial line": (
             f"A code line with at least {min_chars} characters without outer whitespace. "
             "Blank lines, punctuation-only lines, code fences, and line comments do not count."
@@ -243,7 +245,6 @@ def code_provenance_definitions(config: dict | None = None) -> dict[str, str]:
     }
 
 
-CODE_PROVENANCE_DEFINITIONS = code_provenance_definitions()
 FAMILIES = {
     "early_exit": "Early exit",
     "all_failure": "All-failure behavior",

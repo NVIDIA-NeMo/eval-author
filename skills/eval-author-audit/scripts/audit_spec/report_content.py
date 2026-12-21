@@ -763,10 +763,11 @@ def bind_code_provenance(
     for entry in binding["sources"] + prov_report["sources"]:
         add_required(entry["path"], "document")
     cov_rel: str | None = None
+    cov_checked: Path | None = None
     if "coverage_report" in binding:
-        cov_rel, _ = repo_relative(binding["coverage_report"]["path"])
+        cov_rel, cov_checked = repo_relative(binding["coverage_report"]["path"])
     if "coverage_report" in prov_report:
-        cov_rel, _ = repo_relative(prov_report["coverage_report"]["path"])
+        cov_rel, cov_checked = repo_relative(prov_report["coverage_report"]["path"])
 
     original_bytes = read_bytes(local_content)
     data = decode(original_bytes)
@@ -777,7 +778,7 @@ def bind_code_provenance(
     next_index = 1
 
     inputs = dict(data.get("inputs", {}))
-    if cov_rel is not None:
+    if cov_rel is not None and cov_checked is not None:
         measurement_id = inputs.get("measurement")
         if measurement_id is None:
             raise ValueError(
@@ -786,11 +787,55 @@ def bind_code_provenance(
                 "and its inputs in report-content.json first, then rerun --bind-code-provenance."
             )
         measurement_row = by_id.get(measurement_id)
-        if measurement_row is None or measurement_row.get("path") != cov_rel:
+        measurement_path = None
+        if measurement_row is not None and isinstance(measurement_row.get("path"), str):
+            try:
+                measurement_path = local(resolved_repo, measurement_row["path"])
+            except ValueError:
+                measurement_path = None
+        if measurement_path != cov_checked:
             raise ValueError(
                 f"This code provenance report binds {cov_rel}, which does not match inputs.measurement in "
                 "report-content.json."
             )
+
+    def _collect_referenced_ids(node: Any, known: set[str], found: set[str]) -> None:
+        if isinstance(node, str):
+            if node in known:
+                found.add(node)
+        elif isinstance(node, list):
+            for item in node:
+                _collect_referenced_ids(item, known, found)
+        elif isinstance(node, dict):
+            for item in node.values():
+                _collect_referenced_ids(item, known, found)
+
+    referenced_ids: set[str] = set()
+    for section_key, section_value in data.items():
+        if section_key == "sources":
+            continue
+        if section_key == "inputs" and isinstance(section_value, dict):
+            filtered_inputs = {k: v for k, v in section_value.items() if k != "code_provenance"}
+            _collect_referenced_ids(filtered_inputs, used_ids, referenced_ids)
+        else:
+            _collect_referenced_ids(section_value, used_ids, referenced_ids)
+
+    required_paths = {rel for rel, _, _ in required}
+    if inputs.get("code_provenance") is not None:
+        # Drop orphaned rows created by a previous provenance bind when nothing else cites them.
+        sources = [
+            row
+            for row in sources
+            if not (
+                isinstance(row, dict)
+                and isinstance(row.get("id"), str)
+                and row["id"].startswith("S_CP_")
+                and row["id"] not in referenced_ids
+                and row.get("path") not in required_paths
+            )
+        ]
+        by_path = {row["path"]: row for row in sources if isinstance(row, dict) and "path" in row}
+        used_ids = {row["id"] for row in sources if isinstance(row, dict) and "id" in row}
 
     def allocate_id(preferred: str | None = None) -> str:
         nonlocal next_index
@@ -811,8 +856,15 @@ def bind_code_provenance(
         if existing is not None:
             if existing["path"] == rel_prov:
                 existing["kind"] = "code_provenance"
-            # verify_existing already confirmed these bytes against the regenerated provenance report.
-            existing["sha256"] = digest
+                existing["sha256"] = digest
+            elif existing.get("sha256") != digest:
+                if existing["id"] in referenced_ids:
+                    raise ValueError(
+                        f"Source {existing['id']} ({rel}) changed on disk and is cited elsewhere in "
+                        "report-content.json. Review the change and update its digest before rebinding "
+                        "code provenance."
+                    )
+                existing["sha256"] = digest
             continue
         source_id = allocate_id("S_CODE_PROVENANCE" if kind == "code_provenance" else None)
         row = {"id": source_id, "kind": kind, "path": rel, "sha256": digest}
