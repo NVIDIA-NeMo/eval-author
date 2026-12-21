@@ -28,7 +28,9 @@ VERSION = 1
 FINDING_REFERENCE = re.compile(r"\{(F[1-9][0-9]*)\}")
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schemas/report_content.schema.json"
 CONTENT_PATH = ".eval-author/.working/audit/report-content.json"
+DEFAULT_CODE_PROVENANCE_PATH = ".eval-author/audit-provenance-report.json"
 MAX_BYTES = 8_000_000
+MAX_SOURCES = 1000
 
 
 class ContentError(ValueError):
@@ -708,6 +710,261 @@ def _controls(model: Content):
             raise ValueError(f"Finding {finding['id']} needs failed cheat-control evidence for its task revision")
 
 
+def bind_code_provenance(
+    content_path: Path,
+    repo: Path,
+    provenance_path: Path = Path(DEFAULT_CODE_PROVENANCE_PATH),
+) -> dict:
+    """Bind a verified code provenance report, its traces, and its sources into report-content.json."""
+    resolved_repo = repo.resolve(strict=True)
+    target_content = content_path if content_path.is_absolute() else resolved_repo / content_path
+    if not target_content.resolve().is_relative_to(resolved_repo):
+        raise ValueError("Report content path must stay inside the repository")
+    rel_content = target_content.resolve().relative_to(resolved_repo).as_posix()
+    local_content = local(resolved_repo, rel_content)
+
+    target_prov = provenance_path if provenance_path.is_absolute() else resolved_repo / provenance_path
+    if not target_prov.resolve().is_relative_to(resolved_repo):
+        raise ValueError("Code provenance report must stay inside the repository")
+    rel_prov = target_prov.resolve().relative_to(resolved_repo).as_posix()
+    local_prov = local(resolved_repo, rel_prov)
+
+    module = load_module("audit_content_code_provenance", Path(__file__).with_name("code_provenance.py"))
+    module.verify_existing(local_prov)
+    prov_raw = read_bytes(local_prov)
+    prov_report = decode(prov_raw)
+    binding = prov_report["binding"]
+    artifacts = binding.get("artifacts", {})
+    prov_parent = local_prov.parent
+
+    def repo_relative(original: str) -> tuple[str, Path]:
+        resolved = module._resolve_mapped_artifact(
+            original, base=prov_parent, artifacts=artifacts, label="bound provenance artifact"
+        )
+        if not resolved.is_relative_to(resolved_repo):
+            raise ValueError("Code provenance artifacts must stay inside the repository")
+        rel = resolved.relative_to(resolved_repo).as_posix()
+        return rel, local(resolved_repo, rel)
+
+    required: list[tuple[str, str, Path]] = [(rel_prov, "code_provenance", local_prov)]
+    seen_req: set[str] = {rel_prov}
+
+    def add_required(original: str, kind: str) -> str:
+        rel, checked = repo_relative(original)
+        if rel not in seen_req:
+            seen_req.add(rel)
+            required.append((rel, kind, checked))
+        return rel
+
+    for entry in binding["traces"]:
+        add_required(entry["path"], "run")
+    for entry in prov_report["traces"]:
+        add_required(entry["subject"]["trace"], "run")
+    for entry in binding["sources"] + prov_report["sources"]:
+        add_required(entry["path"], "document")
+    cov_rel: str | None = None
+    cov_checked: Path | None = None
+    if "coverage_report" in binding:
+        cov_rel, cov_checked = repo_relative(binding["coverage_report"]["path"])
+    if "coverage_report" in prov_report:
+        cov_rel, cov_checked = repo_relative(prov_report["coverage_report"]["path"])
+
+    original_bytes = read_bytes(local_content)
+    data = decode(original_bytes)
+    sources: list[dict] = list(data.get("sources", []))
+    by_path = {row["path"]: row for row in sources if isinstance(row, dict) and "path" in row}
+    by_id = {row["id"]: row for row in sources if isinstance(row, dict) and "id" in row}
+    used_ids = set(by_id)
+    next_index = 1
+
+    inputs = dict(data.get("inputs", {}))
+    if cov_rel is not None and cov_checked is not None:
+        measurement_id = inputs.get("measurement")
+        if measurement_id is None:
+            raise ValueError(
+                f"This code provenance report binds a coverage report ({cov_rel}), "
+                "but report-content.json has inputs.measurement unset. Bind the coverage measurement report "
+                "and its inputs in report-content.json first, then rerun --bind-code-provenance."
+            )
+        measurement_row = by_id.get(measurement_id)
+        measurement_path = None
+        if measurement_row is not None and isinstance(measurement_row.get("path"), str):
+            try:
+                measurement_path = local(resolved_repo, measurement_row["path"])
+            except ValueError:
+                measurement_path = None
+        if measurement_path != cov_checked:
+            raise ValueError(
+                f"This code provenance report binds {cov_rel}, which does not match inputs.measurement in "
+                "report-content.json."
+            )
+
+    def _collect_referenced_ids(node: Any, known: set[str], found: set[str]) -> None:
+        if isinstance(node, str):
+            if node in known:
+                found.add(node)
+        elif isinstance(node, list):
+            for item in node:
+                _collect_referenced_ids(item, known, found)
+        elif isinstance(node, dict):
+            for item in node.values():
+                _collect_referenced_ids(item, known, found)
+
+    referenced_ids: set[str] = set()
+    for section_key, section_value in data.items():
+        if section_key == "sources":
+            continue
+        if section_key == "inputs" and isinstance(section_value, dict):
+            filtered_inputs = {k: v for k, v in section_value.items() if k != "code_provenance"}
+            _collect_referenced_ids(filtered_inputs, used_ids, referenced_ids)
+        else:
+            _collect_referenced_ids(section_value, used_ids, referenced_ids)
+
+    protected_paths: set[Path] = set()
+    audit_id = inputs.get("audit")
+    if isinstance(audit_id, str) and audit_id in by_id:
+        audit_row = by_id[audit_id]
+        if isinstance(audit_row.get("path"), str):
+            try:
+                import yaml
+                from _markdown import extract_schema_block
+
+                spec_path = local(resolved_repo, audit_row["path"])
+                audit_doc = yaml.safe_load(extract_schema_block(spec_path))
+                if isinstance(audit_doc, dict) and isinstance(audit_doc.get("sources"), list):
+                    for src_entry in audit_doc["sources"]:
+                        if (
+                            isinstance(src_entry, dict)
+                            and src_entry.get("sha256")
+                            and isinstance(src_entry.get("path"), str)
+                        ):
+                            protected_paths.add((spec_path.parent / src_entry["path"]).resolve())
+            except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
+                pass
+    measurement_id = inputs.get("measurement")
+    if isinstance(measurement_id, str) and measurement_id in by_id:
+        meas_row = by_id[measurement_id]
+        if isinstance(meas_row.get("path"), str):
+            try:
+                meas_path = local(resolved_repo, meas_row["path"])
+                agg = decode(read_bytes(meas_path))
+                agg_binding = agg.get("binding") or {}
+                agg_artifacts = agg_binding.get("artifacts", {})
+
+                def _resolve_meas(original: str, base: Path = meas_path.parent, amap: dict = agg_artifacts) -> Path:
+                    cand = (base / amap[original]) if original in amap else Path(original)
+                    if not cand.is_absolute():
+                        cand = resolved_repo / cand
+                    return cand.resolve()
+
+                if isinstance(agg.get("audit"), dict) and isinstance(agg["audit"].get("path"), str):
+                    protected_paths.add(_resolve_meas(agg["audit"]["path"]))
+                for entry in agg_binding.get("inputs", []):
+                    if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+                        continue
+                    cov_file = _resolve_meas(entry["path"])
+                    protected_paths.add(cov_file)
+                    if cov_file.is_file() and not cov_file.is_symlink():
+                        payload = decode(read_bytes(cov_file))
+                        p_artifacts = (payload.get("binding") or {}).get("artifacts", {})
+                        subj = payload.get("subject") or {}
+                        if isinstance(subj.get("trace"), str):
+                            protected_paths.add(_resolve_meas(subj["trace"], cov_file.parent, p_artifacts))
+                            protected_paths.add(_resolve_meas(subj["trace"], meas_path.parent, agg_artifacts))
+                        for judgment in (payload.get("binding") or {}).get("judgments", []):
+                            if isinstance(judgment, dict) and isinstance(judgment.get("path"), str):
+                                protected_paths.add(_resolve_meas(judgment["path"], cov_file.parent, p_artifacts))
+                                protected_paths.add(_resolve_meas(judgment["path"], meas_path.parent, agg_artifacts))
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+
+    def _is_protected_path(row_path: Any) -> bool:
+        if not isinstance(row_path, str):
+            return False
+        try:
+            return (resolved_repo / row_path).resolve() in protected_paths
+        except OSError:
+            return False
+
+    required_paths = {rel for rel, _, _ in required}
+    prev_prov_id = inputs.get("code_provenance")
+    if prev_prov_id is not None:
+        # Drop orphaned rows owned by a previous provenance bind when nothing else cites them by ID or path.
+        sources = [
+            row
+            for row in sources
+            if not (
+                isinstance(row, dict)
+                and isinstance(row.get("id"), str)
+                and (row["id"].startswith("S_CP_") or row["id"] == prev_prov_id)
+                and row["id"] not in referenced_ids
+                and row.get("path") not in required_paths
+                and not _is_protected_path(row.get("path"))
+            )
+        ]
+        by_path = {row["path"]: row for row in sources if isinstance(row, dict) and "path" in row}
+        used_ids = {row["id"] for row in sources if isinstance(row, dict) and "id" in row}
+
+    def allocate_id(preferred: str | None = None) -> str:
+        nonlocal next_index
+        if preferred is not None and preferred not in used_ids:
+            used_ids.add(preferred)
+            return preferred
+        while True:
+            candidate = f"S_CP_{next_index}"
+            next_index += 1
+            if candidate not in used_ids:
+                used_ids.add(candidate)
+                return candidate
+
+    added_sources = 0
+    for rel, kind, checked in required:
+        digest = sha_file(checked, max_bytes=trace_max_bytes()) if kind == "run" else sha(read_bytes(checked))
+        existing = by_path.get(rel)
+        if existing is not None:
+            if existing["path"] == rel_prov:
+                existing["kind"] = "code_provenance"
+                existing["sha256"] = digest
+            elif existing.get("sha256") != digest:
+                if existing["id"] in referenced_ids:
+                    raise ValueError(
+                        f"Source {existing['id']} ({rel}) changed on disk and is cited elsewhere in "
+                        "report-content.json. Review the change and update its digest before rebinding "
+                        "code provenance."
+                    )
+                existing["sha256"] = digest
+            continue
+        source_id = allocate_id("S_CODE_PROVENANCE" if kind == "code_provenance" else None)
+        row = {"id": source_id, "kind": kind, "path": rel, "sha256": digest}
+        sources.append(row)
+        by_path[rel] = row
+        added_sources += 1
+
+    if len(sources) > MAX_SOURCES:
+        raise ValueError(
+            f"Binding code provenance requires {len(sources)} total sources in report-content.json, "
+            f"which exceeds the {MAX_SOURCES}-source cap. Narrow --source to specific skill or prompt files "
+            "and rerun code_provenance.py."
+        )
+
+    data["sources"] = sources
+    inputs["code_provenance"] = by_path[rel_prov]["id"]
+    data["inputs"] = inputs
+
+    local_content.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    try:
+        validated = load(local_content, resolved_repo)
+    except Exception:
+        local_content.write_bytes(original_bytes)
+        raise
+    return {
+        **validated.result(),
+        "code_provenance_source_id": by_path[rel_prov]["id"],
+        "added_sources": added_sources,
+        "total_sources": len(sources),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", type=Path, default=Path.cwd())
@@ -715,9 +972,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lint-prose", action="store_true")
     parser.add_argument("--source-digest", type=str, help="Read the digest of one selected repository-relative source")
     parser.add_argument("--task-tree", action="store_true", help="Use the native task revision digest")
+    parser.add_argument(
+        "--bind-code-provenance",
+        nargs="?",
+        const=DEFAULT_CODE_PROVENANCE_PATH,
+        default=None,
+        help=f"Bind a verified code provenance report and its inputs into report-content.json (default: {DEFAULT_CODE_PROVENANCE_PATH})",
+    )
     args = parser.parse_args(argv)
     if args.task_tree and args.source_digest is None:
         parser.error("--task-tree requires --source-digest")
+    if args.source_digest is not None and args.bind_code_provenance is not None:
+        parser.error("--source-digest and --bind-code-provenance cannot be combined")
     try:
         if args.source_digest is not None:
             source = local(args.repo.resolve(strict=True), args.source_digest)
@@ -727,6 +993,8 @@ def main(argv: list[str] | None = None) -> int:
                 else sha_file(source, max_bytes=trace_max_bytes())
             )
             result = {"valid": True, "path": args.source_digest, "sha256": digest}
+        elif args.bind_code_provenance is not None:
+            result = bind_code_provenance(args.content, args.repo, Path(args.bind_code_provenance))
         else:
             result = load(args.content, args.repo, lint=args.lint_prose).result()
     except ContentError as exc:

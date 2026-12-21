@@ -301,6 +301,29 @@ The Coverage report maps each audit item to its tasks and run evidence, followed
 catalog, verifier cheat screening, scope and execution evidence, and
 definitions.
 
+### Code provenance
+
+Code provenance measures how much of an agent's tool-call code came verbatim
+from its own skills, prompts, or helper files. When an agent's instructions ship
+runnable code examples, a passing trial can paste that code instead of solving
+the task. Coverage counts those tool calls either way, so provenance exposes
+pasted code that scores alone hide.
+
+Eval Author scores code provenance as descriptive evidence only, with no pass or
+fail threshold and no effect on coverage or task scores. For each trial, the
+probe counts non-trivial lines in tool-call code arguments that match a declared
+`--source` file verbatim without outer whitespace. It then reports the copied
+share and longest contiguous copied block.
+
+High overlap with long blocks is normal when a skill ships templates. It becomes
+an audit concern when a task's checks reward code the skill already supplies,
+because the task then tests paste recall rather than the audited capability. Low
+overlap does not prove originality, since exact line matching misses paraphrases
+and reformatting. A line present in several declared sources counts once for
+each source. See **Code provenance terms** under **Definitions** in the report
+for full metric definitions, and [code-provenance.md](../skills/eval-author-audit/references/code-provenance.md#definitions)
+for the JSON field mapping.
+
 The audit report is generated. Ask Eval Author to revise and regenerate it when
 you need changes. Editing the generated audit Markdown blocks audit regeneration
 until the edits are resolved. HTML refresh continues to display the edited report,
