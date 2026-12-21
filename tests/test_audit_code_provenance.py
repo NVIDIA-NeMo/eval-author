@@ -1783,3 +1783,171 @@ def test_html_audit_tab_renders_code_provenance_and_collapses_over_10_runs(
     assert '<details class="code-provenance-runs"><summary>Per-run code provenance (12 runs)</summary>' in html
     # The By declared source table remains visible outside the collapsed details block.
     assert html.index("Declared source") < html.index('<details class="code-provenance-runs">')
+
+
+def test_bind_code_provenance_refreshes_digests_on_rebind_after_source_edit(tmp_path: Path) -> None:
+    shutil.copytree(EXAMPLE_DIR / "report-sources", tmp_path / "report-sources")
+    shutil.copy2(EXAMPLE_DIR / "report-content.json", tmp_path / "report-content.json")
+    skill_path, _ = _write_cad_sources(tmp_path)
+    trace_path = _write_atif(
+        tmp_path / "report-sources/rebind-run.json",
+        session_id="run-rebind",
+        tool_calls=[
+            {"tool_call_id": "tc-1", "function_name": "run_freecad", "arguments": {"code": "import FreeCAD\n"}}
+        ],
+    )
+    prov_path = tmp_path / ".eval-author/audit-provenance-report.json"
+
+    for extra_line in ("", "\nextra_helper = build_extra(42)\n"):
+        if extra_line:
+            skill_path.write_text(skill_path.read_text(encoding="utf-8") + extra_line, encoding="utf-8")
+        code, _, stderr = _run_json_script(
+            PROVENANCE_SCRIPT,
+            "--trace",
+            str(trace_path),
+            "--task-id",
+            "T1",
+            "--run-id",
+            "run-rebind",
+            "--source",
+            str(skill_path),
+            "--root",
+            str(tmp_path),
+            "--out",
+            str(prov_path),
+        )
+        assert code == 0, stderr
+        code, bind_res, stderr = _run_json_script(
+            AUDIT_SCRIPTS / "report_content.py",
+            "--repo",
+            str(tmp_path),
+            "--content",
+            "report-content.json",
+            "--bind-code-provenance",
+        )
+        assert code == 0, stderr or bind_res
+        assert bind_res["valid"] is True
+
+
+def test_bind_code_provenance_from_coverage_report_requires_measurement_first(tmp_path: Path) -> None:
+    shutil.copytree(EXAMPLE_DIR / "report-sources", tmp_path / "report-sources")
+    shutil.copy2(EXAMPLE_DIR / "report-content.json", tmp_path / "report-content.json")
+    skill_path, _ = _write_cad_sources(tmp_path)
+    trace_path = _write_atif(
+        tmp_path / "report-sources/cov-run.json",
+        session_id="run-cov",
+        tool_calls=[
+            {"tool_call_id": "tc-1", "function_name": "run_freecad", "arguments": {"code": "import FreeCAD\n"}}
+        ],
+    )
+    audit = _write_audit(tmp_path)
+    measurements = tmp_path / "measurements"
+    code, _, stderr = _run_json_script(
+        _AUDIT_MEASURE,
+        "--audit",
+        str(audit),
+        "--trace",
+        str(trace_path),
+        "--task-id",
+        "T1",
+        "--run-id",
+        "run-cov",
+        "--evidence-class",
+        "agent_under_test",
+        "--measure",
+        "tool_calls",
+        "--out-dir",
+        str(measurements),
+    )
+    assert code == 0, stderr
+    cov_report = tmp_path / ".eval-author/audit-coverage-report.json"
+    code, _, stderr = _run_json_script(
+        _AUDIT_REPORT,
+        "--audit",
+        str(audit),
+        "--coverage-dir",
+        str(measurements),
+        "--out",
+        str(cov_report),
+    )
+    assert code == 0, stderr
+    prov_path = tmp_path / ".eval-author/audit-provenance-report.json"
+    code, _, stderr = _run_json_script(
+        PROVENANCE_SCRIPT,
+        "--coverage-report",
+        str(cov_report),
+        "--source",
+        str(skill_path),
+        "--root",
+        str(tmp_path),
+        "--out",
+        str(prov_path),
+    )
+    assert code == 0, stderr
+
+    # Unset inputs.measurement fails with an actionable error instead of half-binding and rolling back.
+    before = (tmp_path / "report-content.json").read_bytes()
+    code, res, _ = _run_json_script(
+        AUDIT_SCRIPTS / "report_content.py",
+        "--repo",
+        str(tmp_path),
+        "--content",
+        "report-content.json",
+        "--bind-code-provenance",
+    )
+    assert code != 0
+    assert "inputs.measurement unset" in json.dumps(res)
+    assert (tmp_path / "report-content.json").read_bytes() == before
+
+
+def test_render_code_provenance_definitions_reflect_probe_config_and_overlap_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(AUDIT_SCRIPTS))
+    content_mod = importlib.import_module("report_content")
+    renderer_mod = content_mod.load_module("audit_markdown_renderer_prov_cfg", AUDIT_SCRIPTS / "render_report.py")
+
+    shutil.copytree(EXAMPLE_DIR / "report-sources", tmp_path / "report-sources")
+    shutil.copy2(EXAMPLE_DIR / "report-content.json", tmp_path / "report-content.json")
+    skill_path, _ = _write_cad_sources(tmp_path)
+    trace_path = _write_atif(
+        tmp_path / "report-sources/cfg-run.json",
+        session_id="run-cfg",
+        tool_calls=[
+            {
+                "tool_call_id": "tc-1",
+                "function_name": "run_freecad",
+                "arguments": {"script": "box = Part.makeBox(length, width, thickness)\n"},
+            }
+        ],
+    )
+    prov_path = tmp_path / ".eval-author/audit-provenance-report.json"
+    code, _, stderr = _run_json_script(
+        PROVENANCE_SCRIPT,
+        "--trace",
+        str(trace_path),
+        "--task-id",
+        "T1",
+        "--run-id",
+        "run-cfg",
+        "--source",
+        str(skill_path),
+        "--min-line-chars",
+        "20",
+        "--arg-key",
+        "script",
+        "--root",
+        str(tmp_path),
+        "--out",
+        str(prov_path),
+    )
+    assert code == 0, stderr
+
+    content_mod.bind_code_provenance(Path("report-content.json"), tmp_path, prov_path)
+    model = content_mod.load(Path("report-content.json"), tmp_path)
+    rendered, _ = renderer_mod.render(model)
+    text = rendered.decode("utf-8")
+
+    assert "A line found in several declared sources counts once for each source" in text
+    assert "**Code line:** One line of a code argument in a tool call (`script`)." in text
+    assert "**Non-trivial line:** A code line with at least 20 characters without outer whitespace." in text

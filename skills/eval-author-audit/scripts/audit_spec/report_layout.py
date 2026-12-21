@@ -160,6 +160,10 @@ COPY = {
     "code_provenance_reading_guide_heading": "How to read this",
     "code_provenance_definitions_link": "See [Code provenance terms](#code-provenance-terms) in Definitions for each term.",
     "code_provenance_by_source_heading": "By declared source",
+    "code_provenance_by_source_note": (
+        "A line found in several declared sources counts once for each source, "
+        "so rows can add up to more than the headline total."
+    ),
     "code_provenance_per_run_heading": "Per run",
     "code_provenance_no_matches": "None",
     "catalog": (
@@ -213,14 +217,33 @@ CODE_PROVENANCE_READING_GUIDE = (
     "This is descriptive evidence. It does not change coverage or any score.",
 )
 CODE_PROVENANCE_DEFINITIONS_HEADING = "Code provenance terms"
-CODE_PROVENANCE_DEFINITIONS = {
-    "Code line": "One line of a code argument in a tool call (`code`, `command`, `script`, `new_str`, and the other default keys).",
-    "Non-trivial line": "A code line with at least 8 characters without outer whitespace. Blank lines, punctuation-only lines, code fences, and line comments do not count.",
-    "Copied line": "A non-trivial line that matches a non-trivial line in a declared source exactly, without outer whitespace.",
-    "Copied-line share": "Copied lines divided by non-trivial lines. Empty when a run wrote no non-trivial code.",
-    "Longest copied block": "The longest run of consecutive copied lines from a single source.",
-    "Declared source": "A skill, prompt, or helper file passed with `--source`. Lines that come from undeclared files count as original.",
-}
+
+
+def code_provenance_definitions(config: dict | None = None) -> dict[str, str]:
+    """Return Code provenance term definitions reflecting the bound report's probe config."""
+    min_chars = int(config.get("min_line_chars", 8)) if isinstance(config, dict) else 8
+    raw_keys = config.get("arg_keys") if isinstance(config, dict) else None
+    if isinstance(raw_keys, list) and raw_keys and all(isinstance(key, str) for key in raw_keys):
+        if len(raw_keys) <= 4:
+            keys_text = ", ".join(f"`{key}`" for key in raw_keys)
+        else:
+            keys_text = ", ".join(f"`{key}`" for key in raw_keys[:4]) + ", and the other configured keys"
+    else:
+        keys_text = "`code`, `command`, `script`, `new_str`, and the other default keys"
+    return {
+        "Code line": f"One line of a code argument in a tool call ({keys_text}).",
+        "Non-trivial line": (
+            f"A code line with at least {min_chars} characters without outer whitespace. "
+            "Blank lines, punctuation-only lines, code fences, and line comments do not count."
+        ),
+        "Copied line": "A non-trivial line that matches a non-trivial line in a declared source exactly, without outer whitespace.",
+        "Copied-line share": "Copied lines divided by non-trivial lines. Empty when a run wrote no non-trivial code.",
+        "Longest copied block": "The longest run of consecutive copied lines from a single source.",
+        "Declared source": "A skill, prompt, or helper file passed with `--source`. Lines that come from undeclared files count as original.",
+    }
+
+
+CODE_PROVENANCE_DEFINITIONS = code_provenance_definitions()
 FAMILIES = {
     "early_exit": "Early exit",
     "all_failure": "All-failure behavior",

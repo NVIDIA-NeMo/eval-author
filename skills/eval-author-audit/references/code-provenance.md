@@ -50,14 +50,16 @@ Use `--trial-dir <harbor-trial-dir>` (repeatable) for Harbor trials that contain
 
 ## Definitions
 
-| Term | Definition | JSON field |
-| --- | --- | --- |
-| **Code line** | One line of a code argument in a tool call (`code`, `command`, `script`, `new_str`, and the other default keys). | `total_lines` |
-| **Non-trivial line** | A code line with at least 8 characters without outer whitespace. Blank lines, punctuation-only lines, code fences, and line comments do not count. | `non_trivial_lines` |
-| **Copied line** | A non-trivial line that matches a non-trivial line in a declared source exactly, without outer whitespace. | `matched_lines` |
-| **Copied-line share** | Copied lines divided by non-trivial lines. Empty when a run wrote no non-trivial code. | `copied_line_share` |
-| **Longest copied block** | The longest run of consecutive copied lines from a single source. | `longest_matched_block_lines` |
-| **Declared source** | A skill, prompt, or helper file passed with `--source`. Lines that come from undeclared files count as original. | `sources` |
+Full term definitions live in `scripts/audit_spec/report_layout.py` (`code_provenance_definitions`) and render under **Code provenance terms** in `audits.md`, using the bound report's `config` values.
+
+| Term | JSON field |
+| --- | --- |
+| **Code line** | `total_lines` |
+| **Non-trivial line** | `non_trivial_lines` |
+| **Copied line** | `matched_lines` |
+| **Copied-line share** | `copied_line_share` |
+| **Longest copied block** | `longest_matched_block_lines` |
+| **Declared source** | `sources` |
 
 ## Re-check and bind in the Audit coverage report
 

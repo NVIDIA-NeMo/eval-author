@@ -764,16 +764,33 @@ def bind_code_provenance(
         add_required(entry["path"], "document")
     cov_rel: str | None = None
     if "coverage_report" in binding:
-        cov_rel = add_required(binding["coverage_report"]["path"], "measurement")
+        cov_rel, _ = repo_relative(binding["coverage_report"]["path"])
     if "coverage_report" in prov_report:
-        cov_rel = add_required(prov_report["coverage_report"]["path"], "measurement")
+        cov_rel, _ = repo_relative(prov_report["coverage_report"]["path"])
 
     original_bytes = read_bytes(local_content)
     data = decode(original_bytes)
     sources: list[dict] = list(data.get("sources", []))
     by_path = {row["path"]: row for row in sources if isinstance(row, dict) and "path" in row}
-    used_ids = {row["id"] for row in sources if isinstance(row, dict) and "id" in row}
+    by_id = {row["id"]: row for row in sources if isinstance(row, dict) and "id" in row}
+    used_ids = set(by_id)
     next_index = 1
+
+    inputs = dict(data.get("inputs", {}))
+    if cov_rel is not None:
+        measurement_id = inputs.get("measurement")
+        if measurement_id is None:
+            raise ValueError(
+                f"This code provenance report binds a coverage report ({cov_rel}), "
+                "but report-content.json has inputs.measurement unset. Bind the coverage measurement report "
+                "and its inputs in report-content.json first, then rerun --bind-code-provenance."
+            )
+        measurement_row = by_id.get(measurement_id)
+        if measurement_row is None or measurement_row.get("path") != cov_rel:
+            raise ValueError(
+                f"This code provenance report binds {cov_rel}, which does not match inputs.measurement in "
+                "report-content.json."
+            )
 
     def allocate_id(preferred: str | None = None) -> str:
         nonlocal next_index
@@ -794,7 +811,8 @@ def bind_code_provenance(
         if existing is not None:
             if existing["path"] == rel_prov:
                 existing["kind"] = "code_provenance"
-                existing["sha256"] = digest
+            # verify_existing already confirmed these bytes against the regenerated provenance report.
+            existing["sha256"] = digest
             continue
         source_id = allocate_id("S_CODE_PROVENANCE" if kind == "code_provenance" else None)
         row = {"id": source_id, "kind": kind, "path": rel, "sha256": digest}
@@ -810,10 +828,7 @@ def bind_code_provenance(
         )
 
     data["sources"] = sources
-    inputs = dict(data.get("inputs", {}))
     inputs["code_provenance"] = by_path[rel_prov]["id"]
-    if cov_rel is not None and inputs.get("measurement") is None:
-        inputs["measurement"] = by_path[cov_rel]["id"]
     data["inputs"] = inputs
 
     local_content.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

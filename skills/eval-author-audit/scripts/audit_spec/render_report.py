@@ -914,7 +914,15 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
                 if label not in matched_by_label:
                     by_source_rows.append([cell(label), "0", zero_share, "0"])
         if by_source_rows:
-            add(["#### " + layout.COPY["code_provenance_by_source_heading"], ""], "inputs.code_provenance")
+            add(
+                [
+                    "#### " + layout.COPY["code_provenance_by_source_heading"],
+                    "",
+                    layout.COPY["code_provenance_by_source_note"],
+                    "",
+                ],
+                "inputs.code_provenance",
+            )
             add(table("code_provenance_by_source", by_source_rows), "inputs.code_provenance")
         aliases = task_aliases(model)
         sorted_traces = sorted(
@@ -1024,11 +1032,12 @@ def build(model: content.Content) -> tuple[str, dict[int, str]]:
     section(8, "definitions")
     add([f"- **{name}:** {description}" for name, description in layout.DEFINITIONS.items()] + [""], "definitions")
     if model.code_provenance is not None:
+        prov_defs = layout.code_provenance_definitions(model.code_provenance.get("config"))
         add(
             [
                 "### " + layout.CODE_PROVENANCE_DEFINITIONS_HEADING,
                 "",
-                *(f"- **{name}:** {description}" for name, description in layout.CODE_PROVENANCE_DEFINITIONS.items()),
+                *(f"- **{name}:** {description}" for name, description in prov_defs.items()),
                 "",
             ],
             "definitions",
