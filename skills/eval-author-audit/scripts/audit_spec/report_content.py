@@ -821,6 +821,26 @@ def bind_code_provenance(
             _collect_referenced_ids(section_value, used_ids, referenced_ids)
 
     protected_paths: set[Path] = set()
+    audit_id = inputs.get("audit")
+    if isinstance(audit_id, str) and audit_id in by_id:
+        audit_row = by_id[audit_id]
+        if isinstance(audit_row.get("path"), str):
+            try:
+                import yaml
+                from _markdown import extract_schema_block
+
+                spec_path = local(resolved_repo, audit_row["path"])
+                audit_doc = yaml.safe_load(extract_schema_block(spec_path))
+                if isinstance(audit_doc, dict) and isinstance(audit_doc.get("sources"), list):
+                    for src_entry in audit_doc["sources"]:
+                        if (
+                            isinstance(src_entry, dict)
+                            and src_entry.get("sha256")
+                            and isinstance(src_entry.get("path"), str)
+                        ):
+                            protected_paths.add((spec_path.parent / src_entry["path"]).resolve())
+            except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
+                pass
     measurement_id = inputs.get("measurement")
     if isinstance(measurement_id, str) and measurement_id in by_id:
         meas_row = by_id[measurement_id]
@@ -906,7 +926,7 @@ def bind_code_provenance(
                 existing["kind"] = "code_provenance"
                 existing["sha256"] = digest
             elif existing.get("sha256") != digest:
-                if existing["id"] in referenced_ids or checked in protected_paths:
+                if existing["id"] in referenced_ids:
                     raise ValueError(
                         f"Source {existing['id']} ({rel}) changed on disk and is cited elsewhere in "
                         "report-content.json. Review the change and update its digest before rebinding "

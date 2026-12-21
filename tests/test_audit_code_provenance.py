@@ -2279,4 +2279,5 @@ def test_code_provenance_definitions_escape_backticks_in_tool_and_arg_names(
         generated=True,
     )
     assert "<a " not in html
-    assert "https://evil.example" in html
+    assert "<code>scr`ipt</code>" in html
+    assert "<code>run`[click](https://evil.example)`x</code>" in html
