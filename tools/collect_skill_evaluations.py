@@ -18,7 +18,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
-EVALUATOR_REVISION = "3fd2cf57e4a2af01f282e001f7515b6e76f18ec7"
+EVALUATOR_REVISION = "29deb79c358789b415f474922db81139fb5b1f3e"
 CHECKS = "schema,version,pii,license,code-integrity,unicode,quality,lint"
 SKIPPED_CHECKS = [{"check": "security", "validator": "Security Scan", "reason": "disabled_by_ci_policy"}]
 VALIDATORS = {
@@ -86,7 +86,7 @@ def summarize(report, exit_code):
     policy = report.get("policy") or {}
     if not isinstance(policy, dict):
         return result
-    if policy.get("profile") != "external" or not re.fullmatch(r"sha256:[0-9a-f]{64}", str(policy.get("digest"))):
+    if policy.get("profile") != "default" or not re.fullmatch(r"sha256:[0-9a-f]{64}", str(policy.get("digest"))):
         return result
     result["policy_digest"] = policy["digest"]
     result["validators"].extend({"name": r["validator"], "status": r.get("status")} for r in rows)
@@ -204,7 +204,7 @@ def collect(repo, output, evaluator, timeout, plan=False):
         "configured_evaluator_revision": EVALUATOR_REVISION,
         "tool_versions": tool_versions,
         "policy": {
-            "profile": "external",
+            "profile": "default",
             "checks": CHECKS,
             "skipped_checks": SKIPPED_CHECKS,
             "min_score": 70,
@@ -246,7 +246,7 @@ def collect(repo, output, evaluator, timeout, plan=False):
             "--type",
             "skill",
             "--profile",
-            "external",
+            "default",
             "--tiers",
             "1",
             "--checks",

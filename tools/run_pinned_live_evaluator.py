@@ -70,13 +70,13 @@ def configure_runtime():
         raise ValueError("EA_REQUIRE_PATCHED_OPENCODE must be 0 or 1")
     if required == "1" and not os.environ.get("EA_PATCHED_OPENCODE_MANIFEST"):
         raise ValueError("patched OpenCode requires EA_PATCHED_OPENCODE_MANIFEST")
-    message = "OpenCode version adapter requires pinned SkillEvaluator 0.7.0 commit and Harbor 0.24.0"
+    message = "OpenCode version adapter requires pinned SkillEvaluator 1.5.0 commit and Harbor 0.27.0"
     try:
         evaluator = distribution("skillevaluator")
         origin = json.loads(evaluator.read_text("direct_url.json") or "{}")
         if (
-            evaluator.version != "0.7.0"
-            or distribution("harbor").version != "0.24.0"
+            evaluator.version != "1.5.0"
+            or distribution("harbor").version != "0.27.0"
             or not isinstance(origin, dict)
             or not isinstance(origin.get("vcs_info"), dict)
             or origin["vcs_info"].get("vcs") != "git"
@@ -89,11 +89,14 @@ def configure_runtime():
 
     runner = import_module("skillevaluator.tier3.harbor.runner")
     table = getattr(runner, "_HARBOR_AGENT_KWARGS", None)
-    # v0.7.0 lacks a public agent-version option. Review this private contract
-    # on upgrades; never overwrite an upstream OpenCode pin or another agent.
+    # v1.5.0 pins OpenCode natively alongside the other Harbor agents. Verify
+    # the upstream table contract before activating the patched OpenCode binary.
     expected = {
         "codex": {"reasoning_effort": "high", "version": "0.161.0"},
         "claude-code": {"version": "2.1.292"},
+        "opencode": {"version": OPENCODE_VERSION},
+        "hermes": {"version": "v2026.9.24"},
+        "pi": {"version": "1.6.0"},
     }
     if (
         not isinstance(table, MappingProxyType)
@@ -110,11 +113,6 @@ def configure_runtime():
             with runtime_failure_scope("prepared_image_mismatch"):
                 validate_prepared_run(sys.argv[1:])
         activate(os.environ["EA_PATCHED_OPENCODE_MANIFEST"])
-    setattr(
-        runner,
-        "_HARBOR_AGENT_KWARGS",
-        MappingProxyType({**table, "opencode": MappingProxyType({"version": OPENCODE_VERSION})}),
-    )
 
 
 if __name__ == "__main__":

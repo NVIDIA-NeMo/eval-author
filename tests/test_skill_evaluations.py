@@ -47,7 +47,7 @@ def test_static_and_live_installs_match_the_reported_evaluator_revision(monkeypa
     monkeypatch.syspath_prepend(str(root / "tools"))
     from install_evaluator import EVALUATOR_REVISION
 
-    assert collector.EVALUATOR_REVISION == "3fd2cf57e4a2af01f282e001f7515b6e76f18ec7"
+    assert collector.EVALUATOR_REVISION == "29deb79c358789b415f474922db81139fb5b1f3e"
     for filename, job_name, step_name in (
         ("ci.yml", "skill-evaluator", "Install pinned evaluation tools"),
         ("skill-evaluation-live.yml", "evaluate", "Install isolated evaluator runtime"),
@@ -95,7 +95,7 @@ def valid_report():
         "overall_status": "passed",
         "overall_passed": True,
         "incomplete_scans": [],
-        "policy": {"profile": "external", "digest": "sha256:" + "a" * 64},
+        "policy": {"profile": "default", "digest": "sha256:" + "a" * 64},
         "severity_counts": {"critical": 0, "high": 0},
         "quality_summary": [{"overall_score": 91.2, "grade": "A"}],
         "results": [

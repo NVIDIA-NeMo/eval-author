@@ -54,14 +54,13 @@ execution boundary before accepting native results; an unverified teardown
 fails closed and requires destruction of the disposable shard VM. Case counts,
 metrics, attempts, concurrency, models, and strict completeness checks are unchanged.
 
-CI permits up to 660 chunks and 450 million scalar comparisons per context check using the pinned evaluator's unchanged pairwise algorithm, with a five-minute timeout.
-The report records `full-pairwise-660chunks-450m-v1`, `context_chunk_limit`, and `context_scalar_limit` in its policy.
-The wrapper verifies the installed evaluator commit, both validator and clustering bindings for the upstream 512-chunk and 25-million-scalar limits, and the upstream SPDX recognizer binding before changing any of them.
+CI permits up to 1,024 chunks and 536,346,624 scalar comparisons per context check using the pinned evaluator's unchanged pairwise algorithm, with a five-minute timeout.
+The report records `upstream-1024chunks-536m-v1`, `context_chunk_limit`, and `context_scalar_limit` in its policy.
+The wrapper verifies the installed evaluator commit, both validator and clustering bindings for the upstream 1,024-chunk and 536,346,624-scalar limits, and the upstream SPDX recognizer binding before adapting split SPDX headers.
 All content and pairs are retained. Vector validation, similarity thresholds, and timeouts are unchanged.
 Exceeding either work or time bounds remains incomplete. Chunk overflow stops before embedding provider construction. Scalar overflow stops after the first validated embedding batch establishes the dimension and before another batch is requested.
-At an assumed 2048 embedding dimensions, the maximum allowance requires `660 * 659 / 2 * 2048 = 445,378,560` scalar comparisons.
-The actual vector dimension has not been observed. The scalar guard uses the returned dimension, not this assumption, and rejects 660 chunks at 2070 dimensions.
-Review the allowance before switching `SKILL_EVAL_EMBEDDING_MODEL` to a higher-dimensional model. Without the CI wrapper, reports retain the upstream 512-chunk and 25-million-scalar policy.
+At 2048 embedding dimensions, the scalar guard admits up to 724 chunks (`724 * 723 / 2 * 2048 = 536,014,848 <= 536,346,624`) and rejects 725 chunks.
+Review the budget before switching `SKILL_EVAL_EMBEDDING_MODEL` to a higher-dimensional model. Without the CI wrapper, reports retain the same upstream 1,024-chunk and 536,346,624-scalar policy.
 The credential-free `context-policy` CI job tests the pinned native evaluator on pull requests, including complete current-tree admission with synthetic embeddings. It checks policy mechanics, not semantic quality or live-provider acceptance.
 
 The workflow files and their checked-in phase runner are the source of truth for tool versions, limits, and
@@ -484,10 +483,13 @@ The all-dimensions-unmeasured case is a synthetic summary-contract boundary,
 not a demonstrated completed default-native run: v0.7.0 never marks its default
 security metric N/A.
 
-Context guard diagnostics retain only observed, bounded integer metadata:
+Context guard diagnostics read `results[].work_limit`, keeping `check_name` and
+only observed, bounded integer metadata: `chunk_count`, `effective_chunk_limit`,
 `pair_count`, `vector_dimension`, `scalar_work`, and `limit` for scalar-work
-rejection, or `actual` and `limit` for chunk-count rejection. Missing or invalid
-values are omitted, not estimated; raw provider and source metadata is excluded.
+rejection, or `actual` and `limit` for chunk-count rejection. Other `work_limit`
+check names (such as LLM-review or plugin limits) appear with `check_name` only
+and no metadata. Missing or invalid values are omitted, not estimated; raw
+provider and source metadata is excluded.
 
 Public diagnostics contain bounded counters and fixed failure categories, not
 raw logs. `observed_signature: bun_node_epipe` means the retained output matched

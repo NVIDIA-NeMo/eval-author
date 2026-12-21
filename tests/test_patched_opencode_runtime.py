@@ -278,6 +278,8 @@ def boundary(runtime, native, binary_manifest, monkeypatch):
             stdout = f"{response['version']}\n"
         if command.startswith("dpkg-query"):
             stdout = "\n".join(k + "=" + v for k, v in runtime.PACKAGE_VERSIONS.items())
+        if "printf '%s' system" in command:
+            stdout = response.get("installer_branch", "bundled")
         code = 7 if "run --format=json" in command else (response["code"] if runtime.REMOTE in command else 0)
         if "nvm install 22" in command and response.get("nvm_failure"):
             return SimpleNamespace(return_code=3, stdout="", stderr="Version '22' not found")
@@ -294,8 +296,9 @@ def boundary(runtime, native, binary_manifest, monkeypatch):
 
 
 @pytest.mark.parametrize("agent_class", ["OpenCode", "Gateway"])
+@pytest.mark.parametrize("installer_branch", ["bundled", "system"])
 def test_patched_install_avoids_nvm_failure_preserving_base_and_dependencies(
-    runtime, native, boundary, binary_manifest, tmp_path, monkeypatch, agent_class
+    runtime, native, boundary, binary_manifest, tmp_path, monkeypatch, agent_class, installer_branch
 ):
     cls = getattr(native, agent_class)
     original_setup = native.Base.setup
@@ -307,7 +310,7 @@ def test_patched_install_avoids_nvm_failure_preserving_base_and_dependencies(
         dependencies.append(required)
         await ensure(self, environment, required)
 
-    monkeypatch.setattr(native.Base, "ensure_system_dependencies", record_dependencies)
+    boundary.response["installer_branch"] = installer_branch
     boundary.response["nvm_failure"] = True
     baseline = cls(logs_dir=tmp_path / "ordinary", model_name="openai/synthetic", version="1.19.5")
     with pytest.raises(native.Failure, match="Version '22' not found"):
@@ -315,15 +318,19 @@ def test_patched_install_avoids_nvm_failure_preserving_base_and_dependencies(
     assert native.OpenCode.install is original_install
     assert not boundary.uploads
     assert not (baseline.logs_dir / ".ea-patched-binary.json").exists()
-    dependencies.clear()
     boundary.commands.clear()
 
     runtime.activate(binary_manifest[0])
+    monkeypatch.setattr(native.Base, "ensure_system_dependencies", record_dependencies)
     agent = cls(logs_dir=tmp_path / "patched", model_name="openai/synthetic", version="1.19.5")
     asyncio.run(agent.setup(boundary.environment))
     assert native.Base.setup is original_setup
     assert native.OpenCode.setup is native.Gateway.setup is original_setup
     assert dependencies == [("curl", "bash", "coreutils", "nodejs", "npm")]
+    assert not any("printf '%s' system" in c["command"] for c in boundary.commands)
+    assert {"command -v node >/dev/null 2>&1", "command -v npm >/dev/null 2>&1"} <= {
+        c["command"] for c in boundary.commands
+    }
     assert (agent.logs_dir / "setup").is_dir()
     assert boundary.commands[0] == {"command": "[ -d /installed-agent ] || mkdir -p /installed-agent", "user": "root"}
     assert not any("nvm install" in c["command"] or "npm i -g opencode" in c["command"] for c in boundary.commands)
@@ -358,10 +365,22 @@ def test_native_setup_preserves_gateway_argv_pipeline_and_nonzero(
     assert agent._opencode_config == baseline._opencode_config
     assert agent.model_name == baseline.model_name
     asyncio.run(agent.setup(boundary.environment))
-    assert boundary.commands[: len(ordinary_setup)] == ordinary_setup
-    assert boundary.uploads == [
-        (Path(binary_manifest[1]["binary_path"]).read_bytes(), runtime.REMOTE, len(ordinary_setup) + 1)
-    ]
+    # Harbor 0.27.0 splits coreutils + an existing-binary probe ahead of curl/bash/nodejs/npm,
+    # and SkillEvaluatorOpenCode strips nodejs/npm on glibc expecting NVM later.
+    # The patched install skips NVM and keeps all five BaseInstalledAgent system dependency checks.
+    assert boundary.commands[0] == ordinary_setup[0]
+    patched_dep_checks = {c["command"] for c in boundary.commands if c["command"].startswith("command -v ")}
+    ordinary_dep_checks = {c["command"] for c in ordinary_setup if c["command"].startswith("command -v ")}
+    assert ordinary_dep_checks <= patched_dep_checks
+    assert patched_dep_checks == {
+        "command -v curl >/dev/null 2>&1",
+        "command -v bash >/dev/null 2>&1",
+        "command -v stdbuf >/dev/null 2>&1",
+        "command -v node >/dev/null 2>&1",
+        "command -v npm >/dev/null 2>&1",
+    }
+    assert len(boundary.uploads) == 1
+    assert boundary.uploads[0][:2] == (Path(binary_manifest[1]["binary_path"]).read_bytes(), runtime.REMOTE)
     with pytest.raises(native.Failure):
         asyncio.run(agent.run(prompt, boundary.environment, native.Context()))
     original_run = next(c for c in before if "run --format=json" in c["command"])
@@ -372,7 +391,7 @@ def test_native_setup_preserves_gateway_argv_pipeline_and_nonzero(
     }
     assert restored == original_run
     assert patched_run["env"]["OPENCODE_FAKE_VCS"] == "git"
-    assert patched_run["command"].startswith("set -o pipefail; " + runtime.PREFIX)
+    assert patched_run["command"].startswith("(set -o pipefail) 2>/dev/null && set -o pipefail; " + runtime.PREFIX)
     receipt_path = agent.logs_dir / ".ea-patched-binary.json"
     receipt = json.loads(receipt_path.read_text())
     assert set(receipt) == {
@@ -647,7 +666,7 @@ def test_actual_child_startup_failures_exit_78_without_running_main(
     elif problem == "source":
         source = source.replace(runtime.SOURCE_HASHES["harbor/agents/installed/opencode.py"], "0" * 64)
     elif problem == "package":
-        source = source.replace('evaluator.version != "0.7.0"', 'evaluator.version != "wrong"')
+        source = source.replace('evaluator.version != "1.5.0"', 'evaluator.version != "wrong"')
     elif problem == "revision":
         source = source.replace(runtime.EVALUATOR_REVISION, "0" * 40)
     elif problem == "runtime_hash":

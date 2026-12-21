@@ -34,13 +34,16 @@ def wrapper(monkeypatch):
 def upstream(wrapper, monkeypatch):
     origin = {"vcs_info": {"vcs": "git", "commit_id": wrapper.EVALUATOR_REVISION}}
     packages = {
-        "skillevaluator": SimpleNamespace(version="0.7.0", read_text=lambda _: json.dumps(origin)),
-        "harbor": SimpleNamespace(version="0.24.0"),
+        "skillevaluator": SimpleNamespace(version="1.5.0", read_text=lambda _: json.dumps(origin)),
+        "harbor": SimpleNamespace(version="0.27.0"),
     }
     table = MappingProxyType(
         {
             "codex": MappingProxyType({"reasoning_effort": "high", "version": "0.161.0"}),
             "claude-code": MappingProxyType({"version": "2.1.292"}),
+            "opencode": MappingProxyType({"version": wrapper.OPENCODE_VERSION}),
+            "hermes": MappingProxyType({"version": "v2026.9.24"}),
+            "pi": MappingProxyType({"version": "1.6.0"}),
         }
     )
     modules = {
@@ -138,7 +141,7 @@ def test_table_contract_drift_fails_without_mutation(wrapper, upstream, mutation
         if mutation == "nested_mutable":
             table["codex"] = dict(table["codex"])
         elif mutation == "opencode":
-            table["opencode"] = MappingProxyType({"version": wrapper.OPENCODE_VERSION})
+            table["opencode"] = MappingProxyType({"version": "changed"})
         elif mutation in ("version", "reasoning"):
             table["codex"] = MappingProxyType(
                 {**table["codex"], "version" if mutation == "version" else "reasoning_effort": "changed"}
@@ -183,7 +186,8 @@ def test_native_preflight_and_both_trial_arms_launch_with_pin(wrapper, monkeypat
     baseline = runner.build_harbor_run_command(
         dataset_path=dataset, agent="opencode", job_name="fixture", env_mode="docker"
     )
-    assert not any(value.startswith("version=") for value in baseline)
+    baseline_kwargs = [baseline[i + 1] for i, arg in enumerate(baseline) if arg == "--ak"]
+    assert harbor_cli.parse_kwargs(baseline_kwargs) == {"version": wrapper.OPENCODE_VERSION}
     original = runner._HARBOR_AGENT_KWARGS
     monkeypatch.setattr(runner, "_HARBOR_AGENT_KWARGS", original)
     callback = Mock()

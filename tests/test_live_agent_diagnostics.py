@@ -684,14 +684,14 @@ def test_pinned_native_opencode_nonzero_bypasses_error_parser_but_capture_surviv
 
     pytest.importorskip("harbor.agents.installed.opencode")
     native_collector = pytest.importorskip("skillevaluator.tier3.harbor.collector")
-    if version("harbor") != "0.24.0" or version("skillevaluator") != "0.7.0":
-        pytest.skip("requires pinned SkillEvaluator 0.7.0 / Harbor 0.24.0 runtime")
+    if version("harbor") != "0.27.0" or version("skillevaluator") != "1.5.0":
+        pytest.skip("requires pinned SkillEvaluator 1.5.0 / Harbor 0.27.0 runtime")
     from harbor.agents.installed.base import NonZeroAgentExitCodeError
     from harbor.agents.installed.opencode import OpenCode
     from harbor.models.agent.context import AgentContext
     from harbor.models.trial.result import ExceptionInfo
 
-    _trial_exception_details = native_collector._trial_exception_details
+    _trial_exception_details = native_collector._exception_details
 
     monkeypatch.setenv("INFERENCE_HUB_API_KEY", "fixture-only")
     event = {
@@ -752,7 +752,7 @@ def test_pinned_native_opencode_nonzero_bypasses_error_parser_but_capture_surviv
             else:
                 pytest.fail("native exec did not fail")
         (trial / "result.json").write_text(json.dumps(receipt))
-        name, detail = _trial_exception_details(trial)
+        name, detail = _trial_exception_details(receipt["exception_info"])
         assert name == "NonZeroAgentExitCodeError" and len(detail) == 600
         assert "statusCode" not in detail
         data = tier3()

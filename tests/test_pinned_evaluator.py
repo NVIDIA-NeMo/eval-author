@@ -33,7 +33,7 @@ def upstream(wrapper, monkeypatch):
     origin = {"vcs_info": {"commit_id": wrapper.EVALUATOR_REVISION}}
     monkeypatch.setattr(wrapper, "distribution", lambda _: SimpleNamespace(read_text=lambda _: json.dumps(origin)))
     modules = {
-        MODULE_PREFIX + name: SimpleNamespace(**{SCALAR_CONSTANT: 25_000_000, CHUNK_CONSTANT: 512})
+        MODULE_PREFIX + name: SimpleNamespace(**{SCALAR_CONSTANT: 536_346_624, CHUNK_CONSTANT: 1024})
         for name in ("intra_skill_validator", "semantic_clustering")
     }
     recognizer = Mock(return_value=False)
@@ -77,8 +77,8 @@ def test_real_chunker_preserves_content_and_lines(wrapper, upstream, monkeypatch
 @pytest.mark.parametrize("module_name", ["intra_skill_validator", "semantic_clustering"])
 @pytest.mark.parametrize(
     "constant,value",
-    [(SCALAR_CONSTANT, value) for value in (24_000_000, 100_000_000, 25_000_000.0, None)]
-    + [(CHUNK_CONSTANT, value) for value in (511, 660, 512.0, None)],
+    [(SCALAR_CONSTANT, value) for value in (25_000_000, 600_000_000, 536_346_624.0, None)]
+    + [(CHUNK_CONSTANT, value) for value in (512, 660, 1024.0, None)],
 )
 def test_upstream_contract_drift_fails_without_partial_mutation(wrapper, upstream, module_name, constant, value):
     target = upstream[MODULE_PREFIX + module_name]
@@ -95,20 +95,20 @@ def test_upstream_contract_drift_fails_without_partial_mutation(wrapper, upstrea
     upstream["skillevaluator.cli"].cli.assert_not_called()
 
 
-def test_both_allowances_are_applied_before_cli_dispatch(wrapper, upstream):
+def test_upstream_limits_are_verified_unchanged_before_cli_dispatch(wrapper, upstream):
     before = {name: vars(module).copy() for name, module in upstream.items()}
 
     def cli():
-        assert wrapper.CONTEXT_SCALAR_LIMIT == 450_000_000
-        assert wrapper.CONTEXT_CHUNK_LIMIT == 660
-        assert wrapper.CONTEXT_POLICY == "full-pairwise-660chunks-450m-v1"
+        assert wrapper.CONTEXT_SCALAR_LIMIT == 536_346_624
+        assert wrapper.CONTEXT_CHUNK_LIMIT == 1024
+        assert wrapper.CONTEXT_POLICY == "upstream-1024chunks-536m-v1"
         for name in ("intra_skill_validator", "semantic_clustering"):
-            assert vars(upstream[MODULE_PREFIX + name]) == {
-                **before[MODULE_PREFIX + name],
-                SCALAR_CONSTANT: 450_000_000,
-                CHUNK_CONSTANT: 660,
-            }
+            assert vars(upstream[MODULE_PREFIX + name]) == before[MODULE_PREFIX + name]
         assert vars(upstream["skillevaluator.spdx"]) == before["skillevaluator.spdx"]
+        assert (
+            upstream["skillevaluator.deduplication.utils.chunker"].is_spdx_only_html_comment
+            is not before["skillevaluator.deduplication.utils.chunker"]["is_spdx_only_html_comment"]
+        )
 
     upstream["skillevaluator.cli"].cli.side_effect = cli
     wrapper.main()
@@ -184,9 +184,7 @@ def native(wrapper, monkeypatch):
     return validator, clustering
 
 
-@pytest.mark.parametrize(
-    "count,dimension", [(200, 1536), (417, 2048), (512, 2048), (660, 2048), (660, 2069), (660, 2070)]
-)
+@pytest.mark.parametrize("count,dimension", [(200, 1536), (512, 2048), (660, 2048), (724, 2048), (725, 2048)])
 def test_native_pairwise_budget_reaches_clustering_and_stays_bounded(native, tmp_path, monkeypatch, count, dimension):
     validator, clustering = native
 
@@ -209,14 +207,23 @@ def test_native_pairwise_budget_reaches_clustering_and_stays_bounded(native, tmp
     assert len(chunks) == count
     for chunk, vector in zip(chunks, vectors, strict=True):
         chunk.embedding = vector
-    if scalar_work > 450_000_000:
-        finding = next(f for f in result.findings if f.check_name == "scalar_comparison_limit")
-        assert finding.metadata == {
+    if scalar_work > 536_346_624:
+        from live_evaluation_diagnostics import diagnostics
+
+        reporter = importlib.import_module("skillevaluator.reporting").JSONReporter
+        assert "context-deduplication" in result.incomplete_scans
+        assert result.metadata["work_limit"] == {
+            "check_name": "scalar_comparison_limit",
+            "chunk_count": count,
+            "effective_chunk_limit": 724,
             "pair_count": count * (count - 1) // 2,
             "vector_dimension": dimension,
             "scalar_work": scalar_work,
-            "limit": 450_000_000,
+            "limit": 536_346_624,
         }
+        emitted = json.loads(reporter().render_all([result]))
+        diag = diagnostics(emitted, None)
+        assert "scalar_comparison_limit" in diag and str(scalar_work) in diag and "536346624" in diag
         assert embed.call_count == 1
         with pytest.raises(ValueError, match="Content scalar comparison work exceeds"):
             clustering.build_clusters(chunks)
@@ -262,12 +269,19 @@ def test_native_chunk_limit_is_not_bypassed(native, tmp_path, monkeypatch):
     skill = tmp_path / "skill"
     skill.mkdir()
     count = validator.CONTENT_DEDUP_MAX_CHUNKS + 1
-    assert count == 661
+    assert count == 1025
     (skill / "SKILL.md").write_text("\n\n".join(f"## Section {i}\n" + "Content. " * 12 for i in range(count)))
     embed = Mock(side_effect=AssertionError("chunk limit must precede provider construction"))
     monkeypatch.setattr(validator, "EmbeddingClient", embed)
     result = validator.IntraSkillValidator().validate(skill)
-    assert any(f.check_name == "chunk_count_limit" for f in result.findings)
+    from live_evaluation_diagnostics import diagnostics
+
+    reporter = importlib.import_module("skillevaluator.reporting").JSONReporter
+    assert "context-deduplication" in result.incomplete_scans
+    assert result.metadata["work_limit"]["check_name"] == "chunk_count_limit"
+    emitted = json.loads(reporter().render_all([result]))
+    diag = diagnostics(emitted, None)
+    assert "chunk_count_limit" in diag and '"actual": 1025' in diag and '"limit": 1024' in diag
     embed.assert_not_called()
     chunks = [chunk for file in validator.collect_files(skill) for chunk in validator.chunk_file(file)]
     assert len(chunks) == count
@@ -280,8 +294,8 @@ def test_native_current_tree_admits_every_chunk_and_compares_every_pair(native, 
     skill = ROOT / "skills/eval-author"
     chunks = [chunk for file in validator.collect_files(skill) for chunk in validator.chunk_file(file)]
     count = len(chunks)
-    assert 2 <= count <= 660
-    assert count * (count - 1) // 2 * 2048 <= 450_000_000
+    assert 2 <= count <= 1024
+    assert count * (count - 1) // 2 * 2048 <= 536_346_624
     vectors = iter([[float(i == j) for j in range(2048)] for i in range(count)])
     embed = Mock(side_effect=lambda texts: [next(vectors) for _ in texts])
     monkeypatch.setattr(validator, "EmbeddingClient", Mock(return_value=SimpleNamespace(embed=embed)))
