@@ -172,7 +172,8 @@ the exact opening itself, then uses the selected model to choose a customer
 message or a stop action. Code delivers JSON content blocks through ACPX and
 waits for each turn. No model generates shell commands or polling requests.
 Its options are `api_base`, `api_key_env` (default: LiteLLM's provider variable),
-`max_messages` (default 30), `turn_timeout_sec` (300), and
+`temperature` (default: the provider's own; set it to pin the customer's sampling
+across runs), `max_messages` (default 30), `turn_timeout_sec` (300), and
 `model_timeout_sec` (120). The selected model must support JSON schema responses
 through Harbor's installed LiteLLM dependency. Existing terminal simulators remain
 available when explicitly selected. Verify both

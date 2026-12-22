@@ -65,6 +65,40 @@ benchmark source. Then run `run_experiment.py` with the same environment variabl
 and `uv run --locked --with 'harbor[opensandbox]==0.24.0' --with 'opensandbox==1.3.0'`
 prefix. Generate a new bundle instead of editing an execution file whose SHA is already pinned.
 
+## Run a simulated customer
+
+Add a native Harbor `user_agent` block to the execution settings to run tasks that
+need a simulated customer:
+
+```yaml
+n_concurrent_trials: 4
+environment:
+  type: docker
+user_agent:
+  import_path: harbor_structured_user:StructuredACPUser
+  model_name: openai/YOUR_CUSTOMER_MODEL
+  kwargs:
+    max_messages: 30
+  bridge:
+    kind: acp
+```
+
+The baseline and every mutant get the same block, so their runs stay comparable.
+The block takes `import_path` or `name`, `model_name`, `kwargs`, and a `bridge`
+with `kind: acp` and its own `kwargs`. Harbor's other user-agent settings are
+refused, including its persona and prompt file paths: Harbor reads those files
+during a trial, so a change to them would go unnoticed.
+
+The block is part of the execution identity and each job's `request.json`: a saved
+output can't resume with a different block, and settings without the block keep
+their earlier identity. A file that `kwargs` names, such as the structured
+customer's `config`, isn't part of that identity, so leave it out.
+
+Put the user agent's module on the coordinator's `PYTHONPATH`. For Eval Author's
+[structured customer](../../../skills/eval-author/references/harbor-user-simulation.md#check-the-integration-before-execution),
+that is `skills/eval-author/scripts`. Each task supplies its own scenario, and each
+prepared agent needs an adapter that can hold a conversation.
+
 ## Baseline-only execution
 
 Use the same agent manifest with `baseline: ...` and an explicit `mutants: []`

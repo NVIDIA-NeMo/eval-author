@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal, Self
 
 import yaml
-from pydantic import Field, JsonValue, TypeAdapter, model_validator
+from pydantic import Field, JsonValue, SerializerFunctionWrapHandler, TypeAdapter, model_serializer, model_validator
 
 from metric_benchmark.io import digest_bytes, json_bytes, read_json, verify_input
 from metric_benchmark.io import file_manifest as file_manifest
@@ -172,11 +172,46 @@ class Case(Model):
         )
 
 
+class UserAgentBridge(Model):
+    kind: Literal["acp"]
+    kwargs: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class UserAgent(Model):
+    """One native Harbor user agent, such as a simulated customer, applied to every agent's job.
+
+    Harbor's file-path and environment fields are left out: Harbor reads those files at
+    trial time, so their contents would never reach the execution identity.
+    """
+
+    import_path: Text | None = None
+    name: Text | None = None
+    model_name: Text | None = None
+    # Options of the class that import_path or name selects; Harbor validates them.
+    kwargs: dict[str, JsonValue] = Field(default_factory=dict)
+    bridge: UserAgentBridge
+
+    @model_validator(mode="after")
+    def one_selector(self) -> Self:
+        if (self.import_path is None) == (self.name is None):
+            raise ValueError("a user agent needs exactly one of import_path or name")
+        return self
+
+
 class LocalExecution(Model):
     backend: Literal["local_harbor"] = "local_harbor"
     harbor_version: Literal["0.24.0"] = "0.24.0"
     n_concurrent_trials: int = Field(default=1, ge=1)
     environment: dict[str, JsonValue] = Field(default_factory=lambda: dict[str, JsonValue](type="docker"))
+    user_agent: UserAgent | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_user_agent(self, handler: SerializerFunctionWrapHandler) -> dict[str, JsonValue]:
+        # Settings without a user agent keep the identity they had before the field existed.
+        data = handler(self)
+        if data.get("user_agent") is None:
+            data.pop("user_agent", None)
+        return data
 
 
 class CaseAnalysis(Model):

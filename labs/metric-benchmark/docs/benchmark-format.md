@@ -176,6 +176,10 @@ Execution always runs each case's baseline then mutants against its complete tas
 inventory, with the case's `repetitions` trials per pair and no automatic retries.
 That matrix is already defined by the cases and is not configured a second time.
 
+An optional `user_agent` mapping adds one native Harbor user agent, such as a
+simulated customer, to every agent's job. See
+[run a simulated customer](run-evals.md#run-a-simulated-customer).
+
 When upgrading from Harbor 0.20.0, update any explicit `harbor_version` to `0.24.0`
 and choose a new execution output directory. The runtime version is part of the
 execution identity, so completed jobs from the old runtime cannot be resumed as

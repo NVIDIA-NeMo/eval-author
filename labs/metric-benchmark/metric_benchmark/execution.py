@@ -74,6 +74,11 @@ def job_configuration(
             ],
             "tasks": [{"path": str(path)} for path in paths],
             "quiet": True,
+            **(
+                {"user_agent": settings.user_agent.model_dump(mode="json", exclude_defaults=True)}
+                if settings.user_agent is not None
+                else {}
+            ),
         }
     )
 
