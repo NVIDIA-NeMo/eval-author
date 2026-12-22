@@ -281,6 +281,8 @@ def _run_phase(args):
                 raise ValueError("insufficient_job_budget")
             for name in (
                 "INFERENCE_HUB_API_KEY",
+                "SKILL_EVAL_API_BASE_URL",
+                "SKILL_EVAL_TIER2_SKIP_REASON",
                 "SKILL_EVAL_LLM_MODEL",
                 "SKILL_EVAL_EMBEDDING_MODEL",
                 "SKILL_EVAL_AGENT_MODEL",

@@ -61,6 +61,7 @@ All content and pairs are retained. Vector validation, similarity thresholds, an
 Exceeding either work or time bounds remains incomplete. Chunk overflow stops before embedding provider construction. Scalar overflow stops after the first validated embedding batch establishes the dimension and before another batch is requested.
 At 2048 embedding dimensions, the scalar guard admits up to 724 chunks (`724 * 723 / 2 * 2048 = 536,014,848 <= 536,346,624`) and rejects 725 chunks.
 Review the budget before switching `SKILL_EVAL_EMBEDDING_MODEL` to a higher-dimensional model. Without the CI wrapper, reports retain the same upstream 1,024-chunk and 536,346,624-scalar policy.
+Set `SKILL_EVAL_API_BASE_URL` in the `skill-evaluator` GitHub environment to override `https://inference-api.nvidia.com/v1` (for example, `https://openrouter.ai/api/v1` with `openai/gpt-6-luna`). If no embedding model is available, set `SKILL_EVALUATION_LIVE_TIER=3` and `SKILL_EVAL_TIER2_SKIP_REASON=embedding_models_not_available` as repository variables. Tier 3 then runs while Tier 2 rows record `skipped` with that reason.
 The credential-free `context-policy` CI job tests the pinned native evaluator on pull requests, including complete current-tree admission with synthetic embeddings. It checks policy mechanics, not semantic quality or live-provider acceptance.
 
 The workflow files and their checked-in phase runner are the source of truth for tool versions, limits, and

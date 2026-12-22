@@ -356,7 +356,7 @@ def test_event_gates_and_skipped_build_dependencies(event, branch, run_live, tie
     }
     authorized = condition(jobs["authorize"], context)
     context["needs.authorize.result"] = "success" if authorized else "skipped"
-    for model in ("chat", "embedding", "agent"):
+    for model in ("chat", "embedding", "agent", "api_base_url"):
         context[f"needs.authorize.outputs.{model}"] = "configured" if authorized else ""
     assert (
         tuple(

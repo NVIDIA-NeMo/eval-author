@@ -13,7 +13,15 @@ import re
 from pathlib import Path
 
 import live_agent_diagnostics
-from collect_live_skill_evaluations import DIMENSIONS, collect, configuration, count, number, persist_report
+from collect_live_skill_evaluations import (
+    DIMENSIONS,
+    collect,
+    configuration,
+    count,
+    number,
+    persist_report,
+    resolve_api_base_url,
+)
 from collect_skill_evaluations import now
 
 SUMMARY = "live-skillevaluator-summary.json"
@@ -242,13 +250,15 @@ def merge(args):
 
 def resolve_models():
     models, _, _ = configuration("inference_hub")
+    base_url = resolve_api_base_url()
     models["agent"] = models["agent"].removeprefix("openai/")
-    # Outputs are nonsecret, single-line model identifiers, never provider config.
+    # Outputs are nonsecret, single-line identifiers and validated base URL, never credentials.
     if any(not re.fullmatch(r"[A-Za-z0-9_./:-]{1,200}", value) for value in models.values()):
         raise ValueError("invalid model identifier")
     with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
         for name, value in models.items():
             stream.write(f"{name}={value}\n")
+        stream.write(f"api_base_url={base_url}\n")
 
 
 def main():
