@@ -49,7 +49,8 @@ def test_build_once_and_download_before_each_credential_bearing_shard():
     evaluate = jobs["evaluate"]
     assert "build-opencode" in evaluate["needs"]
     assert "always()" in evaluate["if"] and "needs.authorize.result == 'success'" in evaluate["if"]
-    assert "inputs.tier == '2'" in evaluate["if"]  # A skipped build cannot block Tier 2.
+    assert "vars.SKILL_EVALUATION_LIVE_TIER" in build["if"]
+    assert "vars.SKILL_EVALUATION_LIVE_TIER" in evaluate["if"]  # A skipped build cannot block Tier 2.
     steps = evaluate["steps"]
     downloads = [s for s in steps if s.get("uses", "").startswith("actions/download-artifact@")]
     assert len(downloads) == 1
@@ -332,31 +333,35 @@ def condition(job, context):
 
 
 @pytest.mark.parametrize(
-    "event,branch,run_live,tier,enabled,build,expected",
+    "event,branch,run_live,tier,var_tier,enabled,build,expected",
     [
-        ("pull_request", "refs/pull/172/merge", False, "", True, "success", (True, True, False, False)),
-        ("push", "refs/heads/main", False, "", True, "success", (True, False, True, True)),
-        ("push", "refs/heads/main", False, "", False, "skipped", (False, False, False, False)),
-        ("workflow_dispatch", "refs/heads/feature", False, "both", True, "success", (True, True, False, False)),
-        ("workflow_dispatch", "refs/heads/feature", True, "both", True, "skipped", (False, False, False, False)),
-        ("workflow_dispatch", "refs/heads/main", True, "2", True, "skipped", (False, False, True, True)),
-        ("workflow_dispatch", "refs/heads/main", True, "3", True, "failure", (True, False, True, False)),
+        ("pull_request", "refs/pull/172/merge", False, "", "", True, "success", (True, True, False, False)),
+        ("push", "refs/heads/main", False, "", "", True, "success", (True, False, True, True)),
+        ("push", "refs/heads/main", False, "", "2", True, "skipped", (False, False, True, True)),
+        ("push", "refs/heads/main", False, "", "3", True, "failure", (True, False, True, False)),
+        ("push", "refs/heads/main", False, "", "", False, "skipped", (False, False, False, False)),
+        ("workflow_dispatch", "refs/heads/feature", False, "both", "", True, "success", (True, True, False, False)),
+        ("workflow_dispatch", "refs/heads/feature", True, "both", "", True, "skipped", (False, False, False, False)),
+        ("workflow_dispatch", "refs/heads/main", True, "default", "2", True, "skipped", (False, False, True, True)),
+        ("workflow_dispatch", "refs/heads/main", True, "2", "3", True, "skipped", (False, False, True, True)),
+        ("workflow_dispatch", "refs/heads/main", True, "3", "2", True, "failure", (True, False, True, False)),
     ],
 )
-def test_event_gates_and_skipped_build_dependencies(event, branch, run_live, tier, enabled, build, expected):
+def test_event_gates_and_skipped_build_dependencies(event, branch, run_live, tier, var_tier, enabled, build, expected):
     jobs = workflow()["jobs"]
     context = {
         "github.event_name": event,
         "github.ref": branch,
         "inputs.run_live": run_live,
         "inputs.tier": tier,
+        "vars.SKILL_EVALUATION_LIVE_TIER": var_tier,
         "vars.SKILL_EVALUATION_LIVE_ENABLED": str(enabled).lower(),
         "needs.plan.result": "success",
         "needs.build-opencode.result": build,
     }
     authorized = condition(jobs["authorize"], context)
     context["needs.authorize.result"] = "success" if authorized else "skipped"
-    for model in ("chat", "embedding", "agent"):
+    for model in ("chat", "embedding", "agent", "api_base_url"):
         context[f"needs.authorize.outputs.{model}"] = "configured" if authorized else ""
     assert (
         tuple(

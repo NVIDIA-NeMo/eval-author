@@ -24,10 +24,10 @@ on:
         options: ['1', '2', '4', '8']
         default: '1'
       tier:
-        description: Tiers to evaluate
+        description: Tiers to evaluate (default uses SKILL_EVALUATION_LIVE_TIER or both)
         type: choice
-        options: ['2', '3', both]
-        default: both
+        options: [default, '2', '3', both]
+        default: default
       skill:
         description: Skill directory name, or all (similarity always uses the collection)
         type: string
@@ -38,8 +38,9 @@ permissions:
 
 env:
   # PRs plan and measure credential-free preparation; only main runs models.
-  EVALUATION_TIER: ${{ github.event_name == 'pull_request' && '2' || inputs.tier || 'both' }}
+  EVALUATION_TIER: ${{ github.event_name == 'pull_request' && '2' || (inputs.tier != '' && inputs.tier != 'default' && inputs.tier) || vars.SKILL_EVALUATION_LIVE_TIER || 'both' }}
   EVALUATION_SKILL: ${{ inputs.skill || 'all' }}
+  SKILL_EVAL_TIER2_SKIP_REASON: ${{ vars.SKILL_EVAL_TIER2_SKIP_REASON }}
   PYTHONDONTWRITEBYTECODE: '1'
 
 concurrency:
@@ -91,6 +92,7 @@ jobs:
       chat: ${{ steps.config.outputs.chat }}
       embedding: ${{ steps.config.outputs.embedding }}
       agent: ${{ steps.config.outputs.agent }}
+      api_base_url: ${{ steps.config.outputs.api_base_url }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -98,6 +100,7 @@ jobs:
       - name: Resolve model configuration once in the main-only environment
         id: config
         env:
+          SKILL_EVAL_API_BASE_URL: ${{ vars.SKILL_EVAL_API_BASE_URL }}
           SKILL_EVAL_LLM_MODEL: ${{ vars.SKILL_EVAL_LLM_MODEL }}
           SKILL_EVAL_EMBEDDING_MODEL: ${{ vars.SKILL_EVAL_EMBEDDING_MODEL }}
           SKILL_EVAL_AGENT_MODEL: ${{ vars.SKILL_EVAL_AGENT_MODEL }}
@@ -113,7 +116,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && !inputs.run_live) ||
       (vars.SKILL_EVALUATION_LIVE_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
        (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.run_live)) &&
-       inputs.tier != '2')
+       ((inputs.tier != '' && inputs.tier != 'default' && inputs.tier) || vars.SKILL_EVALUATION_LIVE_TIER || 'both') != '2')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -345,9 +348,10 @@ jobs:
     needs: [plan, authorize, build-opencode]
     if: >-
       always() && !cancelled() && needs.plan.result == 'success' && needs.authorize.result == 'success' &&
-      (needs.build-opencode.result == 'success' || inputs.tier == '2') &&
+      (needs.build-opencode.result == 'success' || ((inputs.tier != '' && inputs.tier != 'default' && inputs.tier) || vars.SKILL_EVALUATION_LIVE_TIER || 'both') == '2') &&
       needs.authorize.outputs.chat != '' && needs.authorize.outputs.embedding != '' &&
-      needs.authorize.outputs.agent != ''
+      needs.authorize.outputs.agent != '' &&
+      needs.authorize.outputs.api_base_url != ''
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -363,6 +367,7 @@ jobs:
       SHARD_TIER: ${{ matrix.tier }}
       SHARD_CHECK: ${{ matrix.check }}
       SHARD_SKILL: ${{ matrix.check == 'similarity' && 'all' || matrix.skill }}
+      SKILL_EVAL_API_BASE_URL: ${{ needs.authorize.outputs.api_base_url }}
       SKILL_EVAL_LLM_MODEL: ${{ needs.authorize.outputs.chat }}
       SKILL_EVAL_EMBEDDING_MODEL: ${{ needs.authorize.outputs.embedding }}
       SKILL_EVAL_AGENT_MODEL: ${{ needs.authorize.outputs.agent }}
@@ -428,7 +433,7 @@ jobs:
         env:
           INFERENCE_HUB_API_KEY: ${{ secrets.INFERENCE_HUB_API_KEY }}
         run: >-
-          sudo --preserve-env=INFERENCE_HUB_API_KEY,SKILL_EVAL_LLM_MODEL,SKILL_EVAL_EMBEDDING_MODEL,SKILL_EVAL_AGENT_MODEL,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_EVENT_NAME
+          sudo --preserve-env=INFERENCE_HUB_API_KEY,SKILL_EVAL_API_BASE_URL,SKILL_EVAL_TIER2_SKIP_REASON,SKILL_EVAL_LLM_MODEL,SKILL_EVAL_EMBEDDING_MODEL,SKILL_EVAL_AGENT_MODEL,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_EVENT_NAME
           python3 tools/live_shard.py run --root "$RUNNER_TEMP/live-shard"
       - name: Preserve valid checkpoint or fallback
         timeout-minutes: 1
@@ -457,7 +462,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      MODELS_RESOLVED: ${{ needs.authorize.result == 'success' && needs.authorize.outputs.chat != '' && needs.authorize.outputs.embedding != '' && needs.authorize.outputs.agent != '' }}
+      MODELS_RESOLVED: ${{ needs.authorize.result == 'success' && needs.authorize.outputs.chat != '' && needs.authorize.outputs.embedding != '' && needs.authorize.outputs.agent != '' && needs.authorize.outputs.api_base_url != '' }}
+      SKILL_EVAL_API_BASE_URL: ${{ needs.authorize.outputs.api_base_url }}
       SKILL_EVAL_LLM_MODEL: ${{ needs.authorize.outputs.chat }}
       SKILL_EVAL_EMBEDDING_MODEL: ${{ needs.authorize.outputs.embedding }}
       SKILL_EVAL_AGENT_MODEL: ${{ needs.authorize.outputs.agent }}

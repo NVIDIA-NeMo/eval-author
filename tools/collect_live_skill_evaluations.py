@@ -17,7 +17,9 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
@@ -285,9 +287,41 @@ def summarize_tier3(report, code, cases) -> EvaluationSummary:
     }
 
 
+def resolve_api_base_url(environ: Mapping[str, str] | None = None) -> str:
+    """Resolve and validate the OpenAI-compatible API base URL (defaults to HUB_BASE_URL)."""
+    source = os.environ if environ is None else environ
+    raw = (source.get("SKILL_EVAL_API_BASE_URL") or HUB_BASE_URL).strip()
+    parsed = urllib.parse.urlsplit(raw)
+    clean_path = parsed.path.rstrip("/")
+    if (
+        any(ord(char) <= 32 or ord(char) == 127 for char in raw)
+        or parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or any(part == ".." for part in clean_path.split("/"))
+    ):
+        raise ValueError("SKILL_EVAL_API_BASE_URL must be an https base URL without query, fragment, or credentials")
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, clean_path, "", ""))
+
+
+def resolve_tier2_skip_reason(environ: Mapping[str, str] | None = None) -> str | None:
+    """Resolve an optional validated skip reason for Tier 2 checks when Tier 2 is disabled."""
+    source = os.environ if environ is None else environ
+    raw = (source.get("SKILL_EVAL_TIER2_SKIP_REASON") or "").strip()
+    if not raw:
+        return None
+    if not re.fullmatch(r"[a-z0-9_]{1,64}", raw):
+        raise ValueError("SKILL_EVAL_TIER2_SKIP_REASON must match [a-z0-9_]{1,64}")
+    return raw
+
+
 def configuration(provider, *, read_credentials=True):
     if provider != "inference_hub":
         raise ValueError("only NVIDIA Inference Hub is supported")
+    base_url = resolve_api_base_url()
     chat = os.environ.get("SKILL_EVAL_LLM_MODEL", "").strip() or DEFAULT_CHAT_MODEL
     agent = os.environ.get("SKILL_EVAL_AGENT_MODEL", "").strip() or chat
     models = {
@@ -306,8 +340,8 @@ def configuration(provider, *, read_credentials=True):
     env.update(
         SKILL_EVAL_LLM_PROVIDER="openai-compatible",
         SKILL_EVAL_EMBEDDING_PROVIDER="openai-compatible",
-        SKILL_EVAL_LLM_BASE_URL=HUB_BASE_URL,
-        SKILL_EVAL_EMBEDDING_BASE_URL=HUB_BASE_URL,
+        SKILL_EVAL_LLM_BASE_URL=base_url,
+        SKILL_EVAL_EMBEDDING_BASE_URL=base_url,
         SKILL_EVAL_LLM_MODEL=models["chat"],
         SKILL_EVAL_EMBEDDING_MODEL=models["embedding"],
     )
@@ -482,7 +516,7 @@ def _collect(
             "requested_tier": tier,
             "requested_skill": skill_name,
             "provider": provider,
-            "api_base_url": HUB_BASE_URL,
+            "api_base_url": resolve_api_base_url(),
             "evaluator_provider": "openai-compatible",
             "models": {},
             "agent": "opencode",
@@ -507,6 +541,7 @@ def _collect(
     def persist():
         persist_report(report, output)
 
+    tier2_skip_reason = resolve_tier2_skip_reason() if tier == "3" else None
     for skill in skills:
         selected = skill_name in ("all", skill.name)
         for level, check in (("2", "context"), ("3", "live")):
@@ -520,7 +555,8 @@ def _collect(
                 "cases": None,
             }
             if not selected or tier not in ("both", level) or check_name not in ("all", check):
-                row.update(status="skipped", reason="not_selected")
+                skip_reason = tier2_skip_reason if (level == "2" and tier2_skip_reason) else "not_selected"
+                row.update(status="skipped", reason=skip_reason)
             elif level == "3":
                 try:
                     row["cases"] = dataset_cases(skill)
@@ -529,15 +565,16 @@ def _collect(
                 except (OSError, ValueError, KeyError, TypeError):
                     row.update(status="incomplete", reason="invalid_dataset")
             report["observations"].append(row)
-    if tier in ("2", "both"):
+    if tier in ("2", "both") or tier2_skip_reason is not None:
+        sim_runnable = tier in ("2", "both") and check_name in ("all", "similarity")
         report["observations"].append(
             {
                 "tier": 2,
                 "skill": "collection",
                 "check": "similarity",
                 "tree_digest": sha(json.dumps(digests, sort_keys=True).encode()),
-                "status": "not_run" if check_name in ("all", "similarity") else "skipped",
-                "reason": "explicit_run_required" if check_name in ("all", "similarity") else "not_selected",
+                "status": "not_run" if sim_runnable else "skipped",
+                "reason": "explicit_run_required" if sim_runnable else (tier2_skip_reason or "not_selected"),
                 "cases": None,
             }
         )

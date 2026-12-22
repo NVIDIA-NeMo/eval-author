@@ -1088,7 +1088,7 @@ def test_live_workflow_limits_inference_to_main_and_is_advisory():
     for event in ("push", "pull_request"):
         assert workflow[True][event] == ci[True][event]
     assert workflow[True]["workflow_dispatch"]["inputs"]["run_live"]["default"] is False
-    assert workflow[True]["workflow_dispatch"]["inputs"]["tier"]["default"] == "both"
+    assert workflow[True]["workflow_dispatch"]["inputs"]["tier"]["default"] == "default"
     assert workflow["concurrency"]["cancel-in-progress"] is False
     assert workflow["concurrency"]["group"] == (
         "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
@@ -1123,7 +1123,7 @@ def test_live_workflow_limits_inference_to_main_and_is_advisory():
     assert evaluation["if"] == "matrix.id != 'none'"  # Implicit success() gate remains.
     assert evaluation["env"]["INFERENCE_HUB_API_KEY"] == "${{ secrets.INFERENCE_HUB_API_KEY }}"
     assert workflow["env"]["EVALUATION_TIER"] == (
-        "${{ github.event_name == 'pull_request' && '2' || inputs.tier || 'both' }}"
+        "${{ github.event_name == 'pull_request' && '2' || (inputs.tier != '' && inputs.tier != 'default' && inputs.tier) || vars.SKILL_EVALUATION_LIVE_TIER || 'both' }}"
     )
     # Plan and execution must inherit the same policy; no step/job override may
     # accidentally re-enable Tier 3 on PRs.
@@ -1531,3 +1531,71 @@ def test_progress_heartbeat_does_not_stream_raw_logs(live, tmp_path, monkeypatch
     assert live.execute_with_progress([], tmp_path, {}, tmp_path / "console.log", 1800) == (1, None)
     text = capsys.readouterr().out
     assert "starting" in text and "running" in text and "finished" in text and "1800s" in text
+
+
+def test_api_base_url_override_propagates_to_configuration_policy_and_live_ci_config(live, repo, tmp_path, monkeypatch):
+    import live_ci
+
+    monkeypatch.setenv("SKILL_EVAL_API_BASE_URL", "https://openrouter.ai/api/v1/")
+    monkeypatch.setenv("SKILL_EVAL_LLM_MODEL", "openai/gpt-6-luna")
+    monkeypatch.setenv("SKILL_EVAL_EMBEDDING_MODEL", "openai/text-embedding-3-small")
+    monkeypatch.setenv("SKILL_EVAL_AGENT_MODEL", "openai/gpt-6-luna")
+    monkeypatch.setenv("INFERENCE_HUB_API_KEY", "or-test-key")
+
+    models, env, missing = live.configuration("inference_hub")
+    assert not missing
+    assert models == {
+        "chat": "openai/gpt-6-luna",
+        "embedding": "openai/text-embedding-3-small",
+        "agent": "openai/openai/gpt-6-luna",
+    }
+    assert env["SKILL_EVAL_LLM_BASE_URL"] == "https://openrouter.ai/api/v1"
+    assert env["SKILL_EVAL_EMBEDDING_BASE_URL"] == "https://openrouter.ai/api/v1"
+
+    report = live.collect(repo, tmp_path / "plan-out", tier="2", run=False)
+    assert report["policy"]["api_base_url"] == "https://openrouter.ai/api/v1"
+
+    gh_out = tmp_path / "github_output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(gh_out))
+    live_ci.resolve_models()
+    lines = dict(line.split("=", 1) for line in gh_out.read_text().splitlines())
+    assert lines == {
+        "chat": "openai/gpt-6-luna",
+        "embedding": "openai/text-embedding-3-small",
+        "agent": "openai/gpt-6-luna",
+        "api_base_url": "https://openrouter.ai/api/v1",
+    }
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://openrouter.ai/api/v1",
+        "ftp://openrouter.ai/api/v1",
+        "https://user:pass@openrouter.ai/api/v1",
+        "https://openrouter.ai/api/v1?foo=bar",
+        "https://openrouter.ai/api/v1#frag",
+        "https://openrouter.ai/api/../v1",
+        "https://openrouter.ai/api/v1\ninjected=1",
+        "https:///api/v1",
+    ],
+)
+def test_api_base_url_rejects_invalid_urls(live, monkeypatch, bad_url):
+    monkeypatch.setenv("SKILL_EVAL_API_BASE_URL", bad_url)
+    with pytest.raises(ValueError, match="SKILL_EVAL_API_BASE_URL"):
+        live.resolve_api_base_url()
+
+
+def test_tier2_skip_reason_marks_tier2_context_and_similarity_skipped(live, repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("SKILL_EVAL_TIER2_SKIP_REASON", "embedding_models_not_available")
+    report = live.collect(repo, tmp_path / "tier3-only", tier="3", run=False)
+    tier2_rows = [row for row in report["observations"] if row["tier"] == 2]
+    assert any(row["check"] == "context" for row in tier2_rows)
+    assert any(row["skill"] == "collection" and row["check"] == "similarity" for row in tier2_rows)
+    assert all(row["status"] == "skipped" and row["reason"] == "embedding_models_not_available" for row in tier2_rows)
+
+
+def test_tier2_skip_reason_rejects_invalid_slug(live, monkeypatch):
+    monkeypatch.setenv("SKILL_EVAL_TIER2_SKIP_REASON", "bad reason!")
+    with pytest.raises(ValueError, match="SKILL_EVAL_TIER2_SKIP_REASON"):
+        live.resolve_tier2_skip_reason()
