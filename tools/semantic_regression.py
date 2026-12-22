@@ -17,12 +17,13 @@ import re
 import subprocess
 import sys
 import urllib.error
-import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
+
+from https_endpoint import resolve_https_url
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_API_URL = "https://inference-api.nvidia.com/v1/chat/completions"
@@ -101,22 +102,7 @@ def validate_suite(suite):
 
 def resolve_api_url(environ: Mapping[str, str] | None = None) -> str:
     """Resolve and validate SEMANTIC_API_URL, defaulting to DEFAULT_API_URL when unset or empty."""
-    source = os.environ if environ is None else environ
-    raw = (source.get("SEMANTIC_API_URL") or DEFAULT_API_URL).strip()
-    parsed = urllib.parse.urlsplit(raw)
-    clean_path = parsed.path.rstrip("/")
-    if (
-        any(ord(char) <= 32 or ord(char) == 127 for char in raw)
-        or parsed.scheme != "https"
-        or not parsed.hostname
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-        or any(part == ".." for part in clean_path.split("/"))
-    ):
-        raise ValueError("HTTPS required")
-    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, clean_path, "", ""))
+    return resolve_https_url("SEMANTIC_API_URL", DEFAULT_API_URL, environ, error_message="HTTPS required")
 
 
 def binding(suite, case, runtime):

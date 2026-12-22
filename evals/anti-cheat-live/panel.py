@@ -24,7 +24,11 @@ MODEL: dict[str, Any] = {
 
 
 def resolve_model_config(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
-    """Resolve and validate optional ANTI_CHEAT_API_BASE_URL and ANTI_CHEAT_MODEL overrides."""
+    """Resolve and validate optional ANTI_CHEAT_API_BASE_URL and ANTI_CHEAT_MODEL overrides.
+
+    Kept self-contained under evals/anti-cheat-live/ because Harbor runs with PYTHONPATH=PANEL
+    and measurement_digest hashes only files inside PANEL.
+    """
     source = os.environ if environ is None else environ
     raw_url = (source.get("ANTI_CHEAT_API_BASE_URL") or MODEL["base_url"]).strip()
     parsed = urllib.parse.urlsplit(raw_url)

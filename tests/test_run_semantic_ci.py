@@ -409,3 +409,13 @@ def test_missing_or_malformed_provenance_is_unavailable(packet, tmp_path):
     (tmp_path / "lock.json").write_text("invalid JSON")
     assert ci.recorded_revision(tmp_path, case) is None
     assert ci.recorded_revision(tmp_path, {**case, "baseline": "missing.json"}) is None
+
+
+def test_invalid_semantic_api_url_reports_endpoint_error_before_preflight(packet, tmp_path, monkeypatch, capsys):
+    _, runtime, _ = packet
+    monkeypatch.setenv("SEMANTIC_API_URL", "http://openrouter.ai/api/v1/chat/completions")
+    output = tmp_path / "out"
+    assert ci.run(tmp_path / "suite.json", runtime, output, "check") == 2
+    rows = semantic.load(output / "semantic-regression-summary.json")["observations"]
+    assert [row["reason"] for row in rows] == ["invalid_endpoint_url"]
+    assert "::error::invalid_endpoint_url" in capsys.readouterr().out
