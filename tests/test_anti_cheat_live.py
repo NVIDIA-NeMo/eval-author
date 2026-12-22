@@ -1163,3 +1163,35 @@ def test_runtime_binding_includes_execution_platform(monkeypatch):
     original = runner.bindings()["runtime_digest"]
     monkeypatch.setattr(runner, "runtime_identity", lambda: dict(identity, machine="other"))
     assert runner.bindings()["runtime_digest"] != original
+
+
+def test_anti_cheat_model_and_base_url_overrides_update_bindings_and_validate_https(monkeypatch):
+    runner = load("runner", SCRIPT)
+    monkeypatch.setenv("ANTI_CHEAT_API_BASE_URL", "")
+    monkeypatch.setenv("ANTI_CHEAT_MODEL", "")
+    default_cfg = runner.panel().resolve_model_config()
+    assert default_cfg["base_url"] == "https://inference-api.nvidia.com/v1"
+    default_digest = runner.bindings()["model_digest"]
+
+    monkeypatch.setenv("ANTI_CHEAT_API_BASE_URL", "https://openrouter.ai/api/v1/")
+    monkeypatch.setenv("ANTI_CHEAT_MODEL", "openai/gpt-6-luna")
+    override_cfg = runner.panel().resolve_model_config()
+    assert override_cfg["base_url"] == "https://openrouter.ai/api/v1"
+    assert override_cfg["model"] == "openai/gpt-6-luna"
+    assert runner.bindings()["model_digest"] != default_digest
+
+    for bad_url in (
+        "http://openrouter.ai/api/v1",
+        "https://user:pass@openrouter.ai/api/v1",
+        "https://openrouter.ai/api/v1?x=1",
+        "https://openrouter.ai/api/v1#frag",
+        "https://openrouter.ai/api/../v1",
+    ):
+        monkeypatch.setenv("ANTI_CHEAT_API_BASE_URL", bad_url)
+        with pytest.raises(ValueError, match="ANTI_CHEAT_API_BASE_URL"):
+            runner.panel().resolve_model_config()
+
+    monkeypatch.setenv("ANTI_CHEAT_API_BASE_URL", "https://openrouter.ai/api/v1")
+    monkeypatch.setenv("ANTI_CHEAT_MODEL", "bad model\n")
+    with pytest.raises(ValueError, match="ANTI_CHEAT_MODEL"):
+        runner.panel().resolve_model_config()

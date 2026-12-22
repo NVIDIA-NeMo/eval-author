@@ -444,3 +444,20 @@ def test_real_ratchet_calibrate_review_compare_and_damage(tmp_path):
     semantic.dump(path, spec)
     aborted = semantic.run(path, runtime, tmp_path / "changed", "check", ScriptedModel())
     assert aborted["observations"][0]["status"] == "incomplete"
+
+
+def test_resolve_api_url_defaults_on_empty_and_rejects_unsafe_urls(monkeypatch):
+    monkeypatch.setenv("SEMANTIC_API_URL", "")
+    assert semantic.resolve_api_url() == semantic.DEFAULT_API_URL
+    monkeypatch.setenv("SEMANTIC_API_URL", "https://openrouter.ai/api/v1/chat/completions/")
+    assert semantic.resolve_api_url() == "https://openrouter.ai/api/v1/chat/completions"
+    for bad in (
+        "http://openrouter.ai/api/v1/chat/completions",
+        "https://user:pass@openrouter.ai/api/v1/chat/completions",
+        "https://openrouter.ai/api/v1/chat/completions?foo=bar",
+        "https://openrouter.ai/api/v1/chat/completions#frag",
+        "https://openrouter.ai/api/../v1/chat/completions",
+    ):
+        monkeypatch.setenv("SEMANTIC_API_URL", bad)
+        with pytest.raises(ValueError, match="HTTPS required"):
+            semantic.resolve_api_url()
