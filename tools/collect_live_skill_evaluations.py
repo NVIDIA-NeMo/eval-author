@@ -295,7 +295,7 @@ def resolve_api_base_url(environ: Mapping[str, str] | None = None) -> str:
     clean_path = parsed.path.rstrip("/")
     if (
         any(ord(char) <= 32 or ord(char) == 127 for char in raw)
-        or parsed.scheme not in {"http", "https"}
+        or parsed.scheme != "https"
         or not parsed.hostname
         or parsed.username is not None
         or parsed.password is not None
@@ -303,7 +303,7 @@ def resolve_api_base_url(environ: Mapping[str, str] | None = None) -> str:
         or parsed.fragment
         or any(part == ".." for part in clean_path.split("/"))
     ):
-        raise ValueError("SKILL_EVAL_API_BASE_URL must be an http(s) base URL without query, fragment, or credentials")
+        raise ValueError("SKILL_EVAL_API_BASE_URL must be an https base URL without query, fragment, or credentials")
     return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, clean_path, "", ""))
 
 

@@ -1088,7 +1088,7 @@ def test_live_workflow_limits_inference_to_main_and_is_advisory():
     for event in ("push", "pull_request"):
         assert workflow[True][event] == ci[True][event]
     assert workflow[True]["workflow_dispatch"]["inputs"]["run_live"]["default"] is False
-    assert workflow[True]["workflow_dispatch"]["inputs"]["tier"]["default"] == "both"
+    assert workflow[True]["workflow_dispatch"]["inputs"]["tier"]["default"] == "default"
     assert workflow["concurrency"]["cancel-in-progress"] is False
     assert workflow["concurrency"]["group"] == (
         "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
@@ -1123,7 +1123,7 @@ def test_live_workflow_limits_inference_to_main_and_is_advisory():
     assert evaluation["if"] == "matrix.id != 'none'"  # Implicit success() gate remains.
     assert evaluation["env"]["INFERENCE_HUB_API_KEY"] == "${{ secrets.INFERENCE_HUB_API_KEY }}"
     assert workflow["env"]["EVALUATION_TIER"] == (
-        "${{ github.event_name == 'pull_request' && '2' || inputs.tier || vars.SKILL_EVALUATION_LIVE_TIER || 'both' }}"
+        "${{ github.event_name == 'pull_request' && '2' || (inputs.tier != '' && inputs.tier != 'default' && inputs.tier) || vars.SKILL_EVALUATION_LIVE_TIER || 'both' }}"
     )
     # Plan and execution must inherit the same policy; no step/job override may
     # accidentally re-enable Tier 3 on PRs.
@@ -1570,6 +1570,7 @@ def test_api_base_url_override_propagates_to_configuration_policy_and_live_ci_co
 @pytest.mark.parametrize(
     "bad_url",
     [
+        "http://openrouter.ai/api/v1",
         "ftp://openrouter.ai/api/v1",
         "https://user:pass@openrouter.ai/api/v1",
         "https://openrouter.ai/api/v1?foo=bar",

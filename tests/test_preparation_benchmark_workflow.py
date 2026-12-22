@@ -44,7 +44,7 @@ def test_benchmark_event_gates_preserve_ordinary_model_and_preparation_scope(eve
     assert condition(jobs["aggregate"], context) == authorized
     context["needs.authorize.result"] = "success" if authorized else "skipped"
     # Configured outputs cannot override the skipped authorization dependency.
-    for model in ("chat", "embedding", "agent"):
+    for model in ("chat", "embedding", "agent", "api_base_url"):
         context[f"needs.authorize.outputs.{model}"] = "configured"
     assert condition(jobs["evaluate"], context) == authorized
     preparation_requested = event == "pull_request" or (event == "workflow_dispatch" and not run_live)
