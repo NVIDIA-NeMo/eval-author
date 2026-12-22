@@ -10,7 +10,7 @@
 :root{font:13px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:#151714;background:#fafaf9;color-scheme:light}
 *{box-sizing:border-box}body{margin:0;height:100vh;display:grid;grid-template:48px minmax(0,1fr)/56px minmax(0,1fr)}
 header{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding-right:16px;border-bottom:1px solid #e6e7e3;background:white;min-width:0}
-.brand{flex:none;width:56px;align-self:stretch;display:grid;place-items:center;border-right:1px solid #e6e7e3;margin-right:6px}.logo{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,transparent 50%,rgba(0,0,0,.18) 50%),#76b900}
+.brand{flex:none;width:56px;align-self:stretch;display:grid;place-items:center;border-right:1px solid #e6e7e3;margin-right:6px}.logo{width:26px;height:26px;display:block;transform-style:preserve-3d}header:has(h1:hover) .logo{animation:coin-spin 1.2s linear infinite}@keyframes coin-spin{to{transform:rotateY(360deg)}}@media(prefers-reduced-motion:reduce){header:has(h1:hover) .logo{animation:none}}
 h1{font-size:13px;font-weight:600;margin:0;white-space:nowrap}h2{font-size:20px;font-weight:600;letter-spacing:-.01em;margin:0 0 12px}p{margin:8px 0}.muted{color:#6f746d}header p{margin:0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#report-source{margin-left:auto;flex:none}
 nav{position:relative;z-index:6;display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 0;border-right:1px solid #e6e7e3;background:white}button,input,select{font:inherit}button,a{touch-action:manipulation}button{cursor:pointer}
 main{min-width:0;overflow:auto;padding:24px 28px 64px}main>*{max-width:1440px;margin-inline:auto}
@@ -33,7 +33,7 @@ th{font-size:12px;color:#65736b;background:#fafbf8}tr:last-child td{border-botto
 .run-grid th.task-col{position:relative;height:190px;width:56px;min-width:56px;padding:0}.task-col span{position:absolute;left:28px;bottom:6px;transform-origin:left bottom;transform:rotate(-55deg);white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis;font-weight:400}.task-col.selected span{color:#203029;font-weight:650}.run-grid td.task-cell{padding:0}
 .score-box{display:grid;place-items:center;width:56px;height:34px;border:0;border-radius:4px;background:#eceeeb;color:#4f5b54;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}.score-extra{font-size:11px;line-height:1.3;color:#6f746d;margin-left:8px}.task-cell{position:relative}.task-cell .score-extra{position:absolute;left:0;right:0;top:calc(50% + 20px);margin:0;text-align:center}.score-box.scaled{color:#0b1a05}.score-box.outside{background:transparent;color:#44403c;box-shadow:inset 0 0 0 1.5px #dc2626}button.score-box:hover,.task-cell.selected .score-box{outline:2px solid #203029;outline-offset:1px}.score-box.small{display:inline-grid;width:auto;min-width:44px;height:24px;padding:0 8px}
 .summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0}.summary .card{padding:16px 18px}.summary strong{display:block;font-size:20px;overflow-wrap:anywhere}.summary span{font-size:12px;color:#65736b}
-.run-tasks{margin-top:16px}.result-table{min-width:560px}.result-table th,.result-table>tbody>tr:not(.task-detail)>td:nth-child(n+2),.trial-table td:nth-child(n+3){white-space:nowrap}.result-table>tbody>tr>td:first-child{width:50%}.result-table>tbody>tr:not(.task-detail){cursor:pointer}.result-table>tbody>tr:not(.task-detail):hover,.result-table tr.selected>td{background:#f6f9ef}.task-detail>td{padding:14px 18px 18px;background:#fbfcf8;box-shadow:inset 3px 0 0 #76b900}.task-detail p{margin:0 0 8px}.trial-table{margin-top:12px;font-size:13px}.trial-table th,.trial-table td{padding:8px 10px;background:none}.trial-table .score-extra{display:block;margin:4px 0 0}.attempt-scores{display:flex;gap:12px}
+.run-tasks{margin-top:16px}.result-table{min-width:560px}.result-table th,.result-table>tbody>tr:not(.task-detail)>td:nth-child(n+2),.trial-table td:nth-child(n+3){white-space:nowrap}.result-table>tbody>tr>td:first-child{width:50%}.result-table>tbody>tr:not(.task-detail){cursor:pointer}.result-table>tbody>tr:not(.task-detail):hover,.result-table tr.selected>td{background:#f6f9ef}.task-detail>td{padding:14px 18px 18px;background:#fbfcf8;box-shadow:inset 3px 0 0 #76b900}.task-detail p{margin:0 0 8px}.task-about{width:100%;margin:0 0 12px;font-size:13px}.task-about th,.task-about td{padding:8px 10px;text-align:left;vertical-align:top;white-space:normal;background:none}.task-about th:nth-child(-n+2){width:50%}.task-about th:last-child,.task-about td:last-child{width:1%;white-space:nowrap}.trial-table{margin-top:12px;font-size:13px}.trial-table th,.trial-table td{padding:8px 10px;background:none}.trial-table .score-extra{display:block;margin:4px 0 0}.attempt-scores{display:flex;gap:12px}
 
 .run-heading{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap;margin:12px 0 4px}.run-heading h2{margin:0}
 .score{width:240px;max-width:100%;margin:auto}.score-track{height:6px;border-radius:3px;outline:1px solid #d2d7cf;background:transparent;overflow:hidden}.score-fill{display:block;height:100%;background:#76b900}
@@ -56,7 +56,7 @@ tr.highlight td{background:#f6fbe9;transition:background .6s}tr.highlight td:fir
 </style>
 </head>
 <body>
-<header><span class="brand"><span class="logo" aria-hidden="true"></span></span><h1>NeMo Eval Author Report</h1><p class="muted">Eval suite documentation, run results, test case directory, and audit coverage.</p><p id="report-source" class="muted"></p></header>
+<header><span class="brand"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="logo-fill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#76b900"/><stop offset="1" stop-color="#619800"/></linearGradient></defs><path fill="url(#logo-fill)" d="M32,2C15.431,2,2,15.432,2,32c0,16.568,13.432,30,30,30c16.568,0,30-13.432,30-30C62,15.432,48.568,2,32,2z M25.025,50l-0.02-0.02L24.988,50L11,35.6l7.029-7.164l6.977,7.184l21-21.619L53,21.199L25.025,50z"/></svg></span><h1>NeMo Eval Author Report</h1><p class="muted">Eval suite documentation, run results, test case directory, and audit coverage.</p><p id="report-source" class="muted"></p></header>
 <nav role="tablist" aria-label="Evaluation report" aria-orientation="vertical"><button role="tab" id="tab-cases" aria-controls="cases" aria-label="Tasks" aria-selected="true" tabindex="0"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5l1.5 1.5L6.5 4M2.5 12l1.5 1.5L6.5 11M9.5 5.5h6M9.5 12.5h6"/></svg><span class="tab-tip" aria-hidden="true">Tasks</span></button><button role="tab" id="tab-runs" aria-controls="runs" aria-label="Runs" aria-selected="false" tabindex="-1"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M5.5 3.5v11l9-5.5z"/></svg><span class="tab-tip" aria-hidden="true">Runs</span></button><button role="tab" id="tab-audit" aria-controls="audit" aria-label="Audit" aria-selected="false" tabindex="-1"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2l6 2v4.5c0 3.5-2.4 6.2-6 7.5-3.6-1.3-6-4-6-7.5V4z"/><path d="M6.5 9l2 2 3.2-3.8"/></svg><span class="tab-tip" aria-hidden="true">Audit</span></button><button role="tab" id="tab-settings" aria-controls="settings" aria-label="Settings" aria-selected="false" tabindex="-1"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5.5h6M13.5 5.5h2M2.5 12.5h2M9.5 12.5h6"/><circle cx="11" cy="5.5" r="2"/><circle cx="7" cy="12.5" r="2"/></svg><span class="tab-tip" aria-hidden="true">Settings</span></button></nav>
 <main><div id="warnings" role="status"><!--REPORT_WARNINGS--></div><p id="copy-status" class="visually-hidden" role="status"></p>
 <section id="cases" role="tabpanel" aria-labelledby="tab-cases"><h2>Tasks</h2><div class="panel-intro"><p class="muted">Every task in the suite with its status, behavior, and verifier.</p><span class="agent-md muted">Agent markdown: <a href="report_markdown/tasks.md">tasks.md</a></span></div>
@@ -273,20 +273,25 @@ function drawCases(){
     if(task.planned_interaction)behavior.append(element('strong',task.planned_interaction));
     behavior.append(element('div',task.behavior||'Not documented'));
     row.append(name,readiness,behavior,element('td',task.expected_outcome||'Not documented'));
-    const action=element('td',undefined,'task-actions');
-    if(task.status==='proposed')action.append(element('span','Not authored','small muted'));
-    else if(task.provider==='harbor'&&task.status==='found')action.append(viewerAction('View task','tasks',parent(task.path),'task-definitions/'+encodeURIComponent(task.path.split('/').pop()),true,task));
-    else if(task.status==='found'){
-      const source=element('a','NeMo Gym source','text-link');source.href='../'+task.path.split('/').map(encodeURIComponent).join('/');action.append(source);
-    }
-    if(task.status!=='proposed'&&task.path)action.append(copyPathAction(task));
-    if(task.readme_html!=null)action.append(readmeAction(task));
-    else if(task.status!=='proposed')action.append(element('span','No readable README was available when this report was generated.','small muted'));
+    const action=taskActions(task);
     const summary=task.status==='proposed'?(task.proposed_grading||'No grading design saved.'):(task.grading_summary||'No verifier description documented in README.');
     const grader=element('td');grader.append(element('div',task.grading_kind,'grader-kind'),element('p',summary,'small muted'));
     row.append(grader,action);body.append(row);
   }
   table.append(body);card.append(table);container.append(card);
+}
+// The task's links and buttons, shared by the Tasks table and a task opened under a run.
+function taskActions(task,...lead){
+  const action=element('td',undefined,'task-actions');action.append(...lead);
+  if(task.status==='proposed')action.append(element('span','Not authored','small muted'));
+  else if(task.provider==='harbor'&&task.status==='found')action.append(viewerAction('View task','tasks',parent(task.path),'task-definitions/'+encodeURIComponent(task.path.split('/').pop()),true,task));
+  else if(task.status==='found'){
+    const source=element('a','NeMo Gym source','text-link');source.href='../'+task.path.split('/').map(encodeURIComponent).join('/');action.append(source);
+  }
+  if(task.status!=='proposed'&&task.path)action.append(copyPathAction(task));
+  if(task.readme_html!=null)action.append(readmeAction(task));
+  else if(task.status!=='proposed')action.append(element('span','No readable README was available when this report was generated.','small muted'));
+  return action;
 }
 function runCells(run,name){
   const date=element('td',undefined,'run-date');
@@ -395,7 +400,7 @@ function runGrid(runs,selected){
       row.set(key,[...(row.get(key)||[]),...task.attempts]);
     }
   }
-  const order=[...columns].sort((a,b)=>a[1].localeCompare(b[1]));
+  const order=[...columns].sort((a,b)=>a[1].localeCompare(b[1],undefined,{numeric:true}));
   const card=element('div',undefined,'card table-card grid-card'),table=element('table',undefined,'run-table run-grid'),head=element('tr'),body=element('tbody');
   for(const label of ['Date / time','Job','Reward'])head.append(element('th',label));
   for(const [key,title] of order){const cell=element('th',undefined,'task-col'+(key===selected?' selected':''));const label=element('span',title);label.title=title;cell.append(label);head.append(cell);}
@@ -450,9 +455,15 @@ function taskDetail(run,row,score,columns){
   cell.colSpan=columns;line.append(cell);
   if(score.issue)cell.append(element('p',score.issue,'notice'));
   if(task){
-    if(task.behavior)cell.append(element('p',task.behavior));
+    const about=element('table',undefined,'task-about'),aboutHead=element('tr'),aboutRow=element('tr');
+    for(const label of ['Behavior','Expected outcome','Actions'])aboutHead.append(element('th',label));
+    const behavior=element('td');
+    if(task.planned_interaction)behavior.append(element('strong',task.planned_interaction));
+    behavior.append(element('div',task.behavior||'Not documented'));
+    const open=element('a','Open task','text-link');open.href='#task:'+encodeURIComponent(task.id);
+    aboutRow.append(behavior,element('td',task.expected_outcome||'Not documented'),taskActions(task,open));
+    const aboutTop=element('thead'),aboutBody=element('tbody');aboutTop.append(aboutHead);aboutBody.append(aboutRow);about.append(aboutTop,aboutBody);cell.append(about);
     if(task.grading_summary)cell.append(element('p',task.grading_summary,'small muted'));
-    const open=element('a','Open task','text-link');open.href='#task:'+encodeURIComponent(task.id);cell.append(open);
   }
   const low=rule.reward_min,high=rule.reward_max,ranged=low!==undefined&&high!==undefined&&high>low;
   const tokens=attempt=>recorded([attempt],'input_tokens').concat(recorded([attempt],'output_tokens'));
@@ -482,23 +493,22 @@ function showRun(run,selected){
   if(!run)return;
   // Retained scores of a run the latest scan could not verify are not shown as results.
   const unverified=run.status==='unverified';
-  const back=element('button','← All runs','text-link');back.type='button';back.addEventListener('click',()=>{location.hash='#runs';});
   const heading=element('div',undefined,'run-heading');
   heading.append(element('h2',run.name),harborAction(run,'Harbor viewer'));
-  page.append(back,heading,element('span',run.path,'run-path'),element('p',[run.date?run.date.replace('T',' '):'Date not recorded',runLabels(run),unverified?'Inventory unverified':run.score_label].join(' · '),'muted'));
+  page.append(heading,element('span',run.path,'run-path'),element('p',[run.date?run.date.replace('T',' '):'Date not recorded',runLabels(run),unverified?'Inventory unverified':run.score_label].join(' · '),'muted'));
   for(const issue of run.issues)page.append(element('p',issue,'notice'));
   const rows=taskResults(run);
   if(!rows.length){page.append(element('p','No trials were retained for this run.','empty muted'));return;}
   if(!unverified)page.append(runSummary(run,rows));
   page.append(runGrid([run],selected));
-  // Lowest result first; tasks without a result keep their name order after them.
-  const scored=rows.map(row=>({row,score:taskScore(run,row.attempts)})).sort((a,b)=>(a.score.order===undefined)-(b.score.order===undefined)||(a.score.order||0)-(b.score.order||0));
+  // Tasks are listed by name, matching the columns of the grid above.
+  const scored=rows.map(row=>({row,score:taskScore(run,row.attempts)})).sort((a,b)=>taskTitle(a.row).localeCompare(taskTitle(b.row),undefined,{numeric:true}));
   const card=element('div',undefined,'card table-card run-tasks'),table=element('table',undefined,'result-table'),head=element('tr'),body=element('tbody'),labels=['Task','Interaction','Result','Attempts','Agent time'];
   for(const label of labels)head.append(element('th',label));
-  let chosen=null;
+  let chosen=null,chosenLine=null;
   for(const {row,score} of scored){
     const line=element('tr'),column=taskColumn(row);line.dataset.task=row.label;
-    if(column===selected&&!chosen){chosen=row;line.className='selected';}
+    if(column===selected&&!chosen){chosen=row;chosenLine=line;line.className='selected';}
     line.addEventListener('click',event=>{if(!event.target.closest('button,a'))openRun(run,column===selected?undefined:column);});
     const kinds=[...new Set(row.attempts.map(attempt=>attempt.interaction_type).filter(Boolean))];
     const name=element('td');name.append(element('div',taskTitle(row),'case-name'));
@@ -513,6 +523,8 @@ function showRun(run,selected){
     if(chosen===row)body.append(taskDetail(run,row,score,labels.length));
   }
   const top=element('thead');top.append(head);table.append(top,body);card.append(table);page.append(card);
+  // Choosing a result in the grid brings that task's row into view.
+  if(chosenLine)chosenLine.scrollIntoView({block:'start'});
 }
 // Every job shares one grid in the report's run order, however many tasks it attempted.
 function drawRuns(){

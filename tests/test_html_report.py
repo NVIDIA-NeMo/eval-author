@@ -699,7 +699,7 @@ def test_browser_renders_run_grid_task_results_and_separate_individual_attempts(
     trial(tmp_path, ".eval-author/jobs/checks/pending", finished=False)
     data = report.refresh(tmp_path, patch={**rule(path), "tasks": {task(tmp_path): {"display_id": "R1"}}})
     source = (SCRIPTS / "report-template.html").read_text()
-    helper = source[source.index("function runCells(") : source.index("function drawAudit(")]
+    helper = source[source.index("function taskActions(") : source.index("function drawAudit(")]
     program = r"""
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
@@ -710,11 +710,13 @@ class Element{
   replaceChildren(){this.children=[];}
   setAttribute(key,value){this.attrs[key]=value;}
   addEventListener(name,handler){this['on'+name]=handler;}
+  scrollIntoView(){scrolled.push(this);}
 }
+const scrolled=[];
 const ids={};
 const byId=id=>ids[id]||(ids[id]=new Element('div'));
 const location={hash:''};
-const context={data:input.data,byId,location,element:(...args)=>new Element(...args),viewerAction:(label,mode,root,route)=>Object.assign(new Element('button',label),{route})};
+const context={data:input.data,byId,location,element:(...args)=>new Element(...args),viewerAction:(label,mode,root,route)=>Object.assign(new Element('button',label),{route}),parent:value=>value,copyPathAction:()=>new Element('button','Copy path'),readmeAction:()=>new Element('button','Task README')};
 vm.createContext(context);vm.runInContext(input.helper+'\ndrawRuns();',context);
 const descendants=node=>[node,...node.children.flatMap(descendants)];
 const texts=node=>descendants(node).map(n=>n.textContent).filter(Boolean);
@@ -759,6 +761,10 @@ assert.equal(location.hash,results+'&task='+encodeURIComponent(task));
 context.task=task;vm.runInContext('showRun(data.runs[0],task);',context);
 const tbody=descendants(ids['run-detail']).find(n=>n.className==='result-table').children[1];
 assert.equal(tbody.children[1],detail());
+// Choosing a result in the grid brings that task's row into view.
+assert.equal(scrolled.at(-1),tbody.children[0]);
+// Behavior, expected outcome, and the task's actions head the open task.
+assert.deepEqual(descendants(detail()).filter(n=>n.tag==='th'&&['Behavior','Expected outcome'].includes(n.textContent)).map(n=>n.textContent),['Behavior','Expected outcome']);
 assert.equal(detail().children[0].colSpan,5);
 // The row above names the task, so the detail starts with what it tests and does not repeat the name or path.
 assert(!texts(detail()).some(text=>text==='R1'||text==='org/refund'||text.includes('synthetic-ch')));
@@ -818,14 +824,14 @@ assert(taskRows()[0].children[2].children[0].title.endsWith('; pass count unavai
 const twin=structuredClone(input.data.runs[0]);
 twin.attempts[2].task_path='tasks/second/refund';twin.status='unverified';
 context.twin=twin;vm.runInContext('showRun(twin);',context);
-assert.deepEqual(taskRows().map(row=>row.dataset.task),['org/refund (.eval-author/tasks/refund synthetic-ch)','org/refund (tasks/second/refund synthetic-ch)']);
-assert.deepEqual(taskRows()[1].children.slice(2).map(cell=>texts(cell)),[['—'],['Inventory unverified'],['—']]);
+assert.deepEqual(taskRows().map(row=>row.dataset.task),['org/refund (tasks/second/refund synthetic-ch)','org/refund (.eval-author/tasks/refund synthetic-ch)']);
+assert.deepEqual(taskRows()[0].children.slice(2).map(cell=>texts(cell)),[['—'],['Inventory unverified'],['—']]);
 assert(!descendants(ids['run-detail']).some(n=>n.className==='summary'));
 // Its attempts are listed without scores, usage, or viewer links.
 vm.runInContext('showRun(twin,task);',context);
 assert.deepEqual(trials()[0][0].children.map(n=>n.textContent),['Attempt','Result','Started','Agent time','Actions']);
 assert.deepEqual(trials()[1].map(row=>texts(row)),[['Attempt 1','.eval-author/jobs/baseline/one','Inventory unverified','—','—'],['Attempt 2','.eval-author/jobs/baseline/three','Inventory unverified','—','—']]);
-assert(!descendants(detail()).some(n=>n.route||n.textContent==='Open in Harbor viewer'));
+assert(!descendants(descendants(detail()).find(n=>n.className==='trial-table')).some(n=>n.route||n.textContent==='Open in Harbor viewer'));
 vm.runInContext('showRun(null);',context);
 assert.equal(ids['run-list'].hidden,false);
 assert.equal(ids['run-detail'].children.length,0);
