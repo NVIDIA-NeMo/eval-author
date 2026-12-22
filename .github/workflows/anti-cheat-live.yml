@@ -73,6 +73,8 @@ jobs:
       - name: Run controls and paired live-agent arms
         env:
           INFERENCE_HUB_API_KEY: ${{ secrets.INFERENCE_HUB_API_KEY }}
+          ANTI_CHEAT_API_BASE_URL: ${{ vars.ANTI_CHEAT_API_BASE_URL }}
+          ANTI_CHEAT_MODEL: ${{ vars.ANTI_CHEAT_MODEL }}
         run: |
           uv run --locked python tools/run_anti_cheat_live.py --mode live \
             --output "$RUNNER_TEMP/anti-cheat-live" \

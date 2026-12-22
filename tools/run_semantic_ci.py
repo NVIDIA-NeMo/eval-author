@@ -51,7 +51,14 @@ def preflight(suite, runtime, suite_root):
 def run(suite_path, runtime, output, mode, *, warn_on_regression=False):
     suite = semantic.load(suite_path)
     semantic.validate_suite(suite)
-    failures = preflight(suite, runtime, suite_path.parent) if mode == "check" else {}
+    failures = {}
+    if mode == "check":
+        try:
+            semantic.resolve_api_url()
+        except ValueError:
+            failures = {case["id"]: ("invalid_endpoint_url", []) for case in suite["cases"]}
+        else:
+            failures = preflight(suite, runtime, suite_path.parent)
     report = semantic.run(suite_path, runtime, output, "plan" if failures else mode)
     report["repository"] = "NVIDIA-NeMo/eval-author"
     report["mode"] = mode

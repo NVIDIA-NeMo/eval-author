@@ -17,7 +17,6 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.parse
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
@@ -26,6 +25,7 @@ from typing import NotRequired, TypedDict
 import live_agent_diagnostics
 import live_shard_boundary
 from collect_skill_evaluations import EVALUATOR_REVISION, execute, now, sha, tree_digest
+from https_endpoint import resolve_https_url
 from license_duplication_policy import POLICY, expected_license_duplicate
 from live_evaluation_diagnostics import diagnostics
 from patched_opencode_runtime import CONFIGURED_VERSION as OPENCODE_VERSION
@@ -289,22 +289,7 @@ def summarize_tier3(report, code, cases) -> EvaluationSummary:
 
 def resolve_api_base_url(environ: Mapping[str, str] | None = None) -> str:
     """Resolve and validate the OpenAI-compatible API base URL (defaults to HUB_BASE_URL)."""
-    source = os.environ if environ is None else environ
-    raw = (source.get("SKILL_EVAL_API_BASE_URL") or HUB_BASE_URL).strip()
-    parsed = urllib.parse.urlsplit(raw)
-    clean_path = parsed.path.rstrip("/")
-    if (
-        any(ord(char) <= 32 or ord(char) == 127 for char in raw)
-        or parsed.scheme != "https"
-        or not parsed.hostname
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-        or any(part == ".." for part in clean_path.split("/"))
-    ):
-        raise ValueError("SKILL_EVAL_API_BASE_URL must be an https base URL without query, fragment, or credentials")
-    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, clean_path, "", ""))
+    return resolve_https_url("SKILL_EVAL_API_BASE_URL", HUB_BASE_URL, environ)
 
 
 def resolve_tier2_skip_reason(environ: Mapping[str, str] | None = None) -> str | None:

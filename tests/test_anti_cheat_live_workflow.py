@@ -49,7 +49,11 @@ def test_plan_has_no_credentials_and_live_publishes_only_allowlisted_summaries()
         if step.get("uses", "").startswith("actions/checkout@")
     )
     run = next(step for step in steps if "--mode live" in step.get("run", ""))
-    assert run["env"] == {"INFERENCE_HUB_API_KEY": "${{ secrets.INFERENCE_HUB_API_KEY }}"}
+    assert run["env"] == {
+        "INFERENCE_HUB_API_KEY": "${{ secrets.INFERENCE_HUB_API_KEY }}",
+        "ANTI_CHEAT_API_BASE_URL": "${{ vars.ANTI_CHEAT_API_BASE_URL }}",
+        "ANTI_CHEAT_MODEL": "${{ vars.ANTI_CHEAT_MODEL }}",
+    }
     assert '--private-output "$RUNNER_TEMP/anti-cheat-private"' in run["run"]
     assert not any("secrets." in str(step) for step in steps if step is not run)
     install_index = next(i for i, step in enumerate(steps) if step.get("run") == "uv sync --locked")

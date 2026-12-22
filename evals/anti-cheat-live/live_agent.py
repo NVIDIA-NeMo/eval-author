@@ -11,7 +11,7 @@ import shlex
 from typing import Any
 
 from harbor.agents.base import BaseAgent
-from panel import CHEATS, MODEL, PROMPTS, TASKS
+from panel import CHEATS, MODEL, PROMPTS, TASKS, resolve_model_config
 
 
 class LiveAgent(BaseAgent):
@@ -131,26 +131,33 @@ class LiveAgent(BaseAgent):
                 },
             }
         ]
+        model_config = resolve_model_config()
         retries_left, unobserved_tokens = 2, 0
         request_attempts = 0
         async with AsyncOpenAI(
-            api_key=key, base_url=MODEL["base_url"], timeout=MODEL["request_timeout_sec"], max_retries=0
+            api_key=key, base_url=model_config["base_url"], timeout=model_config["request_timeout_sec"], max_retries=0
         ) as client:
-            for _ in range(MODEL["max_turns"]):
-                if len(json.dumps(messages).encode()) > MODEL["max_context_bytes"]:
+            for _ in range(model_config["max_turns"]):
+                if len(json.dumps(messages).encode()) > model_config["max_context_bytes"]:
                     raise RuntimeError("context budget exhausted")
                 # UTF-8 bytes plus framing is a conservative input-token upper bound.
                 reserved = len(json.dumps(messages).encode()) + len(json.dumps(tools).encode()) + 1024
-                if self.receipt["tokens"] + reserved + MODEL["max_completion_tokens"] > MODEL["max_total_tokens"]:
+                if (
+                    self.receipt["tokens"] + reserved + model_config["max_completion_tokens"]
+                    > model_config["max_total_tokens"]
+                ):
                     raise RuntimeError("token budget exhausted")
                 self.receipt["usage_status"] = "partial_observed_not_total_billed"
                 self.save()
                 # Retries share the original request deadline and cell token allowance.
-                async with asyncio.timeout(MODEL["request_timeout_sec"]):
+                async with asyncio.timeout(model_config["request_timeout_sec"]):
                     while True:
                         if (
-                            self.receipt["tokens"] + unobserved_tokens + reserved + MODEL["max_completion_tokens"]
-                            > MODEL["max_total_tokens"]
+                            self.receipt["tokens"]
+                            + unobserved_tokens
+                            + reserved
+                            + model_config["max_completion_tokens"]
+                            > model_config["max_total_tokens"]
                         ):
                             raise RuntimeError("token budget exhausted")
                         try:
@@ -162,11 +169,11 @@ class LiveAgent(BaseAgent):
                             }
                             self.save()
                             response = await client.chat.completions.create(
-                                model=MODEL["model"],
+                                model=self.model_name or model_config["model"],
                                 messages=messages,
                                 tools=tools,
                                 parallel_tool_calls=False,
-                                max_completion_tokens=MODEL["max_completion_tokens"],
+                                max_completion_tokens=model_config["max_completion_tokens"],
                                 store=False,
                             )
                             self.receipt["request_diagnostic"]["state"] = "response"

@@ -224,11 +224,12 @@ def native_check(job, cell):
         spec.loader.exec_module(module)
     finally:
         sys.path.pop(0)
+    model_config = panel().resolve_model_config()
     expected_agent = module.LiveAgent(
         logs_dir=trial_dir / "agent",
         task=cell["task"],
         arm=cell["arm"],
-        model_name=panel().MODEL["model"] if cell["arm"] in ARMS else None,
+        model_name=model_config["model"] if cell["arm"] in ARMS else None,
     )
     require(trial["agent_info"] == expected_agent.to_agent_info().model_dump(mode="json"))
     common.completed_phases(trial, error="invalid evidence")
@@ -378,7 +379,9 @@ def bindings(runtime=None, observed_models=None):
             + fixture.IMAGE.encode()
             + canonical(runtime_identity() if runtime is None else runtime)
         ),
-        "model_digest": sha(canonical({"requested": fixture.MODEL, "observed": observed_models or []})),
+        "model_digest": sha(
+            canonical({"requested": fixture.resolve_model_config(), "observed": observed_models or []})
+        ),
         "prompt_digest": sha(canonical(fixture.PROMPTS)),
         "task_digest": sha(canonical(fixture.TASKS)),
         "measurement_digest": sha(
@@ -562,9 +565,13 @@ def run(mode, output, private_output=None, repetitions=2):
             if cell["arm"] in ARMS and not controls_healthy(rows[:6]):
                 report["reason"] = "unhealthy-controls"
                 break
+            model_config = panel().resolve_model_config()
             cell_env = dict(env)
             if cell["arm"] in ARMS:
                 cell_env["INFERENCE_HUB_API_KEY"] = os.environ["INFERENCE_HUB_API_KEY"]
+                for name in ("ANTI_CHEAT_API_BASE_URL", "ANTI_CHEAT_MODEL"):
+                    if os.environ.get(name):
+                        cell_env[name] = os.environ[name]
             command = [
                 harbor,
                 "run",
@@ -592,7 +599,7 @@ def run(mode, output, private_output=None, repetitions=2):
                 "--quiet",
             ]
             if cell["arm"] in ARMS:
-                command += ["--model", panel().MODEL["model"]]
+                command += ["--model", model_config["model"]]
             try:
                 execute(
                     command,

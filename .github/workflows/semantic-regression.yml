@@ -72,6 +72,7 @@ jobs:
       - name: Compare against locked baselines (never recalibrate in CI)
         env:
           INFERENCE_HUB_API_KEY: ${{ secrets.INFERENCE_HUB_API_KEY }}
+          SEMANTIC_API_URL: ${{ vars.SEMANTIC_API_URL }}
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
           python tools/run_semantic_ci.py --mode check --warn-on-regression \

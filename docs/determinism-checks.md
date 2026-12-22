@@ -200,7 +200,12 @@ on same-repository PRs. Live execution requires `refs/heads/main` and either:
 
 The live job reuses the `semantic-regression` GitHub environment and its
 `INFERENCE_HUB_API_KEY` secret. Maintain that environment's `main`-only branch
-restriction in GitHub settings. No enable variable is required. These code changes
+restriction in GitHub settings. No enable variable is required. Set
+`ANTI_CHEAT_API_BASE_URL` and `ANTI_CHEAT_MODEL` in the `semantic-regression`
+environment to override the default Inference Hub endpoint and model (for
+example, `https://openrouter.ai/api/v1` and `openai/gpt-5.6-luna`). The runner
+sends `INFERENCE_HUB_API_KEY` to the configured `https://` host. If you change either
+variable, `model_digest` changes and starts a new comparison series. These code changes
 do not create credentials, change environment protection, or make this a required merge
 check. A scheduled run executes main's current revision, not necessarily a newly
 merged revision. Planning is not a successful live measurement.

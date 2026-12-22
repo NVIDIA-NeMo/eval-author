@@ -54,5 +54,11 @@ Review detailed comparisons before changing a baseline or tolerance. CI retains
 sanitized summaries, not the underlying claim comparisons; a summary alone cannot
 establish whether reduced consistency represents a meaningful behavioral change.
 
+Set `SEMANTIC_API_URL` in the `semantic-regression` GitHub environment to
+override the default Inference Hub endpoint (`https://inference-api.nvidia.com/v1/chat/completions`),
+for example `https://openrouter.ai/api/v1/chat/completions`. The locked baseline
+binding includes `endpoint_digest`. If you change `SEMANTIC_API_URL`, you must
+re-lock the baseline bundle, or checks fail with `baseline_binding_mismatch`.
+
 See [the workflow](../.github/workflows/semantic-regression.yml) for execution
 settings and [SkillEvaluator CI reports](skill-evaluation-ci.md) for artifacts.
