@@ -84,9 +84,15 @@ user_agent:
 ```
 
 The baseline and every mutant get the same block, so their runs stay comparable.
-Harbor validates it. The block is part of the execution identity and each job's
-`request.json`: a saved output can't resume with a different customer, and settings
-without the block keep their earlier identity.
+The block takes `import_path` or `name`, `model_name`, `kwargs`, and a `bridge`
+with `kind: acp` and its own `kwargs`. Harbor's other user-agent settings are
+refused, including its persona and prompt file paths: Harbor reads those files
+during a trial, so a change to them would go unnoticed.
+
+The block is part of the execution identity and each job's `request.json`: a saved
+output can't resume with a different block, and settings without the block keep
+their earlier identity. A file that `kwargs` names, such as the structured
+customer's `config`, isn't part of that identity, so leave it out.
 
 Put the user agent's module on the coordinator's `PYTHONPATH`. For Eval Author's
 [structured customer](../../../skills/eval-author/references/harbor-user-simulation.md#check-the-integration-before-execution),

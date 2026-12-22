@@ -101,7 +101,6 @@ class StructuredUserOptions(AgentOptions):
     config: Path | None = None
     api_base: str | None = None
     api_key_env: str | None = None
-    # Unset leaves the provider's default sampling; set it to pin the customer across runs.
     temperature: float | None = Field(default=None, ge=0, le=2)
     max_messages: int = Field(default=30, ge=1)
     turn_timeout_sec: float = Field(default=300, gt=0)

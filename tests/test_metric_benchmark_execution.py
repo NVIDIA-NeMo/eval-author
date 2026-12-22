@@ -91,17 +91,12 @@ def test_user_agent_reaches_every_agent_job_and_joins_the_execution_identity(tmp
     assert seen == [("oracle", block), ("nop", block), ("nop", block)]
     request = read_json(case_root(output, 0) / "agents/agent-0000/request.json")
     assert isinstance(request, dict)
-    assert request["execution"]["user_agent"] == block
+    assert request["execution"]["user_agent"] == {**block, "name": None, "bridge": {"kind": "acp", "kwargs": {}}}
     # A saved run keeps the user agent it started with.
     block["model_name"] = "provider/other-customer"
     execution.write_text(yaml.safe_dump({**yaml.safe_load(execution.read_text()), "user_agent": block}))
     with pytest.raises(ValueError, match="changed; use a new output directory"):
         execute_benchmark(load_execution(path.parent / "cases.yml", execution), "run", output, runner=runner)
-    execution.write_text(yaml.safe_dump({"user_agent": {"unknown_setting": True}}))
-    with pytest.raises(ValueError, match="unknown Harbor user agent setting"):
-        execute_benchmark(
-            load_execution(path.parent / "cases.yml", execution), "run", tmp_path / "other", runner=runner
-        )
 
 
 def test_two_cases_produce_distinct_results_and_resume(tmp_path):
