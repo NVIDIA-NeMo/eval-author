@@ -42,10 +42,16 @@ def bundle(suite_path, runtime):
             or semantic.load(baseline_path)["N"] != suite["runs"]
         ):
             raise ValueError("baseline does not match the configured suite and runtime")
-        semantic.command(runtime, "selftest.py", ["--baseline", baseline_path], lock_path.parent)
+        baseline = semantic.load(baseline_path)
+        semantic.validate_baseline_reliability(baseline)
+        cal_claims = semantic.verify_calibration_claims(lock, lock_path.parent)
+        if len(cal_claims) != suite["runs"]:
+            raise ValueError("calibration claim count mismatch")
         case["baseline"] = f"baselines/{case['id']}/lock.json"
         files[case["baseline"]] = lock_path.read_bytes()
         files[f"baselines/{case['id']}/baseline.json"] = baseline_path.read_bytes()
+        for claim_path in cal_claims:
+            files[f"baselines/{case['id']}/claims/{claim_path.name}"] = claim_path.read_bytes()
     files["suite.json"] = (json.dumps(suite, indent=2) + "\n").encode()
     for path in sorted(runtime.rglob("*")):
         relative = path.relative_to(runtime)

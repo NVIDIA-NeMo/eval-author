@@ -43,6 +43,11 @@ def preflight(suite, runtime, suite_root):
                 failures[case["id"]] = ("baseline_review_missing", [])
             elif semantic.load(baseline)["N"] != suite["runs"]:
                 failures[case["id"]] = ("baseline_run_count_mismatch", [])
+            else:
+                semantic.validate_baseline_reliability(semantic.load(baseline))
+                cal_claims = semantic.verify_calibration_claims(lock, lock_path.parent)
+                if len(cal_claims) != suite["runs"]:
+                    failures[case["id"]] = ("baseline_run_count_mismatch", [])
         except (ValueError, KeyError, TypeError, AttributeError, OSError):
             failures[case["id"]] = ("baseline_input_error", [])
     return failures

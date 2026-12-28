@@ -30,7 +30,7 @@ DEFAULT_API_URL = "https://inference-api.nvidia.com/v1/chat/completions"
 SCHEMA = "nemo.eval_author.semantic_regression.v1"
 SCOPE = "frozen-evidence-narrative-v1"
 # Bump when extraction, matching, prompts or scoring semantics change, not reporting.
-MEASUREMENT_VERSION = "narrative-measurement-v1"
+MEASUREMENT_VERSION = "narrative-measurement-v2"
 # Reviewed October 6 pipeline, before the repository-name-only change in PR #71.
 # Map to a literal version: a future version bump must not upgrade legacy locks.
 LEGACY_PIPELINE_VERSIONS = {
@@ -187,7 +187,7 @@ class ExecutionError(ValueError):
 
 
 def command(runtime, name, args, work, output=None, allowed=(0,)):
-    stage = "ratchet_selftest" if name == "selftest.py" else "ratchet_stage"
+    stage = "ratchet_stage"
     proc = subprocess.run(
         [sys.executable, str(runtime / "scripts" / name), *map(str, args)],
         capture_output=True,
@@ -342,22 +342,28 @@ def batch(suite, case, runtime, work, model, phase):
         + "\n\nREQUEST AND FROZEN EVIDENCE\n"
         + case["query"]
     )
+    raw_dir = work / "raw"
+    claims_dir = work / "claims"
+    raw_dir.mkdir()
+    claims_dir.mkdir()
     claims = []
     batch_id = uuid.uuid4().hex
+    prefix = "r" if phase == "calibrate" else "n"
     accounting = {
         "batch_id": batch_id,
-        "runs": [{"run_id": f"{batch_id}-r{i + 1}", "status": "not_attempted"} for i in range(suite["runs"])],
+        "runs": [{"run_id": f"{batch_id}-{prefix}{i + 1}", "status": "not_attempted"} for i in range(suite["runs"])],
     }
     dump(work / "batch.json", accounting)
     for i in range(suite["runs"]):
-        run_id = f"{batch_id}-r{i + 1}"
+        run_id = f"{batch_id}-{prefix}{i + 1}"
         accounting["runs"][i]["status"] = "attempted"
         dump(work / "batch.json", accounting)
         try:
             raw = model(suite["models"]["author"], app_prompt)
-            (work / f"{run_id}.txt").write_text(raw)
+            raw_path = raw_dir / f"{run_id}.txt"
+            raw_path.write_text(raw)
             extracted = extract(suite, runtime, model, run_id, raw)
-            path = work / f"{run_id}.json"
+            path = claims_dir / f"{run_id}.json"
             dump(path, extracted)
         except (ValueError, KeyError, TypeError, OSError):
             accounting["runs"][i]["status"] = "failed"
@@ -366,11 +372,13 @@ def batch(suite, case, runtime, work, model, phase):
         claims.append(path)
         accounting["runs"][i].update(
             status="completed",
-            report_sha256=sha((work / f"{run_id}.txt").read_bytes()),
+            report_sha256=sha(raw_path.read_bytes()),
             claims_sha256=sha(path.read_bytes()),
         )
         dump(work / "batch.json", accounting)
         print(f"{case['id']}: extracted run {i + 1}/{suite['runs']}", flush=True)
+    if (runtime / "scripts/verify_claims.py").is_file():
+        command(runtime, "verify_claims.py", ["--results-dir", raw_dir, *claims], work)
     flags = ["--config", work / "config.json", "--phase", phase]
     command(runtime, "aggregate_claims.py", [*flags, *claims], work, work / "aggregate.json")
     aggregate = load(work / "aggregate.json")
@@ -397,39 +405,26 @@ def batch(suite, case, runtime, work, model, phase):
     return claims
 
 
-def validate_match(match, source, baseline):
-    expected = {(c["run_id"], c["claim_idx"]) for c in source["claims"]}
-    seen = []
-    core = set(baseline["core_cluster_ids"])
-    if match["run_ids"] != source["run_ids"]:
-        raise ValueError("retention run mismatch")
-    ids = []
-    for cluster in match["clusters"]:
-        ids.append(cluster["cluster_id"])
-        if cluster["cluster_id"] not in core or not cluster["members"]:
-            raise ValueError("invented core match")
-        seen.extend((m["run_id"], m["claim_idx"]) for m in cluster["members"])
-    seen.extend((m["run_id"], m["claim_idx"]) for m in match["unmatched"])
-    if len(set(ids)) != len(ids) or len(set(seen)) != len(seen) or set(seen) != expected:
-        raise ValueError("incomplete or duplicated retention mapping")
+def validate_baseline_reliability(baseline):
+    if baseline.get("baseline_format") != 4:
+        raise ValueError("unsupported baseline_format; Ratchet 4.1 baseline required")
+    if not baseline.get("total_loss_detectable") or baseline.get("vacuous_consistency"):
+        raise ValueError("baseline is NOT RELIABLE and cannot be locked or checked")
 
 
-def match_core(suite, case, runtime, model, source, baseline):
-    if source["claims"]:
-        match = model(
-            suite["models"]["judge"],
-            prompt(
-                runtime,
-                "match_to_core.md",
-                {"CORE_JSON": json.dumps(baseline["core_clusters"]), "NEW_CLAIMS_JSON": json.dumps(source)},
-            )
-            + case_context(case),
-            True,
-        )
-    else:
-        match = {"run_ids": source["run_ids"], "clusters": [], "unmatched": []}
-    validate_match(match, source, baseline)
-    return match
+def verify_calibration_claims(lock, lock_dir):
+    digests = lock.get("calibration_claims_digests")
+    if not isinstance(digests, dict) or not digests:
+        raise ValueError("calibration claim files missing from lock")
+    paths = []
+    for name, expected in sorted(digests.items()):
+        if not isinstance(name, str) or "/" in name or "\\" in name or name in ("", ".", ".."):
+            raise ValueError("invalid calibration claim filename")
+        path = contained(lock_dir, f"claims/{name}")
+        if sha(path.read_bytes()) != expected:
+            raise ValueError("calibration claim digest mismatch")
+        paths.append(path)
+    return paths
 
 
 def check_case(suite, case, runtime, suite_root, work, model, observation=None):
@@ -442,36 +437,46 @@ def check_case(suite, case, runtime, suite_root, work, model, observation=None):
         raise ValueError("baseline digest mismatch")
     if not re.fullmatch(r"[0-9a-f]{64}", lock["reviewed_mapping_digest"]):
         raise ValueError("baseline review missing")
+    cal_claims = verify_calibration_claims(lock, lock_path.parent)
     if observation is not None:
         observation.update(baseline_digest=lock["baseline_digest"], comparison_digest=digest(lock))
-    command(runtime, "selftest.py", ["--baseline", baseline_path], work.parent)
     baseline = load(baseline_path)
-    if baseline["N"] != suite["runs"]:
+    validate_baseline_reliability(baseline)
+    if baseline["N"] != suite["runs"] or len(cal_claims) != baseline["N"]:
         raise ValueError("baseline run count mismatch")
-    claims = batch(suite, case, runtime, work, model, "check")
-    # r1 is selected before execution; never select a better run after seeing results.
+    new_claims = batch(suite, case, runtime, work, model, "check")
+    flags = ["--config", work / "config.json", "--phase", "check"]
     command(
         runtime,
         "aggregate_claims.py",
-        ["--config", work / "config.json", "--phase", "check", claims[0]],
+        [*flags, *cal_claims, *new_claims],
         work,
-        work / "ret-input.json",
+        work / "joint-aggregate.json",
     )
-    source = load(work / "ret-input.json")
-    match = match_core(suite, case, runtime, model, source, baseline)
-    dump(work / "match.json", match)
+    joint_aggregate = load(work / "joint-aggregate.json")
+    if joint_aggregate["claims"]:
+        command(
+            runtime,
+            "dedup_claims.py",
+            [*flags, work / "joint-aggregate.json"],
+            work,
+            work / "joint-dedup.json",
+        )
+        joint_clustered = cluster(suite, runtime, model, load(work / "joint-dedup.json"), case)
+    else:
+        joint_clustered = {"run_ids": joint_aggregate["run_ids"], "clusters": []}
+    dump(work / "joint-cluster-output.json", joint_clustered)
     command(
         runtime,
-        "stamp_clusters.py",
+        "expand_clusters.py",
         [
-            work / "match.json",
-            work / "ret-input.json",
-            "--config",
-            work / "config.json",
-            "--phase",
-            "check",
+            work / "joint-cluster-output.json",
+            work / "joint-aggregate.json",
+            *flags,
             "--out",
-            work / "retention.json",
+            work / "joint.clusters.json",
+            "--mapping",
+            work / "joint-mapping.md",
         ],
         work,
     )
@@ -485,8 +490,8 @@ def check_case(suite, case, runtime, suite_root, work, model, observation=None):
             str(baseline_path),
             "--config",
             str(work / "config.json"),
-            "--retention",
-            str(work / "retention.json"),
+            "--joint",
+            str(work / "joint.clusters.json"),
             "--consistency",
             str(work / "clusters.json"),
         ],
@@ -502,7 +507,14 @@ def check_case(suite, case, runtime, suite_root, work, model, observation=None):
         "measurement": binding(suite, case, runtime),
         "files": {
             name: sha((work / name).read_bytes())
-            for name in ("batch.json", "config.json", "retention.json", "clusters.json", "ret-input.json", "match.json")
+            for name in (
+                "batch.json",
+                "config.json",
+                "joint.clusters.json",
+                "clusters.json",
+                "joint-aggregate.json",
+                "joint-cluster-output.json",
+            )
         },
     }
     dump(work / "gate-result.json", result)
@@ -525,15 +537,27 @@ def lock_packet(packet, mapping_digest, output, runtime):
             raise ValueError("calibration packet changed")
     if receipt["binding"]["runtime_digest"] != tree_digest(runtime):
         raise ValueError("runtime changed")
-    command(runtime, "selftest.py", ["--baseline", packet / "baseline.json"], packet)
+    baseline = load(packet / "baseline.json")
+    validate_baseline_reliability(baseline)
+    cal_claims = sorted((packet / "claims").glob("*.json"))
+    if len(cal_claims) != baseline["N"]:
+        raise ValueError("calibration claim count mismatch")
     output.mkdir(parents=True, exist_ok=False)
     (output / "baseline.json").write_bytes((packet / "baseline.json").read_bytes())
+    out_claims = output / "claims"
+    out_claims.mkdir()
+    claim_digests = {}
+    for src in cal_claims:
+        raw = src.read_bytes()
+        (out_claims / src.name).write_bytes(raw)
+        claim_digests[src.name] = sha(raw)
     dump(
         output / "lock.json",
         {
             "schema": "nemo.semantic_lock.v1",
             "binding": receipt["binding"],
             "baseline_digest": receipt["files"]["baseline.json"],
+            "calibration_claims_digests": claim_digests,
             "reviewed_mapping_digest": mapping_digest,
             "source_revision": receipt["source_revision"],
             "author_model": receipt["author_model"],
@@ -619,14 +643,19 @@ def run(suite_path, runtime, output, mode, model=None):
                         ],
                         work,
                     )
-                    command(runtime, "selftest.py", ["--baseline", work / "baseline.json"], work)
+                    validate_baseline_reliability(load(work / "baseline.json"))
+                    packet_files = {
+                        p.relative_to(work).as_posix(): sha(p.read_bytes())
+                        for p in sorted(work.rglob("*"))
+                        if p.is_file() and p.name != "receipt.json"
+                    }
                     dump(
                         work / "receipt.json",
                         {
                             "binding": binding(suite, case, runtime),
                             "source_revision": revision,
                             "author_model": suite["models"]["author"],
-                            "files": {p.name: sha(p.read_bytes()) for p in work.iterdir() if p.is_file()},
+                            "files": packet_files,
                         },
                     )
                     row["reason"] = "awaiting_baseline_review"

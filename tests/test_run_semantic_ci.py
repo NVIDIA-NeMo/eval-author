@@ -29,11 +29,24 @@ def packet(tmp_path):
         ],
     }
     semantic.dump(tmp_path / "suite.json", suite)
-    semantic.dump(tmp_path / "baseline.json", {"N": 5})
+    semantic.dump(
+        tmp_path / "baseline.json",
+        {"N": 5, "baseline_format": 4, "total_loss_detectable": True, "vacuous_consistency": False},
+    )
+    claims_dir = tmp_path / "claims"
+    claims_dir.mkdir()
+    claim_digests = {}
+    for i in range(1, 6):
+        name = f"r{i}.json"
+        semantic.dump(
+            claims_dir / name, {"run_id": f"r{i}", "claims": [{"text": "claim", "evidence": "claim evidence"}]}
+        )
+        claim_digests[name] = semantic.sha((claims_dir / name).read_bytes())
     lock = {
         "schema": "nemo.semantic_lock.v1",
         "binding": semantic.binding(suite, suite["cases"][0], runtime),
         "baseline_digest": semantic.sha((tmp_path / "baseline.json").read_bytes()),
+        "calibration_claims_digests": claim_digests,
         "reviewed_mapping_digest": "a" * 64,
     }
     semantic.dump(tmp_path / "lock.json", lock)
@@ -236,22 +249,14 @@ def test_legacy_lock_works_in_preflight_check_and_packaging(packet, tmp_path, mo
     old = legacy_lock(lock)
     semantic.dump(tmp_path / "lock.json", old)
     original = (tmp_path / "lock.json").read_bytes()
-    assert ci.preflight(suite, runtime, tmp_path) == {}
-    monkeypatch.setattr(semantic, "command", lambda *args: None)
-    assert setup.bundle(tmp_path / "suite.json", runtime)
-
-    class ReachedMeasurement(Exception):
-        pass
-
-    def batch(*args):
-        raise ReachedMeasurement
-
-    monkeypatch.setattr(semantic, "batch", batch)
-    with pytest.raises(ReachedMeasurement):
-        semantic.check_case(suite, suite["cases"][0], runtime, tmp_path, tmp_path / "work", object())
+    # Ratchet 4.1 bumped MEASUREMENT_VERSION to v2, so legacy v1 locks must not silently pass.
+    assert ci.preflight(suite, runtime, tmp_path) == {"audit": ("baseline_binding_mismatch", ["measurement_version"])}
+    assert semantic.normalize_binding(old["binding"])["measurement_version"] == "narrative-measurement-v1"
     assert (tmp_path / "lock.json").read_bytes() == original
-    assert semantic.normalize_binding(old["binding"]) == lock["binding"]
     assert "pipeline_digest" in old["binding"]
+    monkeypatch.setattr(semantic, "MEASUREMENT_VERSION", "narrative-measurement-v1")
+    assert ci.preflight(suite, runtime, tmp_path) == {}
+    assert setup.bundle(tmp_path / "suite.json", runtime)
 
 
 @pytest.mark.parametrize("kind", ["unknown", "mixed", "extra", "new_version"])
@@ -265,7 +270,7 @@ def test_legacy_compatibility_cannot_accept_unreviewed_measurements(packet, tmp_
     elif kind == "extra":
         old["binding"]["unexpected"] = "private"
     else:
-        monkeypatch.setattr(semantic, "MEASUREMENT_VERSION", "narrative-measurement-v2")
+        monkeypatch.setattr(semantic, "MEASUREMENT_VERSION", "narrative-measurement-v3")
     semantic.dump(tmp_path / "lock.json", old)
     assert ci.preflight(suite, runtime, tmp_path)
     with pytest.raises(ValueError):
@@ -295,13 +300,27 @@ def test_revision_reporting_preserves_incomplete_verdict(packet, tmp_path, revis
 
 def test_ratchet_failure_retains_only_typed_diagnostic(packet, tmp_path, monkeypatch, capsys):
     suite, runtime, lock = packet
-    (runtime / "scripts/selftest.py").write_text(
+    suite["cases"][0]["skill_files"] = ["skills/eval-author-audit/SKILL.md"]
+    semantic.dump(tmp_path / "suite.json", suite)
+    (runtime / "prompts").mkdir(exist_ok=True)
+    (runtime / "prompts/extract_claims.md").write_text("{{RUN_ID}} {{RESULT}}")
+    (runtime / "scripts/aggregate_claims.py").write_text(
         "import sys\nprint('PRIVATE CLAIM /private/path', file=sys.stderr)\nsys.exit(7)\n"
     )
     lock["binding"] = semantic.binding(suite, suite["cases"][0], runtime)
     semantic.dump(tmp_path / "lock.json", lock)
     assert ci.preflight(suite, runtime, tmp_path) == {}
-    monkeypatch.setattr(semantic, "Model", lambda: lambda *args: pytest.fail("must not call provider"))
+
+    def model(name, text, structured=False):
+        if structured:
+            import re
+
+            m = re.search(r"([a-f0-9]+-n\d+)", text)
+            assert m is not None
+            return {"run_id": m.group(1), "claims": []}
+        return "Evidence text for claim extraction."
+
+    monkeypatch.setattr(semantic, "Model", lambda: model)
     original = (tmp_path / "lock.json").read_bytes(), (tmp_path / "baseline.json").read_bytes()
     output = tmp_path / "out"
     assert ci.run(tmp_path / "suite.json", runtime, output, "check", warn_on_regression=True) == 2
@@ -309,7 +328,7 @@ def test_ratchet_failure_retains_only_typed_diagnostic(packet, tmp_path, monkeyp
     assert row["reason"] == "execution_or_input_error"
     assert row["metrics"] is None
     assert row["diagnostic"] == {
-        "stage": "ratchet_selftest",
+        "stage": "ratchet_stage",
         "category": "subprocess_failed",
         "http_status": None,
         "exit_code": 7,

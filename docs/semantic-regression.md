@@ -22,7 +22,7 @@ deliberately damaged results before acceptance.
 
 - **Passed:** retention and consistency meet the calibrated thresholds.
 - **Regression:** a measured result falls below a threshold.
-- **Incomplete:** there is insufficient valid evidence to reach a verdict.
+- **Incomplete:** there is insufficient valid evidence to reach a verdict (including Ratchet 4.1 `INCONCLUSIVE` results).
 
 Reports include the candidate and recorded baseline revisions. Failed or
 interrupted measurements remain visible without being counted as passes. Public
