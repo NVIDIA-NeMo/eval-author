@@ -61,19 +61,32 @@ def test_failure_keeps_all_cases_and_publishes_checkpoint(tmp_path, monkeypatch)
     assert "secret" not in (tmp_path / "out/semantic-regression-summary.json").read_text()
 
 
-def test_retention_match_requires_exact_claim_accounting():
-    source = {"run_ids": ["r1"], "claims": [{"run_id": "r1", "claim_idx": 0}]}
-    baseline = {"core_cluster_ids": ["c1"]}
-    match = {"run_ids": ["r1"], "clusters": [{"cluster_id": "c1", "members": source["claims"]}], "unmatched": []}
-    semantic.validate_match(match, source, baseline)
-    for invalid in (
-        {**match, "run_ids": ["r2"]},
-        {**match, "unmatched": source["claims"]},
-        {**match, "clusters": []},
-        {**match, "clusters": [{"cluster_id": "invented", "members": source["claims"]}]},
+def test_validate_baseline_reliability_rejects_unreliable_or_legacy_baselines():
+    good = {"baseline_format": 4, "total_loss_detectable": True, "vacuous_consistency": False}
+    semantic.validate_baseline_reliability(good)
+    for bad in (
+        {"baseline_format": 3, "total_loss_detectable": True, "vacuous_consistency": False},
+        {"baseline_format": 4, "total_loss_detectable": False, "vacuous_consistency": False},
+        {"baseline_format": 4, "total_loss_detectable": True, "vacuous_consistency": True},
     ):
         with pytest.raises(ValueError):
-            semantic.validate_match(invalid, source, baseline)
+            semantic.validate_baseline_reliability(bad)
+
+
+def test_verify_calibration_claims_requires_exact_digests_and_safe_names(tmp_path):
+    claims_dir = tmp_path / "claims"
+    claims_dir.mkdir()
+    p = claims_dir / "r1.json"
+    p.write_text('{"run_id": "r1", "claims": []}')
+    lock = {"calibration_claims_digests": {"r1.json": semantic.sha(p.read_bytes())}}
+    assert semantic.verify_calibration_claims(lock, tmp_path) == [p]
+    for bad_lock in (
+        {},
+        {"calibration_claims_digests": {"r1.json": "0" * 64}},
+        {"calibration_claims_digests": {"../escape.json": semantic.sha(p.read_bytes())}},
+    ):
+        with pytest.raises(ValueError):
+            semantic.verify_calibration_claims(bad_lock, tmp_path)
 
 
 def test_template_does_not_expand_placeholders_inside_evidence(tmp_path):
@@ -159,38 +172,29 @@ def test_clustering_receives_shared_case_without_expanding_evidence(tmp_path):
     assert result["clusters"][0]["texts"] == [claim["text"] for claim in dedup["unique_claims"]]
 
 
-def test_retention_uses_clustering_context_without_filling_missing_claims(tmp_path):
+def test_clustering_context_is_appended_to_joint_clustering_prompt(tmp_path):
     (tmp_path / "prompts").mkdir()
-    (tmp_path / "prompts/match_to_core.md").write_text("{{CORE_JSON}} {{NEW_CLAIMS_JSON}}")
-    source = {
-        "run_ids": ["r1"],
-        "claims": [{"run_id": "r1", "claim_idx": 0, "text": "No read_excel calls were observed."}],
-    }
-    baseline = {
-        "core_cluster_ids": ["absent", "unproven"],
-        "core_clusters": [
-            {"cluster_id": "absent", "canonical": "No read_excel calls were observed."},
-            {"cluster_id": "unproven", "canonical": "Excel support is not established by these traces."},
+    (tmp_path / "prompts/cluster_claims.md").write_text("{{DEDUP_INPUT}}")
+    dedup = {
+        "run_ids": ["r1", "n1"],
+        "unique_claims": [
+            {"text": "No read_excel calls were observed."},
+            {"text": "Excel support is not established by these traces."},
         ],
     }
-    case = {"query": "Explain Excel support; {{CORE_JSON}} is literal evidence."}
+    case = {"query": "Explain Excel support; {{DEDUP_INPUT}} is literal evidence."}
     requests = []
 
     def judge(model, request, structured):
         requests.append(request)
-        return {
-            "run_ids": ["r1"],
-            "clusters": [{"cluster_id": "absent", "members": [{"run_id": "r1", "claim_idx": 0}]}],
-            "unmatched": [],
-        }
+        return {"groups": [[0], [1]]}
 
-    match = semantic.match_core(suite(), case, tmp_path, judge, source, baseline)
-    assert json.dumps(source) in requests[0]
-    assert requests[0].endswith(semantic.case_context(case))
+    clustered = semantic.cluster(suite(), tmp_path, judge, dedup, case)
+    assert semantic.case_context(case) in requests[0]
     assert json.dumps(case["query"]) in requests[0]
-    assert [c["cluster_id"] for c in match["clusters"]] == ["absent"]
-    empty = semantic.match_core(suite(), case, tmp_path, judge, {**source, "claims": []}, baseline)
-    assert empty == {"run_ids": ["r1"], "clusters": [], "unmatched": []}
+    assert len(clustered["clusters"]) == 2
+    empty = semantic.cluster(suite(), tmp_path, judge, {"run_ids": ["r1"], "unique_claims": []}, case)
+    assert empty == {"run_ids": ["r1"], "clusters": []}
     assert len(requests) == 1
 
 
@@ -362,7 +366,7 @@ class ScriptedModel:
             # The upstream template includes a run_id placeholder in its JSON example.
             import re
 
-            matched = re.search(r'"run_id": "([a-f0-9]+-r\d+)"', prompt)
+            matched = re.search(r'"run_id": "([a-f0-9]+-[rn]\d+)"', prompt)
             assert matched is not None
             run_id = matched[1]
             self.ids.append(run_id)
@@ -378,15 +382,11 @@ class ScriptedModel:
                 "claims": [] if self.empty else claims[:1] if self.omit_native else claims,
             }
         if "# Prompt: cluster" in prompt:
-            return {"groups": [[0]] if self.omit_native else [[0], [1]]}
-        return {
-            "run_ids": [self.ids[0]],
-            "clusters": [
-                {"cluster_id": f"c{i}", "members": [{"run_id": self.ids[0], "claim_idx": i}]}
-                for i in range(1 if self.omit_native else 2)
-            ],
-            "unmatched": [],
-        }
+            marker = '{"run_ids":'
+            start = prompt.index(marker)
+            payload, _ = json.JSONDecoder().raw_decode(prompt, start)
+            return {"groups": [[c["id"]] for c in payload["unique_claims"]]}
+        raise AssertionError(f"unexpected model call: {model}")
 
 
 def test_real_ratchet_calibrate_review_compare_and_damage(tmp_path):
